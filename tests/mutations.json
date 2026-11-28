@@ -3746,7 +3746,7 @@
   {
     "id": "bash-gate-fallback-brace-default-code",
     "rule": "git_gate_fallback_scan: the default of an unquoted expansion may hold a git command of its own",
-    "old": "          *[-=+]*) git_gate_fallback_code \"${gfb_inner#*[-=+]}\" ;;\n",
+    "old": "          ??*[-=+]*) git_gate_fallback_code \"${gfb_inner%\"${gfb_inner#?}\"}${gfb_inner#??*[-=+]}\" records ;;\n",
     "new": "",
     "tests": [
       "tests/gate-git-words.sh"
@@ -3755,7 +3755,7 @@
   {
     "id": "bash-gate-fallback-brace-words-code",
     "rule": "git_gate_fallback_scan: the words behind a dollar sign and a brace that are two words are still code",
-    "old": "        git_gate_fallback_code \"$gfb_inner\"\n",
+    "old": "        git_gate_fallback_code \"$gfb_inner\" records\n",
     "new": "",
     "tests": [
       "tests/gate-git-words.sh"
@@ -3802,6 +3802,24 @@
     "rule": "is_git_commit_or_push: the arguments of a quoted command word with an expanded directory and a literal file name are scanned as a literal command's are",
     "old": "                [04]0:*[Gg][Ii][Tt]*|[04]0:*[\\$\\`]*)\n",
     "new": "                00:*[Gg][Ii][Tt]*|00:*[\\$\\`]*)\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-brace-glued-text-adjacent",
+    "rule": "git_gate_fallback_scan: a word behind a blank is no text of the unquoted expansion before it",
+    "old": "              *) gfb_brace=0 ;;\n",
+    "new": "              *) ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-brace-default-records",
+    "rule": "git_gate_fallback_scan: a quoted default of an unquoted expansion is one word, not a command",
+    "old": "    if [ \"${2-}\" = records ]; then gfb_records=$1; else gfb_records=$(git_command_records \"$1\"); fi\n",
+    "new": "    if [ \"${2-}\" = records ]; then gfb_records=$(git_command_records \"$(printf '%s\\n' \"$1\" | sed 's/^.//' | tr '\\n' ' ')\"); else gfb_records=$(git_command_records \"$1\"); fi\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]

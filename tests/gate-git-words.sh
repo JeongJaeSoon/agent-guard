@@ -18,6 +18,9 @@ export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 # The hook reads these variables for a default-value word; rows that need one
 # set it.
 unset TOOL AGX AGY
+# The ground truth for the git-commit file needs the hook of its own
+# repository to run, whatever hooks path the caller's configuration names.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 command -v git >/dev/null 2>&1 || { echo 'ok - skipped, no git'; exit 0; }
 
 # CLEAN has one clean staged file. DIRTY has a staged file the stand-in
@@ -100,6 +103,8 @@ flag AGX=/opt/homebrew/bin/git 'tool "${AGX:-git}" "$AGY" --no-verify'
 # follow its closing brace in the same word.
 flag - 'tool ${AGX:-git push --no-verify}'
 flag - 'tool ${AGX:-gi}t push --no-verify'
+flag - 'tool ${AGX:-gi}"t" push --no-verify'
+flag - 'tool ${AGX:-${AGY:-git push --no-verify}}'
 flag - 'tool ${AGX:-${AGY:-git}} push --no-verify'
 flag - 'tool git -C ${AGX} push --no-verify'
 flag - "tool -c 'x \$ { git push --no-verify'"
@@ -131,6 +136,9 @@ for words_cmd in \
   'tool "$AGX" pushes commits git' \
   'tool "$AGX" "$AGY" git' \
   'tool ${AGX} one two push git' \
+  'make ${AGX} status push' \
+  'mkdir -p ${AGX:-"git push --no-verify"}' \
+  "tool \${AGX:-'a; git push'} b" \
   'tool ${AGX:-tool} status git' \
   'python3 tool.py "$AGX" "$AGY" && git status' \
   'make -C "$AGX" test git' \

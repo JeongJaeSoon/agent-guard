@@ -14682,8 +14682,11 @@ git_gate_fallback_scan() {
     # dollar sign, `3{`, the words in it and `3}`. Its default may hold a git
     # command of its own, behind the parameter name and operator; a `$` and
     # a `{` that are two words give the same records, and the words behind
-    # them are then code as written. Text may follow the closing brace in
-    # the same word (gfb_glued).
+    # them are then code as written. Either way the records are read as
+    # they are: a quoted default is one word, not a command. Text may follow
+    # the closing brace in the same word (gfb_glued) where the command
+    # spells no blank or operator behind it; a default the command spells
+    # another way than its records do, a quoted one, may have such text.
     gfb_glued=$gfb_brace
     gfb_brace=0
     case "$gfb_kind$gfb_word:${1-}" in
@@ -14691,6 +14694,7 @@ git_gate_fallback_scan() {
         shift
         gfb_brace=1
         gfb_inner=
+        gfb_spelled=
         gfb_depth=1
         while [ "$#" -gt 0 ]; do
           case "$1" in
@@ -14698,12 +14702,23 @@ git_gate_fallback_scan() {
             '3}') gfb_depth=$((gfb_depth - 1)) ;;
           esac
           [ "$gfb_depth" -gt 0 ] || { shift; break; }
-          gfb_inner="$gfb_inner${gfb_inner:+ }${1#?}"
+          gfb_inner="$gfb_inner${gfb_inner:+
+}$1"
+          gfb_spelled="$gfb_spelled${gfb_spelled:+ }${1#?}"
           shift
         done
-        git_gate_fallback_code "$gfb_inner"
-        case "$gfb_inner" in
-          *[-=+]*) git_gate_fallback_code "${gfb_inner#*[-=+]}" ;;
+        git_gate_fallback_code "$gfb_inner" records
+        case "${gfb_inner%%
+*}" in
+          ??*[-=+]*) git_gate_fallback_code "${gfb_inner%"${gfb_inner#?}"}${gfb_inner#??*[-=+]}" records ;;
+        esac
+        case "$cmd" in
+          *"{$gfb_spelled}"*)
+            case "$cmd" in
+              *"{$gfb_spelled}"[!\ \	\;\&\|\)\<\>]*) ;;
+              *) gfb_brace=0 ;;
+            esac
+            ;;
         esac
         ;;
     esac
@@ -14855,6 +14870,7 @@ git_gate_fallback_subst() {
 # git_gate_fallback_scan for code string $1, in a subshell: its words are
 # read as shell words, which is all the fallback needs of any language. Code
 # with neither the letters git nor an expansion runs no git it could find.
+# With records as $2, $1 holds the records themselves, one a line.
 git_gate_fallback_code() {
   case "$1" in
     *[Gg][Ii][Tt]*|*[\$\`]*) ;;
@@ -14869,7 +14885,7 @@ git_gate_fallback_code() {
     git_fb_depth=$((${git_fb_depth:-0} + 1))
     git_fb_found=0
     git_fb_flag=0
-    gfb_records=$(git_command_records "$1")
+    if [ "${2-}" = records ]; then gfb_records=$1; else gfb_records=$(git_command_records "$1"); fi
     gfb_ifs=$IFS
     IFS='
 '
