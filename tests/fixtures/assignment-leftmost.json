@@ -281,5 +281,29 @@
    "synth7%R%\\\"tail9"
   ],
   "masked": "build ok\n{\"text\":\"\\\"password\\\": '[REDACTED]'\"}\nnext step"
+ },
+ {
+  "id": "pat-key-holds-no-core-word",
+  "input": "deploy_pat=synth7%R%",
+  "values": [
+   "synth7%R%"
+  ],
+  "masked": "deploy_pat=[REDACTED]"
+ },
+ {
+  "id": "locator-grep-n-pat-key",
+  "input": "config/ci.yml:3:deploy_pat=synth7%R%",
+  "values": [
+   "synth7%R%"
+  ],
+  "masked": "config/ci.yml:3:deploy_pat=[REDACTED]"
+ },
+ {
+  "id": "locator-read-arrow-pwd-key",
+  "input": "7→svc_pwd: synth7%R%",
+  "values": [
+   "synth7%R%"
+  ],
+  "masked": "7→svc_pwd: [REDACTED]"
  }
 ]

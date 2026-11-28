@@ -3616,5 +3616,32 @@
     "tests": [
       "tests/message-value-prose.sh"
     ]
+  },
+  {
+    "id": "key-stem-loop-gate-core-only",
+    "rule": "scan_line_once: the key check before the assignment patterns knows every key, a _pat or _pwd key included",
+    "old": "if (low !~ key_stem) break",
+    "new": "if (low !~ core) break",
+    "tests": [
+      "tests/assignment-leftmost.sh"
+    ]
+  },
+  {
+    "id": "key-stem-copy-gate-core-only",
+    "rule": "scan_line: the key check before the second reading knows every key, a _pat or _pwd key included",
+    "old": "if (tolower(line) !~ key_stem) return",
+    "new": "if (tolower(line) !~ core) return",
+    "tests": [
+      "tests/assignment-leftmost.sh"
+    ]
+  },
+  {
+    "id": "key-stem-copy-gate-case",
+    "rule": "scan_line: the key check before the second reading ignores case",
+    "old": "if (tolower(line) !~ key_stem) return",
+    "new": "if (line !~ key_stem) return",
+    "tests": [
+      "tests/assignment-leftmost.sh"
+    ]
   }
 ]
