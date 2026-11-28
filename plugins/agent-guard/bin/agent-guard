@@ -14740,8 +14740,10 @@ git_gate_fallback_scan() {
     if [ "$gfb_head" -eq 1 ]; then
       is_assignment_token "$gfb_word" && continue
       gfb_head=0
-      if [ "$gfb_kind" = 0 ] && { git_gate_inert_head "${gfb_word##*/}" \
-        || git_gate_doc_head "${gfb_word##*/}" || git_gate_file_head "${gfb_word##*/}"; }; then
+      # A quoted word that names its file ("$DIR/cp") is that command too.
+      if { [ "$gfb_kind" = 0 ] || { [ "$gfb_kind" = 4 ] && git_word_file_name "$gfb_word"; }; } \
+        && { git_gate_inert_head "${gfb_word##*/}" || git_gate_doc_head "${gfb_word##*/}" \
+        || git_gate_file_head "${gfb_word##*/}"; }; then
         gfb_skip=1
         continue
       fi
@@ -14793,6 +14795,8 @@ git_gate_fallback_scan() {
             if git_option_takes_value "$gfb_word"; then gfb_git=2; gfb_opt=$gfb_word; fi
             continue
             ;;
+          # Git prints its program directory for a bare --exec-path and stops.
+          00--exec-path) gfb_git=0 ;;
           00-*)
             if git_option_takes_value "$gfb_word"; then gfb_git=2; gfb_opt=$gfb_word; continue; fi
             ! git_runs_past_option "$gfb_word" || continue
@@ -14860,13 +14864,18 @@ git_runs_past_option() {
 }
 
 # Succeed when "${VAR:-default}", given as $1 without its quotes, runs git
-# by default_word_mark's reading of the word alone: the default, or the
-# value this hook's environment holds for VAR, is git or an absolute path to
-# a file of that name.
+# by default_word_mark's reading: the default, or the value this hook's
+# environment holds for VAR, is git or an absolute path to a file of that
+# name, and the command spells VAR nowhere else.
 git_default_word_is_git() {
   case "$1" in
     '${'[A-Z_]*':-'*'}') ;;
     *) return 1 ;;
+  esac
+  gdw_name=${1#??}
+  gdw_name=${gdw_name%%:-*}
+  case "$cmd" in
+    *"$gdw_name"*"$gdw_name"*) return 1 ;;
   esac
   gdw_reading=$(default_word_mark "\"$1\"") || return 1
   gdw_reading=${gdw_reading#"$DEFAULT_WORD_MARK"}

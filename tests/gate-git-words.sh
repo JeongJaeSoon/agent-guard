@@ -165,6 +165,13 @@ for words_cmd in 'cp /opt/git-core/git-push ./backup/' 'rm -f git-commit' 'mv "$
   plain "$words_cmd"
 done
 flag - 'mkdir -p "$(git push --no-verify)"'
+# A variable the command spells elsewhere leaves its default-value word to
+# run time, a quoted command word that names a text or file tool is that
+# tool, and git stops at a bare --exec-path.
+for words_cmd in 'AGX=printf; find . -exec "${AGX:-git}" "$AGY" {} +' '"$AGX/cp" git push backup/' \
+  '"$AGX/echo" git push' 'tool "$AGX" --exec-path x push'; do
+  plain "$words_cmd"
+done
 # The literal word was read before and still is.
 flag - 'find . -exec /usr/bin/git push --no-verify \;'
 unknown 'tool git push'

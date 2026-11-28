@@ -3836,8 +3836,35 @@
   {
     "id": "bash-gate-fallback-file-head",
     "rule": "git_gate_fallback_scan: the operands of a file tool are files it does not run",
-    "old": " || git_gate_file_head \"${gfb_word##*/}\"; }; then\n",
-    "new": "; }; then\n",
+    "old": "        || git_gate_file_head \"${gfb_word##*/}\"; }; then\n",
+    "new": "        ; }; then\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-default-word-spelled-once",
+    "rule": "git_default_word_is_git: a variable the command spells elsewhere leaves its default-value word to run time",
+    "old": "    *\"$gdw_name\"*\"$gdw_name\"*) return 1 ;;\n",
+    "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-quoted-text-head",
+    "rule": "git_gate_fallback_scan: a quoted command word that names a text or file tool is that tool",
+    "old": " || { [ \"$gfb_kind\" = 4 ] && git_word_file_name \"$gfb_word\"; }; } \\\n",
+    "new": "; } \\\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-bare-exec-path",
+    "rule": "git_gate_fallback_scan: a bare --exec-path ends a word only run time knows, as git stops there",
+    "old": "          00--exec-path) gfb_git=0 ;;\n",
+    "new": "",
     "tests": [
       "tests/gate-git-words.sh"
     ]
