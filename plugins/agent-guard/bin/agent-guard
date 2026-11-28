@@ -15411,24 +15411,27 @@ git_reason_word() {
 # the text after the last slash of "${NAME:-/usr/bin/git}" or
 # "$(echo /usr/bin/git)" is part of a value, not a file name. Each ${...},
 # innermost first, is read as one value. One whose closing brace is not in the
-# word (it was quoted apart) may hold all that follows, and a backslash may
-# hide a brace. zsh edits the value of $NAME behind a colon, with slashes as
-# its delimiters ("$NAME:s/a/b/").
+# word (it was quoted apart) may hold all that follows, and a backslash in
+# one may hide a brace. zsh edits the value of a parameter behind a colon
+# that follows its name, with slashes as its delimiters ("$NAME:s/a/b/").
 git_word_file_name() {
   gwf_word=$1
   gwf_open='${'
-  case "$gwf_word" in *'\'*) return 1 ;; esac
   while :; do
     case "$gwf_word" in
       *"$gwf_open"*)
         gwf_rest=${gwf_word##*"$gwf_open"}
-        case "$gwf_rest" in *'}'*) ;; *) return 1 ;; esac
+        case "${gwf_rest%%\}*}" in "$gwf_rest"|*'\'*) return 1 ;; esac
         gwf_word=${gwf_word%"$gwf_open"*}'$'${gwf_rest#*\}}
         ;;
       *) break ;;
     esac
   done
-  case "$gwf_word" in *'$'*:[A-Za-z]*) return 1 ;; esac
+  gwf_rest=$gwf_word
+  while :; do
+    case "$gwf_rest" in *'$'*) gwf_rest=${gwf_rest#*\$} ;; *) break ;; esac
+    case "${gwf_rest#"${gwf_rest%%[!A-Za-z0-9_*@]*}"}" in :[A-Za-z\&]*) return 1 ;; esac
+  done
   case "${gwf_word##*/}" in *[\$\`\)]*) return 1 ;; esac
   return 0
 }

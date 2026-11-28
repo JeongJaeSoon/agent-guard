@@ -3566,17 +3566,17 @@
   {
     "id": "bash-gate-word-name-open-brace",
     "rule": "git_word_file_name: an expansion whose closing brace is not in the word may hold the rest of it",
-    "old": "        case \"$gwf_rest\" in *'}'*) ;; *) return 1 ;; esac\n",
-    "new": "",
+    "old": "        case \"${gwf_rest%%\\}*}\" in \"$gwf_rest\"|*'\\'*) return 1 ;; esac\n",
+    "new": "        case \"${gwf_rest%%\\}*}\" in *'\\'*) return 1 ;; esac\n",
     "tests": [
       "tests/message-value-prose.sh"
     ]
   },
   {
     "id": "bash-gate-word-name-backslash",
-    "rule": "git_word_file_name: a backslash may hide a brace",
-    "old": "  case \"$gwf_word\" in *'\\'*) return 1 ;; esac\n",
-    "new": "",
+    "rule": "git_word_file_name: a backslash in an expansion may hide a brace",
+    "old": "in \"$gwf_rest\"|*'\\'*) return 1 ;; esac\n",
+    "new": "in \"$gwf_rest\") return 1 ;; esac\n",
     "tests": [
       "tests/message-value-prose.sh"
     ]
@@ -3592,9 +3592,9 @@
   },
   {
     "id": "bash-gate-word-name-zsh-modifier",
-    "rule": "git_word_file_name: a colon and a letter behind an expansion may be a zsh modifier",
-    "old": "  case \"$gwf_word\" in *'$'*:[A-Za-z]*) return 1 ;; esac\n",
-    "new": "",
+    "rule": "git_word_file_name: a colon and a letter behind a parameter name may be a zsh modifier",
+    "old": " in :[A-Za-z\\&]*) return 1 ;; esac\n",
+    "new": " in :[0-9]*) return 1 ;; esac\n",
     "tests": [
       "tests/message-value-prose.sh"
     ]

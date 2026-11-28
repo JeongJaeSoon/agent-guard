@@ -714,9 +714,9 @@ gate_says closed - 2 '/w is not a git repository' ': /tmp is not a git repositor
 # text after its last slash when that slash sits inside an expansion: the
 # hook's environment names another file, the default is no plain absolute
 # path, the expansion is another form or nested, text is glued to it, its
-# closing brace is quoted apart, or zsh edits the value behind a colon or
-# looks it up by a subscript. The closed policy blocks such a word and the
-# open one warns.
+# closing brace is quoted apart, or zsh edits the value behind a colon that
+# follows the parameter or looks it up by a subscript. The closed policy
+# blocks such a word and the open one warns.
 for gate_word in \
   'AGX=git|"${AGX:-/opt/tools/bin/tool}"' \
   'AGX=/usr/bin/git|"${AGX:-/opt/tools/bin/tool}"' \
@@ -743,6 +743,8 @@ for gate_word in \
   '-|"${AGX:-"}"/opt/tools/bin/tool}"' \
   '-|"$AGX:s/zz/yy/"' \
   '-|"$AGX:s/zz/tool"' \
+  '-|"$AGX:&:s/zz/yy/"' \
+  '-|"$*:s/zz/yy/"' \
   '-|"$agx[(r)*/tool]"'; do
   gate_says closed "${gate_word%%|*}" 2 "$MAY_RUN" '' "${gate_word#*|} push"
   gate_says open "${gate_word%%|*}" 0 "$MAY_RUN" '' "${gate_word#*|} push"
@@ -764,9 +766,11 @@ gate_says closed - 2 "$MAY_RUN" '' "sh -c '\"\${AGX:=/usr/bin/git}\" push'"
 gate_says closed - 2 "$MAY_RUN" '' "echo hi && \"\${AGX:=/usr/bin/git}\" push"
 gate_says closed - 2 'is not a git repository' "$MAY_RUN" "echo hi && $PG push"
 # The controls: a slash outside every expansion still ends the directory, so
-# the literal file name after it is what the word runs, git included.
+# the literal file name after it is what the word runs, git included. A
+# colon or a backslash in a literal directory changes nothing.
 for gate_word in '"$AGX/tool"' '"${AGX}/bin/tool"' '"${AGX:-/opt/tools}/bin/tool"' '"${AGX%/*}/tool"' \
-  '"${AGX:-${AGY:-/opt}}/bin/tool"' '"$(pwd)/tool"' '"$(dirname "$0")/bin/tool"'; do
+  '"${AGX:-${AGY:-/opt}}/bin/tool"' '"$(pwd)/tool"' '"$(dirname "$0")/bin/tool"' \
+  '"$AGX/cache:stable/tool"' '"${AGX}/a:b/tool"' '"$AGX/a\b/tool"'; do
   gate_says closed - 0 '' "$MAY_RUN" "$gate_word status"
 done
 gate_says closed - 2 'disables hooks/signing' "$MAY_RUN" '"$AGX/git" commit --no-verify -m x'
@@ -1204,24 +1208,29 @@ done
 # shells that run it (all, or the one whose syntax it is), the program they
 # run, the variable the environment holds, and the word. Every shell at hand
 # must run that program, and the closed gate must block the word that runs
-# git and pass the one that runs the tool.
-WR=$(CDPATH= cd -- "$W" && pwd -P)
+# git and pass the one that runs the tool. The programs sit in a directory
+# whose path holds plain components whatever TMPDIR is: the rule reads no
+# other path as a default.
+PW=$(mktemp -d /tmp/agent-guard-path-word.XXXXXX) || exit 1
+trap 'rm -rf "$CASE" "$PW"' 0 HUP INT TERM
+cp "$W/obin/git" "$W/obin/tool" "$PW/"
 for gt_case in \
-  "all|tool|-|\"\${AGX:-$WR/obin/tool}\"" \
-  "all|git|-|\"\${AGX:-$WR/obin/git}\"" \
-  "all|git|-|\${AGX:-$WR/obin/git}" \
-  "all|git|AGX=git|\"\${AGX:-$WR/obin/tool}\"" \
-  "all|git|-|\"\${AGX:=$WR/obin/git}\"" \
-  "all|git|-|\"\${AGX-$WR/obin/git}\"" \
-  "all|git|-|\"\${AGX:-\${AGY:-$WR/obin/git}}\"" \
-  "all|git|-|\"\${AGX:-$WR/obin/}git\"" \
-  "all|git|-|\"\${AGX:-$WR/obin/}\"git" \
-  "all|git|-|\"\${AGX:-$WR/obin/gi}t\"" \
+  "all|tool|-|\"\${AGX:-$PW/tool}\"" \
+  "all|git|-|\"\${AGX:-$PW/git}\"" \
+  "all|git|-|\${AGX:-$PW/git}" \
+  "all|git|AGX=git|\"\${AGX:-$PW/tool}\"" \
+  "all|git|-|\"\${AGX:=$PW/git}\"" \
+  "all|git|-|\"\${AGX-$PW/git}\"" \
+  "all|git|-|\"\${AGX:-\${AGY:-$PW/git}}\"" \
+  "all|git|-|\"\${AGX:-$PW/}git\"" \
+  "all|git|-|\"\${AGX:-$PW/}\"git" \
+  "all|git|-|\"\${AGX:-$PW/gi}t\"" \
   "all|git|AGX=x/git|\"\${AGX#*/}\"" \
-  "all|git|-|\"\$(echo $WR/obin/git)\"" \
-  "all|git|AGX=git|\"\${AGX:-\"}\"$WR/obin/tool}\"" \
+  "all|git|-|\"\$(echo $PW/git)\"" \
+  "all|git|AGX=git|\"\${AGX:-\"}\"$PW/tool}\"" \
   "zsh|git|AGX=git|\"\$AGX:s/zz/yy/\"" \
-  "zsh|git|AGX=tool|\"\$AGX:s/tool/git\""; do
+  "zsh|git|AGX=tool|\"\$AGX:s/tool/git\"" \
+  "zsh|git|AGX=git|\"\$AGX:&:s/zz/yy/\""; do
   gt_shells=${gt_case%%|*}
   gt_rest=${gt_case#*|}
   gt_runs=${gt_rest%%|*}
