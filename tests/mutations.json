@@ -3823,5 +3823,23 @@
     "tests": [
       "tests/gate-git-words.sh"
     ]
+  },
+  {
+    "id": "bash-gate-fallback-commit-stays",
+    "rule": "git_gate_fallback_hit: a later git word in the same simple command does not end the flag reading of a commit",
+    "old": "  [ \"$gfb_hit$gfb_sub\" = 1commit ] || gfb_sub=$1\n",
+    "new": "  gfb_sub=$1\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-file-head",
+    "rule": "git_gate_fallback_scan: the operands of a file tool are files it does not run",
+    "old": " || git_gate_file_head \"${gfb_word##*/}\"; }; then\n",
+    "new": "; }; then\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
   }
 ]

@@ -14402,6 +14402,16 @@ git_gate_doc_head() {
   esac
 }
 
+# File tools: their operands name files, and they run none of them, so a git
+# word among them is no git command. Kept apart from git_gate_inert_head:
+# what they do to a file may leave a later cd unknown.
+git_gate_file_head() {
+  case "$1" in
+    cp|mv|rm|ln|chmod|chown|touch|mkdir|rmdir) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # Commands that run their arguments, or one of them, as code in a language
 # the gate does not parse.
 git_gate_code_runner() {
@@ -14638,7 +14648,8 @@ git_config_sets_hooks() {
 # literal commit or push behind it, past only the options git itself takes
 # before a subcommand (git_runs_past_option). git_fb_flag is 1 when a flag
 # that disables hooks or signing follows that git in the same simple command.
-# A name in git_gate_inert_head starts a simple command whose words are text.
+# A name in git_gate_inert_head, git_gate_doc_head or git_gate_file_head
+# starts a simple command whose words are text.
 git_gate_fallback_scan() {
   gfb_one=$1
   shift
@@ -14648,6 +14659,7 @@ git_gate_fallback_scan() {
   gfb_sure=0
   gfb_brace=0
   gfb_hit=0
+  gfb_sub=
   gfb_off=0
   gfb_prev=
   gfb_text=
@@ -14729,7 +14741,7 @@ git_gate_fallback_scan() {
       is_assignment_token "$gfb_word" && continue
       gfb_head=0
       if [ "$gfb_kind" = 0 ] && { git_gate_inert_head "${gfb_word##*/}" \
-        || git_gate_doc_head "${gfb_word##*/}"; }; then
+        || git_gate_doc_head "${gfb_word##*/}" || git_gate_file_head "${gfb_word##*/}"; }; then
         gfb_skip=1
         continue
       fi
@@ -14822,12 +14834,15 @@ git_gate_fallback_scan() {
   git_gate_fallback_subst "$gfb_text"
 }
 
-# The fallback found a git commit or push whose subcommand word is $1.
+# The fallback found a git commit or push whose subcommand word is $1. A
+# commit stays one for the flags behind it in the same simple command: a
+# later git word may be its operand, and only commit reads -n as a flag
+# that skips hooks.
 git_gate_fallback_hit() {
   git_fb_found=1
+  [ "$gfb_hit$gfb_sub" = 1commit ] || gfb_sub=$1
   gfb_hit=1
   gfb_git=0
-  gfb_sub=$1
   git_skip_state=
   [ "$gfb_off" -eq 0 ] || git_fb_flag=1
 }

@@ -153,6 +153,18 @@ done
 # A default-value word is read as default_word_mark reads it: with another
 # file in the variable it is a word only run time knows.
 says closed AGX=tool "$CLEAN" 0 '' agent-guard 'tool "${AGX:-git}" "$AGY"'
+# A commit stays a commit for the flags behind it, whatever git word follows
+# as its operand: only commit reads -n as the flag that skips hooks.
+flag - 'tool git commit git-push -n'
+flag - 'tool git commit -m x git push -n'
+flag - 'tool "$AGX" commit "$AGY" push -n'
+# A file tool runs none of its operands: a git word among them is a file. A
+# substitution in one still runs.
+for words_cmd in 'cp /opt/git-core/git-push ./backup/' 'rm -f git-commit' 'mv "$AGX" push' 'cp git push /tmp/x' \
+  'chmod +x "$AGX/git" commit'; do
+  plain "$words_cmd"
+done
+flag - 'mkdir -p "$(git push --no-verify)"'
 # The literal word was read before and still is.
 flag - 'find . -exec /usr/bin/git push --no-verify \;'
 unknown 'tool git push'
