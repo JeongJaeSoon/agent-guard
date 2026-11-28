@@ -165,15 +165,20 @@ flag - 'tool "$AGX" commit "$AGY" push -n'
 # A file tool runs none of its operands: a git word among them is a file. A
 # substitution in one still runs.
 for words_cmd in 'cp /opt/git-core/git-push ./backup/' 'rm -f git-commit' 'mv "$AGX" push' 'cp git push /tmp/x' \
-  'chmod +x "$AGX/git" commit'; do
+  'chmod +x "$AGX/git" commit' "mkdir -p '\$(git push)'" 'mkdir git-push "$(pwd)/x"'; do
   plain "$words_cmd"
 done
+# It is one by its bare name: a file called by a path may be any program,
+# one that runs its operands included.
+flag - './cp git push --no-verify'
+flag - '/opt/x/mkdir git commit --no-verify -m x'
+flag - '"$AGX/cp" git push --no-verify'
+unknown '"$AGX/cp" git push backup/'
 flag - 'mkdir -p "$(git push --no-verify)"'
 # A variable the command spells elsewhere leaves its default-value word to
-# run time, a quoted command word that names a text or file tool is that
-# tool, and git stops at a bare --exec-path.
-for words_cmd in 'AGX=printf; find . -exec "${AGX:-git}" "$AGY" {} +' '"$AGX/cp" git push backup/' \
-  '"$AGX/echo" git push' 'tool "$AGX" --exec-path x push' 'tool "$AGX" --frobnicate push'; do
+# run time, and git stops at a bare --exec-path.
+for words_cmd in 'AGX=printf; find . -exec "${AGX:-git}" "$AGY" {} +' \
+  'tool "$AGX" --exec-path x push' 'tool "$AGX" --frobnicate push'; do
   plain "$words_cmd"
 done
 # A word that starts as an option or as NAME= names no program, quoted or
@@ -344,9 +349,12 @@ done
 # the stand-in git.
 printf '#!/bin/sh\nexec "$@"\n' >"$OBIN/runner"
 chmod +x "$OBIN/runner"
+# A file named like a file tool may be such a runner.
+cp "$OBIN/runner" "$OBIN/cp"
 for words_shell in sh bash dash zsh; do
   truth "$words_shell" "AGX=$OBIN" 'git-ran push --no-verify' '"$AGX/runner" git push --no-verify'
   truth "$words_shell" "AGX=$OBIN" 'tool-ran git push --no-verify' '"$AGX/tool" git push --no-verify'
+  truth "$words_shell" "AGX=$OBIN" 'git-ran push --no-verify' '"$AGX/cp" git push --no-verify'
   if [ -x "$OBIN/GIT" ]; then
     truth "$words_shell" "AGX=$OBIN" 'git-ran commit --no-verify -m x' '"$AGX/GIT" commit --no-verify -m x'
   else

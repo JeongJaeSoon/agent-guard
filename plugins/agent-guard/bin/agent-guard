@@ -14410,9 +14410,9 @@ git_gate_doc_head() {
   esac
 }
 
-# File tools: their operands name files, and they run none of them, so a git
-# word among them is no git command. Kept apart from git_gate_inert_head:
-# what they do to a file may leave a later cd unknown.
+# File tools, by their bare name: their operands name files, and they run
+# none of them, so a git word among them is no git command. Kept apart from
+# git_gate_inert_head: what they do to a file may leave a later cd unknown.
 git_gate_file_head() {
   case "$1" in
     cp|mv|rm|ln|chmod|chown|touch|mkdir|rmdir) return 0 ;;
@@ -14695,8 +14695,10 @@ git_gate_fallback_scan() {
         ;;
       3*) continue ;;
     esac
-    if [ "$gfb_skip" -eq 1 ]; then
-      gfb_text="$gfb_text $gfb_word"
+    # The words of a text-only command; a literal operand of a file tool
+    # holds no substitution that runs.
+    if [ "$gfb_skip" -ne 0 ]; then
+      [ "$gfb_skip$gfb_kind" = 20 ] || gfb_text="$gfb_text $gfb_word"
       continue
     fi
     # An unquoted ${...} is one word: the records of the text up to its
@@ -14748,13 +14750,16 @@ git_gate_fallback_scan() {
     if [ "$gfb_head" -eq 1 ]; then
       is_assignment_token "$gfb_word" && continue
       gfb_head=0
-      # A quoted word that names its file ("$DIR/cp") is that command too.
-      if { [ "$gfb_kind" = 0 ] || { [ "$gfb_kind" = 4 ] && git_word_file_name "$gfb_word"; }; } \
-        && { git_gate_inert_head "${gfb_word##*/}" || git_gate_doc_head "${gfb_word##*/}" \
-        || git_gate_file_head "${gfb_word##*/}"; }; then
+      if [ "$gfb_kind" = 0 ] && { git_gate_inert_head "${gfb_word##*/}" \
+        || git_gate_doc_head "${gfb_word##*/}"; }; then
         gfb_skip=1
         continue
       fi
+      # A file tool is one by its bare name: a path may be any program.
+      case "$gfb_kind$gfb_word" in
+        0*/*) ;;
+        0*) if git_gate_file_head "$gfb_word"; then gfb_skip=2; continue; fi ;;
+      esac
       if git_gate_code_runner "${gfb_word##*/}"; then
         gfb_code=
         gfb_sh=0

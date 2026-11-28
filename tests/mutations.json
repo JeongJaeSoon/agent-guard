@@ -3825,28 +3825,10 @@
     ]
   },
   {
-    "id": "bash-gate-fallback-file-head",
-    "rule": "git_gate_fallback_scan: the operands of a file tool are files it does not run",
-    "old": "        || git_gate_file_head \"${gfb_word##*/}\"; }; then\n",
-    "new": "        ; }; then\n",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
     "id": "bash-gate-fallback-default-word-spelled-once",
     "rule": "git_default_word_is_git: a variable the command spells elsewhere leaves its default-value word to run time",
     "old": "    *\"$gdw_name\"*\"$gdw_name\"*) return 1 ;;\n",
     "new": "",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
-    "id": "bash-gate-fallback-quoted-text-head",
-    "rule": "git_gate_fallback_scan: a quoted command word that names a text or file tool is that tool",
-    "old": " || { [ \"$gfb_kind\" = 4 ] && git_word_file_name \"$gfb_word\"; }; } \\\n",
-    "new": "; } \\\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -4000,6 +3982,33 @@
     "rule": "git_gate_fallback_scan: a command with no text behind any closing brace has no word of several parts",
     "old": "          *'}'[!\\ \\\t\\;\\&\\|\\)\\<\\>]*) ;;\n          *) gfb_brace=0 ;;\n",
     "new": "          *'}'[!\\ \\\t\\;\\&\\|\\)\\<\\>]*) ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-file-head",
+    "rule": "git_gate_fallback_scan: the operands of a file tool are files it does not run",
+    "old": "        0*) if git_gate_file_head \"$gfb_word\"; then gfb_skip=2; continue; fi ;;\n",
+    "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-file-head-bare-name",
+    "rule": "git_gate_fallback_scan: a file tool is one by its bare name, a path may be any program",
+    "old": "        0*/*) ;;\n        0*) if git_gate_file_head \"$gfb_word\"",
+    "new": "        0*) if git_gate_file_head \"${gfb_word##*/}\"",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-file-head-literal-operand",
+    "rule": "git_gate_fallback_scan: a literal operand of a file tool is not read again as code",
+    "old": "      [ \"$gfb_skip$gfb_kind\" = 20 ] || gfb_text=\"$gfb_text $gfb_word\"\n",
+    "new": "      gfb_text=\"$gfb_text $gfb_word\"\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
