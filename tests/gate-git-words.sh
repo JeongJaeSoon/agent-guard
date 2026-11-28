@@ -189,6 +189,27 @@ for words_cmd in 'make "DEPLOY_MODE=$AGX" push' 'make DEPLOY_MODE=$AGX push' 'ma
 done
 flag - 'tool "$AGX" --git-dir="$AGY" push --no-verify'
 flag - 'tool "$AGX" --work-tree=$AGY commit --no-verify -m x'
+# find runs only what follows -exec, -execdir, -ok or -okdir, up to the
+# terminator; its other words are tests and names. A word only run time
+# knows may be one of the four, and a find called by a path may be any
+# program.
+for words_cmd in "find . -path './git-commit' -print" 'find . -name git-push' 'find git push' \
+  'find . -name git -o -name push' 'find . -exec git status \; -print' 'find . -name "$AGX" -print'; do
+  plain "$words_cmd"
+done
+flag - 'find . -name x -exec git push --no-verify \;'
+flag - 'find . -exec true \; -execdir git commit --no-verify -m x \;'
+flag - 'find . -ok git push --no-verify \;'
+flag - 'find . -okdir git-push --no-verify \;'
+flag - 'find . -exec git commit -n {} +'
+flag - 'find . "$AGX" git push --no-verify'
+flag - '/opt/x/find . -name x git push --no-verify'
+unknown 'find . -exec git commit -m x \; -print'
+unknown 'find . -name "$AGX" -path ./git-commit'
+# Text before the dollar sign of an unquoted expansion is part of the first
+# word of its default; the words behind that one stand alone.
+plain 'make TAG=${AGX:-git-commit} status'
+flag - 'make TAG=${AGX:-x git push --no-verify}'
 # The literal word was read before and still is.
 flag - 'find . -exec /usr/bin/git push --no-verify \;'
 unknown 'tool git push'
@@ -230,6 +251,14 @@ flag - "sh -c 'git --shallow-file /dev/null commit --no-verify -m x'"
 flag - 'tool git --attr-source HEAD commit --no-verify -m x'
 flag - 'tool "$AGX" --attr-source HEAD push --no-verify'
 scanned 'git --attr-source HEAD commit -m x'
+# A separator is no value of an option: git fails there, and the command
+# behind the separator is read on its own.
+flag - 'git --attr-source; git commit --no-verify -m x'
+flag - 'git --shallow-file || git push --no-verify'
+flag - 'git --git-dir; git push --no-verify'
+flag - 'git --attr-source & git commit --no-verify -m x'
+flag - '(git --work-tree); git push --no-verify'
+scanned 'git --attr-source; git commit -m x'
 scanned 'git --shallow-file /dev/null commit -m x'
 flag - 'git --frobnicate x commit --no-verify -m y'
 flag - 'git --frobnicate commit -n -m y'

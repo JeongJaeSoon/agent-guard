@@ -3746,7 +3746,7 @@
   {
     "id": "bash-gate-fallback-brace-default-code",
     "rule": "git_gate_fallback_scan: the default of an unquoted expansion may hold a git command of its own",
-    "old": "          ??*[-=+]*) git_gate_fallback_code \"${gfb_inner%\"${gfb_inner#?}\"}${gfb_inner#??*[-=+]}\" records ;;\n",
+    "old": "          '$:'??*[-=+]*) git_gate_fallback_code \"${gfb_inner%\"${gfb_inner#?}\"}${gfb_inner#??*[-=+]}\" records ;;\n",
     "new": "",
     "tests": [
       "tests/gate-git-words.sh"
@@ -3990,7 +3990,7 @@
     "id": "bash-gate-fallback-file-head",
     "rule": "git_gate_fallback_scan: the operands of a file tool are files it does not run",
     "old": "        0*) if git_gate_file_head \"$gfb_word\"; then gfb_skip=2; continue; fi ;;\n",
-    "new": "",
+    "new": "        0*) ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -3998,8 +3998,8 @@
   {
     "id": "bash-gate-fallback-file-head-bare-name",
     "rule": "git_gate_fallback_scan: a file tool is one by its bare name, a path may be any program",
-    "old": "        0*/*) ;;\n        0*) if git_gate_file_head \"$gfb_word\"",
-    "new": "        0*) if git_gate_file_head \"${gfb_word##*/}\"",
+    "old": "        0*/*) ;;\n        0find)",
+    "new": "        0*/*) if git_gate_file_head \"${gfb_word##*/}\"; then gfb_skip=2; continue; fi ;;\n        0find)",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -4009,6 +4009,60 @@
     "rule": "git_gate_fallback_scan: a literal operand of a file tool is not read again as code",
     "old": "      [ \"$gfb_skip$gfb_kind\" = 20 ] || gfb_text=\"$gfb_text $gfb_word\"\n",
     "new": "      gfb_text=\"$gfb_text $gfb_word\"\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-git-option-value-separator",
+    "rule": "is_git_commit_or_push: a separator is no value of a git option, and the command behind it is read on its own",
+    "old": "                0';'|0'&&'|0'||'|0'|'|'3&'|'3)') continue ;;\n",
+    "new": "                '3)') continue ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-find-predicates",
+    "rule": "git_gate_fallback_scan: find runs only the words behind -exec, -execdir, -ok or -okdir",
+    "old": "        0find) gfb_find=1; continue ;;\n",
+    "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-find-unknown-word",
+    "rule": "git_gate_fallback_scan: a word of find only run time knows may be -exec",
+    "old": "          0-exec|0-execdir|0-ok|0-okdir|[!0]*) gfb_find=2 ;;\n",
+    "new": "          0-exec|0-execdir|0-ok|0-okdir) gfb_find=2 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-find-exec-names",
+    "rule": "git_gate_fallback_scan: -execdir, -ok and -okdir run a command as -exec does",
+    "old": "          0-exec|0-execdir|0-ok|0-okdir|[!0]*) gfb_find=2 ;;\n",
+    "new": "          0-exec|[!0]*) gfb_find=2 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-find-terminator",
+    "rule": "git_gate_fallback_scan: the command find runs ends at its terminator",
+    "old": "          '4;'|'0+') gfb_find=1; gfb_git=0; gfb_hit=0; continue ;;\n",
+    "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-brace-prefix-default",
+    "rule": "git_gate_fallback_scan: text before the dollar sign is part of the first word of the default",
+    "old": "          '$:'??*[-=+]*) git_gate_fallback_code",
+    "new": "          *:??*[-=+]*) git_gate_fallback_code",
     "tests": [
       "tests/gate-git-words.sh"
     ]

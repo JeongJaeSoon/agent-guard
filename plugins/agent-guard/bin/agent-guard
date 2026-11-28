@@ -14664,6 +14664,7 @@ git_gate_fallback_scan() {
   shift
   gfb_head=1
   gfb_skip=0
+  gfb_find=0
   gfb_git=0
   gfb_sure=0
   gfb_brace=0
@@ -14686,6 +14687,7 @@ git_gate_fallback_scan() {
         gfb_text=
         gfb_head=1
         gfb_skip=0
+        gfb_find=0
         gfb_git=0
         gfb_brace=0
         gfb_hit=0
@@ -14694,6 +14696,22 @@ git_gate_fallback_scan() {
         continue
         ;;
       3*) continue ;;
+    esac
+    # find runs only the words behind -exec, -execdir, -ok or -okdir, up to
+    # the ${semi} or + that ends them; a word only run time knows may be one
+    # of the four.
+    case "$gfb_find" in
+      1)
+        case "$gfb_kind$gfb_word" in
+          0-exec|0-execdir|0-ok|0-okdir|[!0]*) gfb_find=2 ;;
+        esac
+        continue
+        ;;
+      2)
+        case "$gfb_kind$gfb_word" in
+          '4;'|'0+') gfb_find=1; gfb_git=0; gfb_hit=0; continue ;;
+        esac
+        ;;
     esac
     # The words of a text-only command; a literal operand of a file tool
     # holds no substitution that runs.
@@ -14732,9 +14750,12 @@ git_gate_fallback_scan() {
           shift
         done
         git_gate_fallback_code "$gfb_inner" records
-        case "${gfb_inner%%
+        # Text before the dollar sign is part of the first word of the
+        # default, which then names no program; the words behind that one
+        # are read above.
+        case "$gfb_word:${gfb_inner%%
 *}" in
-          ??*[-=+]*) git_gate_fallback_code "${gfb_inner%"${gfb_inner#?}"}${gfb_inner#??*[-=+]}" records ;;
+          '$:'??*[-=+]*) git_gate_fallback_code "${gfb_inner%"${gfb_inner#?}"}${gfb_inner#??*[-=+]}" records ;;
         esac
         case "$cmd" in
           *"{$gfb_spelled}"[!\ \	\;\&\|\)\<\>]*) ;;
@@ -14755,9 +14776,11 @@ git_gate_fallback_scan() {
         gfb_skip=1
         continue
       fi
-      # A file tool is one by its bare name: a path may be any program.
+      # A file tool, and find, is one by its bare name: a path may be any
+      # program.
       case "$gfb_kind$gfb_word" in
         0*/*) ;;
+        0find) gfb_find=1; continue ;;
         0*) if git_gate_file_head "$gfb_word"; then gfb_skip=2; continue; fi ;;
       esac
       if git_gate_code_runner "${gfb_word##*/}"; then
@@ -16358,6 +16381,11 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
             # unknown directory. A long option's quoted value is one word.
             if git_option_takes_value "$token"; then
               [ "$#" -gt 0 ] || continue
+              # A separator is no value: git fails there, and the command
+              # behind the separator is one of its own.
+              case "$1" in
+                0';'|0'&&'|0'||'|0'|'|'3&'|'3)') continue ;;
+              esac
               git_arg_record "$1"
               shift
               set -- "$git_arg" "$@"
