@@ -3807,15 +3807,6 @@
     ]
   },
   {
-    "id": "bash-gate-fallback-brace-glued-text-adjacent",
-    "rule": "git_gate_fallback_scan: a word behind a blank is no text of the unquoted expansion before it",
-    "old": "              *) gfb_brace=0 ;;\n",
-    "new": "              *) ;;\n",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
     "id": "bash-gate-fallback-brace-default-records",
     "rule": "git_gate_fallback_scan: a quoted default of an unquoted expansion is one word, not a command",
     "old": "    if [ \"${2-}\" = records ]; then gfb_records=$1; else gfb_records=$(git_command_records \"$1\"); fi\n",
@@ -3926,8 +3917,8 @@
   {
     "id": "bash-gate-git-option-unlisted-unknown-name",
     "rule": "is_git_commit_or_push: an option behind a command name that only may be git is that command's own",
-    "old": "                  if [ \"$git_head_unknown\" -eq 1 ] || git_lists_option \"$token\"; then continue; fi\n",
-    "new": "                  if git_lists_option \"$token\"; then continue; fi\n",
+    "old": "                  if [ \"$git_head_unknown\" -eq 1 ] || git_runs_past_option \"$token\"; then continue; fi\n",
+    "new": "                  if git_runs_past_option \"$token\"; then continue; fi\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -3942,28 +3933,73 @@
     ]
   },
   {
-    "id": "bash-gate-git-option-listed-stop",
-    "rule": "git_lists_option: the options that make git print and stop are listed",
-    "old": "    -v|--version|-h|--help|--html-path|--man-path|--info-path|--exec-path|--list-cmds=*) return 0 ;;\n",
+    "id": "bash-gate-fallback-git-option-unlisted",
+    "rule": "git_gate_fallback_scan: behind an option git does not list the subcommand is unknown",
+    "old": "              git_gate_fallback_hit commit\n",
+    "new": "              :\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-git-option-past",
+    "rule": "is_git_commit_or_push: git runs its subcommand past the options it lists for that",
+    "old": "                  if [ \"$git_head_unknown\" -eq 1 ] || git_runs_past_option \"$token\"; then continue; fi\n                  git_stops_at_option",
+    "new": "                  if [ \"$git_head_unknown\" -eq 1 ]; then continue; fi\n                  git_stops_at_option",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-git-option-stops",
+    "rule": "is_git_commit_or_push: behind an option that makes git print and stop no subcommand runs",
+    "old": "                  git_stops_at_option \"$token\" && break\n",
     "new": "",
     "tests": [
       "tests/gate-git-words.sh"
     ]
   },
   {
-    "id": "bash-gate-git-option-listed-past",
-    "rule": "git_lists_option: the options git runs its subcommand past are listed",
-    "old": "  git_runs_past_option \"$1\" && return 0\n  case \"$1\" in\n    -v|",
-    "new": "  case \"$1\" in\n    -v|",
+    "id": "bash-gate-fallback-git-option-stops",
+    "rule": "git_gate_fallback_scan: behind an option that makes git print and stop no subcommand runs",
+    "old": "            elif git_stops_at_option \"$gfb_word\"; then\n              gfb_git=0\n",
+    "new": "",
     "tests": [
       "tests/gate-git-words.sh"
     ]
   },
   {
-    "id": "bash-gate-fallback-git-option-unlisted",
-    "rule": "git_gate_fallback_scan: behind an option git does not list the subcommand is unknown",
-    "old": "              git_gate_fallback_hit commit\n",
-    "new": "              :\n",
+    "id": "bash-gate-fallback-git-option-past",
+    "rule": "git_gate_fallback_scan: git runs its subcommand past the options it lists for that",
+    "old": "            elif ! git_runs_past_option \"$gfb_word\"; then\n",
+    "new": "            else\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-brace-glued-text-adjacent",
+    "rule": "git_gate_fallback_scan: a word behind a blank is no text of the unquoted expansion before it",
+    "old": "          *\"{$gfb_spelled}\"*) gfb_brace=0 ;;\n",
+    "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-brace-glued-text-quoted-default",
+    "rule": "git_gate_fallback_scan: text may follow the closing brace of an expansion with a quoted default",
+    "old": "          *'}'[!\\ \\\t\\;\\&\\|\\)\\<\\>]*) ;;\n",
+    "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-brace-glued-text-none",
+    "rule": "git_gate_fallback_scan: a command with no text behind any closing brace has no word of several parts",
+    "old": "          *'}'[!\\ \\\t\\;\\&\\|\\)\\<\\>]*) ;;\n          *) gfb_brace=0 ;;\n",
+    "new": "          *'}'[!\\ \\\t\\;\\&\\|\\)\\<\\>]*) ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]

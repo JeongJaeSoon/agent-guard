@@ -105,6 +105,7 @@ flag AGX=/opt/homebrew/bin/git 'tool "${AGX:-git}" "$AGY" --no-verify'
 flag - 'tool ${AGX:-git push --no-verify}'
 flag - 'tool ${AGX:-gi}t push --no-verify'
 flag - 'tool ${AGX:-gi}"t" push --no-verify'
+flag - 'tool ${AGX:-"gi"}t push --no-verify'
 flag - 'tool ${AGX:-${AGY:-git push --no-verify}}'
 flag - 'tool ${AGX:-${AGY:-git}} push --no-verify'
 flag - 'tool git -C ${AGX} push --no-verify'
@@ -138,6 +139,8 @@ for words_cmd in \
   'tool "$AGX" "$AGY" git' \
   'tool ${AGX} one two push git' \
   'make ${AGX} status push' \
+  'make ${AGX} status push; echo ${AGY}x' \
+  'zip ${AGX:-"backup.zip"} README.md push' \
   'mkdir -p ${AGX:-"git push --no-verify"}' \
   "tool \${AGX:-'a; git push'} b" \
   'tool ${AGX:-tool} status git' \
@@ -241,7 +244,8 @@ for words_cmd in 'git --no-pager log -1' 'git -P status' 'git -p log -1' 'git --
   'git --attr-source HEAD status' 'git --shallow-file /dev/null status' 'git --exec-path=/x status' \
   'git "--git-dir=$AGX" status' \
   'git --exec-path' 'git --version' 'git -v' 'git --html-path' 'git --man-path' 'git --info-path' \
-  'git --list-cmds=main' 'git --help status' 'git -h'; do
+  'git --list-cmds=main' 'git --help status' 'git -h' 'git --version --build-options' 'git --help --all' \
+  'tool git --version' 'tool git --no-pager log -1' 'tool git --help --all'; do
   plain "$words_cmd"
 done
 # A command name that only may be git has options of its own.
@@ -408,12 +412,21 @@ if commits '' && ! commits '--no-such-option' && ! commits '--no-such-option x';
 else
   bad "control: this git commits past the hook with the flag, and not behind an option it does not know"
 fi
+# No subcommand runs behind an option that makes git print and stop.
+for words_form in '-v' '--version' '-h' '--help' '--html-path' '--man-path' '--info-path' '--exec-path' \
+  '--list-cmds=main'; do
+  if commits "$words_form"; then
+    bad "this git runs no commit behind: git $words_form"
+  else
+    ok "this git runs no commit behind: git $words_form"
+  fi
+done
 for words_form in '-p' '--paginate' '-P' '--no-pager' '--no-replace-objects' '--no-lazy-fetch' '--no-optional-locks' \
   '--no-advice' '--literal-pathspecs' '--no-literal-pathspecs' '--glob-pathspecs' '--noglob-pathspecs' \
   '--icase-pathspecs' '--git-dir=.git' '--work-tree=.' '--namespace=x' '--config-env=a.b=HOME' \
   '--attr-source=HEAD' '--exec-path=/x' '-C .' '-c a.b=c' '--git-dir .git' '--work-tree .' '--namespace x' \
   '--config-env a.b=HOME' '--attr-source HEAD' '--shallow-file /dev/null' '--super-prefix x/' '--super-prefix=x/' \
-  '--exec-path /x' '--list-cmds=main' '--html-path' '--version'; do
+  '--exec-path /x'; do
   if commits "$words_form"; then
     says closed - "$TRUTH" 2 "$FLAG" '' "git $words_form commit --allow-empty --no-verify -q -m x"
   else

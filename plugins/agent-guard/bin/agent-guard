@@ -14153,13 +14153,12 @@ git_option_takes_value() {
   esac
 }
 
-# Succeed when literal word $1 is an option git lists before its subcommand:
-# one that takes the next word, one git runs its subcommand past
-# (git_runs_past_option), or one that makes git print and stop. Behind any
-# other option the next word may be a value or the subcommand.
-git_lists_option() {
-  git_option_takes_value "$1" && return 0
-  git_runs_past_option "$1" && return 0
+# Succeed when literal word $1 makes git print and stop: it runs no
+# subcommand behind it, and the words that follow are the option's own.
+# With git_option_takes_value and git_runs_past_option these are the options
+# git lists before its subcommand; behind any other option the next word may
+# be a value or the subcommand.
+git_stops_at_option() {
   case "$1" in
     -v|--version|-h|--help|--html-path|--man-path|--info-path|--exec-path|--list-cmds=*) return 0 ;;
   esac
@@ -14707,8 +14706,9 @@ git_gate_fallback_scan() {
     # them are then code as written. Either way the records are read as
     # they are: a quoted default is one word, not a command. Text may follow
     # the closing brace in the same word (gfb_glued) where the command
-    # spells no blank or operator behind it; a default the command spells
-    # another way than its records do, a quoted one, may have such text.
+    # spells no blank or operator behind it; for a default the command
+    # spells another way than its records do, a quoted one, any closing
+    # brace of the command with such text counts.
     gfb_glued=$gfb_brace
     gfb_brace=0
     case "$gfb_kind$gfb_word:${1-}" in
@@ -14735,12 +14735,10 @@ git_gate_fallback_scan() {
           ??*[-=+]*) git_gate_fallback_code "${gfb_inner%"${gfb_inner#?}"}${gfb_inner#??*[-=+]}" records ;;
         esac
         case "$cmd" in
-          *"{$gfb_spelled}"*)
-            case "$cmd" in
-              *"{$gfb_spelled}"[!\ \	\;\&\|\)\<\>]*) ;;
-              *) gfb_brace=0 ;;
-            esac
-            ;;
+          *"{$gfb_spelled}"[!\ \	\;\&\|\)\<\>]*) ;;
+          *"{$gfb_spelled}"*) gfb_brace=0 ;;
+          *'}'[!\ \	\;\&\|\)\<\>]*) ;;
+          *) gfb_brace=0 ;;
         esac
         ;;
     esac
@@ -14805,7 +14803,9 @@ git_gate_fallback_scan() {
             if git_option_takes_value "$gfb_word"; then
               gfb_git=2
               gfb_opt=$gfb_word
-            elif ! git_lists_option "$gfb_word"; then
+            elif git_stops_at_option "$gfb_word"; then
+              gfb_git=0
+            elif ! git_runs_past_option "$gfb_word"; then
               # Which word is the subcommand is unknown: a commit at worst.
               git_gate_fallback_hit commit
             fi
@@ -16394,7 +16394,8 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                   # subcommand is unknown: a commit the scan cannot resolve.
                   # A command name that only may be git has options of its
                   # own.
-                  if [ "$git_head_unknown" -eq 1 ] || git_lists_option "$token"; then continue; fi
+                  if [ "$git_head_unknown" -eq 1 ] || git_runs_past_option "$token"; then continue; fi
+                  git_stops_at_option "$token" && break
                   git_option_unlisted=$token
                   token=commit
                   ;;
