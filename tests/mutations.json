@@ -3458,7 +3458,7 @@
   {
     "id": "bash-default-word-reserved-name",
     "rule": "default_word_mark: a reserved word is not read as the name",
-    "old": "          && name !~ /^(if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time|coproc|foreach|end|repeat|nocorrect)$/ \\\n",
+    "old": "          && (!bare || name !~ /^(if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time|coproc|foreach|end|repeat|nocorrect)$/) \\\n",
     "new": "",
     "tests": [
       "tests/message-value-prose.sh"
@@ -3503,8 +3503,8 @@
   {
     "id": "bash-default-word-path-kept",
     "rule": "default_word_mark: an absolute path in the variable stays a path in the reading",
-    "old": "mark (path ? \"\\047\" val \"\\047\" : name);",
-    "new": "mark name;",
+    "old": "mark (path ? \"\\047\" val \"\\047\" : val == \"\" ? dflt : name);",
+    "new": "mark (val == \"\" ? dflt : name);",
     "tests": [
       "tests/message-value-prose.sh"
     ]
@@ -3532,6 +3532,87 @@
     "rule": "default_words_as_names: an unquoted glob in any command of the line counts, not only behind a literal gh",
     "old": "message_command_has_glob \"$dw_marked\" any ||",
     "new": "message_command_has_glob \"$dw_marked\" ||",
+    "tests": [
+      "tests/message-value-prose.sh"
+    ]
+  },
+  {
+    "id": "bash-default-word-path-default-kept",
+    "rule": "default_word_mark: an absolute path default stays a path in the reading",
+    "old": ": val == \"\" ? dflt : name); rest",
+    "new": ": name); rest",
+    "tests": [
+      "tests/message-value-prose.sh"
+    ]
+  },
+  {
+    "id": "bash-default-word-path-default-absolute",
+    "rule": "default_word_mark: a default with a slash is read only as an absolute path",
+    "old": ":-((\\/\\.?[A-Za-z0-9_]",
+    "new": ":-((\\/?\\.?[A-Za-z0-9_]",
+    "tests": [
+      "tests/message-value-prose.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-word-name-inside-expansion",
+    "rule": "commit/push gate: a quoted word is named by the text after its last slash only where that slash ends a directory",
+    "old": "          4:*[\\$\\`]*) git_word_file_name \"$token\" || git_word_name='$' ;;\n",
+    "new": "",
+    "tests": [
+      "tests/message-value-prose.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-word-name-open-brace",
+    "rule": "git_word_file_name: an expansion whose closing brace is not in the word may hold the rest of it",
+    "old": "        case \"${gwf_rest%%\\}*}\" in \"$gwf_rest\"|*'\\'*) return 1 ;; esac\n",
+    "new": "        case \"${gwf_rest%%\\}*}\" in *'\\'*) return 1 ;; esac\n",
+    "tests": [
+      "tests/message-value-prose.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-word-name-backslash",
+    "rule": "git_word_file_name: a backslash in an expansion may hide a brace",
+    "old": "in \"$gwf_rest\"|*'\\'*) return 1 ;; esac\n",
+    "new": "in \"$gwf_rest\") return 1 ;; esac\n",
+    "tests": [
+      "tests/message-value-prose.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-word-name-value-marker",
+    "rule": "git_word_file_name: an expansion glued to the text after the last slash leaves the name unknown",
+    "old": "gwf_word=${gwf_word%\"$gwf_open\"*}'$'${gwf_rest#*\\}}",
+    "new": "gwf_word=${gwf_word%\"$gwf_open\"*}${gwf_rest#*\\}}",
+    "tests": [
+      "tests/message-value-prose.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-word-name-zsh-modifier",
+    "rule": "git_word_file_name: a colon and a letter behind a parameter name may be a zsh modifier",
+    "old": " in :[A-Za-z\\&]*) return 1 ;; esac\n",
+    "new": " in :[0-9]*) return 1 ;; esac\n",
+    "tests": [
+      "tests/message-value-prose.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-word-name-substitution-tail",
+    "rule": "git_word_file_name: a slash inside a command substitution ends no directory",
+    "old": "  case \"$1\" in *'$('*) case \"${gwf_word##*/}\" in *')'*) return 1 ;; esac ;; esac\n",
+    "new": "",
+    "tests": [
+      "tests/message-value-prose.sh"
+    ]
+  },
+  {
+    "id": "bash-default-word-reserved-bare-reading",
+    "rule": "default_word_mark: a reserved word is refused wherever the word is read as a bare name, also with a path as its default",
+    "old": "      bare = !path && (val != \"\" || dflt == name)\n",
+    "new": "      bare = !path && dflt == name\n",
     "tests": [
       "tests/message-value-prose.sh"
     ]
