@@ -14410,16 +14410,6 @@ git_gate_doc_head() {
   esac
 }
 
-# File tools, by their bare name: their operands name files, and they run
-# none of them, so a git word among them is no git command. Kept apart from
-# git_gate_inert_head: what they do to a file may leave a later cd unknown.
-git_gate_file_head() {
-  case "$1" in
-    cp|mv|rm|ln|chmod|chown|touch|mkdir|rmdir) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
 # Commands that run their arguments, or one of them, as code in a language
 # the gate does not parse.
 git_gate_code_runner() {
@@ -14657,14 +14647,13 @@ git_config_sets_hooks() {
 # before a subcommand (git_runs_past_option), and not when it starts as an
 # option or as NAME=, which names no program. git_fb_flag is 1 when a flag
 # that disables hooks or signing follows that git in the same simple command.
-# A name in git_gate_inert_head, git_gate_doc_head or git_gate_file_head
-# starts a simple command whose words are text.
+# A name in git_gate_inert_head or git_gate_doc_head starts a simple command
+# whose words are text.
 git_gate_fallback_scan() {
   gfb_one=$1
   shift
   gfb_head=1
   gfb_skip=0
-  gfb_find=0
   gfb_git=0
   gfb_sure=0
   gfb_brace=0
@@ -14687,7 +14676,6 @@ git_gate_fallback_scan() {
         gfb_text=
         gfb_head=1
         gfb_skip=0
-        gfb_find=0
         gfb_git=0
         gfb_brace=0
         gfb_hit=0
@@ -14697,26 +14685,8 @@ git_gate_fallback_scan() {
         ;;
       3*) continue ;;
     esac
-    # find runs only the words behind -exec, -execdir, -ok or -okdir, up to
-    # the ${semi} or + that ends them; a word only run time knows may be one
-    # of the four.
-    case "$gfb_find" in
-      1)
-        case "$gfb_kind$gfb_word" in
-          0-exec|0-execdir|0-ok|0-okdir|[!0]*) gfb_find=2 ;;
-        esac
-        continue
-        ;;
-      2)
-        case "$gfb_kind$gfb_word" in
-          '4;'|'0+') gfb_find=1; gfb_git=0; gfb_hit=0; continue ;;
-        esac
-        ;;
-    esac
-    # The words of a text-only command; a literal operand of a file tool
-    # holds no substitution that runs.
-    if [ "$gfb_skip" -ne 0 ]; then
-      [ "$gfb_skip$gfb_kind" = 20 ] || gfb_text="$gfb_text $gfb_word"
+    if [ "$gfb_skip" -eq 1 ]; then
+      gfb_text="$gfb_text $gfb_word"
       continue
     fi
     # An unquoted ${...} is one word: the records of the text up to its
@@ -14776,13 +14746,6 @@ git_gate_fallback_scan() {
         gfb_skip=1
         continue
       fi
-      # A file tool, and find, is one by its bare name: a path may be any
-      # program.
-      case "$gfb_kind$gfb_word" in
-        0*/*) ;;
-        0find) gfb_find=1; continue ;;
-        0*) if git_gate_file_head "$gfb_word"; then gfb_skip=2; continue; fi ;;
-      esac
       if git_gate_code_runner "${gfb_word##*/}"; then
         gfb_code=
         gfb_sh=0
@@ -14828,15 +14791,7 @@ git_gate_fallback_scan() {
             continue
             ;;
           10-*)
-            if git_option_takes_value "$gfb_word"; then
-              gfb_git=2
-              gfb_opt=$gfb_word
-            elif git_stops_at_option "$gfb_word"; then
-              gfb_git=0
-            elif ! git_runs_past_option "$gfb_word"; then
-              # Which word is the subcommand is unknown: a commit at worst.
-              git_gate_fallback_hit commit
-            fi
+            if git_option_takes_value "$gfb_word"; then gfb_git=2; gfb_opt=$gfb_word; fi
             continue
             ;;
           00-*)

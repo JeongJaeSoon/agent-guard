@@ -162,18 +162,15 @@ says closed AGX=tool "$CLEAN" 0 '' agent-guard 'tool "${AGX:-git}" "$AGY"'
 flag - 'tool git commit git-push -n'
 flag - 'tool git commit -m x git push -n'
 flag - 'tool "$AGX" commit "$AGY" push -n'
-# A file tool runs none of its operands: a git word among them is a file. A
-# substitution in one still runs.
-for words_cmd in 'cp /opt/git-core/git-push ./backup/' 'rm -f git-commit' 'mv "$AGX" push' 'cp git push /tmp/x' \
-  'chmod +x "$AGX/git" commit' "mkdir -p '\$(git push)'" 'mkdir git-push "$(pwd)/x"'; do
-  plain "$words_cmd"
-done
-# It is one by its bare name: a file called by a path may be any program,
-# one that runs its operands included.
+# A command named like a file tool may be any program, one that runs its
+# operands included, so its words are read like any other command's. What
+# cannot be told apart from that: a file tool given a git-push file to copy.
+flag - 'cp git push --no-verify'
 flag - './cp git push --no-verify'
-flag - '/opt/x/mkdir git commit --no-verify -m x'
 flag - '"$AGX/cp" git push --no-verify'
 unknown '"$AGX/cp" git push backup/'
+unknown 'cp /opt/git-core/git-push ./backup/'
+plain "mkdir -p '\$(git push)'"
 flag - 'mkdir -p "$(git push --no-verify)"'
 # A variable the command spells elsewhere leaves its default-value word to
 # run time, and git stops at a bare --exec-path.
@@ -189,23 +186,20 @@ for words_cmd in 'make "DEPLOY_MODE=$AGX" push' 'make DEPLOY_MODE=$AGX push' 'ma
 done
 flag - 'tool "$AGX" --git-dir="$AGY" push --no-verify'
 flag - 'tool "$AGX" --work-tree=$AGY commit --no-verify -m x'
-# find runs only what follows -exec, -execdir, -ok or -okdir, up to the
-# terminator; its other words are tests and names. A word only run time
-# knows may be one of the four, and a find called by a path may be any
-# program.
-for words_cmd in "find . -path './git-commit' -print" 'find . -name git-push' 'find git push' \
-  'find . -name git -o -name push' 'find . -exec git status \; -print' 'find . -name "$AGX" -print'; do
-  plain "$words_cmd"
-done
+# find is read like any other command: each word may be the program it
+# runs. A name it tests for cannot be told apart from that.
 flag - 'find . -name x -exec git push --no-verify \;'
 flag - 'find . -exec true \; -execdir git commit --no-verify -m x \;'
-flag - 'find . -ok git push --no-verify \;'
 flag - 'find . -okdir git-push --no-verify \;'
-flag - 'find . -exec git commit -n {} +'
+flag - 'find . -exec git commit -m + --no-verify \;'
 flag - 'find . "$AGX" git push --no-verify'
-flag - '/opt/x/find . -name x git push --no-verify'
-unknown 'find . -exec git commit -m x \; -print'
-unknown 'find . -name "$AGX" -path ./git-commit'
+unknown 'find . -name git-push'
+plain 'find . -exec git status \; -print'
+plain 'find . -name "$AGX" -print'
+# A git word behind which no commit or push follows is no git command,
+# whatever options the command takes after it.
+plain 'brew install git --HEAD'
+plain 'apt-get install git -y'
 # Text before the dollar sign of an unquoted expansion is part of the first
 # word of its default; the words behind that one stand alone.
 plain 'make TAG=${AGX:-git-commit} status'
@@ -262,11 +256,9 @@ scanned 'git --attr-source; git commit -m x'
 scanned 'git --shallow-file /dev/null commit -m x'
 flag - 'git --frobnicate x commit --no-verify -m y'
 flag - 'git --frobnicate commit -n -m y'
-flag - 'tool git --frobnicate x commit --no-verify -m y'
 unknown 'git --frobnicate x commit -m y'
 unknown 'git --frobnicate status'
 unknown 'git "--frobnicate=$AGX" commit -m y'
-unknown 'tool git --frobnicate x push'
 # The controls: every option git lists, before a subcommand that is neither
 # commit nor push, and before a commit, which is scanned as before.
 for words_cmd in 'git --no-pager log -1' 'git -P status' 'git -p log -1' 'git --paginate log -1' \

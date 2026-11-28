@@ -3915,15 +3915,6 @@
     ]
   },
   {
-    "id": "bash-gate-fallback-git-option-unlisted",
-    "rule": "git_gate_fallback_scan: behind an option git does not list the subcommand is unknown",
-    "old": "              git_gate_fallback_hit commit\n",
-    "new": "              :\n",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
     "id": "bash-gate-git-option-past",
     "rule": "is_git_commit_or_push: git runs its subcommand past the options it lists for that",
     "old": "                  if [ \"$git_head_unknown\" -eq 1 ] || git_runs_past_option \"$token\"; then continue; fi\n                  git_stops_at_option",
@@ -3937,24 +3928,6 @@
     "rule": "is_git_commit_or_push: behind an option that makes git print and stop no subcommand runs",
     "old": "                  git_stops_at_option \"$token\" && break\n",
     "new": "",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
-    "id": "bash-gate-fallback-git-option-stops",
-    "rule": "git_gate_fallback_scan: behind an option that makes git print and stop no subcommand runs",
-    "old": "            elif git_stops_at_option \"$gfb_word\"; then\n              gfb_git=0\n",
-    "new": "",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
-    "id": "bash-gate-fallback-git-option-past",
-    "rule": "git_gate_fallback_scan: git runs its subcommand past the options it lists for that",
-    "old": "            elif ! git_runs_past_option \"$gfb_word\"; then\n",
-    "new": "            else\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -3987,73 +3960,10 @@
     ]
   },
   {
-    "id": "bash-gate-fallback-file-head",
-    "rule": "git_gate_fallback_scan: the operands of a file tool are files it does not run",
-    "old": "        0*) if git_gate_file_head \"$gfb_word\"; then gfb_skip=2; continue; fi ;;\n",
-    "new": "        0*) ;;\n",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
-    "id": "bash-gate-fallback-file-head-bare-name",
-    "rule": "git_gate_fallback_scan: a file tool is one by its bare name, a path may be any program",
-    "old": "        0*/*) ;;\n        0find)",
-    "new": "        0*/*) if git_gate_file_head \"${gfb_word##*/}\"; then gfb_skip=2; continue; fi ;;\n        0find)",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
-    "id": "bash-gate-fallback-file-head-literal-operand",
-    "rule": "git_gate_fallback_scan: a literal operand of a file tool is not read again as code",
-    "old": "      [ \"$gfb_skip$gfb_kind\" = 20 ] || gfb_text=\"$gfb_text $gfb_word\"\n",
-    "new": "      gfb_text=\"$gfb_text $gfb_word\"\n",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
     "id": "bash-gate-git-option-value-separator",
     "rule": "is_git_commit_or_push: a separator is no value of a git option, and the command behind it is read on its own",
     "old": "                0';'|0'&&'|0'||'|0'|'|'3&'|'3)') continue ;;\n",
     "new": "                '3)') continue ;;\n",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
-    "id": "bash-gate-fallback-find-predicates",
-    "rule": "git_gate_fallback_scan: find runs only the words behind -exec, -execdir, -ok or -okdir",
-    "old": "        0find) gfb_find=1; continue ;;\n",
-    "new": "",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
-    "id": "bash-gate-fallback-find-unknown-word",
-    "rule": "git_gate_fallback_scan: a word of find only run time knows may be -exec",
-    "old": "          0-exec|0-execdir|0-ok|0-okdir|[!0]*) gfb_find=2 ;;\n",
-    "new": "          0-exec|0-execdir|0-ok|0-okdir) gfb_find=2 ;;\n",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
-    "id": "bash-gate-fallback-find-exec-names",
-    "rule": "git_gate_fallback_scan: -execdir, -ok and -okdir run a command as -exec does",
-    "old": "          0-exec|0-execdir|0-ok|0-okdir|[!0]*) gfb_find=2 ;;\n",
-    "new": "          0-exec|[!0]*) gfb_find=2 ;;\n",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
-    "id": "bash-gate-fallback-find-terminator",
-    "rule": "git_gate_fallback_scan: the command find runs ends at its terminator",
-    "old": "          '4;'|'0+') gfb_find=1; gfb_git=0; gfb_hit=0; continue ;;\n",
-    "new": "",
     "tests": [
       "tests/gate-git-words.sh"
     ]
