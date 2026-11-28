@@ -5205,6 +5205,8 @@ run_expect 0 "the protected-path regex cache only rules commands out and never c
   sh "$ROOT/tests/deny-path-regex-cache.sh"
 run_expect 0 "gh/git message values leave out no protected read" \
   sh "$ROOT/tests/message-value-prose.sh"
+run_expect 0 "the commit/push gate reads a word that may be git, =git and a git-commit or git-push file as git" \
+  sh "$ROOT/tests/gate-git-words.sh"
 
 # `git commit -a`, a pathspec, --include and --only make Git stage tracked
 # work-tree changes after PreToolUse has run. The gate must scan what the

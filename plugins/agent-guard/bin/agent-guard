@@ -14630,15 +14630,23 @@ git_config_sets_hooks() {
 # ($1 is 0), set git_fb_found to 1 when it may run git commit or push: a word
 # git followed, past git's own options, by commit, push or a word only run
 # time knows, or code that a code runner, or a word after -c or --command,
-# runs. git_fb_flag is 1 when a flag that disables hooks or signing follows
-# that git in the same simple command. A name in git_gate_inert_head starts a
-# simple command whose words are text.
+# runs. A word reads as git when it is git, the zsh word =git, a quoted word
+# whose file name is git ("$DIR/git") or a default-value word that runs git
+# (git_default_word_is_git); a git-commit or git-push file is git with that
+# subcommand. A word only run time knows may be git too, but so may any
+# variable among the arguments of an ordinary command: it counts with a
+# literal commit or push behind it, past only the options git itself takes
+# before a subcommand (git_runs_past_option). git_fb_flag is 1 when a flag
+# that disables hooks or signing follows that git in the same simple command.
+# A name in git_gate_inert_head starts a simple command whose words are text.
 git_gate_fallback_scan() {
   gfb_one=$1
   shift
   gfb_head=1
   gfb_skip=0
   gfb_git=0
+  gfb_sure=0
+  gfb_brace=0
   gfb_hit=0
   gfb_off=0
   gfb_prev=
@@ -14658,6 +14666,7 @@ git_gate_fallback_scan() {
         gfb_head=1
         gfb_skip=0
         gfb_git=0
+        gfb_brace=0
         gfb_hit=0
         gfb_off=0
         gfb_prev=
@@ -14669,6 +14678,35 @@ git_gate_fallback_scan() {
       gfb_text="$gfb_text $gfb_word"
       continue
     fi
+    # An unquoted ${...} is one word: the records of the text up to its
+    # dollar sign, `3{`, the words in it and `3}`. Its default may hold a git
+    # command of its own, behind the parameter name and operator; a `$` and
+    # a `{` that are two words give the same records, and the words behind
+    # them are then code as written. Text may follow the closing brace in
+    # the same word (gfb_glued).
+    gfb_glued=$gfb_brace
+    gfb_brace=0
+    case "$gfb_kind$gfb_word:${1-}" in
+      1*'$:3{')
+        shift
+        gfb_brace=1
+        gfb_inner=
+        gfb_depth=1
+        while [ "$#" -gt 0 ]; do
+          case "$1" in
+            '3{') gfb_depth=$((gfb_depth + 1)) ;;
+            '3}') gfb_depth=$((gfb_depth - 1)) ;;
+          esac
+          [ "$gfb_depth" -gt 0 ] || { shift; break; }
+          gfb_inner="$gfb_inner${gfb_inner:+ }${1#?}"
+          shift
+        done
+        git_gate_fallback_code "$gfb_inner"
+        case "$gfb_inner" in
+          *[-=+]*) git_gate_fallback_code "${gfb_inner#*[-=+]}" ;;
+        esac
+        ;;
+    esac
     # A wrapper the gate does not know may pass an assignment on, as env does.
     [ "$gfb_kind" != 0 ] || ! is_assignment_token "$gfb_word" \
       || ! git_env_skips_hooks "$gfb_word" || gfb_off=1
@@ -14715,33 +14753,95 @@ git_gate_fallback_scan() {
         continue
         ;;
       1)
-        case "$gfb_kind$gfb_word" in
-          0commit|0push|[!0]*)
-            git_fb_found=1
-            gfb_hit=1
-            gfb_git=0
-            gfb_sub=$gfb_word
-            git_skip_state=
-            [ "$gfb_off" -eq 0 ] || git_fb_flag=1
+        case "$gfb_sure$gfb_kind$gfb_word" in
+          ?0commit|?0push|1[!0]*)
+            git_gate_fallback_hit "$gfb_word"
             continue
             ;;
-          0--config-env=*)
+          ?0--config-env=*)
             git_config_skips_hooks "${gfb_word#--config-env=}" && gfb_off=1
             continue
             ;;
-          0-*)
+          10-*)
             if git_option_takes_value "$gfb_word"; then gfb_git=2; gfb_opt=$gfb_word; fi
             continue
             ;;
+          00-*)
+            if git_option_takes_value "$gfb_word"; then gfb_git=2; gfb_opt=$gfb_word; continue; fi
+            ! git_runs_past_option "$gfb_word" || continue
+            gfb_git=0
+            ;;
+          ?0*) [ "$gfb_glued" -eq 1 ] || gfb_git=0 ;;
+          *) gfb_git=0 ;;
         esac
-        gfb_git=0
         ;;
     esac
-    case "$gfb_kind${gfb_word##*/}" in
-      0[Gg][Ii][Tt]) gfb_git=1 ;;
+    # What the word runs where the command takes it as a program: the file
+    # gfb_name names, or one only run time knows.
+    gfb_name=
+    gfb_unknown=0
+    case "$gfb_kind$gfb_word" in
+      0*/*) gfb_name=${gfb_word##*/} ;;
+      0*) gfb_name=${gfb_word#=} ;;
+      1*) gfb_unknown=1 ;;
+      4*[\$\`]*)
+        if git_default_word_is_git "$gfb_word"; then
+          gfb_name=git
+        elif git_word_file_name "$gfb_word"; then
+          gfb_name=${gfb_word##*/}
+        else
+          gfb_unknown=1
+        fi
+        ;;
     esac
+    if [ "$gfb_unknown" -eq 1 ]; then
+      gfb_git=1
+      gfb_sure=0
+    else
+      case "$gfb_name" in
+        [Gg][Ii][Tt]) gfb_git=1; gfb_sure=1 ;;
+        git-commit|git-push) git_gate_fallback_hit "${gfb_name#git-}" ;;
+      esac
+    fi
   done
   git_gate_fallback_subst "$gfb_text"
+}
+
+# The fallback found a git commit or push whose subcommand word is $1.
+git_gate_fallback_hit() {
+  git_fb_found=1
+  gfb_hit=1
+  gfb_git=0
+  gfb_sub=$1
+  git_skip_state=
+  [ "$gfb_off" -eq 0 ] || git_fb_flag=1
+}
+
+# Succeed when literal word $1 is an option git takes before its subcommand
+# and still runs the subcommand after, other than those that take the next
+# word as a value (git_option_takes_value). Git matches each in full.
+git_runs_past_option() {
+  case "$1" in
+    -p|-P|--paginate|--no-pager|--bare|--no-replace-objects|--no-lazy-fetch|--no-optional-locks|--no-advice) return 0 ;;
+    --literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs) return 0 ;;
+    --git-dir=*|--work-tree=*|--namespace=*|--exec-path=*|--super-prefix=*|--attr-source=*) return 0 ;;
+  esac
+  return 1
+}
+
+# Succeed when "${VAR:-default}", given as $1 without its quotes, runs git
+# by default_word_mark's reading of the word alone: the default, or the
+# value this hook's environment holds for VAR, is git or an absolute path to
+# a file of that name.
+git_default_word_is_git() {
+  case "$1" in
+    '${'[A-Z_]*':-'*'}') ;;
+    *) return 1 ;;
+  esac
+  gdw_reading=$(default_word_mark "\"$1\"") || return 1
+  gdw_reading=${gdw_reading#"$DEFAULT_WORD_MARK"}
+  gdw_reading=${gdw_reading%\'}
+  [ "${gdw_reading##*/}" = git ]
 }
 
 # The words of a text-only command, $1, as code when a command substitution
@@ -14753,10 +14853,11 @@ git_gate_fallback_subst() {
 }
 
 # git_gate_fallback_scan for code string $1, in a subshell: its words are
-# read as shell words, which is all the fallback needs of any language.
+# read as shell words, which is all the fallback needs of any language. Code
+# with neither the letters git nor an expansion runs no git it could find.
 git_gate_fallback_code() {
   case "$1" in
-    *[Gg][Ii][Tt]*) ;;
+    *[Gg][Ii][Tt]*|*[\$\`]*) ;;
     *) return 0 ;;
   esac
   if [ "${git_fb_depth:-0}" -ge 4 ]; then
@@ -15364,9 +15465,9 @@ git_gate_command_vars() {
 
 # Succeed when the records in "$@", the arguments of a one-word command name
 # that may be git, cannot make it commit or push: each is a plain literal that
-# is not git, commit, push, or an option that moves the repository or sets
-# config, and the command reads no input a shell could run. An alias or an
-# external git-<name> is left to the git checks.
+# is not git, a git-commit or git-push file, commit, push, or an option that
+# moves the repository or sets config, and the command reads no input a shell
+# could run. An alias or an external git-<name> is left to the git checks.
 git_unknown_head_args_safe() {
   gua_prev=
   while [ "$#" -gt 0 ]; do
@@ -15385,7 +15486,7 @@ git_unknown_head_args_safe() {
     gua_prev=${1#?}
     case "$gua_prev" in
       *[!A-Za-z0-9_./:=,@%+\>-]*) return 1 ;;
-      [Gg][Ii][Tt]|*/[Gg][Ii][Tt]|commit|push|-c*|-C*|--git-dir*|--work-tree*|--exec-path*|--config-env*|--namespace*|--no-verify|--no-gpg-sign) return 1 ;;
+      [Gg][Ii][Tt]|*/[Gg][Ii][Tt]|git-commit|git-push|*[/=]git-commit|*[/=]git-push|commit|push|-c*|-C*|--git-dir*|--work-tree*|--exec-path*|--config-env*|--namespace*|--no-verify|--no-gpg-sign) return 1 ;;
     esac
     shift
   done
@@ -16149,7 +16250,20 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
           esac
           continue
         fi
-        if [ "${token##*/}" = git ]; then
+        # zsh runs the unquoted word `=name` as the file name has on PATH,
+        # and a git-commit or git-push file is git with that subcommand.
+        case "$record_kind$token" in
+          0*/*) ;;
+          0=*) git_word_name=${token#=} ;;
+        esac
+        case "$git_word_name" in
+          git-commit|git-push)
+            shift
+            set -- 0git "0${git_word_name#git-}" "$@"
+            continue
+            ;;
+        esac
+        if [ "$git_word_name" = git ]; then
           shift
           git_alias_depth=0
           [ "$shell_cd_mutable" -eq 0 ] || git_config_mutable=1
@@ -16336,8 +16450,11 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
               # A command the gate does not know may still run git commit or
               # push from its arguments. A quoted NAME=value word (5) names
               # no command that exists.
+              # It finds one behind the letters git, or behind a word
+              # only run time knows. A quoted word that reaches this point
+              # names its file ("$DIR/runner") and is such a command too.
               case "$record_kind$git_fb_skip:$cmd" in
-                00:*[Gg][Ii][Tt]*)
+                [04]0:*[Gg][Ii][Tt]*|[04]0:*[\$\`]*)
                   git_fb_found=0
                   git_fb_flag=0
                   git_gate_fallback_scan 1 "$@"
