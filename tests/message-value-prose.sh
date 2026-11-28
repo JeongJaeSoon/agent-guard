@@ -16,7 +16,7 @@ export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 # The hook reads these variables for a default-value command word; rows that
 # need one set it.
-unset ORCA_CLI_COMMAND TOOL GIT AGX
+unset ORCA_CLI_COMMAND TOOL GIT AGX AGY
 W="$CASE/w"
 mkdir -p "$W"
 canary=agcanary$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
@@ -685,6 +685,92 @@ gate_says closed CDX=/usr/bin/cd 2 '/w is not a git repository' ': /tmp is not a
 gate_says closed - 2 ': /tmp is not a git repository' '' "\"\${CDX:-cd}\" /tmp && git commit -m x"
 gate_says closed - 2 '/w is not a git repository' ': /tmp is not a git repository' "/usr/bin/cd /tmp && git commit -m x"
 gate_closed AGX=/usr/bin/export 0 "\"\${AGX:-export}\" AG''Y=1; \"\${AGX:-export}\" commit --no-verify -m x"
+# A default that is an absolute path is read the same way: the word runs
+# that file while the hook's environment leaves VAR unset or empty, or holds
+# an absolute path with the same last component, so a path to git is git and
+# a path to another tool is that tool. The path stays a path in the reading.
+PG='"${AGX:-/usr/bin/git}"'
+PT='"${AGX:-/opt/tools/bin/tool}"'
+gate_closed - 2 "$PG commit --no-verify -m x"
+gate_closed - 2 "$PG push --no-verify"
+gate_closed - 0 "$PT status"
+for gate_policy in closed open; do
+  gate_says "$gate_policy" - 2 'disables hooks/signing' "$MAY_RUN" "$PG commit --no-verify -m x"
+  gate_says "$gate_policy" - 2 'disables hooks/signing' "$MAY_RUN" "$PG push --no-verify"
+  gate_says "$gate_policy" - 2 'disables hooks/signing' "$MAY_RUN" '${AGX:-/usr/bin/git} commit --no-verify -m x'
+  gate_says "$gate_policy" AGX= 2 'disables hooks/signing' "$MAY_RUN" "$PG commit --no-verify -m x"
+  gate_says "$gate_policy" AGX=/opt/homebrew/bin/git 2 'disables hooks/signing' "$MAY_RUN" "$PG push --no-verify"
+  gate_says "$gate_policy" - 0 '' "$MAY_RUN" "$PT status"
+  gate_says "$gate_policy" - 0 '' "$MAY_RUN" "$PT commit --no-verify -m x"
+done
+gate_says closed - 2 'is not a git repository' "$MAY_RUN" "$PG commit -m x"
+gate_says closed - 2 'is not a git repository' "$MAY_RUN" "$PG push"
+gate_says closed - 0 '' "$MAY_RUN" "$PG status"
+gate_says closed AGX=tool 0 '' "$MAY_RUN" "$PT status"
+gate_says closed AGX=/usr/local/bin/tool 0 '' "$MAY_RUN" "$PT status"
+gate_says closed - 0 '' "$MAY_RUN" "$PT sync --all && $PT report --to lead"
+gate_says closed - 2 '/w is not a git repository' ': /tmp is not a git repository' '"${CDX:-/usr/bin/cd}" /tmp && git commit -m x'
+# Any other word leaves what it runs to run time, and is never read by the
+# text after its last slash when that slash sits inside an expansion: the
+# hook's environment names another file, the default is no plain absolute
+# path, the expansion is another form or nested, text is glued to it, its
+# closing brace is quoted apart, or zsh edits the value behind a colon or
+# looks it up by a subscript. The closed policy blocks such a word and the
+# open one warns.
+for gate_word in \
+  'AGX=git|"${AGX:-/opt/tools/bin/tool}"' \
+  'AGX=/usr/bin/git|"${AGX:-/opt/tools/bin/tool}"' \
+  'AGX=./tool|"${AGX:-/opt/tools/bin/tool}"' \
+  '-|AGX=git; "${AGX:-/opt/tools/bin/tool}"' \
+  '-|"${AGX:-bin/tool}"' \
+  '-|"${AGX:-./tool}"' \
+  '-|"${AGX:-/opt/tools/../bin/tool}"' \
+  '-|"${AGX:-/opt/my tools/tool}"' \
+  '-|"${agx:-/opt/tools/bin/tool}"' \
+  '-|"${BASH:-/opt/tools/bin/tool}"' \
+  '-|"${AGX:=/opt/tools/bin/tool}"' \
+  '-|"${AGX-/opt/tools/bin/tool}"' \
+  '-|"${AGX:+/opt/tools/bin/tool}"' \
+  '-|"${AGX:-${AGY:-/opt/tools/bin/tool}}"' \
+  '-|"${AGX:-/opt/tools/bin/}tool"' \
+  '-|"${AGX:-/opt/tools/bin/}"tool' \
+  '-|"${AGX:-/opt/tools/bin/to}ol"' \
+  '-|"${AGX#*/}"' \
+  '-|"${AGX/a/tool}"' \
+  '-|"$(echo /opt/tools/bin/tool)"' \
+  '-|"${AGX:-/opt/tools/bin/tool"}' \
+  '-|"${AGX:-/opt\}/tools/bin/tool"}' \
+  '-|"${AGX:-"}"/opt/tools/bin/tool}"' \
+  '-|"$AGX:s/zz/yy/"' \
+  '-|"$AGX:s/zz/tool"' \
+  '-|"$agx[(r)*/tool]"'; do
+  gate_says closed "${gate_word%%|*}" 2 "$MAY_RUN" '' "${gate_word#*|} push"
+  gate_says open "${gate_word%%|*}" 0 "$MAY_RUN" '' "${gate_word#*|} push"
+done
+# With a flag that skips hooks both policies block it, and so they do behind
+# a wrapper or in code a shell is given.
+for gate_word in '"${AGX:=/usr/bin/git}"' '"${AGX-/usr/bin/git}"' '"${AGX:-${AGY:-/usr/bin/git}}"' \
+  '"${AGX:-/usr/bin/}git"' '"$(echo /usr/bin/git)"'; do
+  for gate_policy in closed open; do
+    gate_says "$gate_policy" - 2 'disables hooks/signing' '' "$gate_word commit --no-verify -m x"
+  done
+  gate_says closed - 2 "$MAY_RUN" '' "$gate_word push"
+done
+for gate_wrap in env command sudo nohup xargs; do
+  gate_says closed - 2 "$MAY_RUN" '' "$gate_wrap \"\${AGX:=/usr/bin/git}\" push"
+  gate_says closed - 2 "$MAY_RUN" '' "$gate_wrap $PG push"
+done
+gate_says closed - 2 "$MAY_RUN" '' "sh -c '\"\${AGX:=/usr/bin/git}\" push'"
+gate_says closed - 2 "$MAY_RUN" '' "echo hi && \"\${AGX:=/usr/bin/git}\" push"
+gate_says closed - 2 'is not a git repository' "$MAY_RUN" "echo hi && $PG push"
+# The controls: a slash outside every expansion still ends the directory, so
+# the literal file name after it is what the word runs, git included.
+for gate_word in '"$AGX/tool"' '"${AGX}/bin/tool"' '"${AGX:-/opt/tools}/bin/tool"' '"${AGX%/*}/tool"' \
+  '"${AGX:-${AGY:-/opt}}/bin/tool"' '"$(pwd)/tool"' '"$(dirname "$0")/bin/tool"'; do
+  gate_says closed - 0 '' "$MAY_RUN" "$gate_word status"
+done
+gate_says closed - 2 'disables hooks/signing' "$MAY_RUN" '"$AGX/git" commit --no-verify -m x'
+gate_says closed - 2 'disables hooks/signing' "$MAY_RUN" '"${AGX:-/usr/bin}/git" push --no-verify'
 # A subcommand that hands a shell command or keystrokes on is judged as the
 # same command under the literal name, and so is the text it is given.
 for gate_relay in \
@@ -1113,6 +1199,48 @@ for ow_shell in sh bash dash zsh ksh; do
       bad "$ow_shell runs ${gt_case%% *} for: ${gt_case#*|} (got: $gt_got)"
     fi
   done
+done
+# Ground truth for a word whose expansion holds a path: each row names the
+# shells that run it (all, or the one whose syntax it is), the program they
+# run, the variable the environment holds, and the word. Every shell at hand
+# must run that program, and the closed gate must block the word that runs
+# git and pass the one that runs the tool.
+WR=$(CDPATH= cd -- "$W" && pwd -P)
+for gt_case in \
+  "all|tool|-|\"\${AGX:-$WR/obin/tool}\"" \
+  "all|git|-|\"\${AGX:-$WR/obin/git}\"" \
+  "all|git|-|\${AGX:-$WR/obin/git}" \
+  "all|git|AGX=git|\"\${AGX:-$WR/obin/tool}\"" \
+  "all|git|-|\"\${AGX:=$WR/obin/git}\"" \
+  "all|git|-|\"\${AGX-$WR/obin/git}\"" \
+  "all|git|-|\"\${AGX:-\${AGY:-$WR/obin/git}}\"" \
+  "all|git|-|\"\${AGX:-$WR/obin/}git\"" \
+  "all|git|-|\"\${AGX:-$WR/obin/}\"git" \
+  "all|git|-|\"\${AGX:-$WR/obin/gi}t\"" \
+  "all|git|AGX=x/git|\"\${AGX#*/}\"" \
+  "all|git|-|\"\$(echo $WR/obin/git)\"" \
+  "all|git|AGX=git|\"\${AGX:-\"}\"$WR/obin/tool}\"" \
+  "zsh|git|AGX=git|\"\$AGX:s/zz/yy/\"" \
+  "zsh|git|AGX=tool|\"\$AGX:s/tool/git\""; do
+  gt_shells=${gt_case%%|*}
+  gt_rest=${gt_case#*|}
+  gt_runs=${gt_rest%%|*}
+  gt_rest=${gt_rest#*|}
+  gt_env=${gt_rest%%|*}
+  gt_cmd="${gt_rest#*|} commit --no-verify -m x"
+  [ "$gt_shells" != all ] || gt_shells='sh bash dash zsh ksh'
+  for ow_shell in $gt_shells; do
+    command -v "$ow_shell" >/dev/null 2>&1 || continue
+    gt_got=$(cd "$W" && unset TOOL GIT AGX AGY && { [ "$gt_env" = - ] || export "$gt_env"; } \
+      && PATH="$W/obin:$PATH" "$ow_shell" -c "$gt_cmd" 2>/dev/null)
+    if [ "$gt_got" = "$gt_runs-ran commit --no-verify -m x" ]; then
+      ok "$ow_shell runs $gt_runs for, $gt_env: $gt_cmd"
+    else
+      bad "$ow_shell runs $gt_runs for, $gt_env: $gt_cmd (got: $gt_got)"
+    fi
+  done
+  case $gt_runs in git) gt_status=2 ;; *) gt_status=0 ;; esac
+  gate_says closed "$gt_env" "$gt_status" '' '' "$gt_cmd"
 done
 # The lists behind the rule, against the shells at hand: every variable a
 # shell sets when it starts with an empty environment is refused as VAR, and

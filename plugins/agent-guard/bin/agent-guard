@@ -8671,15 +8671,18 @@ DEFAULT_WORD_MARK=__agent_guard_default_word__
 # the quoted one a path with no quote or newline in it. VAR is an upper-case
 # name no shell sets itself. name is a plain
 # word and no reserved word: a shell runs what a word expands to as a
-# command, never as a keyword.
+# command, never as a keyword. The default may also be an absolute path of
+# plain components, whose last one is name: the word then runs that file
+# while VAR is unset or empty, and the path stays in the reading.
 default_word_mark() {
   case "$1" in *"$DEFAULT_WORD_MARK"*) return 1 ;; esac
   DW_CMD=$1 LC_ALL=C awk -v mark="$DEFAULT_WORD_MARK" -v shellset="$SHELL_SET_VARIABLES_ERE" -v startup="$SHELL_STARTUP_VARIABLES_ERE" 'BEGIN {
     s = ENVIRON["DW_CMD"]; out = ""; rest = ""; found = 0
-    while (match(s, /\$\{[A-Z_][A-Z0-9_]*:-[A-Za-z0-9_][A-Za-z0-9_.+-]*\}/)) {
+    while (match(s, /\$\{[A-Z_][A-Z0-9_]*:-((\/[A-Za-z0-9_][A-Za-z0-9_.+-]*)+|[A-Za-z0-9_][A-Za-z0-9_.+-]*)\}/)) {
       a = RSTART; len = RLENGTH
-      var = substr(s, a + 2, len - 3); name = var
-      sub(/:-.*/, "", var); sub(/^[^:]*:-/, "", name)
+      var = substr(s, a + 2, len - 3); dflt = var
+      sub(/:-.*/, "", var); sub(/^[^:]*:-/, "", dflt)
+      name = dflt; sub(/.*\//, "", name)
       quoted = a > 1 && substr(s, a - 1, 1) == "\"" && substr(s, a + len, 1) == "\""
       if (quoted) { a--; len += 2 }
       before = a > 1 ? substr(s, a - 1, 1) : (out == "" ? " " : substr(out, length(out), 1))
@@ -8691,7 +8694,7 @@ default_word_mark() {
           && var !~ shellset && var !~ startup \
           && name !~ /^(if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time|coproc|foreach|end|repeat|nocorrect)$/ \
           && (val == "" || val == name || path)) {
-        out = out substr(s, 1, a - 1) mark (path ? "\047" val "\047" : name); rest = rest substr(s, 1, a - 1) " "
+        out = out substr(s, 1, a - 1) mark (path ? "\047" val "\047" : val == "" ? dflt : name); rest = rest substr(s, 1, a - 1) " "
         vars[var] = 1; found = 1
       } else {
         out = out substr(s, 1, a + len - 1); rest = rest substr(s, 1, a + len - 1)
@@ -15402,6 +15405,34 @@ git_reason_word() {
   esac
 }
 
+# Succeed when word $1, whose expansions are all double-quoted, runs a file
+# named by the text after its last slash whatever the expansions hold: that
+# slash ends a directory, as in "$DIR/tool". Inside an expansion it does not:
+# the text after the last slash of "${NAME:-/usr/bin/git}" or
+# "$(echo /usr/bin/git)" is part of a value, not a file name. Each ${...},
+# innermost first, is read as one value. One whose closing brace is not in the
+# word (it was quoted apart) may hold all that follows, and a backslash may
+# hide a brace. zsh edits the value of $NAME behind a colon, with slashes as
+# its delimiters ("$NAME:s/a/b/").
+git_word_file_name() {
+  gwf_word=$1
+  gwf_open='${'
+  case "$gwf_word" in *'\'*) return 1 ;; esac
+  while :; do
+    case "$gwf_word" in
+      *"$gwf_open"*)
+        gwf_rest=${gwf_word##*"$gwf_open"}
+        case "$gwf_rest" in *'}'*) ;; *) return 1 ;; esac
+        gwf_word=${gwf_word%"$gwf_open"*}'$'${gwf_rest#*\}}
+        ;;
+      *) break ;;
+    esac
+  done
+  case "$gwf_word" in *'$'*:[A-Za-z]*) return 1 ;; esac
+  case "${gwf_word##*/}" in *[\$\`\)]*) return 1 ;; esac
+  return 0
+}
+
 is_git_commit_or_push() {
   cmd=$1
   git_alias_workdir=${2:-}
@@ -15814,7 +15845,13 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
             set -- "$record" "$@"
           fi
         fi
-        case "$record_kind:${token##*/}" in
+        # A quoted word names its file by the text after its last slash only
+        # where that slash ends a directory (git_word_file_name).
+        git_word_name=${token##*/}
+        case "$record_kind:$token" in
+          4:*[\$\`]*) git_word_file_name "$token" || git_word_name='$' ;;
+        esac
+        case "$record_kind:$git_word_name" in
           1:*|4:*[\$\`]*)
             printf 'G\n'
             case $record_kind:$token:${2-}:${3-}:${4-} in
