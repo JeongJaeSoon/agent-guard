@@ -3861,15 +3861,6 @@
     ]
   },
   {
-    "id": "bash-gate-fallback-bare-exec-path",
-    "rule": "git_gate_fallback_scan: a bare --exec-path ends a word only run time knows, as git stops there",
-    "old": "          00--exec-path) gfb_git=0 ;;\n",
-    "new": "",
-    "tests": [
-      "tests/gate-git-words.sh"
-    ]
-  },
-  {
     "id": "bash-gate-fallback-option-word",
     "rule": "git_gate_fallback_scan: a word that starts as an option names no program",
     "old": "      [14]-*) ;;\n",
@@ -3901,6 +3892,78 @@
     "rule": "git_gate_fallback_scan: an option of git with a value only run time knows does not end a word only run time knows",
     "old": "            if git_runs_past_option \"$gfb_word\"; then continue; fi\n",
     "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-git-option-value-attr-source",
+    "rule": "git_option_takes_value: --attr-source takes the next word as its value",
+    "old": "|--config-env|--attr-source|--shallow-file) return 0 ;;\n",
+    "new": "|--config-env|--shallow-file) return 0 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-git-option-value-shallow-file",
+    "rule": "git_option_takes_value: --shallow-file takes the next word as its value",
+    "old": "|--attr-source|--shallow-file) return 0 ;;\n",
+    "new": "|--attr-source) return 0 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-git-option-unlisted",
+    "rule": "is_git_commit_or_push: behind an option git does not list the subcommand is unknown",
+    "old": "                  git_option_unlisted=$token\n                  token=commit\n",
+    "new": "                  continue\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-git-option-unlisted-unknown-name",
+    "rule": "is_git_commit_or_push: an option behind a command name that only may be git is that command's own",
+    "old": "                  if [ \"$git_head_unknown\" -eq 1 ] || git_lists_option \"$token\"; then continue; fi\n",
+    "new": "                  if git_lists_option \"$token\"; then continue; fi\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-git-option-unlisted-quoted",
+    "rule": "is_git_commit_or_push: a quoted option with a value is read past only when git lists it",
+    "old": "                      git_runs_past_option \"$token\" && continue\n",
+    "new": "                      continue\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-git-option-listed-stop",
+    "rule": "git_lists_option: the options that make git print and stop are listed",
+    "old": "    -v|--version|-h|--help|--html-path|--man-path|--info-path|--exec-path|--list-cmds=*) return 0 ;;\n",
+    "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-git-option-listed-past",
+    "rule": "git_lists_option: the options git runs its subcommand past are listed",
+    "old": "  git_runs_past_option \"$1\" && return 0\n  case \"$1\" in\n    -v|",
+    "new": "  case \"$1\" in\n    -v|",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-git-option-unlisted",
+    "rule": "git_gate_fallback_scan: behind an option git does not list the subcommand is unknown",
+    "old": "              git_gate_fallback_hit commit\n",
+    "new": "              :\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]

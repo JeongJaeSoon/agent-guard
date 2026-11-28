@@ -14143,18 +14143,27 @@ bash_command_rebase_target() (
   printf '%s' "$rebase_target"
 )
 
+# The options of git itself that take the next word as their value (git
+# 2.56). A bare --exec-path takes none: git prints its program directory and
+# stops.
 git_option_takes_value() {
   case "$1" in
-    -c|-C|--git-dir|--work-tree|--namespace|--exec-path|--config-env) return 0 ;;
+    -c|-C|--git-dir|--work-tree|--namespace|--config-env|--attr-source|--shallow-file) return 0 ;;
     *) return 1 ;;
   esac
 }
 
-is_git_global_option() {
+# Succeed when literal word $1 is an option git lists before its subcommand:
+# one that takes the next word, one git runs its subcommand past
+# (git_runs_past_option), or one that makes git print and stop. Behind any
+# other option the next word may be a value or the subcommand.
+git_lists_option() {
+  git_option_takes_value "$1" && return 0
+  git_runs_past_option "$1" && return 0
   case "$1" in
-    -*) return 0 ;;
-    *) return 1 ;;
+    -v|--version|-h|--help|--html-path|--man-path|--info-path|--exec-path|--list-cmds=*) return 0 ;;
   esac
+  return 1
 }
 
 is_assignment_token() {
@@ -14793,11 +14802,15 @@ git_gate_fallback_scan() {
             continue
             ;;
           10-*)
-            if git_option_takes_value "$gfb_word"; then gfb_git=2; gfb_opt=$gfb_word; fi
+            if git_option_takes_value "$gfb_word"; then
+              gfb_git=2
+              gfb_opt=$gfb_word
+            elif ! git_lists_option "$gfb_word"; then
+              # Which word is the subcommand is unknown: a commit at worst.
+              git_gate_fallback_hit commit
+            fi
             continue
             ;;
-          # Git prints its program directory for a bare --exec-path and stops.
-          00--exec-path) gfb_git=0 ;;
           00-*)
             if git_option_takes_value "$gfb_word"; then gfb_git=2; gfb_opt=$gfb_word; continue; fi
             ! git_runs_past_option "$gfb_word" || continue
@@ -14866,7 +14879,7 @@ git_gate_fallback_hit() {
 git_runs_past_option() {
   case "$1" in
     -p|-P|--paginate|--no-pager|--bare|--no-replace-objects|--no-lazy-fetch|--no-optional-locks|--no-advice) return 0 ;;
-    --literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs) return 0 ;;
+    --literal-pathspecs|--no-literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs) return 0 ;;
     --git-dir=*|--work-tree=*|--namespace=*|--exec-path=*|--super-prefix=*|--attr-source=*|--config-env=*) return 0 ;;
   esac
   return 1
@@ -16315,6 +16328,7 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
         if [ "$git_word_name" = git ]; then
           shift
           git_alias_depth=0
+          git_option_unlisted=
           [ "$shell_cd_mutable" -eq 0 ] || git_config_mutable=1
           while [ "$#" -gt 0 ]; do
             git_arg_record "$1"
@@ -16375,11 +16389,21 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                 --work-tree=*) git_target_value GIT_WORK_TREE "${record%"$token"}${token#*=}" ;;
               esac
               case "$record" in
-                0*) is_git_global_option "$token" && continue ;;
+                0-*)
+                  # Behind an option git does not list, which word is the
+                  # subcommand is unknown: a commit the scan cannot resolve.
+                  # A command name that only may be git has options of its
+                  # own.
+                  if [ "$git_head_unknown" -eq 1 ] || git_lists_option "$token"; then continue; fi
+                  git_option_unlisted=$token
+                  token=commit
+                  ;;
                 4--*=*)
                   case "${token%%=*}" in
                     *[!A-Za-z-]*) ;;
-                    *) continue ;;
+                    *)
+                      git_runs_past_option "$token" && continue
+                      ;;
                   esac
                   ;;
               esac
@@ -16408,6 +16432,7 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                 # plain commit or push.
                 printf 'G\n'
                 [ "$git_head_unknown" -eq 1 ] && git_unresolved "git is reached through a command name only known at run time"
+                [ -z "$git_option_unlisted" ] || git_unresolved "git is given $(git_reason_word "$git_option_unlisted"), an option the scan does not know: the word after it may be its value or the subcommand"
                 [ "$effective_c_dynamic" -eq 1 ] && git_unresolved "a git option or argument is only known at run time; an unquoted variable may split into more words, so quote it"
                 [ "$shell_cd_unknown$shell_cd_lost" = 00 ] || git_unresolved "${shell_cd_why:-an earlier cd could not be followed}"
                 [ -n "$shell_cd_dirs" ] && printf '%s\n' "$shell_cd_dirs" | sed 's/^/D/'

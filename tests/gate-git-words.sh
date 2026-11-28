@@ -3,7 +3,8 @@
 # does not know whose run-time value it cannot resolve, or that resolves to
 # git; the zsh word =git; and a git-commit or git-push file called directly.
 # A quoted command word with an expanded directory and a literal file name
-# gets the scan of its arguments that a literal command name gets.
+# gets the scan of its arguments that a literal command name gets. And the
+# options of git itself are read as git reads them.
 # Each hook input below is synthetic and never executed by the hook rows. The
 # ground truth at the end runs the same shapes for real: find with a stand-in
 # git, zsh with a stand-in git on PATH, and the git-commit file of the git at
@@ -169,7 +170,7 @@ flag - 'mkdir -p "$(git push --no-verify)"'
 # run time, a quoted command word that names a text or file tool is that
 # tool, and git stops at a bare --exec-path.
 for words_cmd in 'AGX=printf; find . -exec "${AGX:-git}" "$AGY" {} +' '"$AGX/cp" git push backup/' \
-  '"$AGX/echo" git push' 'tool "$AGX" --exec-path x push'; do
+  '"$AGX/echo" git push' 'tool "$AGX" --exec-path x push' 'tool "$AGX" --frobnicate push'; do
   plain "$words_cmd"
 done
 # A word that starts as an option or as NAME= names no program, quoted or
@@ -207,6 +208,49 @@ for words_cmd in '"$AGX/runner" status' '"$AGX/runner" build --target git-tools'
   '"$AGX/runner" "$AGY" "$AGX"' '"$AGX/GIT" status'; do
   plain "$words_cmd"
 done
+
+# git itself. An option git takes before its subcommand is read as git reads
+# it: one that takes the next word as its value takes that word, so the
+# word behind it is the subcommand. An option git does not list may take a
+# value or not, so which word is the subcommand is unknown: the closed
+# policy blocks the command, the open one warns, and a flag that skips hooks
+# blocks under both.
+flag - 'git --attr-source HEAD commit --no-verify -m x'
+flag - 'git --shallow-file /dev/null push --no-verify'
+flag - 'env git --attr-source HEAD commit --no-verify -m x'
+flag - "sh -c 'git --shallow-file /dev/null commit --no-verify -m x'"
+flag - 'tool git --attr-source HEAD commit --no-verify -m x'
+flag - 'tool "$AGX" --attr-source HEAD push --no-verify'
+scanned 'git --attr-source HEAD commit -m x'
+scanned 'git --shallow-file /dev/null commit -m x'
+flag - 'git --frobnicate x commit --no-verify -m y'
+flag - 'git --frobnicate commit -n -m y'
+flag - 'tool git --frobnicate x commit --no-verify -m y'
+unknown 'git --frobnicate x commit -m y'
+unknown 'git --frobnicate status'
+unknown 'git "--frobnicate=$AGX" commit -m y'
+unknown 'tool git --frobnicate x push'
+# The controls: every option git lists, before a subcommand that is neither
+# commit nor push, and before a commit, which is scanned as before.
+for words_cmd in 'git --no-pager log -1' 'git -P status' 'git -p log -1' 'git --paginate log -1' \
+  'git --literal-pathspecs status' 'git --no-literal-pathspecs status' 'git --glob-pathspecs status' \
+  'git --noglob-pathspecs status' 'git --icase-pathspecs status' 'git --no-replace-objects log -1' \
+  'git --no-lazy-fetch status' 'git --no-optional-locks status' 'git --no-advice status' 'git --bare rev-parse HEAD' \
+  'git -C . status' 'git -c a.b=c status' 'git --git-dir=.git status' 'git --work-tree=. status' \
+  'git --namespace=x status' 'git --config-env=a.b=HOME status' 'git --attr-source=HEAD status' \
+  'git --attr-source HEAD status' 'git --shallow-file /dev/null status' 'git --exec-path=/x status' \
+  'git "--git-dir=$AGX" status' \
+  'git --exec-path' 'git --version' 'git -v' 'git --html-path' 'git --man-path' 'git --info-path' \
+  'git --list-cmds=main' 'git --help status' 'git -h'; do
+  plain "$words_cmd"
+done
+# A command name that only may be git has options of its own.
+for words_cmd in '"$AGX" --json list' '"$AGX" --verbose build' '"$AGX" -m pytest'; do
+  plain "$words_cmd"
+done
+scanned 'git --no-pager commit -m x'
+scanned 'git -c a.b=c commit -m x'
+scanned 'git --no-optional-locks --literal-pathspecs commit -m x'
 
 # zsh runs the unquoted word =name as the file name has on PATH, as a command
 # name and as an argument, so =git is git.
@@ -340,6 +384,42 @@ if [ -x "$words_core/git-commit" ]; then
 else
   ok "skipped, this git has no git-commit file: the ground truth for it"
 fi
+
+# Ground truth for the options of git itself, against the git at hand: for
+# each form that this git runs a commit behind, past a hook that refuses,
+# the gate must block the same words with the flag. A form this git does
+# not take proves nothing here and is skipped. The controls show the
+# harness tells the two apart.
+TRUTH=$CASE/truth
+mkdir "$TRUTH" || exit 1
+(
+  cd "$TRUTH" && git init -q && git config user.email t@e && git config user.name t \
+    && git config commit.gpgsign false && git commit -q --allow-empty -m init \
+    && printf '#!/bin/sh\nexit 1\n' >.git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+) || bad "sandbox for the options of git"
+commits() { # the words between git and commit; succeeds when this git commits behind them
+  commits_before=$(cd "$TRUTH" && git rev-parse HEAD)
+  # shellcheck disable=SC2086
+  (cd "$TRUTH" && git $1 commit --allow-empty --no-verify -q -m x) >/dev/null 2>&1
+  [ "$(cd "$TRUTH" && git rev-parse HEAD)" != "$commits_before" ]
+}
+if commits '' && ! commits '--no-such-option' && ! commits '--no-such-option x'; then
+  ok "control: this git commits past the hook with the flag, and not behind an option it does not know"
+else
+  bad "control: this git commits past the hook with the flag, and not behind an option it does not know"
+fi
+for words_form in '-p' '--paginate' '-P' '--no-pager' '--no-replace-objects' '--no-lazy-fetch' '--no-optional-locks' \
+  '--no-advice' '--literal-pathspecs' '--no-literal-pathspecs' '--glob-pathspecs' '--noglob-pathspecs' \
+  '--icase-pathspecs' '--git-dir=.git' '--work-tree=.' '--namespace=x' '--config-env=a.b=HOME' \
+  '--attr-source=HEAD' '--exec-path=/x' '-C .' '-c a.b=c' '--git-dir .git' '--work-tree .' '--namespace x' \
+  '--config-env a.b=HOME' '--attr-source HEAD' '--shallow-file /dev/null' '--super-prefix x/' '--super-prefix=x/' \
+  '--exec-path /x' '--list-cmds=main' '--html-path' '--version'; do
+  if commits "$words_form"; then
+    says closed - "$TRUTH" 2 "$FLAG" '' "git $words_form commit --allow-empty --no-verify -q -m x"
+  else
+    ok "skipped, this git runs no commit behind: git $words_form"
+  fi
+done
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
