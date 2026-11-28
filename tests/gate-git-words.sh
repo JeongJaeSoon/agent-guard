@@ -172,6 +172,14 @@ for words_cmd in 'AGX=printf; find . -exec "${AGX:-git}" "$AGY" {} +' '"$AGX/cp"
   '"$AGX/echo" git push' 'tool "$AGX" --exec-path x push'; do
   plain "$words_cmd"
 done
+# A word that starts as an option or as NAME= names no program, quoted or
+# not. An option of git with a value only run time knows is still one.
+for words_cmd in 'make "DEPLOY_MODE=$AGX" push' 'make DEPLOY_MODE=$AGX push' 'make TAG=${AGX} push' \
+  'docker --context="$AGX" push img' 'tool --mode=$AGX commit'; do
+  plain "$words_cmd"
+done
+flag - 'tool "$AGX" --git-dir="$AGY" push --no-verify'
+flag - 'tool "$AGX" --work-tree=$AGY commit --no-verify -m x'
 # The literal word was read before and still is.
 flag - 'find . -exec /usr/bin/git push --no-verify \;'
 unknown 'tool git push'

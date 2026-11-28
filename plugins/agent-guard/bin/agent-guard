@@ -14646,7 +14646,8 @@ git_config_sets_hooks() {
 # subcommand. A word only run time knows may be git too, but so may any
 # variable among the arguments of an ordinary command: it counts with a
 # literal commit or push behind it, past only the options git itself takes
-# before a subcommand (git_runs_past_option). git_fb_flag is 1 when a flag
+# before a subcommand (git_runs_past_option), and not when it starts as an
+# option or as NAME=, which names no program. git_fb_flag is 1 when a flag
 # that disables hooks or signing follows that git in the same simple command.
 # A name in git_gate_inert_head, git_gate_doc_head or git_gate_file_head
 # starts a simple command whose words are text.
@@ -14802,6 +14803,10 @@ git_gate_fallback_scan() {
             ! git_runs_past_option "$gfb_word" || continue
             gfb_git=0
             ;;
+          0[14]-*)
+            if git_runs_past_option "$gfb_word"; then continue; fi
+            gfb_git=0
+            ;;
           ?0*) [ "$gfb_glued" -eq 1 ] || gfb_git=0 ;;
           *) gfb_git=0 ;;
         esac
@@ -14814,9 +14819,13 @@ git_gate_fallback_scan() {
     case "$gfb_kind$gfb_word" in
       0*/*) gfb_name=${gfb_word##*/} ;;
       0*) gfb_name=${gfb_word#=} ;;
-      1*) gfb_unknown=1 ;;
+      # A word that starts as an option or as NAME= names no program.
+      [14]-*) ;;
+      1*) is_assignment_token "$gfb_word" || gfb_unknown=1 ;;
       4*[\$\`]*)
-        if git_default_word_is_git "$gfb_word"; then
+        if is_assignment_token "$gfb_word"; then
+          :
+        elif git_default_word_is_git "$gfb_word"; then
           gfb_name=git
         elif git_word_file_name "$gfb_word"; then
           gfb_name=${gfb_word##*/}
@@ -14858,7 +14867,7 @@ git_runs_past_option() {
   case "$1" in
     -p|-P|--paginate|--no-pager|--bare|--no-replace-objects|--no-lazy-fetch|--no-optional-locks|--no-advice) return 0 ;;
     --literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs) return 0 ;;
-    --git-dir=*|--work-tree=*|--namespace=*|--exec-path=*|--super-prefix=*|--attr-source=*) return 0 ;;
+    --git-dir=*|--work-tree=*|--namespace=*|--exec-path=*|--super-prefix=*|--attr-source=*|--config-env=*) return 0 ;;
   esac
   return 1
 }

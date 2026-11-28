@@ -3683,8 +3683,8 @@
   {
     "id": "bash-gate-fallback-default-word",
     "rule": "git_gate_fallback_scan: a default-value argument that runs git is git",
-    "old": "        if git_default_word_is_git \"$gfb_word\"; then\n",
-    "new": "        if false; then\n",
+    "old": "        elif git_default_word_is_git \"$gfb_word\"; then\n",
+    "new": "        elif false; then\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -3864,6 +3864,42 @@
     "id": "bash-gate-fallback-bare-exec-path",
     "rule": "git_gate_fallback_scan: a bare --exec-path ends a word only run time knows, as git stops there",
     "old": "          00--exec-path) gfb_git=0 ;;\n",
+    "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-option-word",
+    "rule": "git_gate_fallback_scan: a word that starts as an option names no program",
+    "old": "      [14]-*) ;;\n",
+    "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-assignment-word-quoted",
+    "rule": "git_gate_fallback_scan: a quoted word that starts as NAME= names no program",
+    "old": "        if is_assignment_token \"$gfb_word\"; then\n          :\n        elif git_default_word_is_git \"$gfb_word\"; then\n",
+    "new": "        if git_default_word_is_git \"$gfb_word\"; then\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-assignment-word",
+    "rule": "git_gate_fallback_scan: an unquoted word that starts as NAME= names no program",
+    "old": "      1*) is_assignment_token \"$gfb_word\" || gfb_unknown=1 ;;\n",
+    "new": "      1*) gfb_unknown=1 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-unknown-word-option-with-value",
+    "rule": "git_gate_fallback_scan: an option of git with a value only run time knows does not end a word only run time knows",
+    "old": "            if git_runs_past_option \"$gfb_word\"; then continue; fi\n",
     "new": "",
     "tests": [
       "tests/gate-git-words.sh"
