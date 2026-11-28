@@ -709,6 +709,12 @@ gate_says closed - 0 '' "$MAY_RUN" "$PG status"
 gate_says closed AGX=tool 0 '' "$MAY_RUN" "$PT status"
 gate_says closed AGX=/usr/local/bin/tool 0 '' "$MAY_RUN" "$PT status"
 gate_says closed - 0 '' "$MAY_RUN" "$PT sync --all && $PT report --to lead"
+gate_says closed - 0 '' "$MAY_RUN" '"${AGX:-/home/dev/.local/bin/tool}" status'
+# A path is no keyword: the reserved words count only where the word is read
+# as a bare name, which the name in the variable makes it.
+gate_says closed - 0 '' "$MAY_RUN" '"${AGX:-/usr/bin/time}" tool status'
+gate_says closed - 2 'disables hooks/signing' "$MAY_RUN" '"${AGX:-/usr/bin/time}" git push --no-verify'
+gate_says closed AGX=time 2 "$MAY_RUN" '' '"${AGX:-/usr/bin/time}" tool status'
 gate_says closed - 2 '/w is not a git repository' ': /tmp is not a git repository' '"${CDX:-/usr/bin/cd}" /tmp && git commit -m x'
 # Any other word leaves what it runs to run time, and is never read by the
 # text after its last slash when that slash sits inside an expansion: the
@@ -1210,14 +1216,16 @@ done
 # shells that run it (all, or the one whose syntax it is), the program they
 # run, the variable the environment holds, and the word. Every shell at hand
 # must run that program, and the closed gate must block the word that runs
-# git and pass the one that runs the tool. The rule reads a default made of
-# plain path components only, and TMPDIR decides whether this directory is
-# one: where it is not, the word that runs the tool stays unread.
+# git and pass the one that runs the tool. The rows write the directory of
+# the programs into the command, unquoted in some, and the rule reads a
+# default of plain path components only, so they run where TMPDIR gives such
+# a directory.
 PW=$(CDPATH= cd -- "$W/obin" && pwd -P)
 case $PW in
-  *[!A-Za-z0-9_.+/-]*|*/[.+-]*) gt_tool_status=2 ;;
-  *) gt_tool_status=0 ;;
+  *[!A-Za-z0-9_./-]*|*/[!A-Za-z0-9_]*) gt_plain=0 ;;
+  *) gt_plain=1 ;;
 esac
+if [ "$gt_plain" -eq 1 ]; then
 for gt_case in \
   "all|tool|-|\"\${AGX:-$PW/tool}\"" \
   "all|git|-|\"\${AGX:-$PW/git}\"" \
@@ -1252,9 +1260,12 @@ for gt_case in \
       bad "$ow_shell runs $gt_runs for, $gt_env: $gt_cmd (got: $gt_got)"
     fi
   done
-  case $gt_runs in git) gt_status=2 ;; *) gt_status=$gt_tool_status ;; esac
+  case $gt_runs in git) gt_status=2 ;; *) gt_status=0 ;; esac
   gate_says closed "$gt_env" "$gt_status" '' '' "$gt_cmd"
 done
+else
+  ok "skipped, TMPDIR is no directory of plain path components: the ground truth for a word whose expansion holds a path"
+fi
 # The lists behind the rule, against the shells at hand: every variable a
 # shell sets when it starts with an empty environment is refused as VAR, and
 # every builtin is an inert command or on the builtin list. The control

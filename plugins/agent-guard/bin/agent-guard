@@ -8672,13 +8672,15 @@ DEFAULT_WORD_MARK=__agent_guard_default_word__
 # name no shell sets itself. name is a plain
 # word and no reserved word: a shell runs what a word expands to as a
 # command, never as a keyword. The default may also be an absolute path of
-# plain components, whose last one is name: the word then runs that file
-# while VAR is unset or empty, and the path stays in the reading.
+# plain components, a directory among them with a leading dot, whose last
+# one is name: the word then runs that file while VAR is unset or empty, and
+# the path stays in the reading. A path is no keyword, so the reserved words
+# count only where the word is read as a bare name.
 default_word_mark() {
   case "$1" in *"$DEFAULT_WORD_MARK"*) return 1 ;; esac
   DW_CMD=$1 LC_ALL=C awk -v mark="$DEFAULT_WORD_MARK" -v shellset="$SHELL_SET_VARIABLES_ERE" -v startup="$SHELL_STARTUP_VARIABLES_ERE" 'BEGIN {
     s = ENVIRON["DW_CMD"]; out = ""; rest = ""; found = 0
-    while (match(s, /\$\{[A-Z_][A-Z0-9_]*:-((\/[A-Za-z0-9_][A-Za-z0-9_.+-]*)+|[A-Za-z0-9_][A-Za-z0-9_.+-]*)\}/)) {
+    while (match(s, /\$\{[A-Z_][A-Z0-9_]*:-((\/\.?[A-Za-z0-9_][A-Za-z0-9_.+-]*)*\/[A-Za-z0-9_][A-Za-z0-9_.+-]*|[A-Za-z0-9_][A-Za-z0-9_.+-]*)\}/)) {
       a = RSTART; len = RLENGTH
       var = substr(s, a + 2, len - 3); dflt = var
       sub(/:-.*/, "", var); sub(/^[^:]*:-/, "", dflt)
@@ -8690,9 +8692,10 @@ default_word_mark() {
       val = ENVIRON[var]
       path = substr(val, 1, 1) == "/" && substr(val, length(val) - length(name)) == "/" name \
         && (quoted ? val !~ /[\047\n]/ : val ~ /^[A-Za-z0-9_.\/@%+,:=-]+$/)
+      bare = !path && (val != "" || dflt == name)
       if (before ~ /[ \t\n;&|]/ && (after == "" || after ~ /[ \t\n]/) \
           && var !~ shellset && var !~ startup \
-          && name !~ /^(if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time|coproc|foreach|end|repeat|nocorrect)$/ \
+          && (!bare || name !~ /^(if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time|coproc|foreach|end|repeat|nocorrect)$/) \
           && (val == "" || val == name || path)) {
         out = out substr(s, 1, a - 1) mark (path ? "\047" val "\047" : val == "" ? dflt : name); rest = rest substr(s, 1, a - 1) " "
         vars[var] = 1; found = 1

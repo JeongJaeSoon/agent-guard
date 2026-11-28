@@ -3458,7 +3458,7 @@
   {
     "id": "bash-default-word-reserved-name",
     "rule": "default_word_mark: a reserved word is not read as the name",
-    "old": "          && name !~ /^(if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time|coproc|foreach|end|repeat|nocorrect)$/ \\\n",
+    "old": "          && (!bare || name !~ /^(if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time|coproc|foreach|end|repeat|nocorrect)$/) \\\n",
     "new": "",
     "tests": [
       "tests/message-value-prose.sh"
@@ -3548,8 +3548,8 @@
   {
     "id": "bash-default-word-path-default-absolute",
     "rule": "default_word_mark: a default with a slash is read only as an absolute path",
-    "old": ":-((\\/[A-Za-z0-9_][A-Za-z0-9_.+-]*)+|",
-    "new": ":-((\\/?[A-Za-z0-9_][A-Za-z0-9_.+-]*)+|",
+    "old": ":-((\\/\\.?[A-Za-z0-9_]",
+    "new": ":-((\\/?\\.?[A-Za-z0-9_]",
     "tests": [
       "tests/message-value-prose.sh"
     ]
@@ -3604,6 +3604,15 @@
     "rule": "git_word_file_name: a slash inside a command substitution ends no directory",
     "old": "  case \"$1\" in *'$('*) case \"${gwf_word##*/}\" in *')'*) return 1 ;; esac ;; esac\n",
     "new": "",
+    "tests": [
+      "tests/message-value-prose.sh"
+    ]
+  },
+  {
+    "id": "bash-default-word-reserved-bare-reading",
+    "rule": "default_word_mark: a reserved word is refused wherever the word is read as a bare name, also with a path as its default",
+    "old": "      bare = !path && (val != \"\" || dflt == name)\n",
+    "new": "      bare = !path && dflt == name\n",
     "tests": [
       "tests/message-value-prose.sh"
     ]
