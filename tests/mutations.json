@@ -3602,8 +3602,8 @@
   {
     "id": "bash-gate-word-name-substitution-tail",
     "rule": "git_word_file_name: a slash inside a command substitution ends no directory",
-    "old": "  case \"${gwf_word##*/}\" in *[\\$\\`\\)]*) return 1 ;; esac\n",
-    "new": "  case \"${gwf_word##*/}\" in *[\\$\\`]*) return 1 ;; esac\n",
+    "old": "  case \"$1\" in *'$('*) case \"${gwf_word##*/}\" in *')'*) return 1 ;; esac ;; esac\n",
+    "new": "",
     "tests": [
       "tests/message-value-prose.sh"
     ]

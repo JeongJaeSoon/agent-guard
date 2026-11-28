@@ -767,10 +767,12 @@ gate_says closed - 2 "$MAY_RUN" '' "echo hi && \"\${AGX:=/usr/bin/git}\" push"
 gate_says closed - 2 'is not a git repository' "$MAY_RUN" "echo hi && $PG push"
 # The controls: a slash outside every expansion still ends the directory, so
 # the literal file name after it is what the word runs, git included. A
-# colon or a backslash in a literal directory changes nothing.
+# colon or a backslash in literal text changes nothing, and neither does a
+# paren in the file name of a word that holds no substitution.
 for gate_word in '"$AGX/tool"' '"${AGX}/bin/tool"' '"${AGX:-/opt/tools}/bin/tool"' '"${AGX%/*}/tool"' \
   '"${AGX:-${AGY:-/opt}}/bin/tool"' '"$(pwd)/tool"' '"$(dirname "$0")/bin/tool"' \
-  '"$AGX/cache:stable/tool"' '"${AGX}/a:b/tool"' '"$AGX/a\b/tool"'; do
+  '"$AGX/cache:stable/tool"' '"${AGX}/a:b/tool"' '"${AGX}:stable/tool"' '"$AGX/a\b/tool"' \
+  '"$AGX/bin/tool (arm64)"'; do
   gate_says closed - 0 '' "$MAY_RUN" "$gate_word status"
 done
 gate_says closed - 2 'disables hooks/signing' "$MAY_RUN" '"$AGX/git" commit --no-verify -m x'
@@ -1208,12 +1210,14 @@ done
 # shells that run it (all, or the one whose syntax it is), the program they
 # run, the variable the environment holds, and the word. Every shell at hand
 # must run that program, and the closed gate must block the word that runs
-# git and pass the one that runs the tool. The programs sit in a directory
-# whose path holds plain components whatever TMPDIR is: the rule reads no
-# other path as a default.
-PW=$(mktemp -d /tmp/agent-guard-path-word.XXXXXX) || exit 1
-trap 'rm -rf "$CASE" "$PW"' 0 HUP INT TERM
-cp "$W/obin/git" "$W/obin/tool" "$PW/"
+# git and pass the one that runs the tool. The rule reads a default made of
+# plain path components only, and TMPDIR decides whether this directory is
+# one: where it is not, the word that runs the tool stays unread.
+PW=$(CDPATH= cd -- "$W/obin" && pwd -P)
+case $PW in
+  *[!A-Za-z0-9_.+/-]*|*/[.+-]*) gt_tool_status=2 ;;
+  *) gt_tool_status=0 ;;
+esac
 for gt_case in \
   "all|tool|-|\"\${AGX:-$PW/tool}\"" \
   "all|git|-|\"\${AGX:-$PW/git}\"" \
@@ -1248,7 +1252,7 @@ for gt_case in \
       bad "$ow_shell runs $gt_runs for, $gt_env: $gt_cmd (got: $gt_got)"
     fi
   done
-  case $gt_runs in git) gt_status=2 ;; *) gt_status=0 ;; esac
+  case $gt_runs in git) gt_status=2 ;; *) gt_status=$gt_tool_status ;; esac
   gate_says closed "$gt_env" "$gt_status" '' '' "$gt_cmd"
 done
 # The lists behind the rule, against the shells at hand: every variable a
