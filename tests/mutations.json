@@ -4538,17 +4538,8 @@
   {
     "id": "issue-ref-joint-limit",
     "rule": "issue_reference: the limit counts the glued word and the sentence together",
-    "old": "long = length(glued) + length(tail) > 4096",
-    "new": "long = length(tail) > 4096",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-cut-escape-tail",
-    "rule": "issue_reference: a backslash the limit left alone ends no sentence",
-    "old": "if (RLENGTH < length(tail) && substr(tail, RLENGTH + 1) != \"\\\\\") {",
-    "new": "if (RLENGTH < length(tail)) {",
+    "old": "room = 4096 - length(glued)",
+    "new": "room = 4096",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4567,6 +4558,24 @@
     "rule": "sentence_mark: a fullwidth small letter is no mark",
     "old": "\\357\\275[\\200\\233-\\245]",
     "new": "\\357\\275[\\200-\\245]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-limit-terminator",
+    "rule": "issue_reference: a sentence that fills the limit may end a string",
+    "old": "tail = substr(tail, 1, room + 2)",
+    "new": "tail = substr(tail, 1, room)",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-limit-after-cut",
+    "rule": "issue_reference: a sentence a string ends is held to the limit too",
+    "old": "long = RLENGTH > room",
+    "new": "long = 0",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]

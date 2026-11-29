@@ -398,7 +398,10 @@ detector_row 2 'a glued run over the limit before a line break in a string' "{\"
 detector_row 0 'a short sentence in a long JSON string' "{\"b\":\"${setter}: AB-12 adds a check.\\n$(words 1200)\"}"
 detector_row 0 'a glued word and a sentence under the limit together' "${setter}: AB-12$(awk 'BEGIN { for (i = 0; i < 600; i++) printf "\354\235\230" }')$(words 400)"
 detector_row 2 'a glued word and a sentence over the limit together' "${setter}: AB-12$(awk 'BEGIN { for (i = 0; i < 800; i++) printf "\354\235\230" }')$(words 400)"
-detector_row 2 'an escape cut by the limit in a string' "{\"b\":\"${setter}: AB-12$(words 819) \\\"x\"}"
+detector_row 2 'an escaped quote that carries a sentence over the limit in a string' "{\"b\":\"${setter}: AB-12$(words 819) \\\"x\"}"
+detector_row 0 'a sentence of the limit that ends a string' "{\"b\":\"${setter}: AB-12$(words 819) x\"}"
+detector_row 0 'a sentence of the limit before a line break in a string' "{\"b\":\"${setter}: AB-12$(words 819) x\\n2\"}"
+detector_row 2 'a sentence one byte over the limit that ends a string' "{\"b\":\"${setter}: AB-12$(words 819) xy\"}"
 detector_row 2 'a backslash that ends a glued word in a string' "{\"t\":\"${setter}: AB-1234の条件\\ f0${rnd}\"}"
 # A digit is a digit in every script, and a block that holds a script also
 # holds numbers and characters that show nothing: neither is text.

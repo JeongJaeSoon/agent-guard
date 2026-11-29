@@ -19170,7 +19170,7 @@ secretish_env_values() {
     # mapping that ends at a glued word keeps masking. source and start are
     # the text scan_line_once had left of its line and where the value starts
     # in it.
-    function issue_reference(assignment, value, tail, source, start, closed, glued, dash, before, quotes, k, long) {
+    function issue_reference(assignment, value, tail, source, start, closed, glued, dash, before, quotes, k, long, room) {
       if (assignment !~ /[a-z0-9]Secret`?[ \t]*:$/) return 0
       if (!match(value, /^[A-Z0-9]*[A-Z][A-Z0-9]*-[1-9][0-9]*/)) return 0
       dash = index(value, "-")
@@ -19183,9 +19183,11 @@ secretish_env_values() {
       sub(/^[ \t]+/, "", tail)
       # A sentence is short: reading at most this much of a long line, the
       # glued word counted in, keeps the work for each key on it the same,
-      # and a sentence that has not ended by then keeps masking.
-      long = length(glued) + length(tail) > 4096
-      if (long) tail = substr(tail, 1, 4096 - length(glued))
+      # and a sentence that has not ended by then keeps masking. The two
+      # bytes past the limit show whether a string ends right there.
+      room = 4096 - length(glued)
+      long = length(tail) > room
+      if (long) tail = substr(tail, 1, room + 2)
       if ((glued tail) ~ /[\\"]/) {
         # scan_line_once hands over what is left of its line: count from
         # the start of the line when that is where the value sits.
@@ -19199,8 +19201,8 @@ secretish_env_values() {
         # The second reading of scan_line holds each escaped quote unescaped.
         if (copy_reading) for (k in copy_escaped) if (k + 0 < start) quotes--
         # Inside a string, what comes before its first escaped line break
-        # or unescaped quote is the sentence. A backslash with nothing after
-        # it ends nothing: the word or the limit cut its escape.
+        # or unescaped quote is the sentence. A backslash that ends a glued
+        # word ends nothing: the word cut its escape.
         if (quotes % 2 == 1) {
           match(glued, /^([^\\"]|\\[^nr])*/)
           if (RLENGTH < length(glued)) {
@@ -19210,9 +19212,9 @@ secretish_env_values() {
             long = 0
           } else {
             match(tail, /^([^\\"]|\\[^nr])*/)
-            if (RLENGTH < length(tail) && substr(tail, RLENGTH + 1) != "\\") {
+            if (RLENGTH < length(tail)) {
               tail = substr(tail, 1, RLENGTH)
-              long = 0
+              long = RLENGTH > room
             }
           }
         }
