@@ -154,6 +154,9 @@ prompt_case 0 'a glued sentence, then a bracketed word' "${setter}: PROJ-42の�
 detector_row 0 'a spaced sentence, then a bracketed word' "${setter}: PROJ-42 の条件 「参照」"
 detector_row 0 'an escaped quote before the key in a string' "{\"t\":\"a 5\\\" disk, ${setter}: AB-12 adds a check\"}"
 detector_row 0 'halfwidth katakana' "${setter}: AB-12 see ﾕｰｻﾞｰ"
+detector_row 0 'a glued sentence that ends a JSON string' "{\"body\":\"${setter}: AB-12の条件に従う。\"}"
+detector_row 0 'the line in a JSON string behind an earlier field' "{\"t\":\"token: v:10, ${setter}: AB-12 adds a check\"}"
+detector_row 0 'Tifinagh' "${setter}: PROJ-42 ⴰⵣⵓⵍ ⴼⵍⵍⴰⵡⵏ"
 
 # Must still block: real secret shapes after the same key, and id-shaped values
 # outside the narrow colon form.
@@ -301,6 +304,21 @@ prompt_case 2 'semicolon comment after a glued particle' "${setter}: AB-1234의 
 detector_row 2 'dash after a glued particle' "${setter}: AB-1234의 - rotate"
 detector_row 2 'parenthesis after a glued particle' "${setter}: AB-1234의 (참고)"
 detector_row 2 'comma after a glued word' "${setter}: AB-1234의, 참고"
+# A bracket that closed the value token is not dropped after a glued word:
+# a flow mapping or a list that ends there holds a value, not a sentence.
+prompt_case 2 'a flow mapping that ends at a glued word' "{${setter}: AB-1234의}"
+detector_row 2 'a list that ends at a glued word' "[${setter}: AB-1234의]"
+detector_row 2 'a parenthesis that ends at a glued word' "(${setter}: AB-1234의)"
+# Whether the key sits inside a string is counted on the whole line, also
+# when an earlier field on it was read first.
+detector_row 2 'a quote after the sentence, behind an earlier quoted field' "\"a\": \"token: v:10\" , ${setter}: AB-1234 see\" f0${rnd}"
+# A sentence is short. One that has not ended after 4096 bytes keeps masking,
+# so the work for one key does not grow with the line it is on.
+words() { awk -v n="$1" 'BEGIN { for (i = 0; i < n; i++) printf " word" }'; }
+detector_row 0 'a sentence just under the limit' "${setter}: AB-12$(words 800)"
+detector_row 2 'a sentence over the limit' "${setter}: AB-12$(words 900)"
+detector_row 2 'a glued run over the limit' "${setter}: AB-12$(awk 'BEGIN { for (i = 0; i < 1400; i++) printf "\354\235\230" }')"
+detector_row 0 'a short sentence in a long JSON string' "{\"b\":\"${setter}: AB-12 adds a check.\\n$(words 1200)\"}"
 # A digit is a digit in every script, and a block that holds a script also
 # holds numbers, symbols and characters that show nothing: none is text.
 wide_rows() { # $1 name, $2 the character

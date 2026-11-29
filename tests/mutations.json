@@ -4167,37 +4167,10 @@
     ]
   },
   {
-    "id": "issue-ref-mark-start-tail",
-    "rule": "issue_reference: no sentence starts with a mark of a script",
-    "old": " && tail !~ starts_with_mark",
-    "new": "",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-mark-start-glued",
-    "rule": "issue_reference: no glued sentence starts with a mark of a script",
-    "old": " && glued !~ starts_with_mark",
-    "new": "",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
     "id": "issue-ref-tail-optional",
     "rule": "issue_reference: a line that ends at the id has no sentence",
     "old": "if (glued == \"\") return tail ~ issue_sentence",
     "new": "if (glued == \"\") return tail == \"\" || tail ~ issue_sentence",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-glued-tail",
-    "rule": "issue_reference: the line after a glued word is judged too",
-    "old": "return glued ~ issue_glued && glued !~ starts_with_mark && tail ~ issue_rest",
-    "new": "return glued ~ issue_glued && glued !~ starts_with_mark",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4297,6 +4270,78 @@
     "rule": "wide_letter: of the halfwidth forms only katakana are letters",
     "old": "\\357\\275[\\246-\\277]",
     "new": "\\357\\275[\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-closers",
+    "rule": "issue_reference: a bracket that closed the value follows a glued word as written",
+    "old": "if (glued != \"\") tail = closed tail",
+    "new": "if (0) tail = closed tail",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-line-offset",
+    "rule": "issue_reference: the quotes before the key are counted on the whole line",
+    "old": "k = issue_offset",
+    "new": "k = 0",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-symbol-blocks",
+    "rule": "wide_letter: of U+2000 to U+2FFF only U+2C00 to U+2DFF holds scripts",
+    "old": "\\342[\\260-\\267][\\200-\\277]",
+    "new": "\\342[\\200-\\267][\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-mark-start-tail",
+    "rule": "issue_reference: no sentence starts with a mark of a script",
+    "old": "(glued == \"\" ? tail : glued) ~ starts_with_mark",
+    "new": "glued ~ starts_with_mark",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-mark-start-glued",
+    "rule": "issue_reference: no glued sentence starts with a mark of a script",
+    "old": "(glued == \"\" ? tail : glued) ~ starts_with_mark",
+    "new": "tail ~ starts_with_mark",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-glued-tail",
+    "rule": "issue_reference: the line after a glued word is judged too",
+    "old": "return glued ~ issue_glued && tail ~ issue_rest",
+    "new": "return glued ~ issue_glued",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-long-line",
+    "rule": "issue_reference: a sentence that has not ended after 4096 bytes is none",
+    "old": "if (long) return 0",
+    "new": "if (0) return 0",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-long-glued",
+    "rule": "issue_reference: a glued run longer than 4096 bytes is no sentence",
+    "old": "if (length(glued) > 4096) return 0",
+    "new": "if (0) return 0",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
