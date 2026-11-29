@@ -14912,21 +14912,29 @@ git_gate_fallback_scan() {
     # A word whose pattern characters are quoted for certain is its text.
     case "$gfb_name" in
       *[*?[]*)
-        if [ "$gfb_kind" = 0 ] && git_gate_pattern_quoted "$gfb_word"; then
-          :
-        elif git_gate_name_may_be_git "$gfb_name"; then
-          gfb_unknown=1
+        gfb_match=
+        if git_gate_name_may_be_git "$gfb_name"; then
+          gfb_match=git
         else
           case "$gfb_name" in
             *'*'*) ;;
             *)
               for gfb_file in git-commit git-push; do
                 # shellcheck disable=SC2254
-                case "$gfb_file" in $gfb_name) gfb_name=$gfb_file; break ;; esac
+                case "$gfb_file" in $gfb_name) gfb_match=$gfb_file; break ;; esac
               done
               ;;
           esac
         fi
+        # Reading the command for the quotes of the word costs more than
+        # the match, so it comes last and only for a word that matched.
+        case "$gfb_kind:$gfb_match" in
+          0:?*) ! git_gate_pattern_quoted "$gfb_word" || gfb_match= ;;
+        esac
+        case "$gfb_match" in
+          git) gfb_unknown=1 ;;
+          ?*) gfb_name=$gfb_match ;;
+        esac
         ;;
     esac
     if [ "$gfb_unknown" -eq 1 ]; then
@@ -14967,6 +14975,10 @@ git_gate_literal_name() {
 # effect needs. A quote behind a blank inside a quoted text closes that
 # text, but the word there then holds the blank and is another word.
 git_gate_pattern_quoted() {
+  # The same word again, as in a long list of operands, has the same answer.
+  [ "$1" != "${gpq_word-}" ] || return "$gpq_status"
+  gpq_word=$1
+  gpq_status=1
   gpq_text=$cmd
   gpq_found=0
   gpq_nl='
@@ -14974,19 +14986,23 @@ git_gate_pattern_quoted() {
   for gpq_spelled in "\"$1\"" "'$1'"; do
     while :; do
       case "$gpq_text" in *"$gpq_spelled"*) ;; *) break ;; esac
+      # Each spelling is another pass over the command: past a few, the
+      # word stays a pattern.
+      [ "$gpq_found" -lt 8 ] || return 1
       gpq_before=${gpq_text%%"$gpq_spelled"*}
       case "$gpq_before" in
         ''|*[\ \	\;\&\|\(\<\>\`]|*"$gpq_nl") ;;
         *) return 1 ;;
       esac
       gpq_text=$gpq_before${gpq_text#*"$gpq_spelled"}
-      gpq_found=1
+      gpq_found=$((gpq_found + 1))
     done
   done
-  [ "$gpq_found" -eq 1 ] || return 1
+  [ "$gpq_found" -gt 0 ] || return 1
   for gpq_char in '*' '?' '['; do
     case "$1:$gpq_text" in *"$gpq_char"*:*"$gpq_char"*) return 1 ;; esac
   done
+  gpq_status=0
   return 0
 }
 
@@ -15007,11 +15023,13 @@ git_gate_literal_may_be_git() {
 
 # Set gbr_word to a pattern for the letters brace range $1 yields (a..e, with
 # or without a step, which is not read): the letters between its ends, in
-# either order, or any one character where the ends differ in case.
+# either order, the letter itself where the ends are one, or any one
+# character where they differ in case.
 git_gate_brace_range() {
   gbg_from=${1%%.*}
   gbg_to=${1#?..}
   gbg_to=${gbg_to%%.*}
+  [ "$gbg_from" != "$gbg_to" ] || { gbr_word=$gbg_from; return; }
   for gbg_letters in abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ; do
     case "$gbg_letters" in
       *"$gbg_from"*"$gbg_to"*) gbr_word="[$gbg_from-$gbg_to]"; return ;;

@@ -4079,8 +4079,8 @@
   {
     "id": "bash-gate-fallback-pattern-git",
     "rule": "git_gate_fallback_scan: a pattern that can match git is a word only run time knows",
-    "old": "        elif git_gate_name_may_be_git \"$gfb_name\"; then\n          gfb_unknown=1\n",
-    "new": "        elif git_gate_name_may_be_git \"$gfb_name\"; then\n          gfb_unknown=0\n",
+    "old": "          git) gfb_unknown=1 ;;\n",
+    "new": "          git) gfb_unknown=0 ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -4097,8 +4097,8 @@
   {
     "id": "bash-gate-fallback-pattern-git-file",
     "rule": "git_gate_fallback_scan: a pattern with no star that matches git-commit or git-push is that file",
-    "old": "                case \"$gfb_file\" in $gfb_name) gfb_name=$gfb_file; break ;; esac\n",
-    "new": "                :\n",
+    "old": "          ?*) gfb_name=$gfb_match ;;\n",
+    "new": "",
     "tests": [
       "tests/gate-git-words.sh"
     ]
