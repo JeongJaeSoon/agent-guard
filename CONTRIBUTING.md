@@ -51,15 +51,16 @@ changes.
 | --- | ---: | ---: | --- |
 | `tests/unit-core.sh` | 36 | 1 | Numeric version comparison (`version_newer`) and shell single-quote encoding and round trip (`sh_squote`) |
 | `tests/unit-framing.sh` | 20 | 1 | JSON and plaintext framing producers: exact RS/US/LF bytes, Unicode and invalid bytes, jq/awk failure after partial output keeps exit 23 |
-| `tests/unit-deny-path.sh` | 139 | 1 | Deny-path character producers (`sx_hex`, `sx_char`, `sx_pin`): the ASCII hex table, unsupported-input reset, pin patterns, no output and caller variables preserved |
+| `tests/unit-deny-path.sh` | 218 | 1 | Deny-path character producers (`sx_hex`, `sx_char`, `sx_pin`): the ASCII hex table, unsupported-input reset, pin patterns, no output and caller variables preserved |
 | `tests/unit-probe.sh` | 4 | 1 | Probe eligibility |
 | `tests/unit-watchdog.sh` | 2 | 1 | Timer cancellation waits for the child on scanner success and failure |
 | `tests/unit-status-label.sh` | 22 | 1 | Status-label classification |
-| `tests/redaction-plan.sh` | 8 | 4 | Replacement ordering, context and output budgets |
+| `tests/redaction-plan.sh` | 13 | 4 | Replacement ordering, context and output budgets |
 | `tests/unit-audit-retention.sh` | 10 | 1 | Portable audit filename and retention rules |
 | `tests/unit-nul-redaction.sh` | 3 | 1 | NUL-only masking on supported jq versions |
 | `tests/unit-quoted-words.sh` | 16 | 1 | The shell gate skips the quote-removal pass only for texts the pass returns unchanged |
-| **Total: 10 suites** | **260** | | |
+| `tests/unit-token-records.sh` | 7 | 1 | Output token records (`detect_output_secret_records`): JWT records, then bearer records, for JWT-only, bearer-only, both, neither, malformed and large output |
+| **Total: 11 suites** | **351** | | |
 
 The suites extract the named functions from the CLI's source layout, reject
 missing or duplicate definitions and invalid shell syntax, and source only

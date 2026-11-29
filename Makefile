@@ -28,6 +28,7 @@ test-unit:
 	@sh tests/redaction-plan.sh
 	@sh tests/unit-nul-redaction.sh
 	@sh tests/unit-quoted-words.sh
+	@sh tests/unit-token-records.sh
 
 test-pleno-integration:
 	@tests/run-pleno-integration.sh

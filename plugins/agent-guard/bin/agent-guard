@@ -20865,20 +20865,20 @@ detect_output_secret_records() (
       >>"$detector_records" 2>/dev/null || detector_fail
   fi
 
-  grep -Eo 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' \
-    <"$detector_strings" >"$detector_work_a" 2>/dev/null
-  detector_status=$?
-  case "$detector_status" in 0|1) ;; *) detector_fail ;; esac
-  jq -Rc 'select(length > 0)' <"$detector_work_a" \
-    >>"$detector_records" 2>/dev/null || detector_fail
-
+  # Bearer tokens land in work_b first, so one jq run prints the JWT records
+  # and then the bearer records. grep -o and awk end every line they write,
+  # so no line runs from one file into the next.
   grep -Eio 'bearer[ \t]+[-A-Za-z0-9._~+/=]+' \
     <"$detector_strings" >"$detector_work_a" 2>/dev/null
   detector_status=$?
   case "$detector_status" in 0|1) ;; *) detector_fail ;; esac
   awk '{ tok = $2; if (length(tok) >= 8) print tok }' \
     <"$detector_work_a" >"$detector_work_b" 2>/dev/null || detector_fail
-  jq -Rc 'select(length > 0)' <"$detector_work_b" \
+  grep -Eo 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' \
+    <"$detector_strings" >"$detector_work_a" 2>/dev/null
+  detector_status=$?
+  case "$detector_status" in 0|1) ;; *) detector_fail ;; esac
+  jq -Rc 'select(length > 0)' "$detector_work_a" "$detector_work_b" \
     >>"$detector_records" 2>/dev/null || detector_fail
 
   if known_value_redact_enabled; then

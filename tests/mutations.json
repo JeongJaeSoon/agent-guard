@@ -4975,5 +4975,41 @@
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
+  },
+  {
+    "id": "output-token-records-no-bearer",
+    "rule": "detect_output_secret_records: the token jq run reads the bearer records",
+    "old": "  jq -Rc 'select(length > 0)' \"$detector_work_a\" \"$detector_work_b\" \\",
+    "new": "  jq -Rc 'select(length > 0)' \"$detector_work_a\" \\",
+    "tests": [
+      "tests/unit-token-records.sh"
+    ]
+  },
+  {
+    "id": "output-token-records-no-jwt",
+    "rule": "detect_output_secret_records: the token jq run reads the JWT records",
+    "old": "  jq -Rc 'select(length > 0)' \"$detector_work_a\" \"$detector_work_b\" \\",
+    "new": "  jq -Rc 'select(length > 0)' \"$detector_work_b\" \\",
+    "tests": [
+      "tests/unit-token-records.sh"
+    ]
+  },
+  {
+    "id": "output-token-records-order",
+    "rule": "detect_output_secret_records: JWT records come before bearer records",
+    "old": "  jq -Rc 'select(length > 0)' \"$detector_work_a\" \"$detector_work_b\" \\",
+    "new": "  jq -Rc 'select(length > 0)' \"$detector_work_b\" \"$detector_work_a\" \\",
+    "tests": [
+      "tests/unit-token-records.sh"
+    ]
+  },
+  {
+    "id": "output-token-records-drop-short",
+    "rule": "detect_output_secret_records: the token jq run keeps every non-empty record",
+    "old": "  jq -Rc 'select(length > 0)' \"$detector_work_a\" \"$detector_work_b\" \\",
+    "new": "  jq -Rc 'select(length > 20)' \"$detector_work_a\" \"$detector_work_b\" \\",
+    "tests": [
+      "tests/unit-token-records.sh"
+    ]
   }
 ]
