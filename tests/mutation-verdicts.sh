@@ -15,20 +15,26 @@ mkdir -p "$F/tests" "$F/plugins/agent-guard/bin" || exit 2
 cp "$ROOT/tests/mutation-check.sh" "$F/tests/mutation-check.sh" || exit 2
 printf '%s\n' rule_first=strict rule_unread=strict rule_exit=strict rule_signal=strict rule_last=strict \
   >"$F/plugins/agent-guard/bin/agent-guard"
-# The test: one row per rule it reads. After a failing first row it waits, so
-# that a reader that left is gone before its next write. MARK gets a line
-# each time the test runs to its end.
+# The test: one row per rule it reads. After a failing first row it writes
+# more than a pipe holds, so that it cannot go on while its reader is still
+# there: it is past that only once the reader has left. Each run that gets to
+# its end leaves a file beside MARK, made by another program: a shell whose
+# writes failed may still hold their text and put it into the next file it
+# writes (bash 3.2).
 cat >"$F/tests/rules.sh" <<'EOF'
 #!/bin/sh
 rules=$(dirname "$0")/../plugins/agent-guard/bin/agent-guard
 row() {
   if grep -qx "$1=strict" "$rules"; then echo "ok - $1"; else echo "not ok - $1"; return 1; fi
 }
-row rule_first || sleep 1
+if ! row rule_first; then
+  i=0
+  while [ "$i" -lt 4000 ]; do echo "# filler $i, more of it than a pipe holds ......................"; i=$((i + 1)); done
+fi
 grep -qx 'rule_exit=strict' "$rules" || exit 7
 grep -qx 'rule_signal=strict' "$rules" || kill -TERM $$
 row rule_last
-echo end >>"$MARK"
+mktemp "$MARK.XXXXXX" >/dev/null
 EOF
 printf '      - tests/rules.sh\n' >"$F/workflow.yml"
 jq -n '[["caught-first", "rule_first"], ["caught-last", "rule_last"], ["survives", "rule_unread"],
@@ -45,12 +51,12 @@ export MARK
 # run IDS...: the checker on the fixture; its status in rc, the times the
 # test ran to its end in ends.
 run() {
-  : >"$MARK"
+  rm -f "$MARK".*
   AGENT_GUARD_MUTATION_LIST=$F/tests/mutations.json AGENT_GUARD_MUTATION_WORKFLOW=$F/workflow.yml \
     AGENT_GUARD_MUTATION_JOBS=2 \
     sh "$F/tests/mutation-check.sh" "$@" >"$CASE/out" 2>"$CASE/err"
   rc=$?
-  ends=$(grep -cx end "$MARK")
+  ends=$(find "$CASE" -name 'mark.*' | grep -c .)
 }
 says() { grep -Fq -- "$1" "$CASE/out" "$CASE/err"; }
 
@@ -92,7 +98,7 @@ if [ "$rc" -eq 2 ] && ! says 'caught '; then ok "a lone stopped test is no catch
 # The baseline runs the test to its end once. A caught mutant's test stops
 # at its first failing row, so it adds no second line. With SIGPIPE ignored,
 # as a CI runner starts its steps, that takes an env that can reset it.
-NOTE='each test runs to its end'
+NOTE='does not stop at its first failing row'
 if env --default-signal=PIPE true 2>/dev/null; then
   (trap '' PIPE; run caught-first; echo "$rc $ends" >"$CASE/got")
   read -r rc ends <"$CASE/got"

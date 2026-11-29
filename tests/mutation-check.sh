@@ -168,14 +168,14 @@ pipe_writer_status() {
 # A test stops at its first "not ok" row: its reader leaves, and the next
 # write of the test to the pipe ends it with SIGPIPE. A CI runner starts its steps
 # with SIGPIPE ignored, which no shell can undo for the commands it runs; GNU
-# env can. Where nothing can, a test runs to its end: slower, and the same
-# verdict.
+# env can. Where nothing can, a test runs on with its writes failing: slower,
+# and the same verdict.
 PIPE_DEFAULT=
 if [ "$(pipe_writer_status)" = 9 ]; then
   if env --default-signal=PIPE true 2>/dev/null && [ "$(pipe_writer_status env --default-signal=PIPE)" != 9 ]; then
     PIPE_DEFAULT='env --default-signal=PIPE'
   else
-    printf 'mutation-check: SIGPIPE is ignored here and env cannot reset it, so each test runs to its end; the verdicts are the same\n' >&2
+    printf 'mutation-check: SIGPIPE is ignored here and env cannot reset it, so a test does not stop at its first failing row; the verdicts are the same\n' >&2
   fi
 fi
 
