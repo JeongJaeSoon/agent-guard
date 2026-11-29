@@ -771,7 +771,7 @@ off_case() {
   off_want=$1
   shift
   off_status=0
-  PATH="$off_tmp/bin:$PATH" COMPARE_OFF_FIXTURES="${off_fixtures-1 8 13 14}" sh "$off_tmp/head/bench/gitleaks-helper/compare-off.sh" "$off_tmp/bin/strace" "$@" \
+  PATH="$off_tmp/bin:$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 COMPARE_OFF_FIXTURES="${off_fixtures-1 8 13 14}" sh "$off_tmp/head/bench/gitleaks-helper/compare-off.sh" "$off_tmp/bin/strace" "$@" \
     >"$off_tmp/out" 2>&1 || off_status=$?
   [ "$off_status" = "$off_want" ] || { sed 's/^/  /' "$off_tmp/out" >&2; return 1; }
 }
