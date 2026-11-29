@@ -10,12 +10,14 @@
 # to do with the helper changes both runs alike and passes.
 #
 # With a base checkout: also this tree against the base, both with the helper
-# unset. The default path must cost what it did, so a change that adds work
-# there fails. The caller passes a base only when the pull request touches the
-# helper call sites (.github/scripts/helper-call-sites.sh), and its scope:
-# full compares exit code, output, programs and forks; cost compares programs
-# and forks only, for a change in a function that merely calls the helper
-# wrapper, where an intended output change must still pass.
+# unset. The default path must cost no more than it did: a change that adds
+# work there fails, and one that removes work passes and lists each run that
+# executed fewer programs or forked fewer processes. The caller passes a base
+# only when the pull request touches the helper call sites
+# (.github/scripts/helper-call-sites.sh), and its scope: full compares exit
+# code, output, programs and forks; cost compares programs and forks only,
+# for a change in a function that merely calls the helper wrapper, where an
+# intended output change must still pass.
 #
 #   sh bench/gitleaks-helper/compare-off.sh /abs/gitleaks [/abs/base-checkout [full|cost]]
 set -u
@@ -105,11 +107,13 @@ programs() { grep 'execve("' "$1" | grep -v 'execve("[^"]*/sleep"' | sed 's/^[0-
 run "$ROOT" "$CASE/fx/1" claude on "" "$CASE/warm"
 [ -z "$BASE" ] || run "$BASE" "$CASE/fx/1" claude on "" "$CASE/warm"
 # $1 titles the comparison; the next six name the two sides, each as a
-# label, a CLI checkout and a helper variable; $8 lists what to compare.
+# label, a CLI checkout and a helper variable; $8 lists what to compare;
+# $9 at-most lets the second side execute fewer programs and fork fewer
+# processes, each such run listed as a decrease, not a difference.
 # Returns 1 on any difference.
 compare() {
-  title=$1 a_name=$2 a_cli=$3 a_helper=$4 b_name=$5 b_cli=$6 b_helper=$7 parts=$8
-  total=0 differ=0 a_execs=0 b_execs=0 a_forks=0 b_forks=0
+  title=$1 a_name=$2 a_cli=$3 a_helper=$4 b_name=$5 b_cli=$6 b_helper=$7 parts=$8 mode=${9:-exact}
+  total=0 differ=0 fewer=0 a_execs=0 b_execs=0 a_forks=0 b_forks=0
   for f in "$CASE"/fx/*; do
     for host in claude codex; do
       for log in on off; do
@@ -121,6 +125,16 @@ compare() {
         a_forks=$((a_forks + $(cat "$CASE/a.forks")))
         b_forks=$((b_forks + $(cat "$CASE/b.forks")))
         for part in $parts; do
+          case $mode:$part in
+            at-most:execs | at-most:forks)
+              a_n=$(cat "$CASE/a.$part") b_n=$(cat "$CASE/b.$part")
+              if [ "$b_n" -lt "$a_n" ]; then
+                fewer=$((fewer + 1))
+                printf 'DECREASE %s fixture %s host %s log %s (%s / %s): %s / %s\n' "$part" "${f##*/}" "$host" "$log" "$a_name" "$b_name" "$a_n" "$b_n"
+                continue
+              fi
+              ;;
+          esac
           if ! cmp -s "$CASE/a.$part" "$CASE/b.$part"; then
             differ=$((differ + 1))
             printf 'DIFFER %s fixture %s host %s log %s (%s / %s): %s / %s\n' "$part" "${f##*/}" "$host" "$log" "$a_name" "$b_name" \
@@ -134,11 +148,12 @@ compare() {
   done
   printf '%s: comparisons: %s; differences: %s; programs executed: %s %s, %s %s; processes forked: %s %s, %s %s\n' \
     "$title" "$total" "$differ" "$a_name" "$a_execs" "$b_name" "$b_execs" "$a_name" "$a_forks" "$b_name" "$b_forks"
+  [ "$mode" != at-most ] || printf '%s: decreases: %s\n' "$title" "$fewer"
   [ "$differ" = 0 ]
 }
 rc=0
 compare 'same tree' unset "$ROOT" '' unusable "$ROOT" "$CASE/missing-client" 'status out err execs forks' || rc=1
 if [ -n "$BASE" ]; then
-  compare "$base_title" base "$BASE" '' 'this tree' "$ROOT" '' "$base_parts" || rc=1
+  compare "$base_title" base "$BASE" '' 'this tree' "$ROOT" '' "$base_parts" at-most || rc=1
 fi
 exit "$rc"
