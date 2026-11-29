@@ -194,7 +194,7 @@ run_test() {
   { TMPDIR="$1.tmp" $PIPE_DEFAULT sh "$1/$2" 2>&1; echo "$?" >"$3.status"; } \
     | (
       while IFS= read -r rt_line || [ -n "$rt_line" ]; do
-        printf '%s\n' "$rt_line"
+        printf '%s\n' "$rt_line" || exit 2
         case $rt_line in 'not ok'*) exit 1 ;; esac
       done >"$3"
     )
