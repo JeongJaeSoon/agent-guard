@@ -15118,7 +15118,7 @@ git_gate_fallback_code() {
 }
 
 # Succeed when the fallback has anything to look for in command text $1,
-# whose records from the word at hand on are $2 on: the letters git, an
+# whose records are $2 on: the letters git, an
 # expansion, a pattern or a brace. A quote or a backslash may part those
 # letters (g''it): the records hold each word without them, and a word that
 # still holds one there is code or text of its own, which may part them
@@ -16090,6 +16090,9 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
       [ "$git_external_known" -eq 1 ] && git_has_external "$1" && exit 1
       exit 2
     )
+    # Asked once for the whole command: each call copies every record.
+    git_fb_want=0
+    ! git_gate_fallback_wanted "$cmd" "$@" || git_fb_want=1
     while [ "$#" -gt 0 ]; do
       record=$1
       record_kind=${record%"${record#?}"}
@@ -16735,11 +16738,9 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
               # A command the gate does not know may still run git commit or
               # push from its arguments. A quoted NAME=value word (5) names
               # no command that exists.
-              # It finds one where git_gate_fallback_wanted has anything
-              # to look for. A quoted word that reaches this point names
+              # It finds one where the command has anything to look for
+              # (git_fb_want). A quoted word that reaches this point names
               # its file ("$DIR/runner") and is such a command too.
-              git_fb_want=0
-              ! git_gate_fallback_wanted "$cmd" "$@" || git_fb_want=1
               case "$record_kind$git_fb_skip$git_fb_want" in
                 [04]01)
                   git_fb_found=0
