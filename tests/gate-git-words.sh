@@ -204,6 +204,38 @@ for words_cmd in 'tool "hello world" push' 'curl -H "Accept: text/plain" "https:
   plain "$words_cmd"
 done
 
+# What the command text settles. A quoted word that starts as an option git
+# takes before its subcommand is that option. Braces the command spells
+# once, with no quote or backslash in it, are joined with the text before
+# and behind them as the shell joins them. A word spelled whole between
+# quotes, in a command with no other pattern character, is its text. And
+# the value of an option is a guess at a program: it counts with a literal
+# commit or push behind it.
+flag - 'tool git "--git-dir=$AGX" commit -n -m x'
+flag - 'tool git "--git-dir=$AGX" "$AGY" -n'
+flag - 'tool git --git-dir=$AGX -n'
+unknown 'tool git "--frobnicate=$AGX" log -n 5'
+flag - 'cp file{git,push} dest; tool {git,push} --no-verify'
+flag - "echo 'tool{git,push}'; tool {git,\"push\"} --no-verify"
+flag - 'tool gi{t,x} push --no-verify "$AGX"'
+flag - 'tool g{i,}t push --no-verify "$AGX"'
+flag - 'tool gi{s..u} push --no-verify "$AGX"'
+flag - 'tool ""g?t"" push --no-verify'
+flag - 'echo "g?t"; tool g?t push --no-verify'
+flag - 'echo "/usr/bin/gi[t]"; tool "/usr"/bin/gi[t] push --no-verify'
+flag - 'tool --exec=git -C /tmp push --no-verify'
+for words_cmd in 'find . -exec git "--git-dir=$AGX" log -n 5 \;' 'cp file{git,push} dest' 'cp {git,push}rc dest' \
+  'cp pre{git,push}post dest' 'mv "g?t" push' "tool '*' commit" 'cargo new --vcs=git "$AGX"' \
+  'docker exec --user=git "$AGX" ls' 'rsync --exclude=git-push src dst'; do
+  plain "$words_cmd"
+done
+# What cannot be told apart: a pattern character behind a backslash, a path
+# named push behind an option whose value is git, and paths named git and
+# commit around an option with a value.
+unknown 'mv g\?t push'
+unknown 'rsync --exclude=git push backup/'
+unknown 'rsync git --exclude old commit backup/'
+
 # An argument of a command the gate does not know. A word only run time
 # knows may be git: with commit or push as the next literal word, past the
 # options git itself takes there, it is read as one. A word that resolves to
@@ -607,9 +639,13 @@ for words_shell in sh bash dash zsh; do
   truth "$words_shell" - 'git-ran push --no-verify' 'runner gi[t] push --no-verify'
   truth "$words_shell" - 'git-ran push --no-verify' "runner g''it push --no-verify"
   truth "$words_shell" - 'git-ran push --no-verify' 'runner gi\t push --no-verify'
+  # Empty quotes around a pattern leave it in effect; quotes around it do not.
+  truth "$words_shell" - 'git-ran push --no-verify' 'runner ""g?t"" push --no-verify'
+  truth "$words_shell" - '' 'runner "g?t" push --no-verify'
 done
 for words_shell in bash zsh; do
   truth "$words_shell" - 'git-ran push --no-verify' 'runner {git,push} --no-verify'
+  truth "$words_shell" - 'tool-ran filegit filepush dest' 'tool file{git,push} dest'
   truth "$words_shell" AGX=push 'git-ran push --no-verify' 'runner {git,"$AGX"} --no-verify'
 done
 # bash drops an empty word of the braces and expands them where a command
