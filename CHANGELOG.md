@@ -1,3 +1,11 @@
+## v3.16.4 - 2026-11-29
+
+- perf(redact): key가 없는 출력 줄은 대입 패턴 검사와 두 번째 읽기를 건너뛴다 (#732)
+- ci(mutation): bash 변이 샤드를 7개로 늘린다 (#731)
+- fix(gate): git으로 읽히지 않던 명령 단어와 git 전역 옵션 뒤의 commit/push를 판정한다 (#730)
+- fix(gate): 기본값이 절대 경로인 명령 단어로 부른 git commit/push를 git으로 판정한다 (#728)
+- refactor(gate): commit/push 게이트의 Orca 전용 명령 단어 로직을 일반 규칙으로 바꾸고, gh 읽기 전용 명령은 경고하지 않는다 (#727)
+
 ## v3.16.3 - 2026-11-28
 
 - fix(bash): 메시지 값 면제에서 Orca 행을 빼고, 실행될 수 있는 파일에 쓰는 here-document 본문은 계속 스캔한다 (#725)
