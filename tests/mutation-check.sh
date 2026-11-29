@@ -251,7 +251,8 @@ mutation_worker() {
     fi
     mw_verdict="survived $mw_id"
     for mw_test in $(jq -r --argjson i "$mw_i" '.[$i].tests[]' "$LIST"); do
-      mw_log=$WORK/log.$mw_id
+      # A log per worker: the same id may be given twice.
+      mw_log=$WORK/log.$1.$mw_id
       run_test "$mw_tree" "$mw_test" "$mw_log"
       case $? in
         0) ;;

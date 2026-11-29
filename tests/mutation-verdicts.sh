@@ -46,7 +46,8 @@ export MARK
 # test ran to its end in ends.
 run() {
   : >"$MARK"
-  AGENT_GUARD_MUTATION_WORKFLOW=$F/workflow.yml AGENT_GUARD_MUTATION_JOBS=2 \
+  AGENT_GUARD_MUTATION_LIST=$F/tests/mutations.json AGENT_GUARD_MUTATION_WORKFLOW=$F/workflow.yml \
+    AGENT_GUARD_MUTATION_JOBS=2 \
     sh "$F/tests/mutation-check.sh" "$@" >"$CASE/out" 2>"$CASE/err"
   rc=$?
   ends=$(grep -cx end "$MARK")
@@ -60,6 +61,13 @@ if [ "$rc" -eq 0 ] && says 'caught caught-first tests/rules.sh: not ok - rule_fi
   ok "a failing row catches a mutant, the first row or the last"
 else
   bad "a failing row catches a mutant, the first row or the last (exit $rc)"
+fi
+# The same id twice runs on two workers at once; each keeps its own log.
+run caught-first caught-first
+if [ "$rc" -eq 0 ] && says 'all 2 mutations were caught'; then
+  ok "an id given twice is judged twice"
+else
+  bad "an id given twice is judged twice (exit $rc)"
 fi
 run caught-first survives
 if [ "$rc" -eq 1 ] && says 'SURVIVED survives' && says 'caught caught-first' && ! says 'caught survives' \
