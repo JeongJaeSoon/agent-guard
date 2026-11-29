@@ -18039,16 +18039,28 @@ secretish_env_values() {
       hangul = "(\352[\260-\277][\200-\277]|[\353\354][\200-\277][\200-\277]|\355[\200-\235][\200-\277]|\355\236[\200-\243])"
       # Running text for issue_reference, as UTF-8 bytes. A letter outside
       # ASCII is a character of a block that holds a script: U+00C0 to U+1FFF
-      # without the two signs of Latin-1, U+3040 to U+D7FF (kana to Hangul),
-      # and the CJK ideographs of U+F900 to U+FAFF and of planes 2 and 3. A
-      # mark is sentence punctuation: the ASCII marks, the Latin-1 quotes and
-      # inverted marks, dashes, curly quotes and the ellipsis, the CJK
-      # punctuation block and the fullwidth sentence marks. Anything else is
-      # not text: a digit, a symbol, a control or format character, the rest
-      # of U+2000 to U+2FFF, a private-use, emoji or styled character, and
-      # every byte sequence that is not UTF-8.
-      wide_letter = "\303[\200-\226\230-\266\270-\277]|[\304-\337][\200-\277]|\340[\240-\277][\200-\277]|\341[\200-\277][\200-\277]|\343[\201-\277][\200-\277]|[\344-\354][\200-\277][\200-\277]|\355[\200-\237][\200-\277]|\357[\244-\253][\200-\277]|\360[\240-\277][\200-\277][\200-\277]"
-      sentence_mark = "[.,;!?:'\''()-]|\302[\241\253\267\273\277]|\342\200[\220-\225\230-\237\246]|\343\200[\200-\277]|\357\274[\201\210\211\214\216\232\233\237]"
+      # without the two signs of Latin-1, U+3040 to U+D7FF (kana to Hangul)
+      # without the enclosed and squared symbols of U+3200 to U+33FF, the
+      # iteration marks of the CJK punctuation block, and the CJK ideographs
+      # of U+F900 to U+FAFF and of planes 2 and 3. A mark is sentence
+      # punctuation: the ASCII marks, the Latin-1 quotes and inverted marks,
+      # dashes, curly quotes and the ellipsis, the space, stops, brackets and
+      # dashes of the CJK punctuation block, and the fullwidth sentence marks.
+      # Two tables refine the blocks by Unicode 17.0 category. wide_not_text
+      # is what a block holds besides text: every number (N*), the symbols
+      # (Sc, Sm, So), the format characters (Cf), the space (Zs), and the
+      # fillers and joiners that show nothing (U+034F, U+115F, U+1160,
+      # U+17B4, U+17B5, U+180B to U+180F, U+3164). wide_punct is the
+      # punctuation (P*) of the blocks: a mark of its script, so no sentence
+      # starts with it. Anything else is not text: a digit of any script, a
+      # symbol, a control or format character, the rest of U+2000 to U+2FFF,
+      # a private-use, emoji or styled character, and every byte sequence
+      # that is not UTF-8.
+      wide_letter = "\303[\200-\226\230-\266\270-\277]|[\304-\337][\200-\277]|\340[\240-\277][\200-\277]|\341[\200-\277][\200-\277]|\343\200[\205\206\261-\265\273\274]|\343[\201-\207\220-\277][\200-\277]|[\344-\354][\200-\277][\200-\277]|\355[\200-\237][\200-\277]|\357[\244-\253][\200-\277]|\360[\240-\277][\200-\277][\200-\277]"
+      sentence_mark = "[.,;!?:'\''()-]|\302[\241\253\267\273\277]|\342\200[\220-\225\230-\237\246]|\343\200[\200-\203\210-\221\224-\237\260\275]|\357\274[\201\210\211\214\216\232\233\237]"
+      wide_not_text = "[\315\334]\217|\317\266|\322\202|\326[\215-\217]|\330[\200-\210\213\216\217\234]|\331[\240-\251]|\333[\235\236\251\260-\271\275\276]|\337[\200-\211\266\276\277]|\340\242[\220\221]|\340\243\242|\340[\245\251\263\267][\246-\257]|\340\247[\246-\257\262-\273]|\340\253[\246-\257\261]|\340\255[\246-\260\262-\267]|\340\257[\246-\272]|\340\261[\246-\257\270-\277]|\340\265[\217\230-\236\246-\271]|\340\270\277|\340[\271\273][\220-\231]|\340\274[\201-\203\223\225-\227\232-\264\266\270]|\340\276[\276\277]|\340\277[\200-\205\207-\214\216\217\225-\230]|\341\201[\200-\211]|\341\202[\220-\231\236\237]|\341\205[\237\240]|\341\215[\251-\274]|\341\216[\220-\231]|\341\231\255|\341\232\200|\341\233[\256-\260]|\341\236[\264\265]|\341\237[\233\240-\251\260-\271]|\341\240[\213-\231]|\341\245[\200\206-\217]|\341\247[\220-\232\236-\277]|\341[\252\261][\200-\211\220-\231]|\341\255[\220-\231\241-\252\264-\274]|\341\256[\260-\271]|\343\205\244|\343\206[\220-\237]|\343\207[\200-\245\257]|\344\267[\200-\277]|\352\222[\220-\277]|\352\223[\200-\206]|\352\230[\240-\251]|\352\233[\246-\257]|\352\240[\250-\253\260-\271]|\352\243[\220-\231]|\352\244[\200-\211]|\352\247[\220-\231\260-\271]|\352\251[\220-\231\267-\271]|\352\257[\260-\271]"
+      wide_punct = "\315\276|\316\207|\325[\232-\237]|\326[\211\212\276]|\327[\200\203\206\263\264]|\330[\211\212\214\215\233\235-\237]|\331[\252-\255]|\333\224|\334[\200-\215]|\337[\267-\271]|\340\240[\260-\276]|\340\241\236|\340\245[\244\245\260]|\340\247\275|\340\251\266|\340\253\260|\340\261\267|\340\262\204|\340\267\264|\340\271[\217\232\233]|\340\274[\204-\222\224\272-\275]|\340\276\205|\340\277[\220-\224\231\232]|\341\201[\212-\217]|\341\203\273|\341\215[\240-\250]|\341\220\200|\341\231\256|\341\232[\233\234]|\341\233[\253-\255]|\341\234[\265\266]|\341\237[\224-\226\230-\232]|\341\240[\200-\212]|\341\245[\204\205]|\341\250[\236\237]|\341\252[\240-\246\250-\255]|\341\255[\216\217\232-\240\275-\277]|\341\257[\274-\277]|\341\260[\273-\277]|\341\261[\276\277]|\341\263[\200-\207\223]|\343\202\240|\343\203\273|\352\223[\276\277]|\352\230[\215-\217]|\352\231[\263\276]|\352\233[\262-\267]|\352\241[\264-\267]|\352\243[\216\217\270-\272\274]|\352\244[\256\257]|\352\245\237|\352\247[\201-\215\236\237]|\352\251[\234-\237]|\352\253[\236\237\260\261]|\352\257\253"
+      starts_with_punct = "^(" wide_punct ")"
       issue_glued = "^(" wide_letter ")(" wide_letter "|[A-Za-z]|" sentence_mark ")*$"
       issue_sentence = "^(" wide_letter "|[A-Za-z])(" wide_letter "|[A-Za-z \t]|" sentence_mark ")*$"
       # A generated passphrase is four to seven words of letters, so English
@@ -19110,15 +19122,17 @@ secretish_env_values() {
     # uppercase key keeps masking. The id is an uppercase team key of at most
     # ten characters with a letter in it, a dash, and a number of at most six
     # digits with no leading zero. The sentence runs to the end of the line,
-    # or to the quote or escape that ends a JSON string holding the line. It
-    # is letters of any script, spaces and sentence punctuation
+    # or to where a JSON string that holds the line ends it: an escaped line
+    # break, or the closing quote before a JSON delimiter or the line end.
+    # Any other backslash or quote is not sentence text. The sentence is
+    # letters of any script, spaces and sentence punctuation
     # (issue_sentence), judged alike in every language, and starts with a
     # letter: after a space, or glued to the id by a letter outside ASCII
     # where a language puts no space there. A line that ends at the id, a
-    # flow mapping, a comment, and a token, a digit, a symbol or bytes that
-    # are not UTF-8 anywhere after the id keep masking. Unquoted or in
-    # markdown backticks only; the `=` form, a JSON string value, a lowercase
-    # or mixed-case id and a longer digit run still mask.
+    # flow mapping, a comment, and a token, a digit of any script, a symbol
+    # or bytes that are not UTF-8 anywhere after the id keep masking.
+    # Unquoted or in markdown backticks only; the `=` form, a JSON string
+    # value, a lowercase or mixed-case id and a longer digit run still mask.
     function issue_reference(assignment, value, tail, glued, dash) {
       if (assignment !~ /[a-z0-9]Secret`?[ \t]*:$/) return 0
       if (!match(value, /^[A-Z0-9]*[A-Z][A-Z0-9]*-[1-9][0-9]*/)) return 0
@@ -19127,13 +19141,14 @@ secretish_env_values() {
       glued = substr(value, RLENGTH + 1)
       sub(/[`,]+$/, "", glued)
       sub(/^[ \t]+/, "", tail)
-      if (glued ~ /[\\"]/) {
-        sub(/[\\"].*$/, "", glued)
+      if (match(glued, /\\[nr]/)) {
+        glued = substr(glued, 1, RSTART - 1)
         tail = ""
-      } else {
-        sub(/[\\"].*$/, "", tail)
-        sub(/\r$/, "", tail)
-      }
+      } else if (match(tail, /\\[nr]|"[ \t\r]*([],}]|$)/))
+        tail = substr(tail, 1, RSTART - 1)
+      sub(/\r$/, "", tail)
+      if ((glued tail) ~ wide_not_text) return 0
+      if (glued ~ starts_with_punct || tail ~ starts_with_punct) return 0
       if (glued == "") return tail ~ issue_sentence
       return glued ~ issue_glued && (tail == "" || tail ~ issue_sentence)
     }

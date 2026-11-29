@@ -129,6 +129,13 @@ sentence_rows 'accented Latin' ' décrit les critères d’acceptation.'
 sentence_rows 'accented Latin, combining marks' "$(printf ' de\314\201crit les crite\314\200res.')"
 sentence_rows Vietnamese ' mô tả điều kiện chấp nhận.'
 sentence_rows ASCII " adds a check; it doesn't change (yet): see the notes."
+# Any script, not only the six above.
+prompt_case 0 'Greek: list item' "- ${setter}: PROJ-42 προσθέτει έλεγχο."
+detector_row 0 'Arabic, with its comma' "${setter}: PROJ-42 يضيف فحصا، ثم يراجع."
+detector_row 0 'Hebrew' "${setter}: PROJ-42 מוסיף בדיקה."
+detector_row 0 'Hindi, with its full stop' "${setter}: PROJ-42 जाँच जोड़ता है।"
+detector_row 0 'Thai, glued words' "${setter}: PROJ-42 เพิ่มการตรวจสอบ"
+detector_row 0 'Japanese, a middle dot and an iteration mark' "${setter}: PROJ-42はユーザー・キーを様々に確認する。"
 prompt_case 0 'any run of letters glued to the id' "${setter}: AB-1234의의 참고"
 prompt_case 0 'a glued sentence with ASCII words in it' "${setter}: AB-12のAPI仕様に従う。"
 prompt_case 0 'a glued sentence that ends the line' "${setter}: AB-12的验收条件"
@@ -138,6 +145,8 @@ prompt_case 0 'a carriage return at the line end' "$(printf '%s: AB-12 adds a ch
 prompt_case 0 'the line in a JSON string' "{\"title\":\"${setter}: AB-12 adds a check\"}"
 prompt_case 0 'the line before an escaped newline' "{\"body\":\"- ${setter}: AB-12의 조건을 따른다.\\n2\"}"
 prompt_case 0 'a glued sentence before an escaped newline' "{\"body\":\"${setter}: AB-12の条件に従う。\\n2\"}"
+detector_row 0 'the line before an escaped CRLF' "{\"body\":\"${setter}: AB-12 adds a check.\\r\\nnext 2\"}"
+detector_row 0 'the line in a JSON string before another member' "{\"a\":\"${setter}: AB-12 adds a check\",\"b\":2}"
 
 # Must still block: real secret shapes after the same key, and id-shaped values
 # outside the narrow colon form.
@@ -258,6 +267,38 @@ raw_row 'an overlong three-byte form' ' abc\340\200\257'
 raw_row 'a surrogate' ' abc\355\240\200'
 raw_row 'a code point past U+10FFFF' ' abc\364\220\200\200'
 raw_row 'a byte no UTF-8 text holds' ' abc\377'
+# Only an escaped line break or the closing quote of a JSON string ends the
+# sentence: any other backslash or quote is not sentence text.
+prompt_case 2 'a quoted token after the sentence' "${setter}: AB-1234 see \"f0${rnd}\""
+prompt_case 2 'an escaped quote after the sentence' "${setter}: AB-1234 see \\\"f0${rnd}"
+detector_row 2 'an escaped digit after the sentence' "${setter}: AB-1234 see\\u0033"
+detector_row 2 'an escaped tab after the sentence' "${setter}: AB-1234 see\\tf0${rnd}"
+detector_row 2 'an escaped digit in a glued sentence' "${setter}: AB-1234の条件\\u0033"
+detector_row 2 'a quote inside the sentence' "${setter}: AB-1234 see\"x"
+detector_row 2 'a backslash inside the sentence' "${setter}: AB-1234 see\\x"
+# A digit is a digit in every script, and a block that holds a script also
+# holds numbers, symbols and characters that show nothing: none is text.
+wide_rows() { # $1 name, $2 the character
+  detector_row 2 "$1 glued to the id" "${setter}: AB-1234$2"
+  detector_row 2 "$1 in the sentence" "${setter}: AB-1234 참고 $2 한다"
+}
+wide_rows 'an Arabic-Indic digit' '٣'
+wide_rows 'a Devanagari digit' '३'
+wide_rows 'a Thai digit' '๓'
+wide_rows 'an Ethiopic number' '፫'
+wide_rows 'the ideographic zero' '〇'
+wide_rows 'a circled number' '㉑'
+wide_rows 'a currency sign' '฿'
+wide_rows 'a Hangul filler' "$(printf '\343\205\244')"
+wide_rows 'an Arabic letter mark' "$(printf '\330\234')"
+prompt_case 2 'an Arabic-Indic digit glued to the id' "${setter}: AB-1234٣"
+prompt_case 2 'a Hangul filler in the sentence' "${setter}: AB-1234 참고$(printf '\343\205\244')한다"
+# The punctuation of a script is a mark like the ASCII marks: alone it is no
+# sentence, and no sentence starts with it.
+prompt_case 2 'a Devanagari full stop after the id' "${setter}: AB-1234 ।"
+for tail in ' ،' '・参照' ' ؟ نص' '।'; do
+  detector_row 2 "script punctuation after the id:$tail" "${setter}: AB-1234$tail"
+done
 
 mask_case 'ticket id stays, real value is masked' \
   "setClientSecret: 94S-1654 adds a check
@@ -316,7 +357,7 @@ while IFS= read -r verdict <&3 && IFS= read -r label <&4; do
   esac
 done 3<"$CASE/verdicts" 4<"$CASE/labels"
 # Both sides must hold real rows, or agreement says nothing.
-if [ "$kept" -ge 30 ] && [ "$masked" -ge 100 ]; then
+if [ "$kept" -ge 40 ] && [ "$masked" -ge 150 ]; then
   ok "detector: $kept rows kept and $masked masked, as the hooks did"
 else
   bad "detector: only $kept rows kept and $masked masked"
