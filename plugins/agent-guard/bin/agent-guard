@@ -9318,9 +9318,27 @@ bash_strip_literal_message_values() (
 # python, node, perl or ruby script and gh --jq (program_scan); there a gh
 # query counts as an inert earlier segment, and a segment qualifies only
 # when everything its pipeline feeds is a plain text filter (sink_ok).
+# gh before 2.32 has no built-in cache command: `gh cache` runs an installed
+# extension named gh-cache, which may open what its arguments name. Succeed
+# only when no such extension can be found where gh keeps them (its data
+# directory) and nothing in command $1 can change that directory or install
+# one. A HOME or XDG_DATA_HOME this cannot read as an absolute path fails.
+gh_cache_builtin() {
+  case $1 in *HOME*|*LOCALAPPDATA*|*extension*|*' ext '*|*gh-cache*) return 1 ;; esac
+  case ${XDG_DATA_HOME-} in ''|/*) ;; *) return 1 ;; esac
+  case ${HOME-} in /*) ;; *) return 1 ;; esac
+  for gcb_dir in "${XDG_DATA_HOME:-$HOME/.local/share}/gh" "$HOME/.local/share/gh" ${LOCALAPPDATA:+"$LOCALAPPDATA/GitHub CLI"}; do
+    if [ -e "$gcb_dir/extensions/gh-cache" ] || [ -L "$gcb_dir/extensions/gh-cache" ]; then
+      return 1
+    fi
+  done
+}
+
 search_operand_spans() {
+  sos_ghcache=
+  case $1 in *cache*) ! gh_cache_builtin "$1" || sos_ghcache=1 ;; esac
   printf '%s\n' "$1" | LC_ALL=C awk -v grep_env="${GREP_OPTIONS-}" -v rg_env="${RIPGREP_CONFIG_PATH-}" -v cd_ok="$(path_entries_absolute && echo 1)" -v mode="${2-}" \
-    -v home_ok="$(home_is_plain_path && echo 1)" \
+    -v home_ok="$(home_is_plain_path && echo 1)" -v gh_cache="$sos_ghcache" \
     -v inert_names="$INERT_SEGMENT_COMMANDS_ERE" "$AWK_INERT_COMMAND"'
     function bail() { failed = 1; exit }
     function start_word() {
@@ -9735,6 +9753,7 @@ search_operand_spans() {
       for (k = a; k <= b; k++) if (bad(k) && !quiet(k)) return 0
       sub1 = wv[a + 1]
       if (sub1 != "api") sub1 = sub1 " " (a + 2 <= b ? wv[a + 2] : "")
+      if (sub1 == "cache list" && gh_cache != "1") return 0
       if (jq) return sub1 ~ /^(api|run view|run list|pr view|pr list|pr checks|pr status|issue view|issue list|issue status|release view|release list|repo view|repo list|cache list)$/
       return sub1 ~ /^(api|run view|run list|run watch|pr view|pr list|pr checks|pr diff|pr status|issue view|issue list|issue status)$/
     }
@@ -10987,7 +11006,8 @@ $jq_records
           case "$jq_ghsub" in
             api|'run view'|'run list'|'pr view'|'pr list'|'pr checks'|'pr status'|\
             'issue view'|'issue list'|'issue status'|'release view'|'release list'|\
-            'repo view'|'repo list'|'cache list') ;;
+            'repo view'|'repo list') ;;
+            'cache list') gh_cache_builtin "$jq_orig" || jq_ghok=0 ;;
             *) jq_ghok=0 ;;
           esac
           case "$jq_ghprev" in

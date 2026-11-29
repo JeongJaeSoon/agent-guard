@@ -1,5 +1,74 @@
 [
   {
+    "id": "ext-home-cache-list",
+    "both_policies": true,
+    "gh_extension": "home",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a gh-cache extension in the default gh data directory may get the cache list arguments",
+    "command": "gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "ext-xdg-cache-list",
+    "both_policies": true,
+    "gh_extension": "xdg",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a gh-cache extension under XDG_DATA_HOME",
+    "command": "make; gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "ext-localappdata-cache-list",
+    "both_policies": true,
+    "gh_extension": "localappdata",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a gh-cache extension under LOCALAPPDATA",
+    "command": "gh cache list --json key -q '.[].key' | head"
+  },
+  {
+    "id": "ext-xdg-relative",
+    "both_policies": true,
+    "gh_extension": "xdg-relative",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a relative XDG_DATA_HOME, which gh resolves from a directory the guard does not know",
+    "command": "gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "ext-home-gh-api",
+    "both_policies": true,
+    "gh_extension": "home",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a gh-cache extension changes nothing for a gh api program",
+    "command": "gh api repos/o/r/actions/caches --jq '.actions_caches[].key'"
+  },
+  {
+    "id": "ctl-cache-install-extension",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an extension installed in the same command",
+    "command": "gh extension install o/gh-cache && gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "ctl-cache-xdg-export",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a gh data directory set in the same command",
+    "command": "export XDG_DATA_HOME=/tmp/d; gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "ctl-cache-home-assign",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a HOME set for gh cache list",
+    "command": "HOME=/tmp/h gh cache list --json key --jq '.[].key'"
+  },
+  {
     "id": "cache-list-jq-report",
     "both_policies": true,
     "expected_status": 0,
