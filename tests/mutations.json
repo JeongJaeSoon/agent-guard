@@ -4205,7 +4205,7 @@
   {
     "id": "issue-ref-in-string",
     "rule": "issue_reference: a string ends the sentence only when the key sits inside one",
-    "old": "if (gsub(/\"/, \"\", before) % 2 == 0) return 0",
+    "old": "if (quotes % 2 == 0) return 0",
     "new": "if (0) return 0",
     "tests": [
       "tests/prompt-issue-reference.sh"
@@ -4270,6 +4270,33 @@
     "rule": "issue_reference: only a comma or a backtick may close the id",
     "old": "sub(/[`,]+$/, \"\", glued)",
     "new": "sub(/[`,.)]+$/, \"\", glued)",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-backtick-id-only",
+    "rule": "issue_reference: backticks hold the id alone",
+    "old": "value !~ /[^A-Z0-9,-]/ && issue_reference(",
+    "new": "issue_reference(",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-glued-ascii-mark",
+    "rule": "issue_reference: an ASCII mark after a glued word opens a comment or the next field",
+    "old": "if (tail ~ /^[.,;!?:'\\''()-]/) return 0",
+    "new": "if (0) return 0",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-halfwidth",
+    "rule": "wide_letter: of the halfwidth forms only katakana are letters",
+    "old": "\\357\\275[\\246-\\277]",
+    "new": "\\357\\275[\\200-\\277]",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]

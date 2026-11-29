@@ -152,6 +152,8 @@ detector_row 0 'a quoted sentence in plain text' "the note says \"${setter}: AB-
 # a space, as in a spaced one.
 prompt_case 0 'a glued sentence, then a bracketed word' "${setter}: PROJ-42の条件 「参照」"
 detector_row 0 'a spaced sentence, then a bracketed word' "${setter}: PROJ-42 の条件 「参照」"
+detector_row 0 'an escaped quote before the key in a string' "{\"t\":\"a 5\\\" disk, ${setter}: AB-12 adds a check\"}"
+detector_row 0 'halfwidth katakana' "${setter}: AB-12 see ﾕｰｻﾞｰ"
 
 # Must still block: real secret shapes after the same key, and id-shaped values
 # outside the narrow colon form.
@@ -218,6 +220,7 @@ token_rows base64 "dGhpc${rnd}9+/A=="
 token_rows 'mixed token' "Zq${rnd}xK7pLm"
 # Punctuation alone is not a sentence, and a sentence does not start with it.
 prompt_case 2 'a full stop after the id' "${setter}: AB-1234 ."
+prompt_case 2 'a full stop glued to the id' "${setter}: AB-1234. 참고"
 prompt_case 2 'an ideographic full stop glued to the id' "${setter}: AB-1234。"
 for tail in ' ...' ' !?' ' ()' ' 。' ' 、' ' …' ' «»' ' (see the notes)' ' 「参照」' '、参照する'; do
   detector_row 2 "punctuation after the id:$tail" "${setter}: AB-1234$tail"
@@ -249,6 +252,7 @@ not_text 'a no-break space' '\302\240'
 not_text 'an emoji' '\360\237\224\221'
 not_text 'a fullwidth digit' '\357\274\221'
 not_text 'a fullwidth Latin letter' '\357\274\241'
+not_text 'a fullwidth small Latin letter' '\357\275\201'
 not_text 'a mathematical bold letter' '\360\235\220\200'
 not_text 'a private-use character' '\356\200\200'
 not_text 'the replacement character' '\357\277\275'
@@ -286,6 +290,17 @@ detector_row 2 'an escaped tab in a string' "{\"t\":\"${setter}: AB-1234 see\\tf
 detector_row 2 'an escaped quote in a string' "{\"t\":\"${setter}: AB-1234 see \\\"f0${rnd}\\\"\"}"
 detector_row 2 'an escaped backslash in a string' "{\"t\":\"${setter}: AB-1234 see\\\\nf0${rnd}\"}"
 detector_row 2 'an escaped digit in a glued sentence in a string' "{\"t\":\"${setter}: AB-1234の条件\\u0033\"}"
+# Backticks hold the id alone: text glued to it inside them is part of a
+# literal, and the sentence comes after the closing backtick.
+prompt_case 2 'text glued to the id inside backticks' "${json_key}: \`PROJ-42の条件\`"
+detector_row 2 'text glued to the id inside backticks, then a sentence' "${json_key}: \`PROJ-42の条件\` です"
+detector_row 2 'a particle glued to the id inside backticks' "${json_key}: \`AB-12의\` 참고"
+# After a glued word, an ASCII mark opens a comment or the next field, as it
+# does right after the id; a mark of a script goes on with the sentence.
+prompt_case 2 'semicolon comment after a glued particle' "${setter}: AB-1234의 ; rotate"
+detector_row 2 'dash after a glued particle' "${setter}: AB-1234의 - rotate"
+detector_row 2 'parenthesis after a glued particle' "${setter}: AB-1234의 (참고)"
+detector_row 2 'comma after a glued word' "${setter}: AB-1234의, 참고"
 # A digit is a digit in every script, and a block that holds a script also
 # holds numbers, symbols and characters that show nothing: none is text.
 wide_rows() { # $1 name, $2 the character
