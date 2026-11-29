@@ -1,103 +1,135 @@
 [
   {
-    "id": "ver-2-31-cache-list",
+    "id": "state-ext-home",
     "both_policies": true,
-    "gh_version": "2.31.0",
+    "gh_state": "ext-home",
     "expected_status": 2,
     "classification": "must-fail",
-    "description": "a gh older than 2.32 has no built-in cache command, so an alias or extension may get the arguments",
+    "description": "a gh-cache extension in the default gh data directory, which a gh older than 2.32 runs for gh cache",
     "command": "gh cache list --json key --jq '.[].key'"
   },
   {
-    "id": "ver-2-31-cache-list-after-make",
+    "id": "state-ext-xdg",
     "both_policies": true,
-    "gh_version": "2.31.9",
+    "gh_state": "ext-xdg",
     "expected_status": 2,
     "classification": "must-fail",
-    "description": "the same after another segment",
+    "description": "a gh-cache extension under XDG_DATA_HOME",
     "command": "make; gh cache list --json key --jq '.[].key'"
   },
   {
-    "id": "ver-none-cache-list",
+    "id": "state-ext-localappdata",
     "both_policies": true,
-    "gh_version": "none",
+    "gh_state": "ext-localappdata",
     "expected_status": 2,
     "classification": "must-fail",
-    "description": "no gh version to read",
+    "description": "a gh-cache extension under LOCALAPPDATA",
     "command": "gh cache list --json key -q '.[].key' | head"
   },
   {
-    "id": "ver-garbled-cache-list",
+    "id": "state-alias-home",
     "both_policies": true,
-    "gh_version": "dev",
+    "gh_state": "alias-home",
     "expected_status": 2,
     "classification": "must-fail",
-    "description": "a version that is no number",
+    "description": "a gh config that names cache, where an alias may live",
     "command": "gh cache list --json key --jq '.[].key'"
   },
   {
-    "id": "ver-bare-major-cache-list",
+    "id": "state-alias-xdg-config",
     "both_policies": true,
-    "gh_version": "3",
+    "gh_state": "alias-xdg-config",
     "expected_status": 2,
     "classification": "must-fail",
-    "description": "a version with no minor part",
+    "description": "a gh config under XDG_CONFIG_HOME that names cache",
     "command": "gh cache list --json key --jq '.[].key'"
   },
   {
-    "id": "ver-glued-garbage",
+    "id": "state-alias-gh-config-dir",
     "both_policies": true,
-    "gh_version": "2.32garbage",
+    "gh_state": "alias-gh-config-dir",
     "expected_status": 2,
     "classification": "must-fail",
-    "description": "a version token with more than digits and dots",
+    "description": "a gh config under GH_CONFIG_DIR that names cache",
+    "command": "cd /tmp && gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "state-alias-appdata",
+    "both_policies": true,
+    "gh_state": "alias-appdata",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a gh config under APPDATA that names cache",
     "command": "gh cache list --json key --jq '.[].key'"
   },
   {
-    "id": "ver-no-banner",
+    "id": "state-config-unreadable",
     "both_policies": true,
-    "gh_version": "raw:2.40.0",
+    "gh_state": "config-unreadable",
     "expected_status": 2,
     "classification": "must-fail",
-    "description": "a version without gh's banner",
+    "description": "a gh config path that is no readable file",
     "command": "gh cache list --json key --jq '.[].key'"
   },
   {
-    "id": "ver-relative-path-entry",
+    "id": "state-relative-xdg-data",
     "both_policies": true,
-    "gh_version": "2.104.0",
+    "gh_state": "relative-xdg-data",
     "expected_status": 2,
     "classification": "must-fail",
-    "description": "a relative PATH entry could find a gh the working tree holds",
-    "command": "gh cache list --json key --jq '.[].key'",
-    "path_prefix": "bin"
+    "description": "a relative XDG_DATA_HOME",
+    "command": "gh cache list --json key --jq '.[].key'"
   },
   {
-    "id": "ver-2-32-cache-list",
+    "id": "state-relative-gh-config-dir",
     "both_policies": true,
-    "gh_version": "2.32.0",
+    "gh_state": "relative-gh-config-dir",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a relative GH_CONFIG_DIR",
+    "command": "gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "state-benign-config",
+    "both_policies": true,
+    "gh_state": "benign-config",
     "expected_status": 0,
     "classification": "must-pass",
-    "description": "gh 2.32, the first with a built-in cache command",
+    "description": "a gh config with other aliases only",
     "command": "gh cache list --json key --jq '.[].key'"
   },
   {
-    "id": "ver-3-cache-list",
+    "id": "state-ext-home-gh-api",
     "both_policies": true,
-    "gh_version": "3.0.1",
+    "gh_state": "ext-home",
     "expected_status": 0,
     "classification": "must-pass",
-    "description": "a later major version",
-    "command": "make; gh cache list --json key --jq '.[].key'"
-  },
-  {
-    "id": "ver-2-31-gh-api",
-    "both_policies": true,
-    "gh_version": "2.31.0",
-    "expected_status": 0,
-    "classification": "must-pass",
-    "description": "an old gh changes nothing for a gh api program",
+    "description": "a gh-cache extension changes nothing for a gh api program",
     "command": "gh api repos/o/r/actions/caches --jq '.actions_caches[].key'"
+  },
+  {
+    "id": "ctl-cache-install-extension",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an extension installed in the same command",
+    "command": "gh extension install o/gh-cache && gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "ctl-cache-alias-set",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an alias set in the same command",
+    "command": "gh alias set cache '!cat' && gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "ctl-cache-xdg-export",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a gh config directory set in the same command",
+    "command": "export GH_CONFIG_DIR=/tmp/d; gh cache list --json key --jq '.[].key'"
   },
   {
     "id": "ctl-cache-home-assign",

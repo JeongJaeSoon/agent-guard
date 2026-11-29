@@ -9318,32 +9318,40 @@ bash_strip_literal_message_values() (
 # python, node, perl or ruby script and gh --jq (program_scan); there a gh
 # query counts as an inert earlier segment, and a segment qualifies only
 # when everything its pipeline feeds is a plain text filter (sink_ok).
-# `gh cache` is a built-in command from gh 2.32 on, which no alias or
-# extension can replace; before that an alias or extension named cache gets
-# the arguments. Succeed when the gh the PATH finds says it is 2.32 or later.
-# Telemetry and update checks are off for that call, so it writes no state
-# file and sends nothing.
-# bash_deny_path_scan asks once per command and keeps the answer in gcb_memo,
-# which starts empty whatever the environment holds.
+# `gh cache` is a built-in command from gh 2.32 on. Before that an alias or
+# an extension named cache gets the arguments, and either may open what they
+# name. Without running gh, succeed only when neither can exist: no gh config
+# file (where aliases live) has a line that mentions cache, no gh-cache
+# extension sits in gh's data directory, each found from an absolute HOME,
+# XDG_DATA_HOME, XDG_CONFIG_HOME and GH_CONFIG_DIR, and nothing in command $1
+# can change those places or add an alias or extension. bash_deny_path_scan
+# asks once per command and keeps the answer in gcb_memo, which starts empty
+# whatever the environment holds.
 gcb_memo=
 gh_cache_builtin() {
   case $gcb_memo in 1) return 0 ;; 0) return 1 ;; esac
-  # A relative or empty PATH entry could find a gh the working tree holds.
-  path_entries_absolute || return 1
-  gcb_v=$(GH_TELEMETRY=false DO_NOT_TRACK=1 GH_NO_UPDATE_NOTIFIER=1 GH_NO_EXTENSION_UPDATE_NOTIFIER=1 \
-    gh --version 2>/dev/null </dev/null) || return 1
-  case $gcb_v in 'gh version '[0-9]*' '*) ;; *) return 1 ;; esac
-  gcb_v=${gcb_v#gh version }
-  gcb_v=${gcb_v%% *}
-  case $gcb_v in *[!0-9.]*|*..*|*.) return 1 ;; [0-9]*.[0-9]*) ;; *) return 1 ;; esac
-  gcb_major=${gcb_v%%.*} gcb_minor=${gcb_v#*.}
-  gcb_minor=${gcb_minor%%.*}
-  [ "$gcb_major" -gt 2 ] || { [ "$gcb_major" -eq 2 ] && [ "$gcb_minor" -ge 32 ]; }
+  case $1 in *HOME*|*APPDATA*|*GH_CONFIG_DIR*|*alias*|*extension*|*' ext '*|*gh-cache*) return 1 ;; esac
+  case ${HOME-} in /*) ;; *) return 1 ;; esac
+  for gcb_dir in "${XDG_DATA_HOME-}" "${XDG_CONFIG_HOME-}" "${GH_CONFIG_DIR-}"; do
+    case $gcb_dir in ''|/*) ;; *) return 1 ;; esac
+  done
+  for gcb_dir in "${XDG_DATA_HOME:-$HOME/.local/share}/gh" "$HOME/.local/share/gh" ${LOCALAPPDATA:+"$LOCALAPPDATA/GitHub CLI"}; do
+    if [ -e "$gcb_dir/extensions/gh-cache" ] || [ -L "$gcb_dir/extensions/gh-cache" ]; then
+      return 1
+    fi
+  done
+  for gcb_cfg in "${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}/config.yml" "$HOME/.config/gh/config.yml" ${APPDATA:+"$APPDATA/GitHub CLI/config.yml"}; do
+    [ -e "$gcb_cfg" ] || [ -L "$gcb_cfg" ] || continue
+    [ -f "$gcb_cfg" ] && [ -r "$gcb_cfg" ] || return 1
+    while IFS= read -r gcb_line || [ -n "$gcb_line" ]; do
+      case $gcb_line in *cache*) return 1 ;; esac
+    done <"$gcb_cfg"
+  done
 }
 
 search_operand_spans() {
   sos_ghcache=
-  case $1 in *gh*cache*) if gh_cache_builtin; then sos_ghcache=1; fi ;; esac
+  case $1 in *gh*cache*) if gh_cache_builtin "$1"; then sos_ghcache=1; fi ;; esac
   printf '%s\n' "$1" | LC_ALL=C awk -v grep_env="${GREP_OPTIONS-}" -v rg_env="${RIPGREP_CONFIG_PATH-}" -v cd_ok="$(path_entries_absolute && echo 1)" -v mode="${2-}" \
     -v home_ok="$(home_is_plain_path && echo 1)" -v gh_cache="$sos_ghcache" \
     -v inert_names="$INERT_SEGMENT_COMMANDS_ERE" "$AWK_INERT_COMMAND"'
@@ -11014,7 +11022,7 @@ $jq_records
             api|'run view'|'run list'|'pr view'|'pr list'|'pr checks'|'pr status'|\
             'issue view'|'issue list'|'issue status'|'release view'|'release list'|\
             'repo view'|'repo list') ;;
-            'cache list') gh_cache_builtin || jq_ghok=0 ;;
+            'cache list') gh_cache_builtin "$jq_orig" || jq_ghok=0 ;;
             *) jq_ghok=0 ;;
           esac
           case "$jq_ghprev" in
@@ -13318,7 +13326,7 @@ bash_matches_deny_path() {
 bash_deny_path_scan() {
   deny_cmd=$1
   gcb_memo=
-  case "$deny_cmd" in *gh*cache*) if gh_cache_builtin; then gcb_memo=1; else gcb_memo=0; fi ;; esac
+  case "$deny_cmd" in *gh*cache*) if gh_cache_builtin "$deny_cmd"; then gcb_memo=1; else gcb_memo=0; fi ;; esac
   case "$deny_cmd" in
     *"\\
 "*) deny_cmd=$(shell_join_line_continuations "$deny_cmd") ;;

@@ -12,9 +12,10 @@
 # "both_hosts", one that passes and one that blocks, also run in Codex's shape.
 # A row marked "both_policies" runs under AGENT_GUARD_INFRA_FAILURE_MODE=closed
 # and =open instead of the default, since neither may change its decision.
-# A stand-in gh on PATH prints the version a row sets in gh_version (2.104.0
-# when unset) in gh's banner, the text after "raw:" alone, or fails for
-# "none": gh cache is built in only from 2.32 on.
+# A row may set gh_state to put a gh-cache extension (ext-*), a config file
+# that names cache (alias-*), an unreadable config file or a relative gh
+# directory variable in place for that row: on a gh older than 2.32 an alias
+# or extension gets `gh cache`. benign-config writes a config without one.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 GUARD=${AGENT_GUARD_TEST_BINARY:-$ROOT/plugins/agent-guard/bin/agent-guard}
@@ -23,11 +24,7 @@ CASE_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-gh-segments.XXXXXX") || exit 
 trap 'rm -rf "$CASE_ROOT"' EXIT HUP INT TERM
 export HOME="$CASE_ROOT/home" AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
-mkdir -p "$CASE_ROOT/ghbin" || exit 1
-printf '%s\n' '#!/bin/sh' '[ "$GH_STANDIN_VERSION" != none ] || exit 1' \
-  'case $GH_STANDIN_VERSION in raw:*) printf "%s\n" "${GH_STANDIN_VERSION#raw:}"; exit 0 ;; esac' \
-  'printf "gh version %s (2026-01-01)\n" "$GH_STANDIN_VERSION"' >"$CASE_ROOT/ghbin/gh" \
-  && chmod +x "$CASE_ROOT/ghbin/gh" || exit 1
+unset XDG_DATA_HOME XDG_CONFIG_HOME GH_CONFIG_DIR LOCALAPPDATA APPDATA
 mkdir -p "$HOME" "$CASE_ROOT/work"
 failed=0
 checked=0
@@ -52,7 +49,31 @@ jq -c '.[]' "$FIXTURE" >"$CASE_ROOT/cases" || exit 1
 while IFS= read -r row; do
   expected=$(printf '%s' "$row" | jq -r '.expected_status')
   prefix=$(printf '%s' "$row" | jq -r '.path_prefix // empty')
-  ghv=$(printf '%s' "$row" | jq -r '.gh_version // "2.104.0"')
+  state=$(printf '%s' "$row" | jq -r '.gh_state // empty')
+  xdgd= xdgc= ghc= lad= apd= mk= cfg=
+  case "$state" in
+    '') ;;
+    ext-home) mk=$HOME/.local/share/gh/extensions/gh-cache ;;
+    ext-xdg) xdgd=$CASE_ROOT/gh-state/data mk=$CASE_ROOT/gh-state/data/gh/extensions/gh-cache ;;
+    ext-localappdata) lad=$CASE_ROOT/gh-state/lad mk="$CASE_ROOT/gh-state/lad/GitHub CLI/extensions/gh-cache" ;;
+    alias-home) cfg=$HOME/.config/gh/config.yml ;;
+    alias-xdg-config) xdgc=$CASE_ROOT/gh-state/config cfg=$CASE_ROOT/gh-state/config/gh/config.yml ;;
+    alias-gh-config-dir) ghc=$CASE_ROOT/gh-state/ghc cfg=$CASE_ROOT/gh-state/ghc/config.yml ;;
+    alias-appdata) apd=$CASE_ROOT/gh-state/apd cfg="$CASE_ROOT/gh-state/apd/GitHub CLI/config.yml" ;;
+    config-unreadable) mk=$HOME/.config/gh/config.yml ;;
+    benign-config) cfg=$HOME/.config/gh/config.yml ;;
+    relative-xdg-data) xdgd=data ;;
+    relative-gh-config-dir) ghc=ghc ;;
+    *) printf 'not ok - unknown gh_state %s\n' "$state"; exit 1 ;;
+  esac
+  [ -z "$mk" ] || mkdir -p "$mk" || exit 1
+  if [ -n "$cfg" ]; then
+    mkdir -p "${cfg%/*}" || exit 1
+    case "$state" in
+      benign-config) printf 'git_protocol: https\naliases:\n    co: pr checkout\n' >"$cfg" ;;
+      *) printf 'git_protocol: https\naliases:\n    cache: "!cat"\n' >"$cfg" ;;
+    esac || exit 1
+  fi
   name=$(printf '%s' "$row" | jq -r '.id + " (" + .classification + "): " + .description')
   # An empty host list would skip the row without a failure.
   hosts=$(printf '%s' "$row" | jq -r 'if .both_hosts == true then "claude codex" else "claude" end') \
@@ -74,7 +95,7 @@ while IFS= read -r row; do
     esac
     checked=$((checked + 1))
     printf '%s' "$row" | jq -c --arg d "$CASE_ROOT/work" "$shape" \
-      | PATH="${prefix:+$prefix:}$CASE_ROOT/ghbin:$PATH" GH_STANDIN_VERSION=$ghv AGENT_GUARD_INFRA_FAILURE_MODE=$policy AGENT_GUARD_HOOK_HOST=$host "$GUARD" hook-pre-tool >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
+      | PATH="${prefix:+$prefix:}$PATH" XDG_DATA_HOME=$xdgd XDG_CONFIG_HOME=$xdgc GH_CONFIG_DIR=$ghc LOCALAPPDATA=$lad APPDATA=$apd AGENT_GUARD_INFRA_FAILURE_MODE=$policy AGENT_GUARD_HOOK_HOST=$host "$GUARD" hook-pre-tool >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
     status=$?
     # A shell error in the hook exits 0 under the default infrastructure
     # policy, so a must-pass row also needs a clean stderr.
@@ -89,6 +110,7 @@ while IFS= read -r row; do
     fi
   done
   done
+  rm -rf "$CASE_ROOT/gh-state" "$HOME/.local/share/gh" "$HOME/.config/gh"
 done <"$CASE_ROOT/cases"
 printf '%s gh program segment checks, %s failed\n' "$checked" "$failed"
 [ "$failed" -eq 0 ]

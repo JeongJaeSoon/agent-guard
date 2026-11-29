@@ -868,8 +868,8 @@
   {
     "id": "bash-gh-jq-cache-any-subcommand-shell",
     "rule": "gh --jq on gh cache (item 158): only cache list is a query, in the first-pipeline rewrite",
-    "old": "            'cache list') gh_cache_builtin || jq_ghok=0 ;;\n",
-    "new": "            'cache '*) gh_cache_builtin || jq_ghok=0 ;;\n",
+    "old": "            'cache list') gh_cache_builtin \"$jq_orig\" || jq_ghok=0 ;;\n",
+    "new": "            'cache '*) gh_cache_builtin \"$jq_orig\" || jq_ghok=0 ;;\n",
     "tests": [
       "tests/gh-program-segments.sh"
     ]
@@ -886,52 +886,52 @@
   {
     "id": "bash-gh-cache-shell-unchecked",
     "rule": "bash_neutralize_first_pipeline (item 158): the rewrite asks gh_cache_builtin before cache list counts",
-    "old": "            'cache list') gh_cache_builtin || jq_ghok=0 ;;\n",
+    "old": "            'cache list') gh_cache_builtin \"$jq_orig\" || jq_ghok=0 ;;\n",
     "new": "            'cache list') ;;\n",
     "tests": [
       "tests/gh-program-segments.sh"
     ]
   },
   {
-    "id": "bash-gh-cache-version-ignored",
-    "rule": "gh_cache_builtin (item 158): cache list counts as built in only on a gh that says 2.32 or later",
-    "old": "  [ \"$gcb_major\" -gt 2 ] || { [ \"$gcb_major\" -eq 2 ] && [ \"$gcb_minor\" -ge 32 ]; }\n",
-    "new": "  :\n",
+    "id": "bash-gh-cache-extension-ignored",
+    "rule": "gh_cache_builtin (item 158): a gh-cache extension keeps cache list programs in the scan",
+    "old": "    if [ -e \"$gcb_dir/extensions/gh-cache\" ] || [ -L \"$gcb_dir/extensions/gh-cache\" ]; then\n      return 1\n",
+    "new": "    if [ -e \"$gcb_dir/extensions/gh-cache\" ] || [ -L \"$gcb_dir/extensions/gh-cache\" ]; then\n      :\n",
     "tests": [
       "tests/gh-program-segments.sh"
     ]
   },
   {
-    "id": "bash-gh-cache-version-off-by-one",
-    "rule": "gh_cache_builtin (item 158): gh 2.31 has no built-in cache command",
-    "old": "[ \"$gcb_minor\" -ge 32 ]",
-    "new": "[ \"$gcb_minor\" -ge 31 ]",
+    "id": "bash-gh-cache-config-ignored",
+    "rule": "gh_cache_builtin (item 158): a gh config line that names cache keeps the scan",
+    "old": "      case $gcb_line in *cache*) return 1 ;; esac\n",
+    "new": "      :\n",
     "tests": [
       "tests/gh-program-segments.sh"
     ]
   },
   {
-    "id": "bash-gh-cache-version-unparsed",
-    "rule": "gh_cache_builtin (item 158): a version that is no number keeps the scan",
-    "old": "  case $gcb_v in *[!0-9.]*|*..*|*.) return 1 ;; [0-9]*.[0-9]*) ;; *) return 1 ;; esac\n",
-    "new": "  case $gcb_v in [0-9]*) ;; *) return 1 ;; esac\n",
+    "id": "bash-gh-cache-config-unreadable",
+    "rule": "gh_cache_builtin (item 158): a gh config that cannot be read keeps the scan",
+    "old": "    [ -f \"$gcb_cfg\" ] && [ -r \"$gcb_cfg\" ] || return 1\n",
+    "new": "    [ -f \"$gcb_cfg\" ] && [ -r \"$gcb_cfg\" ] || continue\n",
     "tests": [
       "tests/gh-program-segments.sh"
     ]
   },
   {
-    "id": "bash-gh-cache-relative-path-probe",
-    "rule": "gh_cache_builtin (item 158): no gh is run through a relative or empty PATH entry",
-    "old": "  path_entries_absolute || return 1\n  gcb_v=$(GH_TELEMETRY",
-    "new": "  gcb_v=$(GH_TELEMETRY",
+    "id": "bash-gh-cache-relative-dir",
+    "rule": "gh_cache_builtin (item 158): a relative gh directory variable keeps the scan",
+    "old": "    case $gcb_dir in ''|/*) ;; *) return 1 ;; esac\n",
+    "new": "    :\n",
     "tests": [
       "tests/gh-program-segments.sh"
     ]
   },
   {
-    "id": "bash-gh-cache-banner-unchecked",
-    "rule": "gh_cache_builtin (item 158): the version needs gh's banner",
-    "old": "  case $gcb_v in 'gh version '[0-9]*' '*) ;; *) return 1 ;; esac\n",
+    "id": "bash-gh-cache-command-words",
+    "rule": "gh_cache_builtin (item 158): a command that can add an alias or extension or move gh directories keeps the scan",
+    "old": "  case $1 in *HOME*|*APPDATA*|*GH_CONFIG_DIR*|*alias*|*extension*|*' ext '*|*gh-cache*) return 1 ;; esac\n",
     "new": "",
     "tests": [
       "tests/gh-program-segments.sh"
