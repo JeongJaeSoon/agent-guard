@@ -59,6 +59,7 @@ changes.
 | `tests/unit-audit-retention.sh` | 10 | 1 | Portable audit filename and retention rules |
 | `tests/unit-nul-redaction.sh` | 3 | 1 | NUL-only masking on supported jq versions |
 | `tests/unit-quoted-words.sh` | 16 | 1 | The shell gate skips the quote-removal pass only for texts the pass returns unchanged |
+| `tests/unit-token-records.sh` | 7 | 1 | Output token records (`detect_output_secret_records`): JWT records, then bearer records, for JWT-only, bearer-only, both, neither, malformed and large output |
 | **Total: 10 suites** | **260** | | |
 
 The suites extract the named functions from the CLI's source layout, reject
