@@ -20,6 +20,7 @@ on:
       # An executable scanner stub the listed tests run, not fixture data.
       - tests/fixtures/mock-gitleaks
       # tests/*.sh covers the listed tests below; --lint requires each by name.
+      - tests/assignment-leftmost.sh
       - tests/bash-path-text-data.sh
       - tests/colon-assignment-equivalence.sh
       - tests/container-session-boundary.sh

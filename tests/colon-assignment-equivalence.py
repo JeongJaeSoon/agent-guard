@@ -37,7 +37,7 @@ def program():
     end = next(i for i, line in enumerate(lines) if line.startswith("    function scan_line("))
     return "\n".join([
         "BEGIN {",
-        *(unquote(first(p)) for p in ("core = ", "qualifier = ", "key = ")),
+        *(unquote(first(p)) for p in ("core = ", "qualifier = ", "key_stem = ", "key = ")),
         'equals_assignment = "="',
         unquote(colon), unquote(reference),
         "}",

@@ -17951,7 +17951,10 @@ secretish_env_values() {
       # common real-credential names. Bare PATH/PWD remain excluded; compound
       # _pat/_pwd keys keep their intended coverage.
       qualifier = "([_-](id|ids|value|val|hash|b64|base64|hex|enc|encrypted|encoded|raw|str|string|pem|cert|json|prod|production|dev|development|staging|stage|test|local|old|new|current|primary|secondary|backup|main|default|[0-9]+))*"
-      key = "[a-z0-9_.-]*(" core "|[_-](pat|pwd))" qualifier
+      # What every assignment pattern below holds: text without a match of
+      # key_stem has no key, so no pattern built on key matches it.
+      key_stem = "(" core "|[_-](pat|pwd))"
+      key = "[a-z0-9_.-]*" key_stem qualifier
       # `(` and `[` open an argument or subscript list, so an assignment can
       # begin immediately after one (`wrap(secret_key=<secret>)`). `:` is here
       # for the serialized-log leaf a tool returns as JSON: in a
@@ -19772,6 +19775,9 @@ secretish_env_values() {
       scan_line_once(line)
       line_depth = 0
       if (!whole || probe_found) return
+      # The copy holds no key the line does not hold, so without one the
+      # second reading has nothing to add.
+      if (tolower(line) !~ key_stem) return
       copy = line
       # A locator is short; the cap keeps locator_length off a long line.
       n = locator_length(substr(copy, 1, 1024))
@@ -19851,6 +19857,9 @@ secretish_env_values() {
       key_scan_source = rest
       while (length(rest) > 0) {
         low = tolower(rest)
+        # No key, no assignment: the same exit as when no pattern matches,
+        # without matching each pattern against the whole text.
+        if (low !~ key_stem) break
         find_assignment(low, "=")
         eq_start = assignment_start
         eq_length = assignment_length
