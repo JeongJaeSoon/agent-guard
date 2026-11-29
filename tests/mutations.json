@@ -913,7 +913,25 @@
   {
     "id": "bash-gh-cache-version-unparsed",
     "rule": "gh_cache_builtin (item 158): a version that is no number keeps the scan",
-    "old": "  case $gcb_v in [0-9]*.[0-9]*) ;; *) return 1 ;; esac\n",
+    "old": "  case $gcb_v in *[!0-9.]*|*..*|*.) return 1 ;; [0-9]*.[0-9]*) ;; *) return 1 ;; esac\n",
+    "new": "  case $gcb_v in [0-9]*) ;; *) return 1 ;; esac\n",
+    "tests": [
+      "tests/gh-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-gh-cache-relative-path-probe",
+    "rule": "gh_cache_builtin (item 158): no gh is run through a relative or empty PATH entry",
+    "old": "  path_entries_absolute || return 1\n  gcb_v=$(GH_TELEMETRY",
+    "new": "  gcb_v=$(GH_TELEMETRY",
+    "tests": [
+      "tests/gh-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-gh-cache-banner-unchecked",
+    "rule": "gh_cache_builtin (item 158): the version needs gh's banner",
+    "old": "  case $gcb_v in 'gh version '[0-9]*' '*) ;; *) return 1 ;; esac\n",
     "new": "",
     "tests": [
       "tests/gh-program-segments.sh"

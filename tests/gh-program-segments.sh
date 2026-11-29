@@ -13,7 +13,8 @@
 # A row marked "both_policies" runs under AGENT_GUARD_INFRA_FAILURE_MODE=closed
 # and =open instead of the default, since neither may change its decision.
 # A stand-in gh on PATH prints the version a row sets in gh_version (2.104.0
-# when unset), or fails for "none": gh cache is built in only from 2.32 on.
+# when unset) in gh's banner, the text after "raw:" alone, or fails for
+# "none": gh cache is built in only from 2.32 on.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 GUARD=${AGENT_GUARD_TEST_BINARY:-$ROOT/plugins/agent-guard/bin/agent-guard}
@@ -23,7 +24,9 @@ trap 'rm -rf "$CASE_ROOT"' EXIT HUP INT TERM
 export HOME="$CASE_ROOT/home" AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 mkdir -p "$CASE_ROOT/ghbin" || exit 1
-printf '%s\n' '#!/bin/sh' '[ "$GH_STANDIN_VERSION" != none ] || exit 1' 'printf "gh version %s (2026-01-01)\n" "$GH_STANDIN_VERSION"' >"$CASE_ROOT/ghbin/gh" \
+printf '%s\n' '#!/bin/sh' '[ "$GH_STANDIN_VERSION" != none ] || exit 1' \
+  'case $GH_STANDIN_VERSION in raw:*) printf "%s\n" "${GH_STANDIN_VERSION#raw:}"; exit 0 ;; esac' \
+  'printf "gh version %s (2026-01-01)\n" "$GH_STANDIN_VERSION"' >"$CASE_ROOT/ghbin/gh" \
   && chmod +x "$CASE_ROOT/ghbin/gh" || exit 1
 mkdir -p "$HOME" "$CASE_ROOT/work"
 failed=0

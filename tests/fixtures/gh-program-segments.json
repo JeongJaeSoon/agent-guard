@@ -45,6 +45,34 @@
     "command": "gh cache list --json key --jq '.[].key'"
   },
   {
+    "id": "ver-glued-garbage",
+    "both_policies": true,
+    "gh_version": "2.32garbage",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a version token with more than digits and dots",
+    "command": "gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "ver-no-banner",
+    "both_policies": true,
+    "gh_version": "raw:2.40.0",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a version without gh's banner",
+    "command": "gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "ver-relative-path-entry",
+    "both_policies": true,
+    "gh_version": "2.104.0",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a relative PATH entry could find a gh the working tree holds",
+    "command": "gh cache list --json key --jq '.[].key'",
+    "path_prefix": "bin"
+  },
+  {
     "id": "ver-2-32-cache-list",
     "both_policies": true,
     "gh_version": "2.32.0",
