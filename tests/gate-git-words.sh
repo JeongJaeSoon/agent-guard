@@ -207,44 +207,29 @@ for words_cmd in 'tool "hello world" push' 'curl -H "Accept: text/plain" "https:
   plain "$words_cmd"
 done
 
-# What the command text settles. A quoted word that starts as an option git
-# takes before its subcommand is that option. Braces the command spells
-# once, with no quote or backslash in it, are joined with the text before
-# and behind them as the shell joins them. A word spelled whole between
-# quotes, in a command with no other pattern character, is its text. And
-# the value of an option is a guess at a program: it counts with a literal
-# commit or push behind it.
+# A quoted word that starts as an option is an option of git, not its
+# subcommand, which may still follow. The value of an option is a guess at
+# a program: it counts with a literal commit or push behind it. Braces that
+# span words are no expansion, and a range in a list is text.
 flag - 'tool git "--git-dir=$AGX" commit -n -m x'
 flag - 'tool git "--git-dir=$AGX" "$AGY" -n'
 flag - 'tool git --git-dir=$AGX -n'
 unknown 'tool git "--frobnicate=$AGX" log -n 5'
-flag - 'cp file{git,push} dest; tool {git,push} --no-verify'
-flag - "echo 'tool{git,push}'; tool {git,\"push\"} --no-verify"
-flag - 'tool gi{t,x} push --no-verify "$AGX"'
-flag - 'tool g{i,}t push --no-verify "$AGX"'
-flag - 'tool gi{s..u} push --no-verify "$AGX"'
-flag - 'tool ""g?t"" push --no-verify'
-flag - 'echo "g?t"; tool g?t push --no-verify'
-flag - "echo \"g?t\"; tool g''?t push --no-verify"
+unknown 'find . -exec git "--git-dir=$AGX" log -n 5 \;'
 flag - 'tool gi{u..s} push --no-verify'
-flag - 'tool gi{T..t} push --no-verify'
 flag - 'tool gi{t..t} push --no-verify'
-flag - 'echo "/usr/bin/gi[t]"; tool "/usr"/bin/gi[t] push --no-verify'
 flag - 'tool --exec=git -C /tmp push --no-verify'
-for words_cmd in 'find . -exec git "--git-dir=$AGX" log -n 5 \;' 'cp file{git,push} dest' 'cp {git,push}rc dest' \
-  'cp pre{git,push}post dest' 'mv "g?t" push' "tool '*' commit" 'cargo new --vcs=git "$AGX"' \
-  'docker exec --user=git "$AGX" ls' 'rsync --exclude=git-push src dst' 'mv "g?t" push && ls "*.txt"' \
-  'cp gi{a..b} push' 'cp gi{a..b} push "$AGX"' 'cp gi{a..a} push'; do
+for words_cmd in 'cargo new --vcs=git "$AGX"' 'docker exec --user=git "$AGX" ls' 'rsync --exclude=git-push src dst' \
+  'cp {git, push} backup/' 'cp gi{a..z,x} push'; do
   plain "$words_cmd"
 done
-# What cannot be told apart: a pattern character behind a backslash, or
-# quoted in a command that holds the same character elsewhere; braces with
-# text before them in a command that holds a quote; a path named push behind
-# an option whose value is git; and paths named git and commit around an
+# What the records do not tell apart: a pattern character that is quoted,
+# text glued to braces, the letters a range yields, a path named push behind
+# an option whose value is git, and paths named git and commit around an
 # option with a value.
-unknown 'cp file{git,push} "dest"'
-unknown 'mv "g*" push; ls "*.txt"'
-unknown 'mv g\?t push'
+unknown 'mv "g?t" push'
+unknown 'cp file{git,push} dest'
+unknown 'cp gi{a..b} push'
 unknown 'rsync --exclude=git push backup/'
 unknown 'rsync git --exclude old commit backup/'
 
@@ -651,9 +636,6 @@ for words_shell in sh bash dash zsh; do
   truth "$words_shell" - 'git-ran push --no-verify' 'runner gi[t] push --no-verify'
   truth "$words_shell" - 'git-ran push --no-verify' "runner g''it push --no-verify"
   truth "$words_shell" - 'git-ran push --no-verify' 'runner gi\t push --no-verify'
-  # Empty quotes around a pattern leave it in effect; quotes around it do not.
-  truth "$words_shell" - 'git-ran push --no-verify' 'runner ""g?t"" push --no-verify'
-  truth "$words_shell" - '' 'runner "g?t" push --no-verify'
 done
 for words_shell in bash zsh; do
   truth "$words_shell" - 'git-ran push --no-verify' 'runner {git,push} --no-verify'

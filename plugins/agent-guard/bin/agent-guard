@@ -14833,11 +14833,11 @@ git_gate_fallback_scan() {
             git_gate_fallback_hit "$gfb_word"
             continue
             ;;
-          # A quoted word that starts as an option is one option of git,
-          # never its subcommand: one git takes before the subcommand
-          # leaves the reading as it is.
+          # A quoted word that starts as an option is an option of git, not
+          # its subcommand, which may still follow.
           14-*)
-            git_runs_past_option "$gfb_word" || git_gate_fallback_hit "$gfb_word"
+            git_gate_fallback_hit "$gfb_word"
+            gfb_git=1
             continue
             ;;
           # A subcommand only run time knows may be commit, the one that
@@ -14909,32 +14909,21 @@ git_gate_fallback_scan() {
     # A pattern names the files it matches: one that can match git is a
     # word only run time knows. One with no `*` that matches git-commit or
     # git-push is that file; with one it matches any file that starts or ends so.
-    # A word whose pattern characters are quoted for certain is its text.
     case "$gfb_name" in
       *[*?[]*)
-        gfb_match=
         if git_gate_name_may_be_git "$gfb_name"; then
-          gfb_match=git
+          gfb_unknown=1
         else
           case "$gfb_name" in
             *'*'*) ;;
             *)
               for gfb_file in git-commit git-push; do
                 # shellcheck disable=SC2254
-                case "$gfb_file" in $gfb_name) gfb_match=$gfb_file; break ;; esac
+                case "$gfb_file" in $gfb_name) gfb_name=$gfb_file; break ;; esac
               done
               ;;
           esac
         fi
-        # Reading the command for the quotes of the word costs more than
-        # the match, so it comes last and only for a word that matched.
-        case "$gfb_kind:$gfb_match" in
-          0:?*) ! git_gate_pattern_quoted "$gfb_word" || gfb_match= ;;
-        esac
-        case "$gfb_match" in
-          git) gfb_unknown=1 ;;
-          ?*) gfb_name=$gfb_match ;;
-        esac
         ;;
     esac
     if [ "$gfb_unknown" -eq 1 ]; then
@@ -14954,11 +14943,10 @@ git_gate_fallback_scan() {
   git_gate_fallback_subst "$gfb_text"
 }
 
-# Set gfb_name to the file literal word $1 names where a command takes the
-# word as a program: the text after its last slash, the name behind the
-# equals sign of the zsh word =name, or the value of an option written
-# -o=VALUE, which may be the program that option runs; gfb_guess is 1 for
-# that last one.
+# Set gfb_name to the file literal word $1 names where a command takes it as
+# a program: the text after its last slash, or the name behind the equals
+# sign of the zsh word =name. The value of an option written -o=VALUE is a
+# guess at the program that option runs: gfb_guess is then 1.
 git_gate_literal_name() {
   gfb_guess=0
   case "$1" in
@@ -14966,44 +14954,6 @@ git_gate_literal_name() {
     -*=*) gfb_name=${1#*=}; gfb_guess=1 ;;
     *) gfb_name=${1#=} ;;
   esac
-}
-
-# Succeed when the pattern characters of literal word $1 are quoted for
-# certain: the command spells the word whole between quotes, the first of
-# them where a word starts, and holds none of the word's pattern characters
-# anywhere else, which any other spelling of the word with a pattern in
-# effect needs. A quote behind a blank inside a quoted text closes that
-# text, but the word there then holds the blank and is another word.
-git_gate_pattern_quoted() {
-  # The same word again, as in a long list of operands, has the same answer.
-  [ "$1" != "${gpq_word-}" ] || return "$gpq_status"
-  gpq_word=$1
-  gpq_status=1
-  gpq_text=$cmd
-  gpq_found=0
-  gpq_nl='
-'
-  for gpq_spelled in "\"$1\"" "'$1'"; do
-    while :; do
-      case "$gpq_text" in *"$gpq_spelled"*) ;; *) break ;; esac
-      # Each spelling is another pass over the command: past a few, the
-      # word stays a pattern.
-      [ "$gpq_found" -lt 8 ] || return 1
-      gpq_before=${gpq_text%%"$gpq_spelled"*}
-      case "$gpq_before" in
-        ''|*[\ \	\;\&\|\(\<\>\`]|*"$gpq_nl") ;;
-        *) return 1 ;;
-      esac
-      gpq_text=$gpq_before${gpq_text#*"$gpq_spelled"}
-      gpq_found=$((gpq_found + 1))
-    done
-  done
-  [ "$gpq_found" -gt 0 ] || return 1
-  for gpq_char in '*' '?' '['; do
-    case "$1:$gpq_text" in *"$gpq_char"*:*"$gpq_char"*) return 1 ;; esac
-  done
-  gpq_status=0
-  return 0
 }
 
 # Succeed when file name $1, which may be a pattern, is or can match git in
@@ -15021,44 +14971,23 @@ git_gate_literal_may_be_git() {
   git_gate_name_may_be_git "$gfb_name"
 }
 
-# Set gbr_word to a pattern for the letters brace range $1 yields (a..e, with
-# or without a step, which is not read): the letters between its ends, in
-# either order, the letter itself where the ends are one, or any one
-# character where they differ in case.
-git_gate_brace_range() {
-  gbg_from=${1%%.*}
-  gbg_to=${1#?..}
-  gbg_to=${gbg_to%%.*}
-  [ "$gbg_from" != "$gbg_to" ] || { gbr_word=$gbg_from; return; }
-  for gbg_letters in abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ; do
-    case "$gbg_letters" in
-      *"$gbg_from"*"$gbg_to"*) gbr_word="[$gbg_from-$gbg_to]"; return ;;
-      *"$gbg_to"*"$gbg_from"*) gbr_word="[$gbg_to-$gbg_from]"; return ;;
-    esac
-  done
-  gbr_word='?'
-}
-
 # Read the records behind a `3{` ($2 on) as a brace expansion, with $1 the
 # literal word right before the brace, if any. Succeed when they are one:
-# words up to the closing brace with a comma or a `..` among them, and no
+# one word, so no two records in a row, with a comma or a `..` in it and no
 # separator, which a command group holds. gbr_count is then the number of
-# records to drop, and gbr_words the words it yields, one record a line; a
-# letter range is a pattern (git_gate_brace_range). Where the command holds no quote and
-# no backslash and spells the braces once, its text tells whether the words
-# before and behind the braces belong to them, and the words are exact.
-# Elsewhere the records do not tell a blank there from none: the words are
-# those between the commas, nested braces flattened. gbr_git is set when
-# one of the words can be git, in that second reading alone or with either
-# neighbour. Where git takes the word behind, gbr_count includes that word.
+# records to drop and gbr_words the words between the commas, one record a
+# line, nested braces flattened; a letter range alone in its braces is any
+# one character. The records do not tell whether the words around the
+# braces are glued to them: gbr_git is set when a word can be git alone or
+# with either neighbour, and gbr_count takes the word behind where git
+# needs it.
 git_gate_fallback_braces() {
   gbr_left=$1
   shift
   gbr_count=0
   gbr_depth=1
   gbr_list=0
-  gbr_plain=1
-  gbr_inner=
+  gbr_seen=0
   gbr_words=
   gbr_right=
   for gbr_record in "$@"; do
@@ -15071,66 +15000,32 @@ git_gate_fallback_braces() {
     fi
     gbr_count=$((gbr_count + 1))
     case "$gbr_record" in
-      '3{') gbr_depth=$((gbr_depth + 1)); gbr_plain=0; continue ;;
-      '3}') gbr_depth=$((gbr_depth - 1)); continue ;;
+      '3{') gbr_depth=$((gbr_depth + 1)); gbr_seen=0; continue ;;
+      '3}') gbr_depth=$((gbr_depth - 1)); gbr_seen=0; continue ;;
       0';'|0'&&'|0'||'|0'|'|[!014]*) return 1 ;;
     esac
+    [ "$gbr_seen" -eq 0 ] || return 1
+    gbr_seen=1
     gbr_kind=${gbr_record%"${gbr_record#?}"}
     gbr_rest=${gbr_record#?}
-    [ "$gbr_kind" = 0 ] || gbr_plain=0
-    gbr_inner=$gbr_rest
-    case "$gbr_rest" in *,*|*..*) gbr_list=1 ;; esac
+    case "$gbr_rest" in
+      [A-Za-z]..[A-Za-z]|[A-Za-z]..[A-Za-z]..*) gbr_list=1; gbr_rest='?' ;;
+      *,*|*..*) gbr_list=1 ;;
+    esac
     while :; do
       gbr_word=${gbr_rest%%,*}
       case "$gbr_word" in
-        [A-Za-z]..[A-Za-z]|[A-Za-z]..[A-Za-z]..*) git_gate_brace_range "$gbr_word"; gbr_word=0$gbr_word ;;
-        *[\$\`]*) gbr_word=$gbr_kind$gbr_word ;;
-        ?*) gbr_word=0$gbr_word ;;
+        '') ;;
+        *[\$\`]*) gbr_words="$gbr_words$gbr_kind$gbr_word
+" ;;
+        *) gbr_words="${gbr_words}0$gbr_word
+" ;;
       esac
-      [ -z "$gbr_word" ] || gbr_words="$gbr_words$gbr_word
-"
       case "$gbr_rest" in *,*) gbr_rest=${gbr_rest#*,} ;; *) break ;; esac
     done
   done
   [ "$gbr_depth$gbr_list" = 01 ] || return 1
   gbr_git=
-  gbr_spelled="{$gbr_inner}"
-  gbr_nl='
-'
-  gbr_exact=0
-  [ "$gbr_plain$gbr_count" != 12 ] || case "$cmd" in
-    *[\\\'\"]*|*"$gbr_spelled"*"$gbr_spelled"*) ;;
-    *"$gbr_spelled"*)
-      gbr_exact=1
-      case "${cmd%%"$gbr_spelled"*}" in
-        ''|*[\ \	\;\&\|\(\<\>\`]|*"$gbr_nl") gbr_left= ;;
-        *) [ -n "$gbr_left" ] || gbr_exact=0 ;;
-      esac
-      case "${cmd#*"$gbr_spelled"}" in
-        ''|[\ \	\;\&\|\)\<\>\`]*|"$gbr_nl"*) gbr_right= ;;
-        *) [ -n "$gbr_right" ] || gbr_exact=0 ;;
-      esac
-      ;;
-  esac
-  if [ "$gbr_exact" -eq 1 ]; then
-    gbr_words=
-    gbr_rest=$gbr_inner
-    while :; do
-      gbr_word=${gbr_rest%%,*}
-      case "$gbr_word" in
-        [A-Za-z]..[A-Za-z]|[A-Za-z]..[A-Za-z]..*) git_gate_brace_range "$gbr_word" ;;
-      esac
-      gbr_word=$gbr_left$gbr_word$gbr_right
-      if [ -n "$gbr_word" ]; then
-        gbr_words="${gbr_words}0$gbr_word
-"
-        ! git_gate_literal_may_be_git "$gbr_word" || gbr_git=1
-      fi
-      case "$gbr_rest" in *,*) gbr_rest=${gbr_rest#*,} ;; *) break ;; esac
-    done
-    [ -z "$gbr_right" ] || gbr_count=$((gbr_count + 1))
-    return 0
-  fi
   gbr_ifs=$IFS
   IFS='
 '
@@ -16194,21 +16089,7 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
       [ "$git_external_known" -eq 1 ] && git_has_external "$1" && exit 1
       exit 2
     )
-    # Whether the fallback has anything to look for in this command: the
-    # letters git, an expansion, a pattern or a brace. A quote or a backslash
-    # may part those letters (g''it): the records hold each word without
-    # them, and a word that still holds one there is code or text of its
-    # own, which may part them again. Asked once: joining the records for
-    # every command of a long line costs more than the scan it saves.
-    git_fb_want=0
-    case "$cmd" in
-      *[Gg][Ii][Tt]*|*[\$\`]*|*[\*\?\[\{]*) git_fb_want=1 ;;
-      *[\\\'\"]*)
-        case "$*" in
-          *[Gg][Ii][Tt]*|*[\\\'\"]*) git_fb_want=1 ;;
-        esac
-        ;;
-    esac
+    git_fb_want=
     while [ "$#" -gt 0 ]; do
       record=$1
       record_kind=${record%"${record#?}"}
@@ -16854,9 +16735,26 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
               # A command the gate does not know may still run git commit or
               # push from its arguments. A quoted NAME=value word (5) names
               # no command that exists.
-              # It finds one where the command has anything to look for
-              # (git_fb_want). A quoted word that reaches this point names
-              # its file ("$DIR/runner") and is such a command too.
+              # It finds one behind the letters git, an expansion, a
+              # pattern or a brace. A quote or a backslash may part those
+              # letters (g''it): the records hold each word without them,
+              # and a word that still holds one there is code or text of
+              # its own. Asked once, for all the records from here on. A
+              # quoted word that reaches this point names its file
+              # ("$DIR/runner") and is such a command too.
+              case "$git_fb_want" in
+                '')
+                  git_fb_want=0
+                  case "$cmd" in
+                    *[Gg][Ii][Tt]*|*[\$\`]*|*[\*\?\[\{]*) git_fb_want=1 ;;
+                    *[\\\'\"]*)
+                      case "$*" in
+                        *[Gg][Ii][Tt]*|*[\\\'\"]*) git_fb_want=1 ;;
+                      esac
+                      ;;
+                  esac
+                  ;;
+              esac
               case "$record_kind$git_fb_skip$git_fb_want" in
                 [04]01)
                   git_fb_found=0
