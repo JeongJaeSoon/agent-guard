@@ -482,6 +482,8 @@ done
 # and the output envelope, never the decision.
 HOST=codex
 flag - 'find . -exec "$AGX" push --no-verify \;'
+flag - './echo git push --no-verify'
+unknown 'tool g?t push'
 unknown 'find . -exec "$AGX" push \;'
 scanned '=git commit -m x'
 scanned 'git-commit -m x'
