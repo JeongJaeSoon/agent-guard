@@ -904,8 +904,17 @@
   {
     "id": "bash-gh-cache-config-ignored",
     "rule": "gh_cache_builtin (item 158): a gh config line that names cache keeps the scan",
-    "old": "      case $gcb_line in *cache*) return 1 ;; esac\n",
-    "new": "      :\n",
+    "old": "    LC_ALL=C grep -q -e cache -e '\\\\' -e '!!' -e '!<' -e '^%' -e '[^\t -~]' \"$gcb_cfg\"\n",
+    "new": "    LC_ALL=C grep -q -e xcachex -e '\\\\' -e '!!' -e '!<' -e '^%' -e '[^\t -~]' \"$gcb_cfg\"\n",
+    "tests": [
+      "tests/gh-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-gh-cache-config-encoded",
+    "rule": "gh_cache_builtin (item 158): an escape, tag, directive or byte outside ASCII in a gh config keeps the scan",
+    "old": "    LC_ALL=C grep -q -e cache -e '\\\\' -e '!!' -e '!<' -e '^%' -e '[^\t -~]' \"$gcb_cfg\"\n",
+    "new": "    LC_ALL=C grep -q -e cache \"$gcb_cfg\"\n",
     "tests": [
       "tests/gh-program-segments.sh"
     ]

@@ -15,7 +15,9 @@
 # A row may set gh_state to put a gh-cache extension (ext-*), a config file
 # that names cache (alias-*), an unreadable config file or a relative gh
 # directory variable in place for that row: on a gh older than 2.32 an alias
-# or extension gets `gh cache`. benign-config writes a config without one.
+# or extension gets `gh cache`. alias-escaped and alias-tag spell the alias
+# key without the word, config-nonascii holds a byte outside ASCII, and
+# benign-config writes a config without one.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 GUARD=${AGENT_GUARD_TEST_BINARY:-$ROOT/plugins/agent-guard/bin/agent-guard}
@@ -61,7 +63,7 @@ while IFS= read -r row; do
     alias-gh-config-dir) ghc=$CASE_ROOT/gh-state/ghc cfg=$CASE_ROOT/gh-state/ghc/config.yml ;;
     alias-appdata) apd=$CASE_ROOT/gh-state/apd cfg="$CASE_ROOT/gh-state/apd/GitHub CLI/config.yml" ;;
     config-unreadable) mk=$HOME/.config/gh/config.yml ;;
-    benign-config) cfg=$HOME/.config/gh/config.yml ;;
+    benign-config|alias-escaped|alias-tag|config-nonascii) cfg=$HOME/.config/gh/config.yml ;;
     relative-xdg-data) xdgd=data ;;
     relative-gh-config-dir) ghc=ghc ;;
     *) printf 'not ok - unknown gh_state %s\n' "$state"; exit 1 ;;
@@ -71,6 +73,9 @@ while IFS= read -r row; do
     mkdir -p "${cfg%/*}" || exit 1
     case "$state" in
       benign-config) printf 'git_protocol: https\naliases:\n    co: pr checkout\n' >"$cfg" ;;
+      alias-escaped) printf '%s\n' 'aliases:' '    "c\u0061che": "!cat"' >"$cfg" ;;
+      alias-tag) printf '%s\n' 'aliases:' '    ? !!binary Y2FjaGU=' '    : "!cat"' >"$cfg" ;;
+      config-nonascii) printf '# caf\303\251\nversion: 1\n' >"$cfg" ;;
       *) printf 'git_protocol: https\naliases:\n    cache: "!cat"\n' >"$cfg" ;;
     esac || exit 1
   fi

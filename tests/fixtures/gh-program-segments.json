@@ -63,6 +63,33 @@
     "command": "gh cache list --json key --jq '.[].key'"
   },
   {
+    "id": "state-alias-escaped",
+    "both_policies": true,
+    "gh_state": "alias-escaped",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a gh config alias key spelled with an escape",
+    "command": "gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "state-alias-tag",
+    "both_policies": true,
+    "gh_state": "alias-tag",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a gh config alias key spelled with a binary tag",
+    "command": "gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "state-config-nonascii",
+    "both_policies": true,
+    "gh_state": "config-nonascii",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a gh config with a byte outside ASCII, which may be another encoding",
+    "command": "gh cache list --json key --jq '.[].key'"
+  },
+  {
     "id": "state-config-unreadable",
     "both_policies": true,
     "gh_state": "config-unreadable",

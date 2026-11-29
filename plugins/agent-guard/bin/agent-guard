@@ -9343,9 +9343,10 @@ gh_cache_builtin() {
   for gcb_cfg in "${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}/config.yml" "$HOME/.config/gh/config.yml" ${APPDATA:+"$APPDATA/GitHub CLI/config.yml"}; do
     [ -e "$gcb_cfg" ] || [ -L "$gcb_cfg" ] || continue
     [ -f "$gcb_cfg" ] && [ -r "$gcb_cfg" ] || return 1
-    while IFS= read -r gcb_line || [ -n "$gcb_line" ]; do
-      case $gcb_line in *cache*) return 1 ;; esac
-    done <"$gcb_cfg"
+    # A key written with an escape, a tag, a directive or bytes outside
+    # printable ASCII (another encoding) may decode to cache without the word.
+    LC_ALL=C grep -q -e cache -e '\\' -e '!!' -e '!<' -e '^%' -e '[^	 -~]' "$gcb_cfg"
+    [ "$?" -eq 1 ] || return 1
   done
 }
 
