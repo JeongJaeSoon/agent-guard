@@ -6,11 +6,12 @@ set -u
 # credential, so the prompt guard must pass it and the output masker must keep
 # it. The exemption needs a camelCase Secret name, a colon, an unquoted or
 # backticked uppercase id, and a sentence after it: letters of any script,
-# spaces and sentence punctuation to the end of the line, judged the same way
-# in Korean, Japanese, Chinese, Cyrillic, accented Latin and ASCII. The same
-# id under another credential key, as a YAML scalar, after `=` or in a quoted
-# field, a lowercase or longer id, an id with a token, a digit, a symbol or
-# bytes that are not UTF-8 text after it, and random or vendor-prefixed values
+# ASCII digits, spaces, punctuation and symbols to the end of the line, judged
+# the same way in Korean, Japanese, Chinese, Cyrillic, accented Latin and
+# ASCII. The same id under another credential key, as a YAML scalar, after
+# `=` or in a quoted field, a lowercase or longer id, an id with a token in
+# the sentence, with a digit outside ASCII, an invisible character or bytes
+# that are not UTF-8 text after it, and random or vendor-prefixed values
 # after the same key stay blocked and masked.
 # Kept out of tests/run.sh: the monolith is already near ShellCheck's memory
 # limit in CI, so each added line there risks the Lint job.
@@ -106,8 +107,8 @@ prompt_case 0 'ten-character team key' "${setter}: WORKSPACES-12 참고"
 prompt_case 0 'six-digit number' "${setter}: AB-123456 참고"
 prompt_case 0 'two-syllable particle' "${setter}: AB-12에서 확인"
 prompt_case 0 'backticked id with a trailing comma' "${setter}: \`AB-12,\` 참고"
-# One rule for every script. After the id comes a sentence: letters, spaces
-# and sentence punctuation to the end of the line. Each language gets the same
+# One rule for every script. After the id comes a sentence: letters, digits,
+# spaces, punctuation and symbols to the end of the line. Each language gets the same
 # shapes: a list item, a backticked id, and the id kept in tool output next to
 # a real value that is masked. Where a language puts no space after the id,
 # the sentence is glued to it.
@@ -228,22 +229,54 @@ prompt_case 2 'an ideographic full stop glued to the id' "${setter}: AB-1234。"
 for tail in ' ...' ' !?' ' ()' ' 。' ' 、' ' …' ' «»' ' (see the notes)' ' 「参照」' '、参照する'; do
   detector_row 2 "punctuation after the id:$tail" "${setter}: AB-1234$tail"
 done
-# A digit or a symbol anywhere in the sentence keeps masking, in every script.
-prompt_case 2 'a digit in an ASCII sentence' "${setter}: AB-1234 adds 2 checks"
-prompt_case 2 'a digit in a Korean sentence' "${setter}: AB-1234의 조건 3개"
-detector_row 2 'a digit in a Japanese sentence' "${setter}: AB-1234の第2条件"
-detector_row 2 'a digit in a Chinese sentence' "${setter}: AB-1234的第2个条件"
-detector_row 2 'a digit in a Cyrillic sentence' "${setter}: AB-1234 добавляет 2 проверки"
-detector_row 2 'a digit in an accented sentence' "${setter}: AB-1234 décrit 2 critères"
-prompt_case 2 'a symbol in the sentence' "${setter}: AB-1234 see a_b"
-for sym in '#' = / _ '|' '$' '<' '>' '*' @ '{' '}' '[' ']' + '~' % '&' '^' '`'; do
-  detector_row 2 "the symbol $sym in the sentence" "${setter}: AB-1234 see a${sym}b"
+# A sentence holds counts, versions and symbols in every script: a digit or a
+# symbol is sentence text. The first three are ticket lines as their owner
+# writes them; a count glued to a letter may start one.
+prompt_case 0 'a count glued to a letter starts the sentence' "${setter}: 94S-2044 2차 수정"
+prompt_case 0 'a count in a Korean sentence' "${setter}: AB-1234 PR 3개 머지"
+prompt_case 0 'a version in a Korean sentence' "${setter}: AB-1234 v3.16.4 배포"
+prompt_case 0 'a digit in an ASCII sentence' "${setter}: AB-1234 adds 2 checks"
+prompt_case 0 'a digit in a glued Korean sentence' "${setter}: AB-1234의 조건 3개"
+prompt_case 0 'an issue number and a version' "${setter}: PROJ-42 fixes #12 (v1.2)."
+detector_row 0 'a digit in a Japanese sentence' "${setter}: AB-1234の第2条件"
+detector_row 0 'a digit in a Chinese sentence' "${setter}: AB-1234的第2个条件"
+detector_row 0 'a digit in a Cyrillic sentence' "${setter}: AB-1234 добавляет 2 проверки"
+detector_row 0 'a digit in an accented sentence' "${setter}: AB-1234 décrit 2 critères"
+detector_row 0 'a link, a path, a date and a short commit id' "${setter}: AB-1234 see https://example.test/owner/repo/pull/735, tests/run.sh, 2026-11-29 and $(printf 'c0%s' "$rnd" | cut -c1-12)"
+detector_row 0 'a long word without a digit' "${setter}: AB-1234 see Datenschutzgrundverordnung here"
+for sym in '#' = / _ '|' '$' '<' '>' '*' @ '{' '}' '[' ']' + '~' % '&' '^' '`' '"' '\'; do
+  detector_row 0 "the symbol $sym in the sentence" "${setter}: AB-1234 see a${sym}b"
 done
-# Characters that are neither a letter of a script nor sentence punctuation:
-# invisible and format characters, lookalike digits and letters, symbols,
-# private-use characters, and the replacement character jq writes for bytes
-# that are not UTF-8. Glued to the id or inside the sentence, each keeps
-# masking.
+# The start stays strict: a number that no letter is glued to does not start
+# a sentence, and neither does a count before a mark of a script.
+detector_row 2 'a decimal number after the id' "${setter}: AB-1234 1.2 버전 배포"
+detector_row 2 'a count before a mark of a script' "${setter}: AB-1234 2। 참고"
+# What masks a sentence is a token in it: a long run of ASCII letters and
+# digits. Each of the sentences above with one in it keeps masking.
+hex40=$(printf '%s%s' "$rnd" "$rnd" | cut -c1-40)
+b64=$(printf 'aB3d%s' "$(printf '%s' "$rnd" | base64 | cut -c1-28)")
+mixed24=$(printf 'Zq%s' "$rnd" | cut -c1-24)
+token_in() { # $1 kind, $2 token
+  prompt_case 2 "$1 after a count glued to a letter" "${setter}: 94S-2044 2차 수정 $2"
+  detector_row 2 "$1 in a count sentence" "${setter}: AB-1234 PR 3개 머지 $2"
+  detector_row 2 "$1 in a version sentence" "${setter}: AB-1234 v3.16.4 배포 ($2)"
+  detector_row 2 "$1 in an ASCII sentence" "${setter}: AB-1234 adds 2 checks to $2."
+  detector_row 2 "$1 in a glued Korean sentence" "${setter}: AB-1234의 조건 3개 $2"
+  prompt_case 2 "$1 next to an issue number" "${setter}: PROJ-42 fixes #12 (v1.2) with $2."
+}
+token_in 'forty hex characters' "$hex40"
+token_in 'thirty-two base64 characters' "$b64"
+token_in 'twenty-four mixed characters' "$mixed24"
+# The limit, both sides: twenty characters with a digit among them. A name
+# with a digit in it is shorter, and a long word has no digit.
+detector_row 0 'nineteen hex characters' "${setter}: AB-1234 see $(printf 'f0%s' "$rnd" | cut -c1-19) here"
+detector_row 2 'twenty hex characters' "${setter}: AB-1234 see $(printf 'f0%s' "$rnd" | cut -c1-20) here"
+detector_row 0 'names with a digit in them' "${setter}: AB-1234 moves Base64Encoder and getUserById2 to OAuth2Client"
+# Characters that are neither a letter of a script nor a visible mark:
+# invisible and format characters, lookalike digits and letters, numbers of
+# any other kind, private-use characters, and the replacement character jq
+# writes for bytes that are not UTF-8. Glued to the id or inside the
+# sentence, each keeps masking.
 not_text() { # $1 name, $2 the character as printf octal escapes
   ch=$(printf "$2")
   detector_row 2 "$1 glued to the id" "${setter}: AB-1234${ch}참고"
@@ -252,16 +285,44 @@ not_text() { # $1 name, $2 the character as printf octal escapes
 not_text 'a zero-width space' '\342\200\213'
 not_text 'a right-to-left override' '\342\200\256'
 not_text 'a no-break space' '\302\240'
-not_text 'an emoji' '\360\237\224\221'
 not_text 'a fullwidth digit' '\357\274\221'
 not_text 'a fullwidth Latin letter' '\357\274\241'
 not_text 'a fullwidth small Latin letter' '\357\275\201'
 not_text 'a mathematical bold letter' '\360\235\220\200'
 not_text 'a private-use character' '\356\200\200'
 not_text 'the replacement character' '\357\277\275'
-not_text 'a multiplication sign' '\303\227'
-not_text 'an arrow' '\342\206\222'
 not_text 'a byte order mark' '\357\273\277'
+not_text 'a variation selector with no symbol before it' '\357\270\217'
+not_text 'a zero-width joiner' '\342\200\215'
+not_text 'a soft hyphen' '\302\255'
+not_text 'a word joiner' '\342\201\240'
+not_text 'a blank Braille pattern' '\342\240\200'
+not_text 'a circled digit' '\342\221\240'
+not_text 'a dingbat digit' '\342\235\266'
+not_text 'a fraction' '\302\275'
+not_text 'a superscript digit' '\302\262'
+not_text 'a Roman numeral' '\342\205\243'
+# A visible symbol or punctuation mark outside ASCII is sentence text like an
+# ASCII one: it continues a sentence and starts none, and a token next to it
+# keeps masking. A symbol may carry the variation selector that makes it an
+# emoji.
+symbol_rows() { # $1 name, $2 the character
+  detector_row 0 "$1 inside the sentence" "${setter}: AB-1234 참고 $2 한다"
+  detector_row 0 "$1 inside a glued sentence" "${setter}: AB-1234의 조건 $2 참고"
+  detector_row 2 "$1 glued to the id" "${setter}: AB-1234${2}참고"
+  detector_row 2 "$1 after the id" "${setter}: AB-1234 $2 참고"
+  detector_row 2 "$1 next to a token" "${setter}: AB-1234 참고 $2 $hex40"
+}
+symbol_rows 'an arrow' '→'
+symbol_rows 'a multiplication sign' '×'
+symbol_rows 'a reference mark' '※'
+symbol_rows 'a won sign' '₩'
+symbol_rows 'a baht sign' '฿'
+symbol_rows 'a check mark' '✅'
+symbol_rows 'a squared unit' '㎡'
+symbol_rows 'an emoji' "$(printf '\360\237\224\221')"
+symbol_rows 'an emoji with its variation selector' "$(printf '\342\232\240\357\270\217')"
+prompt_case 0 'an arrow and a check mark in the sentence' "${setter}: AB-1234 A안 → B안 변경 ✅"
 prompt_case 2 'a zero-width space glued to the id' "${setter}: AB-1234$(printf '\342\200\213')참고"
 prompt_case 2 'the replacement character in the sentence' "${setter}: AB-1234 참고$(printf '\357\277\275')한다"
 # Bytes that are not UTF-8 reach the detector from tool output as they are,
@@ -279,20 +340,28 @@ raw_row 'an overlong three-byte form' ' abc\340\200\257'
 raw_row 'a surrogate' ' abc\355\240\200'
 raw_row 'a code point past U+10FFFF' ' abc\364\220\200\200'
 raw_row 'a byte no UTF-8 text holds' ' abc\377'
-# A backslash or a double quote is not sentence text. Only when the key sits
-# inside a string does the string end the sentence, at an escaped line break
-# or at its closing quote; any other escape there keeps masking.
+raw_row 'a stray byte inside a glued word' '\354\235\230\200abc'
+raw_row 'a stray byte after a glued word' '\354\235\230 abc\200def'
+# Inside a string the sentence ends where the string ends it, at an escaped
+# line break or at its closing quote, and what follows is not read. Anywhere
+# else a quote or a backslash is a symbol and the whole line is read, so a
+# token behind either keeps masking.
 prompt_case 2 'an escaped line break outside a string' "${setter}: AB-1234 see\\nf0${rnd}"
 prompt_case 2 'a quoted token after the sentence' "${setter}: AB-1234 see \"f0${rnd}\""
 detector_row 2 'a closing quote outside a string' "${setter}: AB-1234 see\", f0${rnd}"
 detector_row 2 'an escaped line break outside a string, glued' "${setter}: AB-1234の条件\\nf0${rnd}"
-detector_row 2 'a quote inside the sentence' "${setter}: AB-1234 see\"x"
-detector_row 2 'a backslash inside the sentence' "${setter}: AB-1234 see\\x"
-prompt_case 2 'an escaped digit in a string' "{\"t\":\"${setter}: AB-1234 see\\u0033\"}"
+detector_row 0 'a quote inside the sentence' "${setter}: AB-1234 see\"x"
+detector_row 0 'a backslash inside the sentence' "${setter}: AB-1234 see\\x"
+prompt_case 0 'an escaped digit in a string' "{\"t\":\"${setter}: AB-1234 see\\u0033\"}"
 detector_row 2 'an escaped tab in a string' "{\"t\":\"${setter}: AB-1234 see\\tf0${rnd}\"}"
 detector_row 2 'an escaped quote in a string' "{\"t\":\"${setter}: AB-1234 see \\\"f0${rnd}\\\"\"}"
 detector_row 2 'an escaped backslash in a string' "{\"t\":\"${setter}: AB-1234 see\\\\nf0${rnd}\"}"
-detector_row 2 'an escaped digit in a glued sentence in a string' "{\"t\":\"${setter}: AB-1234の条件\\u0033\"}"
+detector_row 0 'an escaped digit in a glued sentence in a string' "{\"t\":\"${setter}: AB-1234の条件\\u0033\"}"
+detector_row 2 'an escaped tab in a glued sentence in a string' "{\"t\":\"${setter}: AB-1234の条件\\tf0${rnd}\"}"
+detector_row 0 'a token on the next line of a string' "{\"body\":\"${setter}: AB-12 adds a check.\\nf0${rnd}\"}"
+detector_row 0 'a token on the next line of a string, glued' "{\"body\":\"${setter}: AB-12の条件に従う。\\nf0${rnd}\"}"
+detector_row 0 'a token in the next member' "{\"a\":\"${setter}: AB-12 adds a check\",\"b\":\"f0${rnd}\"}"
+detector_row 0 'a token in the next member, glued' "{\"a\":\"${setter}: AB-12の条件に従う。\",\"b\":\"f0${rnd}\"}"
 # Backticks hold the id alone: text glued to it inside them is part of a
 # literal, and the sentence comes after the closing backtick.
 prompt_case 2 'text glued to the id inside backticks' "${json_key}: \`PROJ-42の条件\`"
@@ -320,7 +389,7 @@ detector_row 2 'a sentence over the limit' "${setter}: AB-12$(words 900)"
 detector_row 2 'a glued run over the limit' "${setter}: AB-12$(awk 'BEGIN { for (i = 0; i < 1400; i++) printf "\354\235\230" }')"
 detector_row 0 'a short sentence in a long JSON string' "{\"b\":\"${setter}: AB-12 adds a check.\\n$(words 1200)\"}"
 # A digit is a digit in every script, and a block that holds a script also
-# holds numbers, symbols and characters that show nothing: none is text.
+# holds numbers and characters that show nothing: neither is text.
 wide_rows() { # $1 name, $2 the character
   detector_row 2 "$1 glued to the id" "${setter}: AB-1234$2"
   detector_row 2 "$1 in the sentence" "${setter}: AB-1234 참고 $2 한다"
@@ -331,7 +400,6 @@ wide_rows 'a Thai digit' '๓'
 wide_rows 'an Ethiopic number' '፫'
 wide_rows 'the ideographic zero' '〇'
 wide_rows 'a circled number' '㉑'
-wide_rows 'a currency sign' '฿'
 wide_rows 'a Hangul filler' "$(printf '\343\205\244')"
 wide_rows 'an Arabic letter mark' "$(printf '\330\234')"
 prompt_case 2 'an Arabic-Indic digit glued to the id' "${setter}: AB-1234٣"
@@ -364,8 +432,11 @@ mask_case 'a token after the id: the id is masked' \
   "${setter}: PROJ-42 f0${rnd}" '' 'PROJ-42'
 mask_case 'a token glued to the id is masked' \
   "${setter}: PROJ-42f0${rnd}" '' "f0${rnd}"
-mask_case 'a digit in the sentence: the id is masked' \
-  "${setter}: PROJ-42 adds 2 checks" '' 'PROJ-42'
+mask_case 'a count and a version in the sentence: id stays, real value is masked' \
+  "${setter}: 94S-2044 2차 수정, v3.16.4 배포
+api_secret: ${rnd}Zq" '94S-2044' "${rnd}Zq"
+mask_case 'a token in the same sentence: the id is masked' \
+  "${setter}: 94S-2044 2차 수정 ${hex40}" '' '94S-2044'
 mask_case 'the line in a JSON string: id stays, real value is masked' \
   "{\"body\":\"- ${setter}: 94S-1650의 수용 조건을 따른다.\\n\"}
 api_secret: ${rnd}Zq" '94S-1650' "${rnd}Zq"

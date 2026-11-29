@@ -4007,8 +4007,8 @@
   {
     "id": "issue-ref-sentence-anchor",
     "rule": "issue_reference: the sentence after the id runs to the end of the line",
-    "old": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z])(\" wide_letter \"|[A-Za-z \\t]|\" sentence_mark \")*$\"",
-    "new": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z])(\" wide_letter \"|[A-Za-z \\t]|\" sentence_mark \")*\"",
+    "old": "issue_sentence = \"^[0-9]*(\" wide_letter \"|[A-Za-z])(\" wide_letter \"|[\\t -~]|\" sentence_mark \")*$\"",
+    "new": "issue_sentence = \"^[0-9]*(\" wide_letter \"|[A-Za-z])(\" wide_letter \"|[\\t -~]|\" sentence_mark \")*\"",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4016,17 +4016,8 @@
   {
     "id": "issue-ref-sentence-start",
     "rule": "issue_reference: the sentence starts with a letter",
-    "old": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z])(\"",
-    "new": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z .-])(\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-sentence-digit",
-    "rule": "issue_reference: a digit is not sentence text",
-    "old": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z])(\" wide_letter \"|[A-Za-z \\t]|\"",
-    "new": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z])(\" wide_letter \"|[A-Za-z0-9 \\t]|\"",
+    "old": "issue_sentence = \"^[0-9]*(\" wide_letter \"|[A-Za-z])(\"",
+    "new": "issue_sentence = \"^[0-9]*(\" wide_letter \"|[A-Za-z .-])(\"",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4034,17 +4025,8 @@
   {
     "id": "issue-ref-rest-anchor",
     "rule": "issue_reference: the line after a glued word is a sentence to its end",
-    "old": "issue_rest = \"^(\" wide_letter \"|[A-Za-z \\t]|\" sentence_mark \")*$\"",
-    "new": "issue_rest = \"^(\" wide_letter \"|[A-Za-z \\t]|\" sentence_mark \")*\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-rest-digit",
-    "rule": "issue_reference: a digit after a glued word is not sentence text",
-    "old": "issue_rest = \"^(\" wide_letter \"|[A-Za-z \\t]|\"",
-    "new": "issue_rest = \"^(\" wide_letter \"|[A-Za-z0-9 \\t]|\"",
+    "old": "issue_rest = \"^(\" wide_letter \"|[\\t -~]|\" sentence_mark \")*$\"",
+    "new": "issue_rest = \"^(\" wide_letter \"|[\\t -~]|\" sentence_mark \")*\"",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4052,8 +4034,8 @@
   {
     "id": "issue-ref-glued-anchor",
     "rule": "issue_reference: text glued to the id is a sentence to its end",
-    "old": "\"|[A-Za-z]|\" sentence_mark \")*$\"",
-    "new": "\"|[A-Za-z]|\" sentence_mark \")*\"",
+    "old": "\"|[!-~]|\" sentence_mark \")*$\"",
+    "new": "\"|[!-~]|\" sentence_mark \")*\"",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4132,17 +4114,17 @@
   },
   {
     "id": "issue-ref-latin1-marks",
-    "rule": "sentence_mark: of U+0080 to U+00BF only the quotes and inverted marks are punctuation",
-    "old": "\\302[\\241\\253\\267\\273\\277]",
-    "new": "\\302[\\200-\\277]",
+    "rule": "sentence_mark: of U+00A0 to U+00BF the space, the soft hyphen, the digits and the fractions are no marks",
+    "old": "\\302[\\241-\\251\\253\\254\\256-\\261\\264\\266-\\270\\273\\277]",
+    "new": "\\302[\\240-\\277]",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
   },
   {
     "id": "issue-ref-general-punctuation",
-    "rule": "sentence_mark: of U+2000 to U+203F only dashes, quotes and the ellipsis are punctuation",
-    "old": "\\342\\200[\\220-\\225\\230-\\237\\246]",
+    "rule": "sentence_mark: of U+2000 to U+203F the spaces and the format characters are no marks",
+    "old": "\\342\\200[\\220-\\247\\260-\\277]",
     "new": "\\342\\200[\\200-\\277]",
     "tests": [
       "tests/prompt-issue-reference.sh"
@@ -4177,27 +4159,27 @@
   },
   {
     "id": "issue-ref-in-string",
-    "rule": "issue_reference: a string ends the sentence only when the key sits inside one",
-    "old": "if (quotes % 2 == 0) return 0",
-    "new": "if (0) return 0",
+    "rule": "issue_reference: a string ends the sentence when the key sits inside one",
+    "old": "if (quotes % 2 == 1) {",
+    "new": "if (0) {",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
   },
   {
     "id": "issue-ref-escape-tail",
-    "rule": "issue_reference: of the escapes only a line break ends the sentence",
-    "old": "match(tail, /\\\\[nr]|\"/)",
-    "new": "match(tail, /\\\\.|\"/)",
+    "rule": "issue_reference: in a string an escaped line break ends the sentence",
+    "old": "match(tail, /^([^\\\\\"]|\\\\[^nr])*/)",
+    "new": "match(tail, /^([^\\\\\"]|\\\\.)*/)",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
   },
   {
     "id": "issue-ref-escape-glued",
-    "rule": "issue_reference: of the escapes only a line break ends a glued sentence",
-    "old": "match(glued, /\\\\[nr]|\"/)",
-    "new": "match(glued, /\\\\.|\"/)",
+    "rule": "issue_reference: in a string an escaped line break ends a glued sentence",
+    "old": "match(glued, /^([^\\\\\"]|\\\\[^nr])*/)",
+    "new": "match(glued, /^([^\\\\\"]|\\\\.)*/)",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4259,7 +4241,7 @@
   {
     "id": "issue-ref-glued-ascii-mark",
     "rule": "issue_reference: an ASCII mark after a glued word opens a comment or the next field",
-    "old": "if (tail ~ /^[.,;!?:'\\''()-]/) return 0",
+    "old": "if (tail ~ /^[!-\\/:-@[-`{-~]/) return 0",
     "new": "if (0) return 0",
     "tests": [
       "tests/prompt-issue-reference.sh"
@@ -4304,8 +4286,8 @@
   {
     "id": "issue-ref-mark-start-tail",
     "rule": "issue_reference: no sentence starts with a mark of a script",
-    "old": "(glued == \"\" ? tail : glued) ~ starts_with_mark",
-    "new": "glued ~ starts_with_mark",
+    "old": "before = (glued == \"\") ? tail : glued",
+    "new": "before = glued",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4313,8 +4295,8 @@
   {
     "id": "issue-ref-mark-start-glued",
     "rule": "issue_reference: no glued sentence starts with a mark of a script",
-    "old": "(glued == \"\" ? tail : glued) ~ starts_with_mark",
-    "new": "tail ~ starts_with_mark",
+    "old": "before = (glued == \"\") ? tail : glued",
+    "new": "before = tail",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4342,6 +4324,186 @@
     "rule": "issue_reference: a glued run longer than 4096 bytes is no sentence",
     "old": "if (length(glued) > 4096) return 0",
     "new": "if (0) return 0",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-count-start",
+    "rule": "issue_reference: a count glued to a letter may start the sentence",
+    "old": "issue_sentence = \"^[0-9]*(\"",
+    "new": "issue_sentence = \"^(\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-number-start",
+    "rule": "issue_reference: a number that no letter is glued to starts no sentence",
+    "old": "issue_sentence = \"^[0-9]*(\"",
+    "new": "issue_sentence = \"^[0-9 .]*(\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-sentence-ascii",
+    "rule": "issue_reference: every printable ASCII character is sentence text",
+    "old": "\"|[A-Za-z])(\" wide_letter \"|[\\t -~]|\"",
+    "new": "\"|[A-Za-z])(\" wide_letter \"|[A-Za-z \\t]|\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-rest-ascii",
+    "rule": "issue_reference: every printable ASCII character is sentence text after a glued word",
+    "old": "issue_rest = \"^(\" wide_letter \"|[\\t -~]|\"",
+    "new": "issue_rest = \"^(\" wide_letter \"|[A-Za-z \\t]|\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-glued-text",
+    "rule": "issue_reference: every printable ASCII character is sentence text in a glued word",
+    "old": "\"|[!-~]|\"",
+    "new": "\"|[A-Za-z]|\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-outside-string",
+    "rule": "issue_reference: outside a string an escape or a quote ends no sentence",
+    "old": "if (quotes % 2 == 1) {",
+    "new": "if (1) {",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-escape-tail-any",
+    "rule": "issue_reference: in a string only an escaped line break ends the sentence",
+    "old": "match(tail, /^([^\\\\\"]|\\\\[^nr])*/)",
+    "new": "match(tail, /^[^\\\\\"]*/)",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-escape-glued-any",
+    "rule": "issue_reference: in a string only an escaped line break ends a glued sentence",
+    "old": "match(glued, /^([^\\\\\"]|\\\\[^nr])*/)",
+    "new": "match(glued, /^[^\\\\\"]*/)",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-count-strip",
+    "rule": "issue_reference: a count before a mark of a script starts no sentence",
+    "old": "sub(/^[0-9]+/, \"\", before)",
+    "new": "sub(/^[0-9]+$/, \"\", before)",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-token-run",
+    "rule": "issue_reference: a token in the sentence keeps masking",
+    "old": "if (token_run(glued \" \" tail)) return 0",
+    "new": "if (0) return 0",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-token-length",
+    "rule": "token_run: twenty characters make a token",
+    "old": "length(runs[i]) >= 20",
+    "new": "length(runs[i]) >= 21",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-token-short",
+    "rule": "token_run: nineteen characters make no token",
+    "old": "length(runs[i]) >= 20",
+    "new": "length(runs[i]) >= 19",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-token-digit",
+    "rule": "token_run: a run without a digit is a word",
+    "old": "&& runs[i] ~ /[0-9]/) return 1",
+    "new": ") return 1",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-word-joiner",
+    "rule": "sentence_mark: of U+2040 to U+207F the format characters are no marks",
+    "old": "\\342\\201[\\200-\\236]",
+    "new": "\\342\\201[\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-number-forms",
+    "rule": "sentence_mark: a fraction or a Roman numeral is a number, not a symbol",
+    "old": "\\342\\205[\\200-\\204\\212-\\215\\217]",
+    "new": "\\342\\205[\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-enclosed-digits",
+    "rule": "sentence_mark: a circled digit is a number, not a symbol",
+    "old": "\\342\\221[\\200-\\237]",
+    "new": "\\342\\221[\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-dingbat-digits",
+    "rule": "sentence_mark: a dingbat digit is a number, not a symbol",
+    "old": "\\342\\235[\\200-\\265]",
+    "new": "\\342\\235[\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-braille",
+    "rule": "sentence_mark: a Braille pattern may show nothing",
+    "old": "\\342[\\207-\\220\\224-\\234\\237\\244-\\257][\\200-\\277]",
+    "new": "\\342[\\207-\\220\\224-\\234\\237-\\257][\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-selector-alone",
+    "rule": "sentence_mark: the variation selector follows a symbol only",
+    "old": ")(\\357\\270\\217)?|",
+    "new": "|\\357\\270\\217)|",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-selector",
+    "rule": "sentence_mark: a symbol may carry its variation selector",
+    "old": ")(\\357\\270\\217)?|",
+    "new": ")|",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]

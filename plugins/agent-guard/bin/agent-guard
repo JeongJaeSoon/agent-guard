@@ -18037,37 +18037,46 @@ secretish_env_values() {
       name_stem_n = split("password passwd passphrase secret token credential apikey accesskey privatekey signingkey encryptionkey sessionkey bearer webhook", name_stem, " ")
       # A Hangul syllable, U+AC00 to U+D7A3, as UTF-8 bytes.
       hangul = "(\352[\260-\277][\200-\277]|[\353\354][\200-\277][\200-\277]|\355[\200-\235][\200-\277]|\355\236[\200-\243])"
-      # Running text for issue_reference, as UTF-8 bytes. A letter outside
-      # ASCII is a character of a block that holds a script: U+00C0 to U+1FFF
-      # without the two signs of Latin-1, U+2C00 to U+2DFF (Glagolitic to
-      # Ethiopic), U+3040 to U+D7FF (kana to Hangul)
-      # without the enclosed and squared symbols of U+3200 to U+33FF, the
-      # iteration marks of the CJK punctuation block, and the CJK ideographs
-      # of U+F900 to U+FAFF and of planes 2 and 3, and halfwidth katakana.
-      # A mark is sentence
-      # punctuation: the ASCII marks, the Latin-1 quotes and inverted marks,
-      # dashes, curly quotes and the ellipsis, the space, stops, brackets and
-      # dashes of the CJK punctuation block, and the fullwidth sentence marks.
-      # Two tables refine the blocks by Unicode 17.0 category. wide_not_text
-      # is what a block holds besides text: every number (N*), the symbols
-      # (Sc, Sm, So), the format characters (Cf), the space (Zs), and the
-      # fillers and joiners that show nothing (U+034F, U+115F, U+1160,
-      # U+17B4, U+17B5, U+180B to U+180F, U+3164). wide_continues is what
-      # only continues a sentence: the punctuation (P*), the combining marks
-      # (M*) and the modifier symbols (Sk) of the blocks, so no sentence
-      # starts with one. A code point the blocks hold that Unicode has not
-      # assigned reads as a letter. Anything else is not text: a digit of any
-      # script, a symbol, a control or format character, the rest of U+2000
-      # to U+2FFF, a letter of a script outside the blocks, a private-use,
-      # emoji or styled character, and every byte sequence that is not UTF-8.
+      # Running text for issue_reference, as UTF-8 bytes. Every printable
+      # ASCII character is text: a token in it is told by its shape
+      # (token_run), not by a digit or a symbol. A letter outside ASCII is a
+      # character of a block that holds a script: U+00C0 to U+1FFF without
+      # the two signs of Latin-1, U+2C00 to U+2DFF (Glagolitic to Ethiopic),
+      # U+3040 to U+D7FF (kana to Hangul) without the enclosed and squared
+      # symbols of U+3200 to U+33FF, the iteration marks of the CJK
+      # punctuation block, the CJK ideographs of U+F900 to U+FAFF and of
+      # planes 2 and 3, and halfwidth katakana. A mark outside ASCII is
+      # visible punctuation or a symbol (P*, Sc, Sk, Sm, So by Unicode 17.0
+      # category, and what Unicode has not assigned there): of Latin-1, of
+      # U+2010 to U+205E, of the currency, letterlike, arrow, mathematical,
+      # technical, box, shape, dingbat and enclosed CJK blocks (U+20A0 to
+      # U+20BF, U+2100 to U+214F, U+2190 to U+245F, U+2500 to U+27FF, U+2900
+      # to U+2BFF, U+3200 to U+33FF) and of the pictographs of U+1F000 to
+      # U+1FAFF, each with the variation selector U+FE0F after it or not;
+      # then the space, stops, brackets and dashes of the CJK punctuation
+      # block, and the fullwidth sentence marks.
+      # Two tables refine the letter blocks by category. wide_not_text is
+      # what a block holds besides text: every number (N*), the format
+      # characters (Cf), the space (Zs), and the fillers and joiners that
+      # show nothing (U+034F, U+115F, U+1160, U+17B4, U+17B5, U+180B to
+      # U+180F, U+3164). wide_continues is what only continues a sentence:
+      # the punctuation (P*), the combining marks (M*) and the symbols (S*)
+      # of the blocks, so no sentence starts with one. A code point the
+      # blocks hold that Unicode has not assigned reads as a letter.
+      # Anything else outside ASCII is not text: a digit of any other kind
+      # (of another script, fullwidth, circled, a fraction), a fullwidth or
+      # styled letter, a control or format character, a space other than
+      # the ideographic one, a Braille pattern, a letter of a script outside
+      # the blocks, a private-use character, and every byte sequence that
+      # is not UTF-8.
       wide_letter = "\303[\200-\226\230-\266\270-\277]|[\304-\337][\200-\277]|\340[\240-\277][\200-\277]|\341[\200-\277][\200-\277]|\342[\260-\267][\200-\277]|\343\200[\205\206\261-\265\273\274]|\343[\201-\207\220-\277][\200-\277]|[\344-\354][\200-\277][\200-\277]|\355[\200-\237][\200-\277]|\357[\244-\253][\200-\277]|\357\275[\246-\277]|\357\276[\200-\237]|\360[\240-\277][\200-\277][\200-\277]"
-      sentence_mark = "[.,;!?:'\''()-]|\302[\241\253\267\273\277]|\342\200[\220-\225\230-\237\246]|\343\200[\200-\203\210-\221\224-\237\260\275]|\357\274[\201\210\211\214\216\232\233\237]"
-      wide_not_text = "[\315\334]\217|\317\266|\322\202|\326[\215-\217]|\330[\200-\210\213\216\217\234]|\331[\240-\251]|\333[\235\236\251\260-\271\275\276]|\337[\200-\211\266\276\277]|\340\242[\220\221]|\340\243\242|\340[\245\251\263\267][\246-\257]|\340\247[\246-\257\262-\273]|\340\253[\246-\257\261]|\340\255[\246-\260\262-\267]|\340\257[\246-\272]|\340\261[\246-\257\270-\277]|\340\265[\217\230-\236\246-\271]|\340\270\277|\340[\271\273][\220-\231]|\340\274[\201-\203\223\225-\227\232-\264\266\270]|\340\276[\276\277]|\340\277[\200-\205\207-\214\216\217\225-\230]|\341\201[\200-\211]|\341\202[\220-\231\236\237]|\341\205[\237\240]|\341\215[\251-\274]|\341\216[\220-\231]|\341\231\255|\341\232\200|\341\233[\256-\260]|\341\236[\264\265]|\341\237[\233\240-\251\260-\271]|\341\240[\213-\231]|\341\245[\200\206-\217]|\341\247[\220-\232\236-\277]|\341[\252\261][\200-\211\220-\231]|\341\255[\220-\231\241-\252\264-\274]|\341\256[\260-\271]|\342\263[\245-\252\275]|\343\205\244|\343\206[\220-\237]|\343\207[\200-\245\257]|\344\267[\200-\277]|\352\222[\220-\277]|\352\223[\200-\206]|\352\230[\240-\251]|\352\233[\246-\257]|\352\240[\250-\253\260-\271]|\352\243[\220-\231]|\352\244[\200-\211]|\352\247[\220-\231\260-\271]|\352\251[\220-\231\267-\271]|\352\257[\260-\271]"
-      wide_continues = "\313[\202-\205\222-\237\245-\253\255\257-\277]|\314[\200-\277]|\315[\200-\216\220-\257\265\276]|\316[\204\205\207]|\322[\203-\211]|\325[\232-\237]|\326[\211\212\221-\277]|\327[\200-\207\263\264]|\330[\211\212\214\215\220-\233\235-\237]|\331[\213-\237\252-\255\260]|\333[\224\226-\234\237-\244\247\250\252-\255]|\334[\200-\215\221\260-\277]|\335[\200-\212]|\336[\246-\260]|\337[\253-\263\267-\271\275]|\340\240[\226-\231\233-\243\245-\247\251-\255\260-\276]|\340\241[\231-\233\236]|\340\242[\210\227-\237]|\340\243[\212-\241\243-\277]|\340\244[\200-\203\272-\274\276\277]|\340\245[\200-\217\221-\227\242-\245\260]|\340[\246\250\252\254][\201-\203\274\276\277]|\340\247[\200-\204\207\210\213-\215\227\242\243\275\276]|\340\251[\200-\202\207\210\213-\215\221\260\261\265\266]|\340\253[\200-\205\207-\211\213-\215\242\243\260\272-\277]|\340\255[\200-\204\207\210\213-\215\225-\227\242\243]|\340\256[\202\276\277]|\340\257[\200-\202\206-\210\212-\215\227]|\340\260[\200-\204\274\276\277]|\340\261[\200-\204\206-\210\212-\215\225\226\242\243\267]|\340\262[\201-\204\274\276\277]|\340\263[\200-\204\206-\210\212-\215\225\226\242\243\263]|\340\264[\200-\203\273\274\276\277]|\340\265[\200-\204\206-\210\212-\215\227\242\243]|\340\266[\201-\203]|\340\267[\212\217-\224\226\230-\237\262-\264]|\340\270[\261\264-\272]|\340\271[\207-\217\232\233]|\340\272[\261\264-\274]|\340\273[\210-\216]|\340\274[\204-\222\224\230\231\265\267\271-\277]|\340\275[\261-\277]|\340\276[\200-\207\215-\227\231-\274]|\340\277[\206\220-\224\231\232]|\341\200[\253-\276]|\341\201[\212-\217\226-\231\236-\240\242-\244\247-\255\261-\264]|\341\202[\202-\215\217\232-\235]|\341\203\273|\341\215[\235-\250]|\341\220\200|\341\231\256|\341\232[\233\234]|\341\233[\253-\255]|\341\234[\222-\225\262-\266]|\341\235[\222\223\262\263]|\341\236[\266-\277]|\341\237[\200-\226\230-\232\235]|\341\240[\200-\212]|\341\242[\205\206\251]|\341\244[\240-\253\260-\273]|\341\245[\204\205]|\341\250[\227-\233\236\237]|\341\251[\225-\236\240-\274\277]|\341\252[\240-\246\250-\255\260-\277]|\341\253[\200-\235\240-\253]|\341\254[\200-\204\264-\277]|\341\255[\200-\204\216\217\232-\240\253-\263\275-\277]|\341\256[\200-\202\241-\255]|\341\257[\246-\263\274-\277]|\341\260[\244-\267\273-\277]|\341\261[\276\277]|\341\263[\200-\207\220-\250\255\264\267-\271]|\341\267[\200-\277]|\341\276[\275\277]|\341\277[\200\201\215-\217\235-\237\255-\257\275\276]|\342\263[\257-\261\271-\274\276\277]|\342\265[\260\277]|\342\267[\240-\277]|\343\202[\231-\234\240]|\343\203\273|\352\223[\276\277]|\352\230[\215-\217]|\352\231[\257-\276]|\352\232[\236\237]|\352\233[\260-\267]|\352\234[\200-\226\240\241]|\352\236[\211\212]|\352\240[\202\206\213\243-\247\254]|\352\241[\264-\267]|\352\242[\200\201\264-\277]|\352\243[\200-\205\216\217\240-\261\270-\272\274\277]|\352\244[\246-\257]|\352\245[\207-\223\237]|\352\246[\200-\203\263-\277]|\352\247[\200-\215\236\237\245]|\352\250[\251-\266]|\352\251[\203\214\215\234-\237\273-\275]|\352\252[\260\262-\264\267\270\276\277]|\352\253[\201\236\237\253-\261\265\266]|\352\255[\233\252\253]|\352\257[\243-\255]"
+      sentence_mark = "(\302[\241-\251\253\254\256-\261\264\266-\270\273\277]|\303[\227\267]|\342[\207-\220\224-\234\237\244-\257][\200-\277]|\342\200[\220-\247\260-\277]|\342\201[\200-\236]|\342\202[\240-\277]|\342\204[\200\201\203-\206\210\211\224\226-\230\236-\243\245\247\251\256\272\273]|\342\205[\200-\204\212-\215\217]|\342\206[\220-\277]|\342\221[\200-\237]|\342\235[\200-\265]|\342\236[\224-\277]|\343[\213-\217][\200-\277]|\343\210[\200-\237\252-\277]|\343\211[\200-\207\220\240-\277]|\343\212[\212-\260]|\360\237[\200-\203\205-\253][\200-\277]|\360\237\204[\215-\277])(\357\270\217)?|\343\200[\200-\203\210-\221\224-\237\260\275]|\357\274[\201\210\211\214\216\232\233\237]"
+      wide_not_text = "\315\217|\330[\200-\205\234]|\331[\240-\251]|\333[\235\260-\271]|\334\217|\337[\200-\211]|\340[\245\251\253\263\267][\246-\257]|\340[\271\273][\220-\231]|\340\242[\220\221]|\340\243\242|\340\247[\246-\257\264-\271]|\340\255[\246-\257\262-\267]|\340\257[\246-\262]|\340\261[\246-\257\270-\276]|\340\265[\230-\236\246-\270]|\340\274[\240-\263]|\341[\202\255][\220-\231]|\341[\252\261][\200-\211\220-\231]|\341\201[\200-\211]|\341\205[\237\240]|\341\215[\251-\274]|\341\232\200|\341\233[\256-\260]|\341\236[\264\265]|\341\237[\240-\251\260-\271]|\341\240[\213-\231]|\341\245[\206-\217]|\341\247[\220-\232]|\341\256[\260-\271]|\342\263\275|\343\205\244|\343\206[\222-\225]|\352[\243\251][\220-\231]|\352\230[\240-\251]|\352\233[\246-\257]|\352\240[\260-\265]|\352\244[\200-\211]|\352\247[\220-\231\260-\271]|\352\257[\260-\271]"
+      wide_continues = "\313[\202-\205\222-\237\245-\253\255\257-\277]|\314[\200-\277]|\315[\200-\216\220-\257\265\276]|\316[\204\205\207]|\317\266|\322[\202-\211]|\325[\232-\237]|\326[\211\212\215-\217\221-\277]|\327[\200-\207\263\264]|\330[\206-\233\235-\237]|\331[\213-\237\252-\255\260]|\333[\224\226-\234\236-\244\247-\255\275\276]|\334[\200-\215\221\260-\277]|\335[\200-\212]|\336[\246-\260]|\337[\253-\263\266-\271\275-\277]|\340[\246\250\252\254][\201-\203\274\276\277]|\340\240[\226-\231\233-\243\245-\247\251-\255\260-\276]|\340\241[\231-\233\236]|\340\242[\210\227-\237]|\340\243[\212-\241\243-\277]|\340\244[\200-\203\272-\274\276\277]|\340\245[\200-\217\221-\227\242-\245\260]|\340\247[\200-\204\207\210\213-\215\227\242\243\262\263\272\273\275\276]|\340\251[\200-\202\207\210\213-\215\221\260\261\265\266]|\340\253[\200-\205\207-\211\213-\215\242\243\260\261\272-\277]|\340\255[\200-\204\207\210\213-\215\225-\227\242\243\260]|\340\256[\202\276\277]|\340\257[\200-\202\206-\210\212-\215\227\263-\272]|\340\260[\200-\204\274\276\277]|\340\261[\200-\204\206-\210\212-\215\225\226\242\243\267\277]|\340\262[\201-\204\274\276\277]|\340\263[\200-\204\206-\210\212-\215\225\226\242\243\263]|\340\264[\200-\203\273\274\276\277]|\340\265[\200-\204\206-\210\212-\215\217\227\242\243\271]|\340\266[\201-\203]|\340\267[\212\217-\224\226\230-\237\262-\264]|\340\270[\261\264-\272\277]|\340\271[\207-\217\232\233]|\340\272[\261\264-\274]|\340\273[\210-\216]|\340\274[\201-\237\264-\277]|\340\275[\261-\277]|\340\276[\200-\207\215-\227\231-\274\276\277]|\340\277[\200-\214\216-\232]|\341\200[\253-\276]|\341\201[\212-\217\226-\231\236-\240\242-\244\247-\255\261-\264]|\341\202[\202-\215\217\232-\237]|\341\203\273|\341\215[\235-\250]|\341\216[\220-\231]|\341\220\200|\341\231[\255\256]|\341\232[\233\234]|\341\233[\253-\255]|\341\234[\222-\225\262-\266]|\341\235[\222\223\262\263]|\341\236[\266-\277]|\341\237[\200-\226\230-\233\235]|\341\240[\200-\212]|\341\242[\205\206\251]|\341\244[\240-\253\260-\273]|\341\245[\200\204\205]|\341\247[\236-\277]|\341\250[\227-\233\236\237]|\341\251[\225-\236\240-\274\277]|\341\252[\240-\246\250-\255\260-\277]|\341\253[\200-\235\240-\253]|\341\254[\200-\204\264-\277]|\341\255[\200-\204\216\217\232-\277]|\341\256[\200-\202\241-\255]|\341\257[\246-\263\274-\277]|\341\260[\244-\267\273-\277]|\341\261[\276\277]|\341\263[\200-\207\220-\250\255\264\267-\271]|\341\267[\200-\277]|\341\276[\275\277]|\341\277[\200\201\215-\217\235-\237\255-\257\275\276]|\342\263[\245-\252\257-\261\271-\274\276\277]|\342\265[\260\277]|\342\267[\240-\277]|\343\202[\231-\234\240]|\343\203\273|\343\206[\220\221\226-\237]|\343\207[\200-\245\257]|\344\267[\200-\277]|\352\222[\220-\277]|\352\223[\200-\206\276\277]|\352\230[\215-\217]|\352\231[\257-\276]|\352\232[\236\237]|\352\233[\260-\267]|\352\234[\200-\226\240\241]|\352\236[\211\212]|\352\240[\202\206\213\243-\254\266-\271]|\352\241[\264-\267]|\352\242[\200\201\264-\277]|\352\243[\200-\205\216\217\240-\261\270-\272\274\277]|\352\244[\246-\257]|\352\245[\207-\223\237]|\352\246[\200-\203\263-\277]|\352\247[\200-\215\236\237\245]|\352\250[\251-\266]|\352\251[\203\214\215\234-\237\267-\271\273-\275]|\352\252[\260\262-\264\267\270\276\277]|\352\253[\201\236\237\253-\261\265\266]|\352\255[\233\252\253]|\352\257[\243-\255]"
       starts_with_mark = "^(" wide_continues ")"
-      issue_glued = "^(" wide_letter ")(" wide_letter "|[A-Za-z]|" sentence_mark ")*$"
-      issue_sentence = "^(" wide_letter "|[A-Za-z])(" wide_letter "|[A-Za-z \t]|" sentence_mark ")*$"
-      issue_rest = "^(" wide_letter "|[A-Za-z \t]|" sentence_mark ")*$"
+      issue_glued = "^(" wide_letter ")(" wide_letter "|[!-~]|" sentence_mark ")*$"
+      issue_sentence = "^[0-9]*(" wide_letter "|[A-Za-z])(" wide_letter "|[\t -~]|" sentence_mark ")*$"
+      issue_rest = "^(" wide_letter "|[\t -~]|" sentence_mark ")*$"
       # A generated passphrase is four to seven words of letters, so English
       # text after an exempt token reads as prose from this many words on.
       prose_tail_words = 8
@@ -19119,34 +19128,45 @@ secretish_env_values() {
     function page_cursor(assignment) {
       return assignment ~ /(^|[^A-Za-z0-9_.-])["'\''`]?((next|prev|previous)(PageToken|_page_token)|pageToken|page_token)["'\''`]?[ \t]*:$/
     }
+    # A run of ASCII letters and digits that reads as a token, not a word:
+    # twenty or more characters with a digit among them (a hex or base64
+    # value, a key). A version, a count, a date, a short commit id and a
+    # name with a digit in it are shorter; a long word has no digit.
+    function token_run(text, n, runs, i) {
+      n = split(text, runs, /[^A-Za-z0-9]+/)
+      for (i = 1; i <= n; i++)
+        if (length(runs[i]) >= 20 && runs[i] ~ /[0-9]/) return 1
+      return 0
+    }
     # A prose line names a camel- or PascalCase setter or field ending in
     # Secret, then a colon, the issue-tracker id it tracks, and a sentence
-    # (`setClientSecret: ABC-123 adds a check`, `setClientSecret: ABC-123의
-    # 조건`). Exempt only that whole shape. The key is camelCase (a lowercase
-    # letter or digit right before `Secret`), so a lowercase, snake_case or
-    # uppercase key keeps masking. The id is an uppercase team key of at most
-    # ten characters with a letter in it, a dash, and a number of at most six
-    # digits with no leading zero. The sentence runs to the end of the line.
-    # It is letters of any script, spaces and sentence punctuation, judged
-    # alike in every language, and starts with a letter: after a space, or
-    # glued to the id by a letter outside ASCII where a language puts no
-    # space there. A line that ends at the id, a flow mapping, a comment, and
-    # a token, a digit of any script, a symbol or bytes that are not UTF-8
-    # anywhere after the id keep masking. After a glued word the line goes on
-    # with a letter or a mark of a script: an ASCII mark there opens a
-    # comment or the next field, as it does right after the id. A backslash
-    # or a double quote is not sentence text either, with one exception: when
-    # the key sits inside a string (an odd number of unescaped double quotes
-    # comes before it on the line), the sentence ends where the string ends
-    # it, at an escaped line break or at the closing quote. Unquoted or in
-    # markdown backticks only, and backticks hold the id alone, with the
-    # sentence after them; the `=` form, a JSON string value, a lowercase or
-    # mixed-case id and a longer digit run still mask. A bracket or quote
-    # that closed the value token (closed) follows a glued sentence as
-    # written, so a flow mapping that ends at a glued word keeps masking.
-    # The sentence is at most 4096 bytes long. source and start are the
-    # text scan_line_once had left of its line
-    # and where the value starts in it.
+    # (`setClientSecret: ABC-123 adds 2 checks`, `setClientSecret: ABC-123의
+    # 조건 3개`). Exempt only that whole shape. The key is camelCase (a
+    # lowercase letter or digit right before `Secret`), so a lowercase,
+    # snake_case or uppercase key keeps masking. The id is an uppercase team
+    # key of at most ten characters with a letter in it, a dash, and a number
+    # of at most six digits with no leading zero. The sentence runs to the end
+    # of the line, at most 4096 bytes. It starts with a letter, or with a
+    # count glued to one (`2차 수정`, `3rd pass`): after a space, or glued to
+    # the id by a letter outside ASCII where a language puts no space there.
+    # After that it is letters of any script, ASCII digits, spaces and
+    # punctuation or symbols, judged alike in every language: a version, a
+    # count or `#12` is sentence text. What keeps masking is a token in it
+    # (token_run), a digit or an invisible character outside ASCII, bytes
+    # that are not UTF-8, a line that ends at the id, and a line that goes on
+    # with a number alone or with punctuation (a flow mapping, a comment).
+    # After a glued word too, an ASCII mark opens a comment or the next field.
+    # When the key sits inside a string (an odd number of unescaped double
+    # quotes comes before it on the line), the sentence ends where the string
+    # ends it, at an escaped line break or at the closing quote; elsewhere a
+    # quote or a backslash is a symbol like any other. Unquoted or in markdown
+    # backticks only, and backticks hold the id alone, with the sentence after
+    # them; the `=` form, a JSON string value, a lowercase or mixed-case id
+    # and a longer digit run still mask. A bracket or quote that closed the
+    # value token (closed) follows a glued sentence as written, so a flow
+    # mapping that ends at a glued word keeps masking. source and start are
+    # the text scan_line_once had left of its line and where the value starts
+    # in it.
     function issue_reference(assignment, value, tail, source, start, closed, glued, dash, before, quotes, k, long) {
       if (assignment !~ /[a-z0-9]Secret`?[ \t]*:$/) return 0
       if (!match(value, /^[A-Z0-9]*[A-Z][A-Z0-9]*-[1-9][0-9]*/)) return 0
@@ -19175,26 +19195,36 @@ secretish_env_values() {
         quotes = gsub(/"/, "", before)
         # The second reading of scan_line holds each escaped quote unescaped.
         if (copy_reading) for (k in copy_escaped) if (k + 0 < start) quotes--
-        if (quotes % 2 == 0) return 0
-        if (match(glued, /\\[nr]|"/)) {
-          glued = substr(glued, 1, RSTART - 1)
-          tail = ""
-          long = 0
-        } else if (match(tail, /\\[nr]|"/)) {
-          tail = substr(tail, 1, RSTART - 1)
-          long = 0
+        # Inside a string, what comes before its first escaped line break
+        # or unescaped quote is the sentence.
+        if (quotes % 2 == 1) {
+          match(glued, /^([^\\"]|\\[^nr])*/)
+          if (RLENGTH < length(glued)) {
+            glued = substr(glued, 1, RLENGTH)
+            tail = ""
+            long = 0
+          } else {
+            match(tail, /^([^\\"]|\\[^nr])*/)
+            if (RLENGTH < length(tail)) {
+              tail = substr(tail, 1, RLENGTH)
+              long = 0
+            }
+          }
         }
       }
       if (long) return 0
       sub(/\r$/, "", tail)
+      if (token_run(glued " " tail)) return 0
       # Only text outside ASCII needs the two tables: busybox awk compiles
       # a pattern held in a variable each time it is used.
       if ((glued tail) ~ /[\200-\377]/) {
         if ((glued tail) ~ wide_not_text) return 0
-        if ((glued == "" ? tail : glued) ~ starts_with_mark) return 0
+        before = (glued == "") ? tail : glued
+        sub(/^[0-9]+/, "", before)
+        if (before ~ starts_with_mark) return 0
       }
       if (glued == "") return tail ~ issue_sentence
-      if (tail ~ /^[.,;!?:'\''()-]/) return 0
+      if (tail ~ /^[!-\/:-@[-`{-~]/) return 0
       return glued ~ issue_glued && tail ~ issue_rest
     }
     # A prose line can describe a secret by the endpoint that sets it
