@@ -139,10 +139,13 @@ flag - 'tool {g,}it push --no-verify'
 flag - 'tool gi{t,x} push --no-verify'
 flag - 'tool /usr/bin/{git,x} push --no-verify'
 flag - 'tool {a,{git,b}} push --no-verify'
+flag - 'tool {git,{a,b}} push --no-verify'
+flag - 'tool {x,git} --frobnicate y commit --no-verify'
 flag - 'tool gi{s..u} push --no-verify'
 flag - 'tool {git,"$AGX"} --no-verify'
 flag - 'tool {git,} "$AGX" --no-verify'
 flag - "tool -c '{git,push} --no-verify'"
+flag - "tool -c '{git,\"\$AGX\"} --no-verify'"
 flag - "tool -c 'g?t push --no-verify'"
 flag - 'tool g?t push --no-verify'
 flag - 'g?t push --no-verify'
