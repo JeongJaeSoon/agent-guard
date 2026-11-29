@@ -9321,12 +9321,15 @@ bash_strip_literal_message_values() (
 # `gh cache` is a built-in command from gh 2.32 on, which no alias or
 # extension can replace; before that an alias or extension named cache gets
 # the arguments. Succeed when the gh the PATH finds says it is 2.32 or later.
+# Telemetry and update checks are off for that call, so it writes no state
+# file and sends nothing.
 # bash_deny_path_scan asks once per command and keeps the answer in gcb_memo,
 # which starts empty whatever the environment holds.
 gcb_memo=
 gh_cache_builtin() {
   case $gcb_memo in 1) return 0 ;; 0) return 1 ;; esac
-  gcb_v=$(gh --version 2>/dev/null) || return 1
+  gcb_v=$(GH_TELEMETRY=false DO_NOT_TRACK=1 GH_NO_UPDATE_NOTIFIER=1 GH_NO_EXTENSION_UPDATE_NOTIFIER=1 \
+    gh --version 2>/dev/null </dev/null) || return 1
   gcb_v=${gcb_v#gh version }
   gcb_v=${gcb_v%%[!0-9.]*}
   case $gcb_v in [0-9]*.[0-9]*) ;; *) return 1 ;; esac
