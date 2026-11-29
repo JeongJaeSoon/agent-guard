@@ -4177,9 +4177,9 @@
   },
   {
     "id": "bash-gate-fallback-braces-range",
-    "rule": "git_gate_fallback_braces: a letter range is any one character",
-    "old": "gbr_word='0?' ;;\n",
-    "new": "gbr_word=0$gbr_word ;;\n",
+    "rule": "git_gate_fallback_braces: a letter range is a pattern for the letters it yields",
+    "old": "..*) git_gate_brace_range \"$gbr_word\"; gbr_word=0$gbr_word ;;\n",
+    "new": "..*) gbr_word=0$gbr_word ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -4303,9 +4303,9 @@
   },
   {
     "id": "bash-gate-fallback-braces-range-exact",
-    "rule": "git_gate_fallback_braces: a letter range in braces the command text settles is any one character",
-    "old": "gbr_word='?' ;;\n",
-    "new": ": ;;\n",
+    "rule": "git_gate_fallback_braces: a letter range in braces the command text settles is a pattern for the letters it yields",
+    "old": "..*) git_gate_brace_range \"$gbr_word\" ;;\n",
+    "new": "..*) : ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -4339,9 +4339,18 @@
   },
   {
     "id": "bash-gate-pattern-quoted-nothing-else",
-    "rule": "git_gate_pattern_quoted: a pattern character elsewhere in the command leaves the word a pattern",
-    "old": "  case \"$gpq_text\" in *[*?[]*) return 1 ;; esac\n",
-    "new": "",
+    "rule": "git_gate_pattern_quoted: a pattern character of the word elsewhere in the command leaves the word a pattern",
+    "old": "    case \"$1:$gpq_text\" in *\"$gpq_char\"*:*\"$gpq_char\"*) return 1 ;; esac\n",
+    "new": "    :\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-brace-range-mixed-case",
+    "rule": "git_gate_brace_range: a range whose ends differ in case is any one character",
+    "old": "  gbr_word='?'\n}\n",
+    "new": "  gbr_word=$1\n}\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]

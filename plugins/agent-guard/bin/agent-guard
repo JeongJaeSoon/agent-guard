@@ -14962,10 +14962,10 @@ git_gate_literal_name() {
 
 # Succeed when the pattern characters of literal word $1 are quoted for
 # certain: the command spells the word whole between quotes, the first of
-# them where a word starts, and holds no pattern character anywhere else,
-# which any other spelling of the word with a pattern in effect needs. A
-# quote behind a blank inside a quoted text closes that text, but the word
-# there then holds the blank and is another word.
+# them where a word starts, and holds none of the word's pattern characters
+# anywhere else, which any other spelling of the word with a pattern in
+# effect needs. A quote behind a blank inside a quoted text closes that
+# text, but the word there then holds the blank and is another word.
 git_gate_pattern_quoted() {
   gpq_text=$cmd
   gpq_found=0
@@ -14984,7 +14984,9 @@ git_gate_pattern_quoted() {
     done
   done
   [ "$gpq_found" -eq 1 ] || return 1
-  case "$gpq_text" in *[*?[]*) return 1 ;; esac
+  for gpq_char in '*' '?' '['; do
+    case "$1:$gpq_text" in *"$gpq_char"*:*"$gpq_char"*) return 1 ;; esac
+  done
   return 0
 }
 
@@ -15003,12 +15005,28 @@ git_gate_literal_may_be_git() {
   git_gate_name_may_be_git "$gfb_name"
 }
 
+# Set gbr_word to a pattern for the letters brace range $1 yields (a..e, with
+# or without a step, which is not read): the letters between its ends, in
+# either order, or any one character where the ends differ in case.
+git_gate_brace_range() {
+  gbg_from=${1%%.*}
+  gbg_to=${1#?..}
+  gbg_to=${gbg_to%%.*}
+  for gbg_letters in abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ; do
+    case "$gbg_letters" in
+      *"$gbg_from"*"$gbg_to"*) gbr_word="[$gbg_from-$gbg_to]"; return ;;
+      *"$gbg_to"*"$gbg_from"*) gbr_word="[$gbg_to-$gbg_from]"; return ;;
+    esac
+  done
+  gbr_word='?'
+}
+
 # Read the records behind a `3{` ($2 on) as a brace expansion, with $1 the
 # literal word right before the brace, if any. Succeed when they are one:
 # words up to the closing brace with a comma or a `..` among them, and no
 # separator, which a command group holds. gbr_count is then the number of
 # records to drop, and gbr_words the words it yields, one record a line; a
-# letter range is any one character. Where the command holds no quote and
+# letter range is a pattern (git_gate_brace_range). Where the command holds no quote and
 # no backslash and spells the braces once, its text tells whether the words
 # before and behind the braces belong to them, and the words are exact.
 # Elsewhere the records do not tell a blank there from none: the words are
@@ -15047,7 +15065,7 @@ git_gate_fallback_braces() {
     while :; do
       gbr_word=${gbr_rest%%,*}
       case "$gbr_word" in
-        [A-Za-z]..[A-Za-z]|[A-Za-z]..[A-Za-z]..*) gbr_word='0?' ;;
+        [A-Za-z]..[A-Za-z]|[A-Za-z]..[A-Za-z]..*) git_gate_brace_range "$gbr_word"; gbr_word=0$gbr_word ;;
         *[\$\`]*) gbr_word=$gbr_kind$gbr_word ;;
         ?*) gbr_word=0$gbr_word ;;
       esac
@@ -15082,7 +15100,7 @@ git_gate_fallback_braces() {
     while :; do
       gbr_word=${gbr_rest%%,*}
       case "$gbr_word" in
-        [A-Za-z]..[A-Za-z]|[A-Za-z]..[A-Za-z]..*) gbr_word='?' ;;
+        [A-Za-z]..[A-Za-z]|[A-Za-z]..[A-Za-z]..*) git_gate_brace_range "$gbr_word" ;;
       esac
       gbr_word=$gbr_left$gbr_word$gbr_right
       if [ -n "$gbr_word" ]; then

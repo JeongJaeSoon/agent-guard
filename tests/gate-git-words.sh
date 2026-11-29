@@ -225,16 +225,22 @@ flag - 'tool g{i,}t push --no-verify "$AGX"'
 flag - 'tool gi{s..u} push --no-verify "$AGX"'
 flag - 'tool ""g?t"" push --no-verify'
 flag - 'echo "g?t"; tool g?t push --no-verify'
+flag - "echo \"g?t\"; tool g''?t push --no-verify"
+flag - 'tool gi{u..s} push --no-verify'
+flag - 'tool gi{T..t} push --no-verify'
 flag - 'echo "/usr/bin/gi[t]"; tool "/usr"/bin/gi[t] push --no-verify'
 flag - 'tool --exec=git -C /tmp push --no-verify'
 for words_cmd in 'find . -exec git "--git-dir=$AGX" log -n 5 \;' 'cp file{git,push} dest' 'cp {git,push}rc dest' \
   'cp pre{git,push}post dest' 'mv "g?t" push' "tool '*' commit" 'cargo new --vcs=git "$AGX"' \
-  'docker exec --user=git "$AGX" ls' 'rsync --exclude=git-push src dst'; do
+  'docker exec --user=git "$AGX" ls' 'rsync --exclude=git-push src dst' 'mv "g?t" push && ls "*.txt"' \
+  'cp gi{a..b} push' 'cp gi{a..b} push "$AGX"'; do
   plain "$words_cmd"
 done
-# What cannot be told apart: a pattern character behind a backslash, a path
-# named push behind an option whose value is git, and paths named git and
-# commit around an option with a value.
+# What cannot be told apart: a pattern character behind a backslash, braces
+# with text before them in a command that holds a quote, a path named push
+# behind an option whose value is git, and paths named git and commit around
+# an option with a value.
+unknown 'cp file{git,push} "dest"'
 unknown 'mv g\?t push'
 unknown 'rsync --exclude=git push backup/'
 unknown 'rsync git --exclude old commit backup/'
