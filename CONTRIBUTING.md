@@ -234,7 +234,9 @@ The script copies the tree to a temporary directory and never edits the
 checkout. It first requires the listed tests to pass on the unmutated copy,
 then requires at least one of them to fail on each mutant. It exits 1 and
 prints the id and rule of a surviving mutant, and exits 2 when it cannot
-judge (an edit that no longer applies, a failing baseline).
+judge (an edit that no longer applies, a failing baseline, a test that ended
+with no failing row). Only a `not ok` row of a listed test catches a mutant,
+and the test stops at that row.
 `AGENT_GUARD_MUTATION_JOBS` sets how many copies run side by side.
 
 When you change a listed rule, update its mutation so that it still applies.
