@@ -3782,17 +3782,17 @@
   {
     "id": "bash-gate-fallback-code-expansion",
     "rule": "git_gate_fallback_code: code with an expansion and without the letters git is scanned",
-    "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*) ;;\n    *) return 0 ;;\n",
-    "new": "    *[Gg][Ii][Tt]*|*[\\*\\?\\[\\{]*) ;;\n    *) return 0 ;;\n",
+    "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
+    "new": "    *[Gg][Ii][Tt]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
   },
   {
     "id": "bash-gate-fallback-command-expansion",
-    "rule": "is_git_commit_or_push: the arguments of an unknown command with an expansion and without the letters git are scanned",
-    "old": "                [04]0:*[Gg][Ii][Tt]*|[04]0:*[\\$\\`]*|[04]0:*[\\*\\?\\[\\{]*)\n",
-    "new": "                [04]0:*[Gg][Ii][Tt]*|[04]0:*[\\*\\?\\[\\{]*)\n",
+    "rule": "git_gate_fallback_wanted: the arguments of an unknown command with an expansion and without the letters git are scanned",
+    "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*) return 0 ;;\n    *[\\\\\\'\\\"]*) ;;\n",
+    "new": "    *[Gg][Ii][Tt]*|*[\\*\\?\\[\\{]*) return 0 ;;\n    *[\\\\\\'\\\"]*) ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -3800,8 +3800,8 @@
   {
     "id": "bash-gate-quoted-command-arguments",
     "rule": "is_git_commit_or_push: the arguments of a quoted command word with an expanded directory and a literal file name are scanned as a literal command's are",
-    "old": "                [04]0:*[Gg][Ii][Tt]*|[04]0:*[\\$\\`]*|[04]0:*[\\*\\?\\[\\{]*)\n",
-    "new": "                00:*[Gg][Ii][Tt]*|00:*[\\$\\`]*|00:*[\\*\\?\\[\\{]*)\n",
+    "old": "                [04]01)\n",
+    "new": "                001)\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -4105,9 +4105,9 @@
   },
   {
     "id": "bash-gate-fallback-command-pattern",
-    "rule": "is_git_commit_or_push: the arguments of an unknown command with a pattern or a brace and without the letters git are scanned",
-    "old": "                [04]0:*[Gg][Ii][Tt]*|[04]0:*[\\$\\`]*|[04]0:*[\\*\\?\\[\\{]*)\n",
-    "new": "                [04]0:*[Gg][Ii][Tt]*|[04]0:*[\\$\\`]*)\n",
+    "rule": "git_gate_fallback_wanted: the arguments of an unknown command with a pattern or a brace and without the letters git are scanned",
+    "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*) return 0 ;;\n    *[\\\\\\'\\\"]*) ;;\n",
+    "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*) return 0 ;;\n    *[\\\\\\'\\\"]*) ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -4115,8 +4115,8 @@
   {
     "id": "bash-gate-fallback-code-pattern",
     "rule": "git_gate_fallback_code: code with a pattern or a brace and without the letters git is scanned",
-    "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*) ;;\n    *) return 0 ;;\n",
-    "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*) ;;\n    *) return 0 ;;\n",
+    "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
+    "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -4207,6 +4207,87 @@
     "rule": "is_git_commit_or_push: a brace expansion where a command starts is scanned as the words it yields",
     "old": "            if [ \"$git_fb_skip\" -eq 0 ] && git_gate_fallback_braces '' \"$@\"; then\n",
     "new": "            if false; then\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-command-parted-word",
+    "rule": "git_gate_fallback_wanted: a word that reads git without its quotes or backslashes is scanned",
+    "old": "    *[Gg][Ii][Tt]*|*[\\\\\\'\\\"]*) return 0 ;;\n  esac\n  return 1\n",
+    "new": "    *[\\\\\\'\\\"]*) return 0 ;;\n  esac\n  return 1\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-command-parted-code",
+    "rule": "git_gate_fallback_wanted: a word that still holds a quote or a backslash may part the letters again and is scanned",
+    "old": "    *[Gg][Ii][Tt]*|*[\\\\\\'\\\"]*) return 0 ;;\n  esac\n  return 1\n",
+    "new": "    *[Gg][Ii][Tt]*) return 0 ;;\n  esac\n  return 1\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-command-parted-backslash",
+    "rule": "git_gate_fallback_wanted: a backslash may part the letters of git",
+    "old": "    *[\\\\\\'\\\"]*) ;;\n    *) return 1 ;;\n",
+    "new": "    *[\\'\\\"]*) ;;\n    *) return 1 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-command-parted-single-quote",
+    "rule": "git_gate_fallback_wanted: a single quote may part the letters of git",
+    "old": "    *[\\\\\\'\\\"]*) ;;\n    *) return 1 ;;\n",
+    "new": "    *[\\\\\\\"]*) ;;\n    *) return 1 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-command-parted-double-quote",
+    "rule": "git_gate_fallback_wanted: a double quote may part the letters of git",
+    "old": "    *[\\\\\\'\\\"]*) ;;\n    *) return 1 ;;\n",
+    "new": "    *[\\\\\\']*) ;;\n    *) return 1 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-code-parted",
+    "rule": "git_gate_fallback_code: code with a quote or a backslash and without the letters git is scanned",
+    "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
+    "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*) ;;\n    *) return 0 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-code-parted-backslash",
+    "rule": "git_gate_fallback_code: a backslash may part the letters of git in code",
+    "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
+    "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\'\\\"]*) ;;\n    *) return 0 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-code-parted-single-quote",
+    "rule": "git_gate_fallback_code: a single quote may part the letters of git in code",
+    "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
+    "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\\"]*) ;;\n    *) return 0 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-fallback-code-parted-double-quote",
+    "rule": "git_gate_fallback_code: a double quote may part the letters of git in code",
+    "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
+    "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\']*) ;;\n    *) return 0 ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]

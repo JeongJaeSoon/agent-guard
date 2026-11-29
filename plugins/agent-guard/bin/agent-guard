@@ -15084,12 +15084,12 @@ git_gate_fallback_subst() {
 
 # git_gate_fallback_scan for code string $1, in a subshell: its words are
 # read as shell words, which is all the fallback needs of any language. Code
-# with neither the letters git, an expansion, a pattern nor a brace runs no
-# git it could find.
+# with neither the letters git, an expansion, a pattern, a brace nor a quote
+# or backslash, which may part those letters, runs no git it could find.
 # With records as $2, $1 holds the records themselves, one a line.
 git_gate_fallback_code() {
   case "$1" in
-    *[Gg][Ii][Tt]*|*[\$\`]*|*[\*\?\[\{]*) ;;
+    *[Gg][Ii][Tt]*|*[\$\`]*|*[\*\?\[\{]*|*[\\\'\"]*) ;;
     *) return 0 ;;
   esac
   if [ "${git_fb_depth:-0}" -ge 4 ]; then
@@ -15115,6 +15115,25 @@ git_gate_fallback_code() {
     1) git_fb_found=1 ;;
     2) git_fb_found=1; git_fb_flag=1 ;;
   esac
+}
+
+# Succeed when the fallback has anything to look for in command text $1,
+# whose records from the word at hand on are $2 on: the letters git, an
+# expansion, a pattern or a brace. A quote or a backslash may part those
+# letters (g''it): the records hold each word without them, and a word that
+# still holds one there is code or text of its own, which may part them
+# again.
+git_gate_fallback_wanted() {
+  case "$1" in
+    *[Gg][Ii][Tt]*|*[\$\`]*|*[\*\?\[\{]*) return 0 ;;
+    *[\\\'\"]*) ;;
+    *) return 1 ;;
+  esac
+  shift
+  case "$*" in
+    *[Gg][Ii][Tt]*|*[\\\'\"]*) return 0 ;;
+  esac
+  return 1
 }
 
 # The groups for a git commit or push the fallback found behind command $1:
@@ -16716,12 +16735,13 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
               # A command the gate does not know may still run git commit or
               # push from its arguments. A quoted NAME=value word (5) names
               # no command that exists.
-              # It finds one behind the letters git, behind a word only
-              # run time knows, or behind one the shell builds from a
-              # pattern or braces. A quoted word that reaches this point
-              # names its file ("$DIR/runner") and is such a command too.
-              case "$record_kind$git_fb_skip:$cmd" in
-                [04]0:*[Gg][Ii][Tt]*|[04]0:*[\$\`]*|[04]0:*[\*\?\[\{]*)
+              # It finds one where git_gate_fallback_wanted has anything
+              # to look for. A quoted word that reaches this point names
+              # its file ("$DIR/runner") and is such a command too.
+              git_fb_want=0
+              ! git_gate_fallback_wanted "$cmd" "$@" || git_fb_want=1
+              case "$record_kind$git_fb_skip$git_fb_want" in
+                [04]01)
                   git_fb_found=0
                   git_fb_flag=0
                   git_gate_fallback_scan 1 "$@"

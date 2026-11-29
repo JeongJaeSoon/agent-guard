@@ -4,7 +4,10 @@
 # git; the zsh word =git; and a git-commit or git-push file called directly.
 # A quoted command word with an expanded directory and a literal file name
 # gets the scan of its arguments that a literal command name gets. And the
-# options of git itself are read as git reads them.
+# options of git itself are read as git reads them. A text command called by
+# a path outside the system directories is a command the gate does not know,
+# and git written in braces, as a pattern, in parts between quotes or as the
+# value of an option is read too.
 # Each hook input below is synthetic and never executed by the hook rows. The
 # ground truth at the end runs the same shapes for real: find with a stand-in
 # git, zsh with a stand-in git on PATH, and the git-commit file of the git at
@@ -80,6 +83,126 @@ scanned() { # $1 command
 plain() { # $1 command
   says closed - "$CLEAN" 0 '' agent-guard "$1"
 }
+
+# A text command is one by its bare name, which the shell finds on PATH, or
+# by a path in a system directory. A file of that name anywhere else may be
+# any program, one that runs its arguments included: it is read as a command
+# the gate does not know.
+flag - './echo git push --no-verify'
+flag - '/opt/x/ls git commit --no-verify -m x'
+flag - '~/bin/echo git push --no-verify'
+flag - 'bin/printf git push --no-verify'
+flag - '/bin/../tmp/echo git push --no-verify'
+flag - '/usr/bin/../../tmp/cat git commit --no-verify -m x'
+flag - '/usr/local/echo git push --no-verify'
+flag - '/bin/x/echo git push --no-verify'
+flag - './man git commit --no-verify -m x'
+flag - "tool -c './echo git push --no-verify'"
+flag - './echo "$AGX" push --no-verify'
+unknown './echo git push'
+unknown '/opt/x/cat git commit -m x'
+unknown './man git commit'
+says open - "$DIRTY" 2 "$SCAN" '' './echo git commit -m x'
+for words_cmd in '/bin/echo git push --no-verify' "/usr/bin/printf '%s\\n' git push --no-verify" \
+  '/usr/local/bin/jq git push --no-verify' '/opt/homebrew/bin/rg git push --no-verify' \
+  '/sbin/uname git push --no-verify' '/usr/sbin/id git commit --no-verify' 'echo git push --no-verify' \
+  'printf git commit --no-verify' '/usr/bin/man git commit --no-verify' 'man git push --no-verify' \
+  '/bin/echo "git push"' './echo hello' './echo "git push --no-verify"' './echo git status' './ls src/git' \
+  './grep -r git .' "tool -c '/bin/echo git push --no-verify'"; do
+  plain "$words_cmd"
+done
+
+# A subcommand only run time knows may be commit, which reads -n as the flag
+# that skips hooks, as it does behind git as the command itself.
+flag - 'tool git "$AGX" -n'
+flag - 'tool git $AGX -n'
+flag - 'tool git "$AGX" -an -m x'
+flag - 'tool git -C /tmp "$AGX" -n'
+flag - 'find . -exec git "$AGX" -n \;'
+flag - 'tool "$AGY/git" "$AGX" -n'
+unknown 'tool git "$AGX" -m n'
+unknown 'tool git "$AGX" --name-only'
+unknown 'tool git push -n'
+
+# A word the shell builds is the words it yields. A brace expansion that can
+# yield git is git where it stands, and its words are read in order; a
+# pattern that can match a file named git is a word only run time knows; and
+# the value of an option written -o=VALUE may be the program the option runs.
+flag - 'tool {git,x} push --no-verify'
+flag - 'tool {git,push,--no-verify}'
+flag - 'tool {x,git} commit --no-verify -m y'
+flag - 'tool {git,commit} -n'
+flag - 'tool {,git} push --no-verify'
+flag - '{git,push} --no-verify'
+flag - 'tool g{i,}t push --no-verify'
+flag - 'tool {g,}it push --no-verify'
+flag - 'tool gi{t,x} push --no-verify'
+flag - 'tool /usr/bin/{git,x} push --no-verify'
+flag - 'tool {a,{git,b}} push --no-verify'
+flag - 'tool gi{s..u} push --no-verify'
+flag - 'tool {git,"$AGX"} --no-verify'
+flag - 'tool {git,} "$AGX" --no-verify'
+flag - "tool -c '{git,push} --no-verify'"
+flag - "tool -c 'g?t push --no-verify'"
+flag - 'tool g?t push --no-verify'
+flag - 'g?t push --no-verify'
+flag - 'tool /usr/bin/gi[t] push --no-verify'
+flag - 'tool g* commit --no-verify -m x'
+flag - 'tool [g]it push --no-verify'
+flag - 'tool G?T push --no-verify'
+flag - 'tool g?t -C /tmp push --no-verify'
+flag - 'tool /usr/lib/git-core/git-pus[h] --no-verify'
+flag - 'tool git-commi? --no-verify -m x'
+flag - 'tool --exec=git push --no-verify'
+flag - 'tool --exec={git,x} push --no-verify'
+flag - 'tool -x=git commit --no-verify -m x'
+flag - 'find . -exec g?t push --no-verify \;'
+unknown 'tool {git,x} push'
+unknown 'tool g?t push'
+unknown 'tool --exec=git push'
+# What cannot be told apart from that: a pattern that matches every name,
+# right before a literal push.
+unknown 'tool * push'
+for words_cmd in 'tool {a,b} push' 'tool {src,test}/main.c push' 'mkdir -p ~/.config/{git,nvim}' \
+  'brew install {git,jq}' 'tool {1..3} push' 'tool {git,x}.txt status' 'tool *.txt push' 'tool src/*.c commit' \
+  'tool file?.txt commit' 'tool g?x push' 'tool [a-f]* status' 'rm -rf build/* dist' 'cp * "$AGX"' \
+  'chmod +x bin/git-*' 'tool --exec=tool push' 'tool --exec=gitk push' 'tool --exec=git status' \
+  'find . -exec rm {} \;' "find . -name '*.txt' -exec grep -l push {} +" 'find . -exec chmod +x {} \; -print' \
+  "tool '{ \"git\": 1 }' push" "awk '{print \$1}' git.txt" 'tool {git, x} status' "tool -c '{ make; }'" \
+  'for x in {git,push} g?t; do echo "$x"; done' '{ echo a,b; }' 'cp -r ~/.config/{git,nvim} "$AGX"'; do
+  plain "$words_cmd"
+done
+
+# Behind a git word an option git does not list may take the next word as
+# its value, so a literal commit or push behind that word still counts. A
+# package named git with the options of its installer stays what it was.
+flag - 'tool git --frobnicate x commit --no-verify -m y'
+flag - 'tool git --frobnicate x --other y push --no-verify'
+flag - 'tool /usr/bin/git -X x commit -n -m y'
+flag - 'tool git --frobnicate x "--git-dir=$AGX" commit --no-verify -m y'
+unknown 'tool git --frobnicate x commit -m y'
+for words_cmd in 'apt-get install git -y curl' 'apt-get install git -y curl "$AGX"' \
+  'apk add git --no-cache curl "$AGX"' 'pip install git --upgrade pip' 'tool git --frobnicate x y commit' \
+  'tool git --version x commit' 'tool git --help x push' 'brew install git --HEAD jq'; do
+  plain "$words_cmd"
+done
+
+# A quote or a backslash may part the letters of git; the shell reads the
+# word without them, and so does the gate, also in code a command runs.
+flag - "tool g''it push --no-verify"
+flag - 'tool gi\t push --no-verify'
+flag - 'tool "g"it commit --no-verify -m x'
+flag - "tool -c 'gi\\t push --no-verify'"
+flag - "tool -c \"g''it push --no-verify\""
+flag - "tool -c 'g\"i\"t push --no-verify'"
+flag - "tool -c '\$AGX push --no-verify'"
+flag - 'find . -exec g\it push --no-verify \;'
+unknown "tool g''it push"
+for words_cmd in 'tool "hello world" push' 'curl -H "Accept: text/plain" "https://example.com/push"' \
+  "python3 -c 'print(\"commit\")'" 'tool "g it" push' "tool 'gi' t push" 'npm run test -- --grep "push"' \
+  "tool -c 'echo \"commit\"'"; do
+  plain "$words_cmd"
+done
 
 # An argument of a command the gate does not know. A word only run time
 # knows may be git: with commit or push as the next literal word, past the
@@ -326,109 +449,6 @@ for words_cmd in 'git-lfs push --all origin' 'git-receive-pack /tmp/x' 'git-uplo
   '"$AGX" git-lfs status'; do
   plain "$words_cmd"
 done
-# A text command is one by its bare name, which the shell finds on PATH, or
-# by a path in a system directory. A file of that name anywhere else may be
-# any program, one that runs its arguments included: it is read as a command
-# the gate does not know.
-flag - './echo git push --no-verify'
-flag - '/opt/x/ls git commit --no-verify -m x'
-flag - '~/bin/echo git push --no-verify'
-flag - 'bin/printf git push --no-verify'
-flag - '/bin/../tmp/echo git push --no-verify'
-flag - '/usr/bin/../../tmp/cat git commit --no-verify -m x'
-flag - '/usr/local/echo git push --no-verify'
-flag - '/bin/x/echo git push --no-verify'
-flag - './man git commit --no-verify -m x'
-flag - "tool -c './echo git push --no-verify'"
-flag - './echo "$AGX" push --no-verify'
-unknown './echo git push'
-unknown '/opt/x/cat git commit -m x'
-unknown './man git commit'
-says open - "$DIRTY" 2 "$SCAN" '' './echo git commit -m x'
-for words_cmd in '/bin/echo git push --no-verify' "/usr/bin/printf '%s\\n' git push --no-verify" \
-  '/usr/local/bin/jq git push --no-verify' '/opt/homebrew/bin/rg git push --no-verify' \
-  '/sbin/uname git push --no-verify' '/usr/sbin/id git commit --no-verify' 'echo git push --no-verify' \
-  'printf git commit --no-verify' '/usr/bin/man git commit --no-verify' 'man git push --no-verify' \
-  '/bin/echo "git push"' './echo hello' './echo "git push --no-verify"' './echo git status' './ls src/git' \
-  './grep -r git .' "tool -c '/bin/echo git push --no-verify'"; do
-  plain "$words_cmd"
-done
-
-# A subcommand only run time knows may be commit, which reads -n as the flag
-# that skips hooks, as it does behind git as the command itself.
-flag - 'tool git "$AGX" -n'
-flag - 'tool git $AGX -n'
-flag - 'tool git "$AGX" -an -m x'
-flag - 'tool git -C /tmp "$AGX" -n'
-flag - 'find . -exec git "$AGX" -n \;'
-flag - 'tool "$AGY/git" "$AGX" -n'
-unknown 'tool git "$AGX" -m n'
-unknown 'tool git "$AGX" --name-only'
-unknown 'tool git push -n'
-
-# A word the shell builds is the words it yields. A brace expansion that can
-# yield git is git where it stands, and its words are read in order; a
-# pattern that can match a file named git is a word only run time knows; and
-# the value of an option written -o=VALUE may be the program the option runs.
-flag - 'tool {git,x} push --no-verify'
-flag - 'tool {git,push,--no-verify}'
-flag - 'tool {x,git} commit --no-verify -m y'
-flag - 'tool {git,commit} -n'
-flag - 'tool {,git} push --no-verify'
-flag - '{git,push} --no-verify'
-flag - 'tool g{i,}t push --no-verify'
-flag - 'tool {g,}it push --no-verify'
-flag - 'tool gi{t,x} push --no-verify'
-flag - 'tool /usr/bin/{git,x} push --no-verify'
-flag - 'tool {a,{git,b}} push --no-verify'
-flag - 'tool gi{s..u} push --no-verify'
-flag - 'tool {git,"$AGX"} --no-verify'
-flag - 'tool {git,} "$AGX" --no-verify'
-flag - "tool -c '{git,push} --no-verify'"
-flag - "tool -c 'g?t push --no-verify'"
-flag - 'tool g?t push --no-verify'
-flag - 'g?t push --no-verify'
-flag - 'tool /usr/bin/gi[t] push --no-verify'
-flag - 'tool g* commit --no-verify -m x'
-flag - 'tool [g]it push --no-verify'
-flag - 'tool G?T push --no-verify'
-flag - 'tool g?t -C /tmp push --no-verify'
-flag - 'tool /usr/lib/git-core/git-pus[h] --no-verify'
-flag - 'tool git-commi? --no-verify -m x'
-flag - 'tool --exec=git push --no-verify'
-flag - 'tool --exec={git,x} push --no-verify'
-flag - 'tool -x=git commit --no-verify -m x'
-flag - 'find . -exec g?t push --no-verify \;'
-unknown 'tool {git,x} push'
-unknown 'tool g?t push'
-unknown 'tool --exec=git push'
-# What cannot be told apart from that: a pattern that matches every name,
-# right before a literal push.
-unknown 'tool * push'
-for words_cmd in 'tool {a,b} push' 'tool {src,test}/main.c push' 'mkdir -p ~/.config/{git,nvim}' \
-  'brew install {git,jq}' 'tool {1..3} push' 'tool {git,x}.txt status' 'tool *.txt push' 'tool src/*.c commit' \
-  'tool file?.txt commit' 'tool g?x push' 'tool [a-f]* status' 'rm -rf build/* dist' 'cp * "$AGX"' \
-  'chmod +x bin/git-*' 'tool --exec=tool push' 'tool --exec=gitk push' 'tool --exec=git status' \
-  'find . -exec rm {} \;' "find . -name '*.txt' -exec grep -l push {} +" 'find . -exec chmod +x {} \; -print' \
-  "tool '{ \"git\": 1 }' push" "awk '{print \$1}' git.txt" 'tool {git, x} status' "tool -c '{ make; }'" \
-  'for x in {git,push} g?t; do echo "$x"; done' '{ echo a,b; }' 'cp -r ~/.config/{git,nvim} "$AGX"'; do
-  plain "$words_cmd"
-done
-
-# Behind a git word an option git does not list may take the next word as
-# its value, so a literal commit or push behind that word still counts. A
-# package named git with the options of its installer stays what it was.
-flag - 'tool git --frobnicate x commit --no-verify -m y'
-flag - 'tool git --frobnicate x --other y push --no-verify'
-flag - 'tool /usr/bin/git -X x commit -n -m y'
-flag - 'tool git --frobnicate x "--git-dir=$AGX" commit --no-verify -m y'
-unknown 'tool git --frobnicate x commit -m y'
-for words_cmd in 'apt-get install git -y curl' 'apt-get install git -y curl "$AGX"' \
-  'apk add git --no-cache curl "$AGX"' 'pip install git --upgrade pip' 'tool git --frobnicate x y commit' \
-  'tool git --version x commit' 'tool git --help x push' 'brew install git --HEAD jq'; do
-  plain "$words_cmd"
-done
-
 # One row of each verdict on the other host: the host changes the wording
 # and the output envelope, never the decision.
 HOST=codex
@@ -585,6 +605,8 @@ TRUTH_AT=$OBIN
 for words_shell in sh bash dash zsh; do
   truth "$words_shell" - 'git-ran push --no-verify' 'runner ./g?t push --no-verify'
   truth "$words_shell" - 'git-ran push --no-verify' 'runner gi[t] push --no-verify'
+  truth "$words_shell" - 'git-ran push --no-verify' "runner g''it push --no-verify"
+  truth "$words_shell" - 'git-ran push --no-verify' 'runner gi\t push --no-verify'
 done
 for words_shell in bash zsh; do
   truth "$words_shell" - 'git-ran push --no-verify' 'runner {git,push} --no-verify'
