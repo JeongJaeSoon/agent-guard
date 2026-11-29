@@ -19,8 +19,8 @@
 
 ## v3.16.1 - 2026-11-28
 
-- fix(git-gate): here-document를 파일에 쓰는 앞 명령이 있으면 Orca CLI 단어를 확정하지 않는다 (#718)
-- fix(cli): Orca CLI 단어 앞의 printf와 리터럴 파일 쓰기에 git 미해결 경고를 내지 않는다 (#717)
+- fix(git-gate): here-document를 파일에 쓰는 앞 명령이 있으면 Orca CLI 단어를 확정하지 않는다 (#718) — v3.16.4에서 일반 규칙으로 대체 (#727)
+- fix(cli): Orca CLI 단어 앞의 printf와 리터럴 파일 쓰기에 git 미해결 경고를 내지 않는다 (#717) — v3.16.4에서 일반 규칙으로 대체 (#727)
 - perf(cli): PostToolUse의 jq 실행과 Bash PreToolUse의 awk 실행을 줄인다 (#716)
 
 ## v3.16.0 - 2026-11-27
@@ -95,7 +95,7 @@
 ## v3.13.6 - 2026-11-24
 
 - fix(redact): 위치 표시 뒤 키, 닫는 따옴표 뒤 값, escape된 JSON 안의 키를 읽는다 (#580, #555, #628) (#659)
-- fix(bash): Orca CLI 단어를 쓰는 for 루프를 commit/push 게이트가 실행 시점 명령 이름으로 읽지 않는다 (#658)
+- fix(bash): Orca CLI 단어를 쓰는 for 루프를 commit/push 게이트가 실행 시점 명령 이름으로 읽지 않는다 (#658) — v3.16.4에서 일반 규칙으로 대체 (#727)
 - fix(prompt): 키 파일 경로와 채워 넣을 자리표시자를 비밀값으로 읽지 않는다 (#654) (#656)
 - fix(bash): 비밀 이름 환경 변수 값을 리다이렉트·heredoc으로 파일에 쓰는 명령을 막는다 (#497) (#640)
 - fix(bash): s 문장만으로 된 perl -pe/-ne 프로그램의 정규식을 보호 경로로 읽지 않는다 (#650) (#653)
@@ -119,7 +119,7 @@
 
 ## v3.13.4 - 2026-11-23
 
-- fix(bash): Orca 봇의 메시지 글·문서 파일·awk 줄 필터를 보호 경로 operand로 읽지 않는다 (#624)
+- fix(bash): Orca 봇의 메시지 글·문서 파일·awk 줄 필터를 보호 경로 operand로 읽지 않는다 (#624) — Orca 메시지 글 부분은 v3.16.3에서 제거 (#725)
 
 ## v3.13.3 - 2026-11-23
 
@@ -127,7 +127,7 @@
 
 ## v3.13.2 - 2026-11-22
 
-- fix(bash): orca bot item set 의 글 옵션을 메시지 값으로 읽고 env 예시 파일 동작을 테스트로 고정한다 (#620)
+- fix(bash): orca bot item set 의 글 옵션을 메시지 값으로 읽고 env 예시 파일 동작을 테스트로 고정한다 (#620) — Orca 글 옵션 부분은 v3.16.3에서 제거 (#725)
 - fix(hooks): 가린 출력에서 host가 검사하는 필드를 지켜 Read 치환이 버려지지 않게 한다 (#618)
 - fix(bash): deny 패턴과 보호 경로 검사가 따옴표 안 데이터·검색 인자·exclude pathspec을 operand로 읽지 않는다 (#616)
 - chore: 호출처 없는 bench 스크립트와 make 타깃을 지운다 (#615)
@@ -508,7 +508,7 @@ v3.11.0은 릴리스 머지 뒤 main이 움직여 태그를 발행하지 못했�
 - ci(perf): 9쌍에서 넘은 케이스만 21쌍으로 확인해 러너 노이즈 실패를 줄이고 실패한 성능 job을 드러낸다 (#446)
 - ci: bump hashgraph-online/ai-plugin-scanner-action (#441)
 - perf(scan): 동일 바이트의 clean 판정을 캐시해 반복 gitleaks 실행을 줄인다 (#443)
-- fix(hooks): orca orchestration ask의 --question 값을 메시지 값으로 본다 (#442)
+- fix(hooks): orca orchestration ask의 --question 값을 메시지 값으로 본다 (#442) — v3.16.3에서 제거 (#725)
 - perf(hooks): 훅 한 번마다 띄우던 jq·mktemp·보조 프로세스를 줄인다 (#440)
 - fix(hooks): 변수 이름과 참조만 담은 소스 출력을 실행 후 마스킹에서 뺀다 (#439)
 - fix(hooks): gh·git commit이 stdin으로 읽는 heredoc 메시지 본문을 보호 경로 매치에서 뺀다 (#438)
@@ -517,15 +517,15 @@ v3.11.0은 릴리스 머지 뒤 main이 움직여 태그를 발행하지 못했�
 - ci(lint): ShellCheck를 파일당 1프로세스로 실행해 메모리 피크를 낮춘다 (#435)
 - fix(hooks): 차단 사유 코드를 감사 기록에 남겨 codex exec에서도 원인을 찾게 한다 (#434)
 - fix(tests): audit-log 시험이 호출 위치의 Git 작업 트리에 영향받지 않게 한다 (#433)
-- fix(scan): 실제 gitleaks가 없는 샤드에서 auto-wake 대조 시험을 건너뛴다 (#431)
-- fix(scan): auto-wake 인박스 key의 dispatch id를 generic-api-key 오탐에서 뺀다 (#428)
+- fix(scan): 실제 gitleaks가 없는 샤드에서 auto-wake 대조 시험을 건너뛴다 (#431) — 이 allowlist는 v3.16.2에서 제거 (#721)
+- fix(scan): auto-wake 인박스 key의 dispatch id를 generic-api-key 오탐에서 뺀다 (#428) — v3.16.2에서 제거 (#721)
 - chore: 생성물·실험·계획 문서와 측정 원본을 삭제하고 재발을 막는다 (#430)
 - perf(hooks): 보호 경로 정규식 컴파일 결과를 캐시해 Bash 훅 CPU를 줄인다 (#429)
 - bench: 공개 7버전 실측 비교와 한국어 HTML·정확도 보고서 (#425)
 - fix(hooks): 숫자만 든 브래킷이 ASCII 글자 자리를 대신하지 못하게 한다 (#422)
 - fix(hooks): 소스 코드의 타입 주석과 멤버 참조를 출력 마스킹에서 뺀다 (#421)
 - fix(hooks): 런타임 환경 객체 멤버 접근과 jq 보간을 보호 경로 텍스트 매치에서 뺀다 (#418)
-- fix(hooks): ORCA_·CLAUDE_JOB_DIR 변수 조회를 환경 덤프 차단에서 뺀다 (#419)
+- fix(hooks): ORCA_·CLAUDE_JOB_DIR 변수 조회를 환경 덤프 차단에서 뺀다 (#419) — ORCA_ 부분은 v3.16.2에서 제거 (#720)
 
 ## v3.8.2 - 2026-11-06
 
