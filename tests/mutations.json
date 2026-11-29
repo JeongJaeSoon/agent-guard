@@ -4007,8 +4007,44 @@
   {
     "id": "issue-ref-sentence-anchor",
     "rule": "issue_reference: the sentence after the id runs to the end of the line",
-    "old": "\"|[A-Za-z \\t]|\" sentence_mark \")*$\"",
-    "new": "\"|[A-Za-z \\t]|\" sentence_mark \")*\"",
+    "old": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z])(\" wide_letter \"|[A-Za-z \\t]|\" sentence_mark \")*$\"",
+    "new": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z])(\" wide_letter \"|[A-Za-z \\t]|\" sentence_mark \")*\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-sentence-start",
+    "rule": "issue_reference: the sentence starts with a letter",
+    "old": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z])(\"",
+    "new": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z .-])(\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-sentence-digit",
+    "rule": "issue_reference: a digit is not sentence text",
+    "old": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z])(\" wide_letter \"|[A-Za-z \\t]|\"",
+    "new": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z])(\" wide_letter \"|[A-Za-z0-9 \\t]|\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-rest-anchor",
+    "rule": "issue_reference: the line after a glued word is a sentence to its end",
+    "old": "issue_rest = \"^(\" wide_letter \"|[A-Za-z \\t]|\" sentence_mark \")*$\"",
+    "new": "issue_rest = \"^(\" wide_letter \"|[A-Za-z \\t]|\" sentence_mark \")*\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-rest-digit",
+    "rule": "issue_reference: a digit after a glued word is not sentence text",
+    "old": "issue_rest = \"^(\" wide_letter \"|[A-Za-z \\t]|\"",
+    "new": "issue_rest = \"^(\" wide_letter \"|[A-Za-z0-9 \\t]|\"",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4027,24 +4063,6 @@
     "rule": "issue_reference: only a letter outside ASCII glues a sentence to the id",
     "old": "issue_glued = \"^(\" wide_letter \")(\"",
     "new": "issue_glued = \"^(\" wide_letter \"|[A-Za-z])(\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-sentence-start",
-    "rule": "issue_reference: the sentence starts with a letter",
-    "old": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z])(\"",
-    "new": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z .-])(\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-sentence-digit",
-    "rule": "issue_reference: a digit is not sentence text",
-    "old": "\"|[A-Za-z \\t]|\" sentence_mark",
-    "new": "\"|[A-Za-z0-9 \\t]|\" sentence_mark",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4096,9 +4114,18 @@
   },
   {
     "id": "issue-ref-cjk-punctuation",
-    "rule": "wide_letter: CJK punctuation is a mark, not a letter",
+    "rule": "wide_letter: CJK punctuation and enclosed symbols are not letters",
     "old": "\\343[\\201-\\207\\220-\\277][\\200-\\277]",
-    "new": "\\343[\\200-\\207\\220-\\277][\\200-\\277]",
+    "new": "\\343[\\200-\\277][\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-cjk-marks",
+    "rule": "sentence_mark: of the CJK punctuation block only the space, stops, brackets and dashes are marks",
+    "old": "\\343\\200[\\200-\\203\\210-\\221\\224-\\237\\260\\275]",
+    "new": "\\343\\200[\\200-\\277]",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4131,6 +4158,33 @@
     ]
   },
   {
+    "id": "issue-ref-not-text",
+    "rule": "issue_reference: a number, symbol or invisible character of a script is not text",
+    "old": "if ((glued tail) ~ wide_not_text) return 0",
+    "new": "if (0) return 0",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-mark-start-tail",
+    "rule": "issue_reference: no sentence starts with a mark of a script",
+    "old": " && tail !~ starts_with_mark",
+    "new": "",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-mark-start-glued",
+    "rule": "issue_reference: no glued sentence starts with a mark of a script",
+    "old": " && glued !~ starts_with_mark",
+    "new": "",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
     "id": "issue-ref-tail-optional",
     "rule": "issue_reference: a line that ends at the id has no sentence",
     "old": "if (glued == \"\") return tail ~ issue_sentence",
@@ -4142,8 +4196,35 @@
   {
     "id": "issue-ref-glued-tail",
     "rule": "issue_reference: the line after a glued word is judged too",
-    "old": "return glued ~ issue_glued && (tail == \"\" || tail ~ issue_sentence)",
-    "new": "return glued ~ issue_glued",
+    "old": "return glued ~ issue_glued && glued !~ starts_with_mark && tail ~ issue_rest",
+    "new": "return glued ~ issue_glued && glued !~ starts_with_mark",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-in-string",
+    "rule": "issue_reference: a string ends the sentence only when the key sits inside one",
+    "old": "if (gsub(/\"/, \"\", before) % 2 == 0) return 0",
+    "new": "if (0) return 0",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-escape-tail",
+    "rule": "issue_reference: of the escapes only a line break ends the sentence",
+    "old": "match(tail, /\\\\[nr]|\"/)",
+    "new": "match(tail, /\\\\.|\"/)",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-escape-glued",
+    "rule": "issue_reference: of the escapes only a line break ends a glued sentence",
+    "old": "match(glued, /\\\\[nr]|\"/)",
+    "new": "match(glued, /\\\\.|\"/)",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4189,60 +4270,6 @@
     "rule": "issue_reference: only a comma or a backtick may close the id",
     "old": "sub(/[`,]+$/, \"\", glued)",
     "new": "sub(/[`,.)]+$/, \"\", glued)",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-cjk-marks",
-    "rule": "sentence_mark: of the CJK punctuation block only the space, stops, brackets and dashes are marks",
-    "old": "\\343\\200[\\200-\\203\\210-\\221\\224-\\237\\260\\275]",
-    "new": "\\343\\200[\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-not-text",
-    "rule": "issue_reference: a number, symbol or invisible character of a script is not text",
-    "old": "if ((glued tail) ~ wide_not_text) return 0",
-    "new": "if (0) return 0",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-punct-start",
-    "rule": "issue_reference: no sentence starts with the punctuation of a script",
-    "old": "if (glued ~ starts_with_punct || tail ~ starts_with_punct) return 0",
-    "new": "if (0) return 0",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-escape-tail",
-    "rule": "issue_reference: only an escaped line break ends the sentence",
-    "old": "match(tail, /\\\\[nr]|\"",
-    "new": "match(tail, /\\\\.|\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-escape-glued",
-    "rule": "issue_reference: only an escaped line break ends a glued sentence",
-    "old": "match(glued, /\\\\[nr]/)",
-    "new": "match(glued, /\\\\./)",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-quote-boundary",
-    "rule": "issue_reference: only the closing quote of a JSON string ends the sentence",
-    "old": "\"[ \\t\\r]*([],}]|$)/))",
-    "new": "\"/))",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]

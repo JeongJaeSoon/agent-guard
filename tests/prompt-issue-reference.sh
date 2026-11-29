@@ -147,6 +147,11 @@ prompt_case 0 'the line before an escaped newline' "{\"body\":\"- ${setter}: AB-
 prompt_case 0 'a glued sentence before an escaped newline' "{\"body\":\"${setter}: AB-12の条件に従う。\\n2\"}"
 detector_row 0 'the line before an escaped CRLF' "{\"body\":\"${setter}: AB-12 adds a check.\\r\\nnext 2\"}"
 detector_row 0 'the line in a JSON string before another member' "{\"a\":\"${setter}: AB-12 adds a check\",\"b\":2}"
+detector_row 0 'a quoted sentence in plain text' "the note says \"${setter}: AB-12 adds a check\" and no more"
+# A glued sentence is one sentence: after its first letter a mark may follow
+# a space, as in a spaced one.
+prompt_case 0 'a glued sentence, then a bracketed word' "${setter}: PROJ-42の条件 「参照」"
+detector_row 0 'a spaced sentence, then a bracketed word' "${setter}: PROJ-42 の条件 「参照」"
 
 # Must still block: real secret shapes after the same key, and id-shaped values
 # outside the narrow colon form.
@@ -267,15 +272,20 @@ raw_row 'an overlong three-byte form' ' abc\340\200\257'
 raw_row 'a surrogate' ' abc\355\240\200'
 raw_row 'a code point past U+10FFFF' ' abc\364\220\200\200'
 raw_row 'a byte no UTF-8 text holds' ' abc\377'
-# Only an escaped line break or the closing quote of a JSON string ends the
-# sentence: any other backslash or quote is not sentence text.
+# A backslash or a double quote is not sentence text. Only when the key sits
+# inside a string does the string end the sentence, at an escaped line break
+# or at its closing quote; any other escape there keeps masking.
+prompt_case 2 'an escaped line break outside a string' "${setter}: AB-1234 see\\nf0${rnd}"
 prompt_case 2 'a quoted token after the sentence' "${setter}: AB-1234 see \"f0${rnd}\""
-prompt_case 2 'an escaped quote after the sentence' "${setter}: AB-1234 see \\\"f0${rnd}"
-detector_row 2 'an escaped digit after the sentence' "${setter}: AB-1234 see\\u0033"
-detector_row 2 'an escaped tab after the sentence' "${setter}: AB-1234 see\\tf0${rnd}"
-detector_row 2 'an escaped digit in a glued sentence' "${setter}: AB-1234の条件\\u0033"
+detector_row 2 'a closing quote outside a string' "${setter}: AB-1234 see\", f0${rnd}"
+detector_row 2 'an escaped line break outside a string, glued' "${setter}: AB-1234の条件\\nf0${rnd}"
 detector_row 2 'a quote inside the sentence' "${setter}: AB-1234 see\"x"
 detector_row 2 'a backslash inside the sentence' "${setter}: AB-1234 see\\x"
+prompt_case 2 'an escaped digit in a string' "{\"t\":\"${setter}: AB-1234 see\\u0033\"}"
+detector_row 2 'an escaped tab in a string' "{\"t\":\"${setter}: AB-1234 see\\tf0${rnd}\"}"
+detector_row 2 'an escaped quote in a string' "{\"t\":\"${setter}: AB-1234 see \\\"f0${rnd}\\\"\"}"
+detector_row 2 'an escaped backslash in a string' "{\"t\":\"${setter}: AB-1234 see\\\\nf0${rnd}\"}"
+detector_row 2 'an escaped digit in a glued sentence in a string' "{\"t\":\"${setter}: AB-1234の条件\\u0033\"}"
 # A digit is a digit in every script, and a block that holds a script also
 # holds numbers, symbols and characters that show nothing: none is text.
 wide_rows() { # $1 name, $2 the character
@@ -293,6 +303,12 @@ wide_rows 'a Hangul filler' "$(printf '\343\205\244')"
 wide_rows 'an Arabic letter mark' "$(printf '\330\234')"
 prompt_case 2 'an Arabic-Indic digit glued to the id' "${setter}: AB-1234٣"
 prompt_case 2 'a Hangul filler in the sentence' "${setter}: AB-1234 참고$(printf '\343\205\244')한다"
+# A combining mark or a modifier symbol continues a sentence too, and starts none.
+detector_row 2 'a combining mark glued to the id' "${setter}: AB-1234$(printf '\314\201')abc"
+detector_row 2 'a combining mark after the id' "${setter}: AB-1234 $(printf '\314\201')abc"
+detector_row 2 'a modifier symbol after the id' "${setter}: AB-1234 $(printf '\313\202') abc"
+detector_row 2 'a modifier symbol glued to the id' "${setter}: AB-1234$(printf '\313\202')abc"
+detector_row 0 'a combining mark inside a word' "${setter}: AB-1234 de$(printf '\314\201')crit"
 # The punctuation of a script is a mark like the ASCII marks: alone it is no
 # sentence, and no sentence starts with it.
 prompt_case 2 'a Devanagari full stop after the id' "${setter}: AB-1234 ।"
@@ -327,7 +343,8 @@ SOURCE=${AGENT_GUARD_UNIT_SOURCE:-"$ROOT/plugins/agent-guard/bin/agent-guard"}
 sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE" \
   secretish_env_values frame_plaintext_leaf || exit 1
 # verdicts AWK_DIR LOCALE: the expected status of each row and whether the
-# detector kept or masked it, pass rows first.
+# detector kept or masked it, pass rows first. A record is one quoted value;
+# a detector that fails, warns or prints anything else gives neither verdict.
 verdicts() (
   PATH="$1:$PATH"
   LC_ALL=$2 LANG=$2
@@ -336,11 +353,15 @@ verdicts() (
   . "$CASE/frame_plaintext_leaf.sh"
   for expected in 0 2; do
     while IFS= read -r line; do
-      if [ -n "$(printf '%s' "$line" | frame_plaintext_leaf | secretish_env_values json 2>&1)" ]; then
-        printf '%s masked\n' "$expected"
-      else
-        printf '%s kept\n' "$expected"
+      verdict=error
+      if record=$(printf '%s' "$line" | frame_plaintext_leaf | secretish_env_values json 2>"$CASE/detector-stderr") \
+          && [ ! -s "$CASE/detector-stderr" ]; then
+        case $record in
+          '') verdict=kept ;;
+          '"'*'"') verdict=masked ;;
+        esac
       fi
+      printf '%s %s\n' "$expected" "$verdict"
     done <"$CASE/rows-$expected"
   done
 ) 2>/dev/null
