@@ -272,6 +272,10 @@ token_in 'twenty-four mixed characters' "$mixed24"
 detector_row 0 'nineteen hex characters' "${setter}: AB-1234 see $(printf 'f0%s' "$rnd" | cut -c1-19) here"
 detector_row 2 'twenty hex characters' "${setter}: AB-1234 see $(printf 'f0%s' "$rnd" | cut -c1-20) here"
 detector_row 0 'names with a digit in them' "${setter}: AB-1234 moves Base64Encoder and getUserById2 to OAuth2Client"
+# In a glued word nothing parts a value from the text around it, so there the
+# delimiters of a base64 value count into the run; a version does not make one.
+detector_row 2 'a base64 value with its delimiters glued after a letter' "${setter}: AB-1234の$(printf 'aB3%s/xY7%s+Kq9%s' "$(printf '%s' "$rnd" | cut -c1-9)" "$(printf '%s' "$rnd" | cut -c10-18)" "$(printf '%s' "$rnd" | cut -c4-12)")を参照する。"
+detector_row 0 'a version glued inside a sentence' "${setter}: AB-1234的v1.2.3版本"
 # Characters that are neither a letter of a script nor a visible mark:
 # invisible and format characters, lookalike digits and letters, numbers of
 # any other kind, private-use characters, and the replacement character jq
@@ -297,6 +301,7 @@ not_text 'a zero-width joiner' '\342\200\215'
 not_text 'a soft hyphen' '\302\255'
 not_text 'a word joiner' '\342\201\240'
 not_text 'a blank Braille pattern' '\342\240\200'
+not_text 'a halfwidth Hangul filler' '\357\276\240'
 not_text 'a circled digit' '\342\221\240'
 not_text 'a dingbat digit' '\342\235\266'
 not_text 'a fraction' '\302\275'
@@ -320,6 +325,8 @@ symbol_rows 'a won sign' '₩'
 symbol_rows 'a baht sign' '฿'
 symbol_rows 'a check mark' '✅'
 symbol_rows 'a squared unit' '㎡'
+symbol_rows 'a fullwidth slash' '／'
+symbol_rows 'a postal mark' '〒'
 symbol_rows 'an emoji' "$(printf '\360\237\224\221')"
 symbol_rows 'an emoji with its variation selector' "$(printf '\342\232\240\357\270\217')"
 prompt_case 0 'an arrow and a check mark in the sentence' "${setter}: AB-1234 A안 → B안 변경 ✅"
@@ -387,7 +394,12 @@ words() { awk -v n="$1" 'BEGIN { for (i = 0; i < n; i++) printf " word" }'; }
 detector_row 0 'a sentence just under the limit' "${setter}: AB-12$(words 800)"
 detector_row 2 'a sentence over the limit' "${setter}: AB-12$(words 900)"
 detector_row 2 'a glued run over the limit' "${setter}: AB-12$(awk 'BEGIN { for (i = 0; i < 1400; i++) printf "\354\235\230" }')"
+detector_row 2 'a glued run over the limit before a line break in a string' "{\"t\":\"${setter}: AB-12$(awk 'BEGIN { for (i = 0; i < 1400; i++) printf "\354\235\230" }')\\n2\"}"
 detector_row 0 'a short sentence in a long JSON string' "{\"b\":\"${setter}: AB-12 adds a check.\\n$(words 1200)\"}"
+detector_row 0 'a glued word and a sentence under the limit together' "${setter}: AB-12$(awk 'BEGIN { for (i = 0; i < 600; i++) printf "\354\235\230" }')$(words 400)"
+detector_row 2 'a glued word and a sentence over the limit together' "${setter}: AB-12$(awk 'BEGIN { for (i = 0; i < 800; i++) printf "\354\235\230" }')$(words 400)"
+detector_row 2 'an escape cut by the limit in a string' "{\"b\":\"${setter}: AB-12$(words 819) \\\"x\"}"
+detector_row 2 'a backslash that ends a glued word in a string' "{\"t\":\"${setter}: AB-1234の条件\\ f0${rnd}\"}"
 # A digit is a digit in every script, and a block that holds a script also
 # holds numbers and characters that show nothing: neither is text.
 wide_rows() { # $1 name, $2 the character

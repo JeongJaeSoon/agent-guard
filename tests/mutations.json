@@ -4105,8 +4105,8 @@
   },
   {
     "id": "issue-ref-cjk-marks",
-    "rule": "sentence_mark: of the CJK punctuation block only the space, stops, brackets and dashes are marks",
-    "old": "\\343\\200[\\200-\\203\\210-\\221\\224-\\237\\260\\275]",
+    "rule": "sentence_mark: of U+3000 to U+303F the numbers are no marks",
+    "old": "\\343\\200[\\200-\\204\\210-\\240\\260\\266\\267\\275-\\277]",
     "new": "\\343\\200[\\200-\\277]",
     "tests": [
       "tests/prompt-issue-reference.sh"
@@ -4132,8 +4132,8 @@
   },
   {
     "id": "issue-ref-fullwidth",
-    "rule": "sentence_mark: fullwidth digits and letters are not punctuation",
-    "old": "\\357\\274[\\201\\210\\211\\214\\216\\232\\233\\237]",
+    "rule": "sentence_mark: a fullwidth digit or capital letter is no mark",
+    "old": "\\357\\274[\\201-\\217\\232-\\240\\273-\\277]",
     "new": "\\357\\274[\\200-\\277]",
     "tests": [
       "tests/prompt-issue-reference.sh"
@@ -4412,7 +4412,7 @@
   {
     "id": "issue-ref-token-run",
     "rule": "issue_reference: a token in the sentence keeps masking",
-    "old": "if (token_run(glued \" \" tail)) return 0",
+    "old": "if (token_run(glued, 1) || token_run(tail, 0)) return 0",
     "new": "if (0) return 0",
     "tests": [
       "tests/prompt-issue-reference.sh"
@@ -4493,8 +4493,8 @@
   {
     "id": "issue-ref-selector-alone",
     "rule": "sentence_mark: the variation selector follows a symbol only",
-    "old": ")(\\357\\270\\217)?|",
-    "new": "|\\357\\270\\217)|",
+    "old": ")(\\357\\270\\217)?\"",
+    "new": "|\\357\\270\\217)\"",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
@@ -4502,8 +4502,71 @@
   {
     "id": "issue-ref-selector",
     "rule": "sentence_mark: a symbol may carry its variation selector",
-    "old": ")(\\357\\270\\217)?|",
-    "new": ")|",
+    "old": ")(\\357\\270\\217)?\"",
+    "new": ")\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-token-glued",
+    "rule": "issue_reference: a token in a glued word keeps masking",
+    "old": "token_run(glued, 1) || ",
+    "new": "",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-token-tail",
+    "rule": "issue_reference: a token after the glued word or the id keeps masking",
+    "old": " || token_run(tail, 0)",
+    "new": "",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-token-delimiters",
+    "rule": "token_run: in a glued word the run is every ASCII character",
+    "old": "token_run(glued, 1)",
+    "new": "token_run(glued, 0)",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-joint-limit",
+    "rule": "issue_reference: the limit counts the glued word and the sentence together",
+    "old": "long = length(glued) + length(tail) > 4096",
+    "new": "long = length(tail) > 4096",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-cut-escape-tail",
+    "rule": "issue_reference: a backslash the limit left alone ends no sentence",
+    "old": "if (RLENGTH < length(tail) && substr(tail, RLENGTH + 1) != \"\\\\\") {",
+    "new": "if (RLENGTH < length(tail)) {",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-cut-escape-glued",
+    "rule": "issue_reference: a backslash that ends a glued word ends no sentence",
+    "old": "if (substr(glued, RLENGTH + 1) == \"\\\\\") return 0",
+    "new": "if (0) return 0",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-fullwidth-small",
+    "rule": "sentence_mark: a fullwidth small letter is no mark",
+    "old": "\\357\\275[\\200\\233-\\245]",
+    "new": "\\357\\275[\\200-\\245]",
     "tests": [
       "tests/prompt-issue-reference.sh"
     ]
