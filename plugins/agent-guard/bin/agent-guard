@@ -9735,7 +9735,7 @@ search_operand_spans() {
       for (k = a; k <= b; k++) if (bad(k) && !quiet(k)) return 0
       sub1 = wv[a + 1]
       if (sub1 != "api") sub1 = sub1 " " (a + 2 <= b ? wv[a + 2] : "")
-      if (jq) return sub1 ~ /^(api|run view|run list|pr view|pr list|pr checks|pr status|issue view|issue list|issue status|release view|release list|repo view|repo list)$/
+      if (jq) return sub1 ~ /^(api|run view|run list|pr view|pr list|pr checks|pr status|issue view|issue list|issue status|release view|release list|repo view|repo list|cache list)$/
       return sub1 ~ /^(api|run view|run list|run watch|pr view|pr list|pr checks|pr diff|pr status|issue view|issue list|issue status)$/
     }
     # The search words of a gh query, which gh sends to GitHub and never
@@ -10987,7 +10987,7 @@ $jq_records
           case "$jq_ghsub" in
             api|'run view'|'run list'|'pr view'|'pr list'|'pr checks'|'pr status'|\
             'issue view'|'issue list'|'issue status'|'release view'|'release list'|\
-            'repo view'|'repo list') ;;
+            'repo view'|'repo list'|'cache list') ;;
             *) jq_ghok=0 ;;
           esac
           case "$jq_ghprev" in

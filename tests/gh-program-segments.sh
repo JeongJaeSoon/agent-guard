@@ -10,6 +10,8 @@
 # message and the output envelope, never the decision, and no row here depends
 # on where the event carries the working directory. So only the rows marked
 # "both_hosts", one that passes and one that blocks, also run in Codex's shape.
+# A row marked "both_policies" runs under AGENT_GUARD_INFRA_FAILURE_MODE=closed
+# and =open instead of the default, since neither may change its decision.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 GUARD=${AGENT_GUARD_TEST_BINARY:-$ROOT/plugins/agent-guard/bin/agent-guard}
@@ -25,8 +27,8 @@ jq -e 'type == "array" and length > 0' "$FIXTURE" >/dev/null || {
   printf 'not ok - %s is not a non-empty array\n' "$FIXTURE"
   exit 1
 }
-jq -e 'all(.[]; (has("both_hosts") | not) or (.both_hosts | type == "boolean"))' "$FIXTURE" >/dev/null || {
-  printf 'not ok - %s: both_hosts must be true or false where a row sets it\n' "$FIXTURE"
+jq -e 'all(.[]; . as $r | all("both_hosts", "both_policies"; . as $f | ($r | has($f) | not) or ($r[$f] | type == "boolean")))' "$FIXTURE" >/dev/null || {
+  printf 'not ok - %s: both_hosts and both_policies must be true or false where a row sets them\n' "$FIXTURE"
   exit 1
 }
 # The bundled fixture keeps rows for Codex; one given through
@@ -49,6 +51,13 @@ while IFS= read -r row; do
       printf 'not ok - %s: cannot read which hosts run the row\n' "$name"
       exit 1
     }
+  policies=$(printf '%s' "$row" | jq -r 'if .both_policies == true then "closed open" else "default" end') \
+    && [ -n "$policies" ] || {
+      printf 'not ok - %s: cannot read which policies run the row\n' "$name"
+      exit 1
+    }
+  for policy in $policies; do
+  [ "$policy" != default ] || policy=
   for host in $hosts; do
     case "$host" in
       codex) shape='{tool_name:"Bash",tool_input:{command:.command,workdir:$d}}' ;;
@@ -56,19 +65,20 @@ while IFS= read -r row; do
     esac
     checked=$((checked + 1))
     printf '%s' "$row" | jq -c --arg d "$CASE_ROOT/work" "$shape" \
-      | PATH="${prefix:+$prefix:}$PATH" AGENT_GUARD_HOOK_HOST=$host "$GUARD" hook-pre-tool >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
+      | PATH="${prefix:+$prefix:}$PATH" AGENT_GUARD_INFRA_FAILURE_MODE=$policy AGENT_GUARD_HOOK_HOST=$host "$GUARD" hook-pre-tool >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
     status=$?
     # A shell error in the hook exits 0 under the default infrastructure
     # policy, so a must-pass row also needs a clean stderr.
     if [ "$status" -eq "$expected" ] \
       && ! grep -Eq 'unbound variable|syntax error|not found|line [0-9]+:' "$CASE_ROOT/err" \
       && { [ "$expected" -eq 0 ] || grep -Fq 'reason=bash_protected_path_text_match' "$CASE_ROOT/err"; }; then
-      printf 'ok - [%s] %s\n' "$host" "$name"
+      printf 'ok - [%s%s] %s\n' "$host" "${policy:+ $policy}" "$name"
     else
-      printf 'not ok - [%s] %s: expected %s got %s\n' "$host" "$name" "$expected" "$status"
+      printf 'not ok - [%s%s] %s: expected %s got %s\n' "$host" "${policy:+ $policy}" "$name" "$expected" "$status"
       sed 's/^/#   /' "$CASE_ROOT/err"
       failed=$((failed + 1))
     fi
+  done
   done
 done <"$CASE_ROOT/cases"
 printf '%s gh program segment checks, %s failed\n' "$checked" "$failed"

@@ -1,5 +1,117 @@
 [
   {
+    "id": "jq-report",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "report case: a jq program that reads a key field",
+    "command": "jq -r '.[].key' cache.json"
+  },
+  {
+    "id": "jq-key-pipe",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "jq key field in a pipe",
+    "command": "gh cache list --json key | jq -r '.[].key' | sort -u"
+  },
+  {
+    "id": "jq-key-select",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "jq select on a key field",
+    "command": "jq -r '.[] | select(.key == \"x\") | .value' a.json"
+  },
+  {
+    "id": "jq-key-to-entries",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "jq to_entries key field",
+    "command": "jq -r 'to_entries | .[].key' a.json"
+  },
+  {
+    "id": "jq-key-segments",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "jq key fields after && and ;",
+    "command": "cd sub && jq -r '.[].key' a.json; jq -r 'keys[] as $k | .[$k].key' b.json"
+  },
+  {
+    "id": "jq-pem-env",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "other protected suffixes as jq field names",
+    "command": "make; jq -r '.[] | .pem, .env, .p12, .tfvars' a.json"
+  },
+  {
+    "id": "ctl-cat-key",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a real key-file read",
+    "command": "cat id.key"
+  },
+  {
+    "id": "ctl-jq-key-operand",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a key file as a jq input operand",
+    "command": "jq . server.key"
+  },
+  {
+    "id": "ctl-jq-rawfile",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a key file through jq --rawfile",
+    "command": "jq --rawfile k tls.key ."
+  },
+  {
+    "id": "ctl-jq-slurpfile",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a key file through jq --slurpfile",
+    "command": "jq -n --slurpfile k tls.key '$k'"
+  },
+  {
+    "id": "ctl-jq-from-file",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a jq program read from a key file",
+    "command": "jq -f prog.key a.json"
+  },
+  {
+    "id": "ctl-jq-redirect",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a redirect from a key file into jq",
+    "command": "jq -r '.[].key' < tls.key"
+  },
+  {
+    "id": "ctl-jq-built-program",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a jq program word built from a variable",
+    "command": "jq -r \".[]$sel.key\" a.json"
+  },
+  {
+    "id": "ctl-jq-subst",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "jq output captured in a substitution",
+    "command": "keys=$(jq -r '.[].key' cache.json)"
+  },
+  {
     "id": "script-then-jq",
     "both_hosts": true,
     "expected_status": 0,

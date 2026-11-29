@@ -1,5 +1,173 @@
 [
   {
+    "id": "cache-list-jq-report",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "report case: a gh cache list --jq program that reads a key field",
+    "command": "gh cache list --json key --jq '.[] | .key'"
+  },
+  {
+    "id": "cache-list-q",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "the -q spelling on gh cache list",
+    "command": "gh cache list --json key -q '.[].key'"
+  },
+  {
+    "id": "cache-list-jq-equals",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "the --jq= spelling on gh cache list",
+    "command": "gh cache list --json key --jq='.[].key'"
+  },
+  {
+    "id": "cache-list-template",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a --template program on gh cache list",
+    "command": "gh cache list --json key --template '{{range .}}{{.key}}{{\"\\n\"}}{{end}}'"
+  },
+  {
+    "id": "cache-list-select",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a select on the key field",
+    "command": "gh cache list --json key,id --jq '.[] | select(.key | startswith(\"x\")) | .id'"
+  },
+  {
+    "id": "cache-list-head",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "gh cache list piped into head",
+    "command": "gh cache list --json key --jq '.[].key' | head -5"
+  },
+  {
+    "id": "cache-list-filter-option",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "gh cache list with a key prefix and limit before --jq",
+    "command": "gh cache list -k pre -L 50 --json key --jq '.[].key'"
+  },
+  {
+    "id": "cache-list-after-and",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "gh cache list after cd and &&",
+    "command": "cd /tmp && gh cache list -R o/r --json key --jq '.[].key'"
+  },
+  {
+    "id": "cache-list-after-jq",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "gh cache list after a jq segment with ;",
+    "command": "jq -r '.[].key' a.json; gh cache list --json key --jq '.[].key'"
+  },
+  {
+    "id": "cache-list-pem-env",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "other protected suffixes as field names",
+    "command": "gh cache list --json key --jq '.[] | .pem, .env, .p12, .pfx, .p8, .jks, .keystore, .tfstate, .tfvars'"
+  },
+  {
+    "id": "ctl-cache-redirect",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a redirect from a key file into gh cache list",
+    "command": "gh cache list --json key --jq '.[].key' < tls.key"
+  },
+  {
+    "id": "ctl-cache-operand",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a key file name after the gh cache list program",
+    "command": "gh cache list --json key --jq '.[].key' tls.key"
+  },
+  {
+    "id": "ctl-cache-built-program",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a gh cache list program built from a variable",
+    "command": "gh cache list --json key --jq \".[]$sel.key\""
+  },
+  {
+    "id": "ctl-cache-expansion",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an expansion elsewhere in gh cache list",
+    "command": "gh cache list -R \"$repo\" --json key --jq '.[].key'"
+  },
+  {
+    "id": "ctl-cache-out-file",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "gh cache list program output sent to a file",
+    "command": "gh cache list --json key --jq '.[].key' > keys.txt"
+  },
+  {
+    "id": "ctl-cache-xargs",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "gh cache list output fed to a command that opens names",
+    "command": "gh cache list --json key --jq '.[].key' | xargs cat"
+  },
+  {
+    "id": "ctl-cache-delete",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a gh cache subcommand that is no query",
+    "command": "gh cache delete --jq '.[].key' all"
+  },
+  {
+    "id": "ctl-cache-option-value",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a --jq word taken as the value of the option before it",
+    "command": "gh cache list -k --jq '.[].key'"
+  },
+  {
+    "id": "ctl-cache-dashdash",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a --jq word after --",
+    "command": "gh cache list -- --jq '.[].key'"
+  },
+  {
+    "id": "ctl-cache-two-programs",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "two programs on one gh cache list, the key field in the second",
+    "command": "gh cache list --json key,id --jq '.[].id' -q '.[].key'"
+  },
+  {
+    "id": "ctl-cache-env-wrapper",
+    "both_policies": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "gh cache list behind env",
+    "command": "env gh cache list --json key --jq '.[].key'"
+  },
+  {
     "id": "report-cd-and-gh",
     "both_hosts": true,
     "expected_status": 0,

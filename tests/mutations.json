@@ -850,10 +850,28 @@
   {
     "id": "bash-gh-jq-any-subcommand",
     "rule": "gh --jq (#647): only built-in queries that take --jq qualify",
-    "old": "      if (jq) return sub1 ~ /^(api|run view|run list|pr view|pr list|pr checks|pr status|issue view|issue list|issue status|release view|release list|repo view|repo list)$/\n",
+    "old": "      if (jq) return sub1 ~ /^(api|run view|run list|pr view|pr list|pr checks|pr status|issue view|issue list|issue status|release view|release list|repo view|repo list|cache list)$/\n",
     "new": "      if (jq) return 1\n",
     "tests": [
       "tests/gh-jq-option.sh"
+    ]
+  },
+  {
+    "id": "bash-gh-jq-cache-any-subcommand",
+    "rule": "gh --jq on gh cache (item 158): only cache list is a query, in the awk segment check",
+    "old": "|repo view|repo list|cache list)$/\n",
+    "new": "|repo view|repo list|cache [a-z]+)$/\n",
+    "tests": [
+      "tests/gh-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-gh-jq-cache-any-subcommand-shell",
+    "rule": "gh --jq on gh cache (item 158): only cache list is a query, in the first-pipeline rewrite",
+    "old": "            'repo view'|'repo list'|'cache list') ;;\n",
+    "new": "            'repo view'|'repo list'|'cache '*) ;;\n",
+    "tests": [
+      "tests/gh-program-segments.sh"
     ]
   },
   {
