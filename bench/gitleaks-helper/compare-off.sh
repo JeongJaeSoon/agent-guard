@@ -20,6 +20,10 @@
 # intended output change must still pass.
 #
 #   sh bench/gitleaks-helper/compare-off.sh /abs/gitleaks [/abs/base-checkout [full|cost]]
+#
+# COMPARE_OFF_FIXTURES, a space-separated list of fixture numbers, limits the
+# comparisons to those fixtures (tests/ci-scope.sh runs stub CLIs this way); a
+# list that selects none fails.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 REAL=${1:?gitleaks required}
@@ -115,6 +119,10 @@ compare() {
   title=$1 a_name=$2 a_cli=$3 a_helper=$4 b_name=$5 b_cli=$6 b_helper=$7 parts=$8 mode=${9:-exact}
   total=0 differ=0 fewer=0 a_execs=0 b_execs=0 a_forks=0 b_forks=0
   for f in "$CASE"/fx/*; do
+    case " ${COMPARE_OFF_FIXTURES:-${f##*/}} " in
+      *" ${f##*/} "*) ;;
+      *) continue ;;
+    esac
     for host in claude codex; do
       for log in on off; do
         run "$a_cli" "$f" "$host" "$log" "$a_helper" "$CASE/a"
@@ -149,6 +157,7 @@ compare() {
   printf '%s: comparisons: %s; differences: %s; programs executed: %s %s, %s %s; processes forked: %s %s, %s %s\n' \
     "$title" "$total" "$differ" "$a_name" "$a_execs" "$b_name" "$b_execs" "$a_name" "$a_forks" "$b_name" "$b_forks"
   [ "$mode" != at-most ] || printf '%s: decreases: %s\n' "$title" "$fewer"
+  [ "$total" -gt 0 ] || { printf '%s: no fixture selected\n' "$title" >&2; return 1; }
   [ "$differ" = 0 ]
 }
 rc=0

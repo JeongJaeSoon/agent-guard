@@ -710,7 +710,8 @@ pass=$((pass + 26))
 # records the programs and forks each stub reports: against the base, fewer
 # programs or forks pass and are listed, more fail, and a run that gains one
 # fails even when another run loses as many; the same-tree comparison stays
-# exact, so a decrease there fails too.
+# exact, so a decrease there fails too. Four fixtures (a PreToolUse, a
+# PostToolUse, SessionStart and Stop) keep the stub runs short.
 off_tmp=$(mktemp -d)
 trap 'rm -rf "$off_tmp"' 0
 mkdir -p "$off_tmp/bin"
@@ -770,7 +771,7 @@ off_case() {
   off_want=$1
   shift
   off_status=0
-  PATH="$off_tmp/bin:$PATH" sh "$off_tmp/head/bench/gitleaks-helper/compare-off.sh" "$off_tmp/bin/strace" "$@" \
+  PATH="$off_tmp/bin:$PATH" COMPARE_OFF_FIXTURES="${off_fixtures-1 8 13 14}" sh "$off_tmp/head/bench/gitleaks-helper/compare-off.sh" "$off_tmp/bin/strace" "$@" \
     >"$off_tmp/out" 2>&1 || off_status=$?
   [ "$off_status" = "$off_want" ] || { sed 's/^/  /' "$off_tmp/out" >&2; return 1; }
 }
@@ -783,13 +784,13 @@ off_case 0 '* 5 3' '* 5 3' full '' \
 off_case 0 '* 5 3' 'hook-post-tool 4 2
 * 5 3' full '' \
   && off_has 'DECREASE execs fixture 8 host claude log on (base / this tree): 5 / 4' \
-  && off_has 'DECREASE forks fixture 10 host codex log off (base / this tree): 3 / 2' \
-  && off_has 'base and this tree, helper unset: decreases: 24' && off_none '^DIFFER' \
+  && off_has 'DECREASE forks fixture 8 host codex log off (base / this tree): 3 / 2' \
+  && off_has 'base and this tree, helper unset: decreases: 8' && off_none '^DIFFER' \
   && off_base_line | grep -Fq 'differences: 0' \
   || fail 'the off-state comparison passes and lists fewer programs and forks than the base'
 off_case 0 '* 5 3' 'hook-post-tool 4 3
 * 5 3' cost '' \
-  && off_has 'base and this tree, helper unset, programs and forks only: decreases: 12' \
+  && off_has 'base and this tree, helper unset, programs and forks only: decreases: 4' \
   || fail 'the cost-only off-state comparison passes and lists fewer programs than the base'
 off_case 1 '* 5 3' '* 6 3' full '' \
   && off_has 'DIFFER execs fixture 1 host claude log on (base / this tree): 5 / 6' && off_none '^DECREASE' \
@@ -802,17 +803,20 @@ off_case 1 '* 5 3' 'hook-stop 6 3
 hook-session-start 4 3
 * 5 3' full '' \
   && off_has 'DIFFER execs fixture 14 host claude log on' && off_has 'DECREASE execs fixture 13 host claude log on' \
-  && off_base_line | grep -Fq 'programs executed: base 320, this tree 320' \
+  && off_base_line | grep -Fq 'programs executed: base 80, this tree 80' \
   || fail 'the off-state comparison fails a run with more programs even when another run has fewer'
 off_case 1 '* 5 3' '* 4 4' full '' \
   && off_has 'DIFFER forks fixture 1 host claude log on (base / this tree): 3 / 4' \
   || fail 'the off-state comparison fails more forks even with fewer programs'
 off_case 0 '' '* 5 3' '' '' && off_none 'decreases|^(DECREASE|DIFFER)' \
   || fail 'the same-tree off-state comparison passes equal states and lists no decreases'
+off_fixtures=99 off_case 1 '' '* 5 3' '' '' && off_has 'same tree: no fixture selected' \
+  || fail 'the off-state comparison fails when its fixture list selects none'
+unset off_fixtures
 off_case 1 '' '* 5 3' '' -1 \
   && off_has 'DIFFER execs fixture 1 host claude log on (unset / unusable): 5 / 4' && off_none '^DECREASE' \
   || fail 'the same-tree off-state comparison stays exact: fewer programs with an unusable helper fail'
 rm -rf "$off_tmp"
 trap - 0
-pass=$((pass + 9))
+pass=$((pass + 10))
 printf 'CI scope fixtures passed: %s; matrix, aggregate and performance schedule wiring verified\n' "$pass"
