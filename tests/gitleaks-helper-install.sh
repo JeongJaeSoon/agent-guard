@@ -28,7 +28,9 @@ cleanup() {
   rm -rf "$CASE"
 }
 trap cleanup 0
-trap 'exit 1' HUP INT TERM
+# PIPE too: the mutation check stops this suite by closing its output, and a
+# shell that such a signal ends runs no exit trap (dash).
+trap 'exit 1' HUP INT TERM PIPE
 
 mkdir -p "$CASE/bin" "$CASE/http-bin" "$CASE/download" "$CASE/home" "$CASE/xs" "$CASE/work" "$CASE/payload"
 cp -R "$ROOT/plugins/agent-guard" "$CASE/plugin"

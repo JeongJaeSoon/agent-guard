@@ -17,9 +17,11 @@
 #   ID      check only these mutations.
 # AGENT_GUARD_MUTATION_JOBS (default 2) sets how many tree copies run side by
 # side. A test stops at its first "not ok" line once it has caught a mutation.
+# Only such a line catches one: a test that ends any other way is an error.
 #
 # Exit 0: every mutation was caught. 1: a mutation survived. 2: the check could
-# not run (an invalid list, an edit that does not apply, a failing baseline).
+# not run (an invalid list, an edit that does not apply, a failing baseline, a
+# test that ended with no failing row).
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 LIST=${AGENT_GUARD_MUTATION_LIST:-$ROOT/tests/mutations.json}
@@ -156,19 +158,51 @@ mkdir "$WORK/src" || die "cannot create $WORK/src"
   | (cd "$WORK/src" && tar -xf -) || die "cannot copy the tree"
 cmp -s "$ORIG" "$WORK/src/$BIN_REL" || die "the copied bin differs from the checkout"
 
-# run_test TREE TEST LOG: 0 when TEST passes in TREE, 1 when it fails. The
-# test stops at its first "not ok" line; its temporary files live under TREE.
+# pipe_writer_status [COMMAND...]: the exit status of a writer, run through
+# COMMAND, whose reader has left: 9 when SIGPIPE is ignored, since the write
+# then only fails.
+pipe_writer_status() {
+  { { "$@" sh -c 'while :; do echo x || exit 9; done' 2>/dev/null; echo "$?" >&3; } | :; } 3>&1
+}
+
+# A test stops at its first "not ok" row: its reader leaves, and the next
+# write of the test to the pipe ends it with SIGPIPE. A CI runner starts its steps
+# with SIGPIPE ignored, which no shell can undo for the commands it runs; GNU
+# env can. Where nothing can, a test runs on with its writes failing: slower,
+# and the same verdict.
+PIPE_DEFAULT=
+if [ "$(pipe_writer_status)" = 9 ]; then
+  if env --default-signal=PIPE true 2>/dev/null && [ "$(pipe_writer_status env --default-signal=PIPE)" != 9 ]; then
+    PIPE_DEFAULT='env --default-signal=PIPE'
+  else
+    printf 'mutation-check: SIGPIPE is ignored here and env cannot reset it, so a test does not stop at its first failing row; the verdicts are the same\n' >&2
+  fi
+fi
+
+# run_test TREE TEST LOG: 0 when TEST passes in TREE, 1 when a row of it
+# fails, 2 when it ends any other way: a status other than 0 with no failing
+# row (a signal, a timeout, a setup that failed) says nothing about the rule.
+# The test stops at its first "not ok" row; its temporary files live under
+# TREE.
 # shellcheck disable=SC2329 # the workers below call these through run_workers
 run_test() {
   rm -rf "$1.tmp" && mkdir "$1.tmp" || return 2
-  rm -f "$3.status"
-  { TMPDIR="$1.tmp" sh "$1/$2" 2>&1; echo "$?" >"$3.status"; } \
-    | awk -v out="$3" '{ print >out } /^not ok/ { exit 1 }'
+  rm -f "$3" "$3.status"
+  # shellcheck disable=SC2086 # PIPE_DEFAULT is a command and its option, or empty
+  # The reader is a shell loop: an awk may wait for a full block of input
+  # (mawk does) and leave long after the failing row.
+  { TMPDIR="$1.tmp" $PIPE_DEFAULT sh "$1/$2" 2>&1; echo "$?" >"$3.status"; } \
+    | (
+      while IFS= read -r rt_line || [ -n "$rt_line" ]; do
+        printf '%s\n' "$rt_line" || exit 2
+        case $rt_line in 'not ok'*) exit 1 ;; esac
+      done >"$3"
+    )
   rt_caught=$?
   rm -rf "$1.tmp"
-  [ "$rt_caught" -eq 0 ] || return 1
-  [ -s "$3.status" ] || return 2
-  [ "$(cat "$3.status")" = 0 ] || return 1
+  if grep -q '^not ok' "$3" 2>/dev/null; then return 1; fi
+  [ "$rt_caught" -eq 0 ] || return 2
+  [ "$(cat "$3.status" 2>/dev/null)" = 0 ] || return 2
   return 0
 }
 
@@ -217,16 +251,19 @@ mutation_worker() {
     fi
     mw_verdict="survived $mw_id"
     for mw_test in $(jq -r --argjson i "$mw_i" '.[$i].tests[]' "$LIST"); do
-      mw_log=$WORK/log.$mw_id
+      # A log per worker: the same id may be given twice.
+      mw_log=$WORK/log.$1.$mw_id
       run_test "$mw_tree" "$mw_test" "$mw_log"
       case $? in
         0) ;;
         1)
-          mw_check=$(grep -m 1 '^not ok' "$mw_log" 2>/dev/null || echo "exit status $(cat "$mw_log.status" 2>/dev/null)")
-          mw_verdict="caught $mw_id $mw_test: $mw_check"
+          mw_verdict="caught $mw_id $mw_test: $(grep -m 1 '^not ok' "$mw_log")"
           break
           ;;
-        *) mw_verdict="error $mw_id $mw_test did not report a status"; break ;;
+        *)
+          mw_verdict="error $mw_id $mw_test ended with no failing row (exit status $(cat "$mw_log.status" 2>/dev/null || echo unknown)), which is no catch"
+          break
+          ;;
       esac
     done
     printf '%s\n' "$mw_verdict" >>"$WORK/result.$1"
