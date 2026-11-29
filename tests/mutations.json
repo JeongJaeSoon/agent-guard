@@ -4003,5 +4003,194 @@
     "tests": [
       "tests/assignment-leftmost.sh"
     ]
+  },
+  {
+    "id": "issue-ref-sentence-anchor",
+    "rule": "issue_reference: the sentence after the id runs to the end of the line",
+    "old": "\"|[A-Za-z \\t]|\" sentence_mark \")*$\"",
+    "new": "\"|[A-Za-z \\t]|\" sentence_mark \")*\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-glued-anchor",
+    "rule": "issue_reference: text glued to the id is a sentence to its end",
+    "old": "\"|[A-Za-z]|\" sentence_mark \")*$\"",
+    "new": "\"|[A-Za-z]|\" sentence_mark \")*\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-glued-ascii",
+    "rule": "issue_reference: only a letter outside ASCII glues a sentence to the id",
+    "old": "issue_glued = \"^(\" wide_letter \")(\"",
+    "new": "issue_glued = \"^(\" wide_letter \"|[A-Za-z])(\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-sentence-start",
+    "rule": "issue_reference: the sentence starts with a letter",
+    "old": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z])(\"",
+    "new": "issue_sentence = \"^(\" wide_letter \"|[A-Za-z .-])(\"",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-sentence-digit",
+    "rule": "issue_reference: a digit is not sentence text",
+    "old": "\"|[A-Za-z \\t]|\" sentence_mark",
+    "new": "\"|[A-Za-z0-9 \\t]|\" sentence_mark",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-surrogate",
+    "rule": "wide_letter: the surrogate range is not UTF-8",
+    "old": "\\355[\\200-\\237][\\200-\\277]",
+    "new": "\\355[\\200-\\277][\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-overlong",
+    "rule": "wide_letter: an overlong three-byte form is not UTF-8",
+    "old": "\\340[\\240-\\277][\\200-\\277]",
+    "new": "\\340[\\200-\\277][\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-latin1-signs",
+    "rule": "wide_letter: the multiplication and division signs are not letters",
+    "old": "\\303[\\200-\\226\\230-\\266\\270-\\277]",
+    "new": "\\303[\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-private-use",
+    "rule": "wide_letter: surrogates and private-use characters are not letters",
+    "old": "[\\344-\\354][\\200-\\277][\\200-\\277]",
+    "new": "[\\344-\\356][\\200-\\277][\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-astral",
+    "rule": "wide_letter: above the BMP only the ideograph planes hold letters",
+    "old": "\\360[\\240-\\277][\\200-\\277][\\200-\\277]",
+    "new": "\\360[\\220-\\277][\\200-\\277][\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-cjk-punctuation",
+    "rule": "wide_letter: CJK punctuation is a mark, not a letter",
+    "old": "\\343[\\201-\\277][\\200-\\277]",
+    "new": "\\343[\\200-\\277][\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-latin1-marks",
+    "rule": "sentence_mark: of U+0080 to U+00BF only the quotes and inverted marks are punctuation",
+    "old": "\\302[\\241\\253\\267\\273\\277]",
+    "new": "\\302[\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-general-punctuation",
+    "rule": "sentence_mark: of U+2000 to U+203F only dashes, quotes and the ellipsis are punctuation",
+    "old": "\\342\\200[\\220-\\225\\230-\\237\\246]",
+    "new": "\\342\\200[\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-fullwidth",
+    "rule": "sentence_mark: fullwidth digits and letters are not punctuation",
+    "old": "\\357\\274[\\201\\210\\211\\214\\216\\232\\233\\237]",
+    "new": "\\357\\274[\\200-\\277]",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-tail-optional",
+    "rule": "issue_reference: a line that ends at the id has no sentence",
+    "old": "if (glued == \"\") return tail ~ issue_sentence",
+    "new": "if (glued == \"\") return tail == \"\" || tail ~ issue_sentence",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-glued-tail",
+    "rule": "issue_reference: the line after a glued word is judged too",
+    "old": "return glued ~ issue_glued && (tail == \"\" || tail ~ issue_sentence)",
+    "new": "return glued ~ issue_glued",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-number-length",
+    "rule": "issue_reference: the number has at most six digits",
+    "old": "RLENGTH - dash > 6",
+    "new": "RLENGTH - dash > 7",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-team-length",
+    "rule": "issue_reference: the team key has at most ten characters",
+    "old": "dash > 11 ||",
+    "new": "dash > 12 ||",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-leading-zero",
+    "rule": "issue_reference: the number has no leading zero",
+    "old": "[A-Z0-9]*-[1-9][0-9]*/)) return 0",
+    "new": "[A-Z0-9]*-[0-9]+/)) return 0",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-key-shape",
+    "rule": "issue_reference: the key is a camelCase name ending in Secret",
+    "old": "/[a-z0-9]Secret`?[ \\t]*:$/",
+    "new": "/Secret`?[ \\t]*:$/",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
+  },
+  {
+    "id": "issue-ref-trailing-strip",
+    "rule": "issue_reference: only a comma or a backtick may close the id",
+    "old": "sub(/[`,]+$/, \"\", glued)",
+    "new": "sub(/[`,.)]+$/, \"\", glued)",
+    "tests": [
+      "tests/prompt-issue-reference.sh"
+    ]
   }
 ]

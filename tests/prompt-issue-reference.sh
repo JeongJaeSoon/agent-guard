@@ -5,10 +5,13 @@ set -u
 # issue-tracker id (`ABC-123`, `94S-1654`). The id is a reference, not a
 # credential, so the prompt guard must pass it and the output masker must keep
 # it. The exemption needs a camelCase Secret name, a colon, an unquoted or
-# backticked uppercase id, and prose after it: the same id under another
-# credential key, as a YAML scalar, after `=` or in a quoted field, a
-# lowercase or longer id, and random or vendor-prefixed values after the same
-# key stay blocked and masked.
+# backticked uppercase id, and a sentence after it: letters of any script,
+# spaces and sentence punctuation to the end of the line, judged the same way
+# in Korean, Japanese, Chinese, Cyrillic, accented Latin and ASCII. The same
+# id under another credential key, as a YAML scalar, after `=` or in a quoted
+# field, a lowercase or longer id, an id with a token, a digit, a symbol or
+# bytes that are not UTF-8 text after it, and random or vendor-prefixed values
+# after the same key stay blocked and masked.
 # Kept out of tests/run.sh: the monolith is already near ShellCheck's memory
 # limit in CI, so each added line there risks the Lint job.
 
@@ -45,14 +48,24 @@ json_key=$(printf '%s%s' client Secret)
 setter=$(printf '%s%s' setClient Secret)
 snake_setter=$(printf '%s%s' client_ Secret)
 bare_name=$(printf '%s%s' Sec ret)
+nl='
+'
 pass=0
 fail=0
 
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$1"; }
 bad() { fail=$((fail + 1)); printf 'not ok - %s\n' "$1"; }
 
+# detector_row EXPECTED LABEL LINE: a row the detector alone judges at the end
+# of this file, without a hook around it.
+detector_row() {
+  printf '%s\n' "$2" >>"$CASE/labels-$1"
+  printf '%s\n' "$3" >>"$CASE/rows-$1"
+}
+
 prompt_case() {
   expected=$1 label=$2 prompt=$3
+  case $prompt in *"$nl"*) ;; *) detector_row "$expected" "$label" "$prompt" ;; esac
   jq -nc --arg p "$prompt" '{prompt:$p, hook_event_name:"UserPromptSubmit"}' \
     | "$GUARD" hook-user-prompt >"$CASE/out" 2>"$CASE/err"
   status=$?
@@ -93,6 +106,38 @@ prompt_case 0 'ten-character team key' "${setter}: WORKSPACES-12 참고"
 prompt_case 0 'six-digit number' "${setter}: AB-123456 참고"
 prompt_case 0 'two-syllable particle' "${setter}: AB-12에서 확인"
 prompt_case 0 'backticked id with a trailing comma' "${setter}: \`AB-12,\` 참고"
+# One rule for every script. After the id comes a sentence: letters, spaces
+# and sentence punctuation to the end of the line. Each language gets the same
+# shapes: a list item, a backticked id, and the id kept in tool output next to
+# a real value that is masked. Where a language puts no space after the id,
+# the sentence is glued to it.
+sentence_rows() { # $1 language, $2 the line after the id
+  prompt_case 0 "$1: list item" "- ${setter}: PROJ-42$2"
+  prompt_case 0 "$1: backticked id" "${json_key}: \`PROJ-42\`$2"
+  mask_case "$1: id stays, real value is masked" \
+    "${setter}: PROJ-42$2
+api_secret: ${rnd}Zq" 'PROJ-42' "${rnd}Zq"
+}
+sentence_rows Korean ' 이슈의 수용 조건을 따른다.'
+sentence_rows 'Korean, glued' '의 수용 조건을 따른다.'
+sentence_rows Japanese ' を参照する。'
+sentence_rows 'Japanese, glued' 'の受け入れ条件に従う。'
+sentence_rows Chinese ' 参见验收条件。'
+sentence_rows 'Chinese, glued' '的验收条件，详见说明。'
+sentence_rows Cyrillic ' добавляет проверку «ключа».'
+sentence_rows 'accented Latin' ' décrit les critères d’acceptation.'
+sentence_rows 'accented Latin, combining marks' "$(printf ' de\314\201crit les crite\314\200res.')"
+sentence_rows Vietnamese ' mô tả điều kiện chấp nhận.'
+sentence_rows ASCII " adds a check; it doesn't change (yet): see the notes."
+prompt_case 0 'any run of letters glued to the id' "${setter}: AB-1234의의 참고"
+prompt_case 0 'a glued sentence with ASCII words in it' "${setter}: AB-12のAPI仕様に従う。"
+prompt_case 0 'a glued sentence that ends the line' "${setter}: AB-12的验收条件"
+prompt_case 0 'a carriage return at the line end' "$(printf '%s: AB-12 adds a check.\r' "$setter")"
+# A JSON string that holds the line ends the sentence at its closing quote or
+# at an escape.
+prompt_case 0 'the line in a JSON string' "{\"title\":\"${setter}: AB-12 adds a check\"}"
+prompt_case 0 'the line before an escaped newline' "{\"body\":\"- ${setter}: AB-12의 조건을 따른다.\\n2\"}"
+prompt_case 0 'a glued sentence before an escaped newline' "{\"body\":\"${setter}: AB-12の条件に従う。\\n2\"}"
 
 # Must still block: real secret shapes after the same key, and id-shaped values
 # outside the narrow colon form.
@@ -138,12 +183,81 @@ prompt_case 2 'underscore before Secret' "${snake_setter}: AB-1234 참고"
 prompt_case 2 'bare Secret name' "${bare_name}: AB-1234 참고"
 prompt_case 2 'id in single quotes' "${setter}: 'AB-1234' 참고"
 prompt_case 2 'id in double quotes' "${setter}: \"AB-1234\" 참고"
-prompt_case 2 'two particles' "${setter}: AB-1234의의 참고"
 # What follows must be a word: a flow mapping, a comment or punctuation is not.
 prompt_case 2 'flow mapping' "{${setter}: AB-1234, next: x}"
 prompt_case 2 'slash comment' "${setter}: AB-1234 // rotate"
 prompt_case 2 'semicolon comment' "${setter}: AB-1234 ; rotate"
 prompt_case 2 'dash after the value' "${setter}: AB-1234 - rotate"
+# A token after the id is not a sentence: hex, base64 or mixed, right after
+# the id, after a word, inside a sentence, or glued to the id.
+token_rows() { # $1 kind, $2 token
+  prompt_case 2 "$1 after the id" "${setter}: AB-1234 $2"
+  prompt_case 2 "$1 after a word" "${setter}: AB-1234 see $2"
+  prompt_case 2 "$1 after a Korean particle" "${setter}: AB-1234의 $2 참고"
+  detector_row 2 "$1 in a Japanese sentence" "${setter}: AB-1234の$2を参照する。"
+  detector_row 2 "$1 after a Cyrillic word" "${setter}: AB-1234 смотри $2"
+  prompt_case 2 "$1 glued to the id" "${setter}: AB-1234$2"
+  detector_row 2 "$1 glued after a letter" "${setter}: AB-1234의$2"
+}
+token_rows hex "f0${rnd}"
+token_rows base64 "dGhpc${rnd}9+/A=="
+token_rows 'mixed token' "Zq${rnd}xK7pLm"
+# Punctuation alone is not a sentence, and a sentence does not start with it.
+prompt_case 2 'a full stop after the id' "${setter}: AB-1234 ."
+prompt_case 2 'an ideographic full stop glued to the id' "${setter}: AB-1234。"
+for tail in ' ...' ' !?' ' ()' ' 。' ' 、' ' …' ' «»' ' (see the notes)' ' 「参照」' '、参照する'; do
+  detector_row 2 "punctuation after the id:$tail" "${setter}: AB-1234$tail"
+done
+# A digit or a symbol anywhere in the sentence keeps masking, in every script.
+prompt_case 2 'a digit in an ASCII sentence' "${setter}: AB-1234 adds 2 checks"
+prompt_case 2 'a digit in a Korean sentence' "${setter}: AB-1234의 조건 3개"
+detector_row 2 'a digit in a Japanese sentence' "${setter}: AB-1234の第2条件"
+detector_row 2 'a digit in a Chinese sentence' "${setter}: AB-1234的第2个条件"
+detector_row 2 'a digit in a Cyrillic sentence' "${setter}: AB-1234 добавляет 2 проверки"
+detector_row 2 'a digit in an accented sentence' "${setter}: AB-1234 décrit 2 critères"
+prompt_case 2 'a symbol in the sentence' "${setter}: AB-1234 see a_b"
+for sym in '#' = / _ '|' '$' '<' '>' '*' @ '{' '}' '[' ']' + '~' % '&' '^' '`'; do
+  detector_row 2 "the symbol $sym in the sentence" "${setter}: AB-1234 see a${sym}b"
+done
+# Characters that are neither a letter of a script nor sentence punctuation:
+# invisible and format characters, lookalike digits and letters, symbols,
+# private-use characters, and the replacement character jq writes for bytes
+# that are not UTF-8. Glued to the id or inside the sentence, each keeps
+# masking.
+not_text() { # $1 name, $2 the character as printf octal escapes
+  ch=$(printf "$2")
+  detector_row 2 "$1 glued to the id" "${setter}: AB-1234${ch}참고"
+  detector_row 2 "$1 inside the sentence" "${setter}: AB-1234 참고${ch}한다"
+}
+not_text 'a zero-width space' '\342\200\213'
+not_text 'a right-to-left override' '\342\200\256'
+not_text 'a no-break space' '\302\240'
+not_text 'an emoji' '\360\237\224\221'
+not_text 'a fullwidth digit' '\357\274\221'
+not_text 'a fullwidth Latin letter' '\357\274\241'
+not_text 'a mathematical bold letter' '\360\235\220\200'
+not_text 'a private-use character' '\356\200\200'
+not_text 'the replacement character' '\357\277\275'
+not_text 'a multiplication sign' '\303\227'
+not_text 'an arrow' '\342\206\222'
+not_text 'a byte order mark' '\357\273\277'
+prompt_case 2 'a zero-width space glued to the id' "${setter}: AB-1234$(printf '\342\200\213')참고"
+prompt_case 2 'the replacement character in the sentence' "${setter}: AB-1234 참고$(printf '\357\277\275')한다"
+# Bytes that are not UTF-8 reach the detector from tool output as they are,
+# while jq turns them into U+FFFD on the way into a hook, so these rows go to
+# the detector alone.
+raw_row() { # $1 label, $2 what follows the id, as a printf format
+  detector_row 2 "$1" "$(printf "%s: AB-1234$2" "$setter")"
+}
+raw_row 'a stray continuation byte glued to the id' '\200abc'
+raw_row 'a stray continuation byte in a word' ' abc\200def'
+raw_row 'a character cut off at the line end' ' abc \352\260'
+raw_row 'a lead byte before an ASCII letter' ' \352\260a'
+raw_row 'an overlong two-byte form' ' abc\300\257'
+raw_row 'an overlong three-byte form' ' abc\340\200\257'
+raw_row 'a surrogate' ' abc\355\240\200'
+raw_row 'a code point past U+10FFFF' ' abc\364\220\200\200'
+raw_row 'a byte no UTF-8 text holds' ' abc\377'
 
 mask_case 'ticket id stays, real value is masked' \
   "setClientSecret: 94S-1654 adds a check
@@ -155,6 +269,85 @@ mask_case 'id shape in a YAML password field is masked' \
   "${pw}: ABC-2024" '' 'ABC-2024'
 mask_case 'env assignment of an id-shaped value is masked' \
   "${env_key}=ABC-1234" '' 'ABC-1234'
+
+mask_case 'a token after the id: the id is masked' \
+  "${setter}: PROJ-42 f0${rnd}" '' 'PROJ-42'
+mask_case 'a token glued to the id is masked' \
+  "${setter}: PROJ-42f0${rnd}" '' "f0${rnd}"
+mask_case 'a digit in the sentence: the id is masked' \
+  "${setter}: PROJ-42 adds 2 checks" '' 'PROJ-42'
+mask_case 'the line in a JSON string: id stays, real value is masked' \
+  "{\"body\":\"- ${setter}: 94S-1650의 수용 조건을 따른다.\\n\"}
+api_secret: ${rnd}Zq" '94S-1650' "${rnd}Zq"
+
+# The detector alone, on every single-line row above. It must agree with the
+# hooks, and give the same verdicts in every locale and awk.
+SOURCE=${AGENT_GUARD_UNIT_SOURCE:-"$ROOT/plugins/agent-guard/bin/agent-guard"}
+sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE" \
+  secretish_env_values frame_plaintext_leaf || exit 1
+# verdicts AWK_DIR LOCALE: the expected status of each row and whether the
+# detector kept or masked it, pass rows first.
+verdicts() (
+  PATH="$1:$PATH"
+  LC_ALL=$2 LANG=$2
+  export LC_ALL LANG
+  . "$CASE/secretish_env_values.sh"
+  . "$CASE/frame_plaintext_leaf.sh"
+  for expected in 0 2; do
+    while IFS= read -r line; do
+      if [ -n "$(printf '%s' "$line" | frame_plaintext_leaf | secretish_env_values json 2>&1)" ]; then
+        printf '%s masked\n' "$expected"
+      else
+        printf '%s kept\n' "$expected"
+      fi
+    done <"$CASE/rows-$expected"
+  done
+) 2>/dev/null
+mkdir "$CASE/default-bin"
+verdicts "$CASE/default-bin" C >"$CASE/verdicts"
+cat "$CASE/labels-0" "$CASE/labels-2" >"$CASE/labels"
+kept=0
+masked=0
+while IFS= read -r verdict <&3 && IFS= read -r label <&4; do
+  case $verdict in
+    '0 kept') kept=$((kept + 1)) ;;
+    '2 masked') masked=$((masked + 1)) ;;
+    *) bad "detector: $label: expected and got $verdict" ;;
+  esac
+done 3<"$CASE/verdicts" 4<"$CASE/labels"
+# Both sides must hold real rows, or agreement says nothing.
+if [ "$kept" -ge 30 ] && [ "$masked" -ge 100 ]; then
+  ok "detector: $kept rows kept and $masked masked, as the hooks did"
+else
+  bad "detector: only $kept rows kept and $masked masked"
+fi
+for locale in C.UTF-8 en_US.UTF-8; do
+  verdicts "$CASE/default-bin" "$locale" >"$CASE/verdicts-variant"
+  if cmp -s "$CASE/verdicts" "$CASE/verdicts-variant"; then
+    ok "detector: $locale gives the same verdicts as C"
+  else
+    bad "detector: $locale gives different verdicts from C"
+  fi
+done
+compared=0
+for variant in mawk gawk 'busybox awk'; do
+  command -v "${variant%% *}" >/dev/null 2>&1 || continue
+  mkdir "$CASE/awk-bin"
+  printf '#!/bin/sh\nexec %s "$@"\n' "$variant" >"$CASE/awk-bin/awk"
+  chmod +x "$CASE/awk-bin/awk"
+  verdicts "$CASE/awk-bin" C >"$CASE/verdicts-variant"
+  rm -rf "$CASE/awk-bin"
+  compared=$((compared + 1))
+  if cmp -s "$CASE/verdicts" "$CASE/verdicts-variant"; then
+    ok "detector: $variant gives the same verdicts as the default awk"
+  else
+    bad "detector: $variant gives different verdicts from the default awk"
+  fi
+done
+printf '# awk variants compared: %s\n' "$compared"
+if [ "${AGENT_GUARD_TEST_REQUIRE_AWK_VARIANTS:-0}" = 1 ] && [ "$compared" -ne 3 ]; then
+  bad "expected mawk, gawk and busybox awk, compared $compared"
+fi
 
 printf '%s issue-reference checks, %s failed\n' "$((pass + fail))" "$fail"
 [ "$fail" -eq 0 ]
