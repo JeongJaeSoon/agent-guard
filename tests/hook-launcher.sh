@@ -825,6 +825,43 @@ wait "$nap"'
     fi
   done
 
+  # INT: a background binary ignores it, so it goes on as TERM, and the CLI's
+  # TERM status 143 becomes the 130 its INT trap would have returned. The
+  # launcher starts through perl so that INT is not ignored on entry.
+  if command -v perl >/dev/null 2>&1; then
+    # shellcheck disable=SC2016 # expanded by the fake binary, not here
+    int_body='trap '\''echo int >"$0.sig"; kill "$nap" 2>/dev/null; exit 130'\'' INT
+trap '\''echo term >"$0.sig"; kill "$nap" 2>/dev/null; exit 143'\'' TERM
+echo "$$" >"$0.pid"
+sleep 30 &
+nap=$!
+wait "$nap"'
+    SG="$CASE/timing-sig-$shell-INT"
+    mkdir -p "$SG"
+    fake_version "$SG" 2.0.0 2.0.0 complete "$int_body"
+    AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or exit 127' \
+      "$shell" "$SG/2.0.0/hooks/launch.sh" claude hook-stop "$SG/2.0.0" </dev/null >"$OUT" 2>"$ERR" &
+    launcher_pid=$!
+    tries=0
+    while [ ! -s "$SG/2.0.0/bin/agent-guard.pid" ] && [ "$tries" -lt 100 ]; do
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+    child_pid=$(cat "$SG/2.0.0/bin/agent-guard.pid" 2>/dev/null)
+    kill -INT "$launcher_pid" 2>/dev/null
+    wait "$launcher_pid"
+    status=$?
+    if [ -n "$child_pid" ] && [ "$status" -eq 130 ] && ! kill -0 "$child_pid" 2>/dev/null \
+       && timing_last "$F" claude hook-stop shell 130; then
+      ok "$shell: an INT sent to a timed hook that continues ends it with the CLI's INT status"
+    else
+      bad "$shell: an INT sent to a timed hook that continues ends it with the CLI's INT status (status $status)"
+      [ -z "$child_pid" ] || kill -KILL "$child_pid" 2>/dev/null
+    fi
+  else
+    ok "$shell: an INT sent to a timed hook that continues ends it with the CLI's INT status # SKIP no perl"
+  fi
+
   # The size cap: at 1 MiB the file moves to .1 (one generation) and a new one
   # starts; under it, records append.
   awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
@@ -881,6 +918,25 @@ wait "$nap"'
     ok "$shell: timing log never rotates into a previous path that is a directory"
   else
     bad "$shell: timing log never rotates into a previous path that is a directory"
+  fi
+  rm -rf "$F.1"
+
+  # Hooks that end together across the 1 MiB mark lose no record.
+  awk 'BEGIN { for (i = 0; i < 16383; i++) printf "%063d\n", 0 }' >"$F"
+  i=0
+  pids=
+  while [ "$i" -lt 40 ]; do
+    printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+      "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >/dev/null 2>&1 &
+    pids="$pids $!"
+    i=$((i + 1))
+  done
+  for p in $pids; do wait "$p"; done
+  records=$(cat "$F" "$F.1" 2>/dev/null | grep -c '^1')
+  if [ "$records" -eq 40 ] && [ "$(lines_of "$F.1")" -ge 16383 ] && [ ! -e "$G/hook-timing.lock" ]; then
+    ok "$shell: timing log keeps every record of hooks that rotate together"
+  else
+    bad "$shell: timing log keeps every record of hooks that rotate together ($records of 40)"
   fi
 
   # Unsafe places are skipped and the hook result is unchanged: a symlinked

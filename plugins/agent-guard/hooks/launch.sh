@@ -105,36 +105,49 @@ timing_log() {
   done
   [ "$(cd -P "$ta" 2>/dev/null && pwd -P)" = "$ta" ] || return 0
   [ -d "$tg" ] || (umask 077; mkdir -p "$tg") 2>/dev/null || return 0
-  # test -O is in dash, bash, ksh and busybox; a shell without it writes nothing.
-  # shellcheck disable=SC3067
-  [ "$(cd -P "$tg" 2>/dev/null && pwd -P)" = "$tg" ] && [ -O "$tg" ] || return 0
-  case $(ls -ld "$tg" 2>/dev/null) in
-    drwx------*) ;;
-    *) return 0 ;;
-  esac
-  tf=$tg/hook-timing.log
-  [ ! -L "$tf" ] && [ ! -L "$tf.1" ] || return 0
-  if [ -e "$tf" ]; then
-    timing_file_ok "$tf" || return 0
+  # Check and write from inside the directory, so the writes stay in the
+  # directory that passed the checks even if an ancestor is renamed after.
+  (
+    cd -P "$tg" 2>/dev/null || exit 0
+    # test -O is in dash, bash, ksh and busybox; a shell without it writes
+    # nothing.
+    # shellcheck disable=SC3067
+    [ "$(pwd -P)" = "$tg" ] && [ -O . ] || exit 0
+    case $(ls -ld . 2>/dev/null) in
+      drwx------*) ;;
+      *) exit 0 ;;
+    esac
+    [ ! -L hook-timing.log ] && [ ! -L hook-timing.log.1 ] || exit 0
+    timing_look || exit 0
     if [ "$tz" -ge 1048576 ]; then
       # Rotate under a lock and read the size again inside it, so a size read
-      # before another launcher rotated never moves the new file over the old.
-      # Only a regular previous file is replaced. A lock left by a killed
-      # launcher stops rotation, and then writing stops at 2 MiB.
-      tl=$tg/hook-timing.lock
-      if mkdir "$tl" 2>/dev/null; then
-        if timing_file_ok "$tf" && [ "$tz" -ge 1048576 ] \
-           && { [ ! -e "$tf.1" ] || [ -f "$tf.1" ]; }; then
-          mv -f "$tf" "$tf.1" 2>/dev/null
+      # before another launcher rotated never moves the new file over the
+      # old. Only a regular previous file is replaced. A lock left by a
+      # killed launcher stops rotation, and then writing stops at 2 MiB.
+      if mkdir hook-timing.lock 2>/dev/null; then
+        if timing_look && [ "$tz" -ge 1048576 ] \
+           && { [ ! -e hook-timing.log.1 ] || [ -f hook-timing.log.1 ]; }; then
+          mv -f hook-timing.log hook-timing.log.1
         fi
-        rmdir "$tl" 2>/dev/null
+        rmdir hook-timing.lock
       fi
-      if [ -e "$tf" ]; then
-        timing_file_ok "$tf" && [ "$tz" -lt 2097152 ] || return 0
-      fi
+      timing_look && [ "$tz" -lt 2097152 ] || exit 0
     fi
-  fi
-  (umask 077; printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$th" "$tk" "$tp" "$ts" "$tw" >>"$tf") 2>/dev/null || :
+    umask 077
+    printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$th" "$tk" "$tp" "$ts" "$tw" >>hook-timing.log
+  ) 2>/dev/null || :
+}
+# timing_look (inside the state directory): sets tz to the size of
+# hook-timing.log, 0 when it is missing (it is created on write), and fails
+# when it is not a private file. A file that another launcher's rotation
+# renamed between two looks gets one more look.
+timing_look() {
+  tz=0
+  for _ in 1 2; do
+    timing_file_ok hook-timing.log && return 0
+    [ -e hook-timing.log ] || [ -L hook-timing.log ] || { tz=0; return 0; }
+  done
+  return 1
 }
 # timing_file_ok FILE: a regular 0600 file with one link that the current
 # user owns; sets tz to its size.
@@ -336,6 +349,8 @@ if [ -n "$got" ]; then
     s=143
   elif [ "$w" -ne 127 ]; then
     s=$w
+    # INT went on as TERM; the CLI ends an INT with 130.
+    [ "$got" != INT ] || [ "$s" -ne 143 ] || s=130
   fi
 fi
 [ "$guard" -eq 1 ] || { timing_log shell "$s"; exit "$s"; }
