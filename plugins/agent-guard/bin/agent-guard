@@ -25699,7 +25699,7 @@ $end"
 # shell_init_resolver or the bootstrap body do_setup_shell assembles changes;
 # tests/setup-shell.sh pins a hash of the body for the current number and fails
 # when the body changes without a bump.
-SHELL_INIT_BOOTSTRAP_FORMAT=1
+SHELL_INIT_BOOTSTRAP_FORMAT=2
 SHELL_INIT_BOOTSTRAP_STAMP_PREFIX='# agent-guard shell-init bootstrap v'
 SHELL_INIT_BOOTSTRAP_STAMP="$SHELL_INIT_BOOTSTRAP_STAMP_PREFIX$SHELL_INIT_BOOTSTRAP_FORMAT (managed by agent-guard setup-shell; rerun it to regenerate)"
 
