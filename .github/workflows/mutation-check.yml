@@ -19,8 +19,6 @@ on:
       - 'tests/helpers/**'
       # An executable scanner stub the listed tests run, not fixture data.
       - tests/fixtures/mock-gitleaks
-      # The native scanner stand-in tests/scan-input-signal.sh builds.
-      - bench/process-count/fake-gitleaks.c
       # tests/*.sh covers the listed tests below; --lint requires each by name.
       - tests/assignment-leftmost.sh
       - tests/bash-path-text-data.sh
