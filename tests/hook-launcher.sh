@@ -875,6 +875,26 @@ for shell in $shells; do
   fi
   rm -rf "$F.1"
 
+  # A .1 that cannot be replaced (immutable) leaves the log taking records
+  # until 2 MiB.
+  awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
+  : >"$F.1"
+  chmod 600 "$F.1"
+  if chflags uchg "$F.1" 2>/dev/null; then
+    printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+      "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    status=$?
+    chflags nouchg "$F.1"
+    if [ "$status" -eq 0 ] && [ "$(lines_of "$F")" -eq 16385 ] && [ ! -s "$F.1" ]; then
+      ok "$shell: timing log keeps taking records below 2 MiB when .1 cannot be replaced"
+    else
+      bad "$shell: timing log keeps taking records below 2 MiB when .1 cannot be replaced ($(lines_of "$F"))"
+    fi
+  else
+    ok "$shell: timing log keeps taking records below 2 MiB when .1 cannot be replaced # SKIP no chflags"
+  fi
+  rm -f "$F.1"
+
   # An ACL can open a 0700 directory or 0600 file to others: nothing is
   # written there.
   S3="$CASE/timing-acl-$shell"

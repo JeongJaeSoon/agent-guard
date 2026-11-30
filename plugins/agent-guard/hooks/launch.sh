@@ -152,10 +152,12 @@ timing_write() {
     umask 077
     timing_ready || exit 0
     # At 1 MiB the file moves to .1, which is replaced only when it is a
-    # regular file. A file that cannot move stops taking records at 2 MiB.
+    # regular file. A file that cannot move (a directory or an immutable .1)
+    # stops taking records at 2 MiB.
     if [ "$tz" -ge 1048576 ] && { [ ! -e hook-timing.log.1 ] || [ -f hook-timing.log.1 ]; }; then
-      mv -f hook-timing.log hook-timing.log.1 || exit 0
-      timing_ready || exit 0
+      if mv -f hook-timing.log hook-timing.log.1; then
+        timing_ready || exit 0
+      fi
     fi
     [ "$tz" -lt 2097152 ] || exit 0
     printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$host" "$sub" "$tp" "$ts" "$tw" >>hook-timing.log
