@@ -692,6 +692,32 @@ for shell in $shells; do
     fi
   done
 
+  # Off, the launcher runs none of the commands timing uses, for a hook that
+  # stays its parent and one handed over with exec. Each shim on PATH logs its
+  # name and runs the real command; on is the control that the shims are used.
+  SH="$CASE/timing-shims-$shell"
+  mkdir -p "$SH"
+  for n in date perl ls find wc chmod mv rmdir mkdir; do
+    real=$(command -v "$n") || continue
+    printf '#!/bin/sh\necho %s >>"$SHIM_LOG"\nexec %s "$@"\n' "$n" "$real" >"$SH/$n"
+    chmod 755 "$SH/$n"
+  done
+  shims_ok=yes
+  for sub in hook-pre-tool hook-stop; do
+    rm -f "$CASE/timing-shims.log"
+    printf '{}' | timed env -u AGENT_GUARD_HOOK_TIMING SHIM_LOG="$CASE/timing-shims.log" PATH="$SH:$PATH" \
+      XDG_STATE_HOME="$CASE/timing-shim-state-$shell" "$shell" "$TL" claude "$sub" "$TC/3.0.9"
+    [ "$?" -eq 0 ] && [ ! -e "$CASE/timing-shims.log" ] || shims_ok="no ($sub: $(tr '\n' ' ' <"$CASE/timing-shims.log" 2>/dev/null))"
+  done
+  rm -f "$CASE/timing-shims.log"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on SHIM_LOG="$CASE/timing-shims.log" PATH="$SH:$PATH" \
+    XDG_STATE_HOME="$CASE/timing-shim-state-$shell" "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+  if [ "$shims_ok" = yes ] && grep -qx mkdir "$CASE/timing-shims.log" 2>/dev/null; then
+    ok "$shell: timing off runs no extra command"
+  else
+    bad "$shell: timing off runs no extra command ($shims_ok)"
+  fi
+
   S="$CASE/timing-on-$shell"
   G="$S/agent-guard"
   F="$G/hook-timing.log"
