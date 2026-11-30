@@ -258,6 +258,14 @@ if [ "$s1" -eq 0 ] && [ "$(readlink "$P3/current")" = "$VERSION" ]; then
 else
   bad "plugin cache: a newer root missing a lib file loses current to the root that runs ($s1 $(readlink "$P3/current"))"
 fi
+cp "$LIB/$1" "$P3/99.0.0/bin/lib/$1"
+ln -sfn 99.0.0 "$P3/current"
+"$P3/$VERSION/bin/agent-guard" version >"$OUT" 2>"$ERR"; s1=$?
+if [ "$s1" -eq 0 ] && [ "$(readlink "$P3/current")" = "$VERSION" ]; then
+  ok "plugin cache: a newer root whose lib file ends with another release loses current"
+else
+  bad "plugin cache: a newer root whose lib file ends with another release loses current ($s1 $(readlink "$P3/current"))"
+fi
 
 # --- Unusable lib files: every hook, every policy -----------------------------
 
@@ -316,6 +324,13 @@ for kind in missing unreadable symlink version truncated directory; do
         unset:1) want=2; how='Blocking because the secret scan did not run' ;;
         unset:0) want=0; how='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default).' ;;
       esac
+      # A failed tool result cannot be blocked: the model is told instead,
+      # on every call unless the policy is open.
+      field=.systemMessage
+      if [ "$hook" = hook-post-tool-failure ]; then
+        want=0 field=.hookSpecificOutput.additionalContext
+        [ "$mode" = open ] || how='the failed tool output was NOT checked for secret-like values and was not masked'
+      fi
       if [ "$mode" = unset ]; then
         printf '{"session_id":"lib-row-%s"}' "$row" \
           | env -u AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_SESSION_ID="lib-row-$row" AGENT_GUARD_WARNING_DIR="$CASE/warn" AGENT_GUARD_HOOK_HOST=claude \
@@ -332,7 +347,7 @@ for kind in missing unreadable symlink version truncated directory; do
       shown=yes
       if [ "$want" -eq 0 ]; then
         jq -e --arg why "$why" --arg how "$how" \
-          '.systemMessage | contains("protection is DEGRADED because " + $why + ", so no check ran") and contains($how)' \
+          "$field"' | contains("protection is DEGRADED because " + $why + ", so no check ran") and contains($how)' \
           "$OUT" >/dev/null 2>&1 || shown=no
       elif [ -s "$OUT" ]; then
         jq -e --arg why "$why" \
@@ -379,6 +394,29 @@ for attempt in first second; do
     bad "a continuing hook warns on the first call of a session, not the next ($attempt call, status $status)"
   fi
 done
+# SessionStart tells every start, as its own check does, and Codex's model
+# gets the notice too.
+break_lib missing
+for attempt in first second; do
+  env -u AGENT_GUARD_INFRA_FAILURE_MODE -u AGENT_GUARD_SESSION_ID AGENT_GUARD_WARNING_DIR="$CASE/warn-start" AGENT_GUARD_HOOK_HOST=claude \
+    "$FB" hook-session-start </dev/null >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq 0 ] && jq -e --arg why "$(why_for missing)" '.systemMessage | contains($why)' "$OUT" >/dev/null 2>&1; then
+    ok "SessionStart shows the reason on every start ($attempt start)"
+  else
+    bad "SessionStart shows the reason on every start ($attempt start, status $status)"
+  fi
+done
+env -u AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_WARNING_DIR="$CASE/warn-start" AGENT_GUARD_HOOK_HOST=codex \
+  "$FB" hook-session-start </dev/null >"$OUT" 2>"$ERR"
+status=$?
+if [ "$status" -eq 0 ] && jq -e --arg why "$(why_for missing)" \
+     '(.systemMessage | contains($why)) and (.hookSpecificOutput.hookEventName == "SessionStart") and (.hookSpecificOutput.additionalContext | contains($why))' \
+     "$OUT" >/dev/null 2>&1; then
+  ok "Codex SessionStart gives the reason to the user and the model"
+else
+  bad "Codex SessionStart gives the reason to the user and the model (status $status)"
+fi
 # A blocked PostToolUse withholds the output it could not check, as every
 # infrastructure failure does; Codex takes no replacement.
 break_lib missing
@@ -402,6 +440,20 @@ restore
 hook_rows "the restored copy (control)" "$FB"
 
 # --- Planted files -----------------------------------------------------------
+
+# A script that sources the CLI leaves $0 naming itself; a complete lib set
+# beside it is not the CLI's own.
+WRAP="$CASE/wrap"
+mkdir -p "$WRAP"
+cp -R "$LIB" "$WRAP/lib"
+printf '. "%s" version\n' "$FB" >"$WRAP/wrapper"
+(cd "$CASE" && /bin/sh "$WRAP/wrapper") >"$OUT" 2>"$ERR" </dev/null
+status=$?
+if [ "$status" -eq 2 ] && grep -Fq 'agent-guard: it cannot tell which file runs (run agent-guard by its path); the command did not run' "$ERR"; then
+  ok "a script that sources the CLI from another directory is refused"
+else
+  bad "a script that sources the CLI from another directory is refused (status $status)"
+fi
 
 PLANT="$CASE/plant"
 mkdir -p "$PLANT/lib"

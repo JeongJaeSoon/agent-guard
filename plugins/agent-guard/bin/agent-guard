@@ -129,9 +129,10 @@ SELF_BIN="$BIN_DIR/agent-guard"
 
 # bin/lib holds the rest of this program. Only this script's own resolved
 # directory names it: no PATH entry, working directory or environment variable
-# can. bash runs "sh agent-guard" from PATH when the working directory has no
-# such file and leaves $0 a bare name, which script_dir reads as the working
-# directory: a bare $0 must name a file there. Each file ends by setting
+# can, so $0 must be this same file: a script that sources this one leaves $0
+# naming itself, and bash runs "sh agent-guard" from PATH when the working
+# directory has no such file and leaves $0 a bare name, which script_dir reads
+# as the working directory. Each file ends by setting
 # AG_LIB_VERSION to its release: one of another release (an update replaced
 # the directory meanwhile) or one cut short is refused. The files load in
 # their listed order once this script has defined everything else, just
@@ -140,7 +141,7 @@ SELF_BIN="$BIN_DIR/agent-guard"
 AG_LIB_DIR=$BIN_DIR/lib
 AG_LIB_BROKEN=
 ag_lib_self=1
-case "$0" in */*) ;; *) [ -e "./$0" ] || ag_lib_self=0 ;; esac
+[ "$0" -ef "$SELF_BIN" ] || ag_lib_self=0
 case "$BIN_DIR" in /*) ;; *) ag_lib_self=0 ;; esac
 
 # The reasons are fixed text and listed names only: hook notices embed them in
@@ -282,10 +283,17 @@ plugin_cache_root_usable() (
   candidate_lib=${candidate_lib%\'}
   case "$candidate_lib" in *[!a-z0-9.\ -]*) return 1 ;; esac
   [ -d "$candidate_root/bin/lib" ] && [ ! -L "$candidate_root/bin/lib" ] || return 1
+  set --
   for candidate_name in $candidate_lib; do
     candidate_file="$candidate_root/bin/lib/$candidate_name"
-    [ -f "$candidate_file" ] && [ ! -L "$candidate_file" ] && [ -r "$candidate_file" ] || return 1
+    [ -f "$candidate_file" ] && [ ! -L "$candidate_file" ] && [ -r "$candidate_file" ] \
+      && [ -s "$candidate_file" ] || return 1
+    set -- "$@" "$candidate_file"
   done
+  [ "$#" -gt 0 ] || return 0
+  # Each file's last line names this release, as the CLI requires.
+  awk -v w="AG_LIB_VERSION=$embedded_version" \
+    'FNR == 1 && NR > 1 && p != w { b = 1; exit } { p = $0 } END { exit b || p != w }' "$@" </dev/null
 )
 
 refresh_plugin_current_link() {
@@ -25362,13 +25370,19 @@ __agentguard_cache_bin_usable() {
   case "$__ag_lib" in *[!a-z0-9.\ -]*) return 1 ;; esac
   [ -d "$__ag_root/bin/lib" ] && [ ! -L "$__ag_root/bin/lib" ] || return 1
   __ag_lib="$__ag_lib "
+  set --
   while [ -n "$__ag_lib" ]; do
     __ag_name=${__ag_lib%% *}
     __ag_lib=${__ag_lib#* }
     [ -n "$__ag_name" ] || continue
     [ -f "$__ag_root/bin/lib/$__ag_name" ] && [ ! -L "$__ag_root/bin/lib/$__ag_name" ] \
-      && [ -r "$__ag_root/bin/lib/$__ag_name" ] || return 1
+      && [ -r "$__ag_root/bin/lib/$__ag_name" ] && [ -s "$__ag_root/bin/lib/$__ag_name" ] || return 1
+    set -- "$@" "$__ag_root/bin/lib/$__ag_name"
   done
+  [ "$#" -gt 0 ] || return 0
+  # Each file's last line names this release, as the CLI requires.
+  command awk -v w="AG_LIB_VERSION=$__ag_embedded" \
+    'FNR == 1 && NR > 1 && p != w { b = 1; exit } { p = $0 } END { exit b || p != w }' "$@" </dev/null
 }
 __agentguard_latest_plugin_bin() {
   [ -n "${__agentguard_plugin_base:-}" ] || return 1
@@ -26294,9 +26308,11 @@ trap 'exit 143' TERM
 # takes the rule hooks/launch.sh applies to a missing binary: the four hooks
 # whose event carries text to or from the agent block unless
 # AGENT_GUARD_INFRA_FAILURE_MODE is open, and Stop and SessionStart block only
-# when it is closed. A blocked PostToolUse withholds the tool output as every
-# infrastructure failure does, so withhold_post_tool_output and what it calls
-# stay in this file. Any other command exits 2.
+# when it is closed. Each hook answers as its own check does when it cannot
+# run: a blocked PostToolUse withholds the tool output, so
+# withhold_post_tool_output and what it calls stay in this file; a failed tool
+# result cannot be blocked, so PostToolUseFailure reports to the model on every
+# call; SessionStart tells every start. Any other command exits 2.
 ag_lib_load
 [ -n "$AG_LIB_BROKEN" ] || lockfile_table_load
 lib_unusable() {
@@ -26313,15 +26329,29 @@ lib_unusable() {
       exit 2
       ;;
   esac
-  case "$lu_event" in PreToolUse|UserPromptSubmit|Stop) claude_block_capture_begin "$lu_event" ;; esac
-  lu_input=
-  [ "$lu_event" = SessionStart ] || lu_input=$(read_stdin)
+  lu_detail="$PROGRAM: protection is DEGRADED because $AG_LIB_BROKEN, so no check ran; reinstall or update agent-guard, then restart the host;"
   HOOK_EVENT=$lu_event
+  HOOK_INPUT=
+  if [ "$lu_event" = SessionStart ]; then
+    [ "$(infrastructure_failure_mode)" != closed ] || begin_infrastructure_failure '' "$lu_detail"
+    audit_note degraded
+    lu_notice="$lu_detail continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default)."
+    [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" != open ] \
+      || lu_notice="$lu_detail continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open."
+    info "$lu_notice"
+    case "$(hook_host)" in
+      codex) printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$lu_notice" "$lu_notice" ;;
+      *) printf '{"systemMessage":"%s"}\n' "$lu_notice" ;;
+    esac
+    exit 0
+  fi
+  case "$lu_event" in PreToolUse|UserPromptSubmit|Stop) claude_block_capture_begin "$lu_event" ;; esac
+  lu_input=$(read_stdin)
   HOOK_INPUT=$lu_input
-  handle_hook_infrastructure_failure "$lu_event" "$lu_input" \
-    "$PROGRAM: protection is DEGRADED because $AG_LIB_BROKEN, so no check ran; reinstall or update agent-guard, then restart the host;" "$lu_scan"
-  if [ "$lu_event" = SessionStart ] && [ -n "$INFRA_FAILURE_NOTICE" ]; then
-    printf '{"systemMessage":"%s"}\n' "$INFRA_FAILURE_NOTICE"
+  if [ "$lu_event" = PostToolUseFailure ]; then
+    post_tool_failure_unverified "$lu_input" "$lu_detail"
+  else
+    handle_hook_infrastructure_failure "$lu_event" "$lu_input" "$lu_detail" "$lu_scan"
   fi
   exit 0
 }

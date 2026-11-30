@@ -20,7 +20,7 @@
 #   else the highest complete semver sibling. Such a root is complete only
 #   when every file of bin/lib that its binary names on the line after
 #   VERSION (AG_LIB_FILES) is a readable regular file in a plain bin/lib
-#   directory.
+#   directory whose last line sets AG_LIB_VERSION to the binary's VERSION.
 # - A root that exists but is incomplete is never replaced by a sibling: an
 #   interrupted update can leave a higher directory holding only the binary.
 # - The hooks whose event carries text to or from the agent (hook-pre-tool,
@@ -127,9 +127,14 @@ root_ok() {
   f=${f%\'}
   case "$f" in *[!a-z0-9.\ -]*) return 1 ;; esac
   [ -d "$q/bin/lib" ] && [ ! -L "$q/bin/lib" ] || return 1
+  set --
   for n in $f; do
-    [ -f "$q/bin/lib/$n" ] && [ ! -L "$q/bin/lib/$n" ] && [ -r "$q/bin/lib/$n" ] || return 1
+    [ -f "$q/bin/lib/$n" ] && [ ! -L "$q/bin/lib/$n" ] && [ -r "$q/bin/lib/$n" ] && [ -s "$q/bin/lib/$n" ] || return 1
+    set -- "$@" "$q/bin/lib/$n"
   done
+  [ "$#" -gt 0 ] || return 0
+  # Each file's last line names this release, as the CLI requires.
+  awk -v w="AG_LIB_VERSION=$u" 'FNR == 1 && NR > 1 && p != w { b = 1; exit } { p = $0 } END { exit b || p != w }' "$@" </dev/null
 }
 
 x=

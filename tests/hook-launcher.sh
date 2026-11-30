@@ -640,16 +640,20 @@ done
 
 # 16b. bin/lib: a fallback root whose binary names lib files on the line after
 # VERSION is complete only when each of them is a readable regular file in a
-# plain bin/lib directory; a release from before bin/lib names none (3.0.9
-# above). The host-selected root runs its binary, which checks its own lib.
+# plain bin/lib directory whose last line names the binary's release; a release
+# from before bin/lib names none (3.0.9 above). The host-selected root runs its
+# binary, which checks its own lib.
 fake_lib() { # VERSION-DIR STATE
   fl_bin="$1/bin/agent-guard"
   { sed -n '1,2p' "$fl_bin"; printf '%s\n' "AG_LIB_FILES='data-a.sh core.sh'"; sed '1,2d' "$fl_bin"; } >"$fl_bin.new" \
     && mv "$fl_bin.new" "$fl_bin" && chmod +x "$fl_bin"
   mkdir -p "$1/bin/lib"
-  : >"$1/bin/lib/data-a.sh"
-  : >"$1/bin/lib/core.sh"
+  printf 'AG_LIB_VERSION=%s\n' "${1##*/}" >"$1/bin/lib/data-a.sh"
+  printf 'x=1\nAG_LIB_VERSION=%s\n' "${1##*/}" >"$1/bin/lib/core.sh"
   case "$2" in
+    release) printf 'x=1\nAG_LIB_VERSION=0.0.1\n' >"$1/bin/lib/core.sh" ;;
+    first-release) printf 'AG_LIB_VERSION=0.0.1\n' >"$1/bin/lib/data-a.sh" ;;
+    empty) : >"$1/bin/lib/core.sh" ;;
     missing) rm "$1/bin/lib/core.sh" ;;
     symlink) rm "$1/bin/lib/core.sh" && ln -s data-a.sh "$1/bin/lib/core.sh" ;;
     directory) mv "$1/bin/lib" "$1/bin/lib-real" && ln -s lib-real "$1/bin/lib" ;;
@@ -657,7 +661,7 @@ fake_lib() { # VERSION-DIR STATE
       && mv "$fl_bin.new" "$fl_bin" && chmod +x "$fl_bin" && : >"$1/bin/lib/x" ;;
   esac
 }
-for state in complete missing symlink directory glob; do
+for state in complete missing symlink directory glob release first-release empty; do
   LC="$CASE/lib-cache-$state"
   mkdir -p "$LC"
   fake_version "$LC" 6.0.0

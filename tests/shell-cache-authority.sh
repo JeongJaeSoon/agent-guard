@@ -108,6 +108,15 @@ for shell in /bin/sh /bin/bash /bin/zsh; do
 done
 check 'missing current skips a newer version whose bin/lib misses a file, in sh, bash and zsh'
 
+payload 12.0.0
+printf 'AG_LIB_VERSION=11.9.9\n' >>"$CACHE/12.0.0/bin/lib/$lib_victim"
+for shell in /bin/sh /bin/bash /bin/zsh; do
+  [ -x "$shell" ] || continue
+  rm -f "$CACHE/current"
+  [ "$(snapshot "$shell")" = 3.2.0 ]
+done
+check 'missing current skips a newer version whose bin/lib file ends with another release, in sh, bash and zsh'
+
 rm "$CACHE/current"
 ln -s 9.0.0 "$CACHE/current"
 [ "$(snapshot /bin/sh)" = 3.2.0 ]
