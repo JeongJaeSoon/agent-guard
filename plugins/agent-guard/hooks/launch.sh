@@ -40,12 +40,12 @@
 # syntax error instead of running a prefix of the policy.
 {
 # AGENT_GUARD_HOOK_TIMING=on appends one tab-separated record to
-# hook-timing.log in the agent-guard state directory for each call that this
-# shell sees end: a hook that blocks when its check cannot run, and any call
-# where no binary ran. A hook handed over with exec is not timed. The record
-# is format 1, end time in Unix seconds, host, hook subcommand (other for a
-# name that is not a hook), the path that ran (shell, or none when no binary
-# ran), the exit status the host sees, and wall milliseconds from here.
+# hook-timing.log in the agent-guard state directory for each call of a hook
+# that blocks when its check cannot run (this shell stays to see it end); a
+# hook handed over with exec is not timed. The record is format 1, end time
+# in Unix seconds, host, hook subcommand, the path that ran (shell, or none
+# when no binary ran), the exit status the host sees, and wall milliseconds
+# from the policy decision below.
 # Nothing from the payload, the command line or the plugin root is written.
 # The file rotates to hook-timing.log.1 at 1 MiB. A background writer appends
 # the record, so the exit never waits for it; writing is best effort and never
@@ -61,7 +61,7 @@ now_ms() {
 timing=0
 t0=
 case "${AGENT_GUARD_HOOK_TIMING:-}" in
-  on) timing=1; t0=$(now_ms) ;;
+  on) timing=1 ;;
 esac
 # timing_log PATH STATUS. The directory checks are the ones the CLI applies to
 # its caches: absolute, no control character, reached without a symlink, and
@@ -91,15 +91,6 @@ timing_write() {
   case "$te" in
     ""|*[!0-9]*) return 0 ;;
   esac
-  th=-
-  tk=-
-  if [ "$args_ok" -eq 1 ]; then
-    th=$host
-    case "$sub" in
-      hook-pre-tool|hook-post-tool|hook-post-tool-failure|hook-user-prompt|hook-stop|hook-session-start) tk=$sub ;;
-      *) tk=other ;;
-    esac
-  fi
   # The CLI's plain_absolute_path, before anything is created: absolute, no
   # control character, no empty, . or .. component, and no symlink on the way.
   tg=${XDG_STATE_HOME:-${HOME:-}/.local/state}/agent-guard
@@ -143,6 +134,10 @@ timing_write() {
       if [ "$tn" -ge 60 ]; then
         # Breaking takes a second lock and looks at the age again inside it,
         # so two writers that both saw a stale lock cannot remove a new one.
+        # A breaker killed while it held the second lock left it behind.
+        if [ -n "$(find hook-timing.break -prune -mmin +1 2>/dev/null)" ]; then
+          rmdir hook-timing.break
+        fi
         mkdir hook-timing.break 2>/dev/null || exit 0
         if [ -n "$(find hook-timing.lock -prune -mmin +1 2>/dev/null)" ]; then
           rmdir hook-timing.lock
@@ -163,7 +158,7 @@ timing_write() {
       timing_ready || exit 0
     fi
     [ "$tz" -lt 2097152 ] || exit 0
-    printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$th" "$tk" "$tp" "$ts" "$tw" >>hook-timing.log
+    printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$host" "$sub" "$tp" "$ts" "$tw" >>hook-timing.log
   ) 2>/dev/null || :
 }
 # timing_ready (inside the state directory, under the lock): hook-timing.log
@@ -262,6 +257,14 @@ case "$mode" in
     ;;
   *) action=continuing ;;
 esac
+# Only a call this shell stays to see end is timed: a hook that blocks when
+# its check cannot run. Every other call reads no clock and runs as without
+# timing.
+if [ "$timing" -eq 1 ] && [ "$mode" = closed ] && [ "$text" -eq 1 ]; then
+  t0=$(now_ms)
+else
+  timing=0
+fi
 
 semver() {
   case ${1:-} in ""|*[!0-9.]*) return 1 ;; esac
