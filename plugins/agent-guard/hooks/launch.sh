@@ -113,8 +113,9 @@ timing_log() {
     # nothing.
     # shellcheck disable=SC3067
     [ "$(pwd -P)" = "$tg" ] && [ -O . ] || exit 0
-    case $(ls -ld . 2>/dev/null) in
-      drwx------*) ;;
+    timing_ls . || exit 0
+    case "$tm" in
+      drwx------|drwx------[@.]) ;;
       *) exit 0 ;;
     esac
     [ ! -L hook-timing.log ] && [ ! -L hook-timing.log.1 ] || exit 0
@@ -152,19 +153,33 @@ timing_look() {
 # timing_file_ok FILE: a regular 0600 file with one link that the current
 # user owns; sets tz to its size.
 timing_file_ok() {
-  tq=$1
-  # shellcheck disable=SC2046 # split ls -ln into its fields
-  set -- $(ls -ln "$tq" 2>/dev/null)
-  case "${1:-}:${2:-}" in
-    -rw-------*:1) ;;
+  timing_ls "$1" || return 1
+  case "$tm:$tn" in
+    -rw-------:1|-rw-------[@.]:1) ;;
     *) return 1 ;;
   esac
-  case "${5:-}" in
+  case "$tv" in
     ""|*[!0-9]*) return 1 ;;
   esac
   # shellcheck disable=SC3067
-  [ -O "$tq" ] || return 1
-  tz=$5
+  [ -O "$1" ] || return 1
+  tz=$tv
+}
+# timing_ls PATH: sets tm (mode), tn (links) and tv (size), and fails on an
+# ACL, which can open a private mode to others. BSD ls -e lists ACL entries
+# on extra lines (and shows @ over +); GNU and busybox ls have no -e, and GNU
+# marks an ACL with +, which no accepted mode has.
+timing_ls() {
+  tv=$(ls -lnde "$1" 2>/dev/null) || tv=$(ls -lnd "$1" 2>/dev/null) || return 1
+  case "$tv" in
+    *"
+"*) return 1 ;;
+  esac
+  # shellcheck disable=SC2086 # split the line into its fields
+  set -- $tv
+  tm=${1:-}
+  tn=${2:-}
+  tv=${5:-}
 }
 host=${1-}
 sub=${2-}
@@ -342,9 +357,13 @@ exec 3<&-
 wait "$child"
 s=$?
 # A trapped signal ends that wait early; this one collects the binary.
+# Another signal can end it early too, so wait until the binary is gone.
 if [ -n "$got" ]; then
-  wait "$child" 2>/dev/null
-  w=$?
+  while :; do
+    wait "$child" 2>/dev/null
+    w=$?
+    kill -0 "$child" 2>/dev/null || break
+  done
   if [ "$guard" -eq 1 ]; then
     s=143
   elif [ "$w" -ne 127 ]; then

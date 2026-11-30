@@ -644,11 +644,18 @@ done
 timing_body='p=$(cat); printf "got=%s\n" "$p"; sleep "${FAKE_SLEEP:-0}"; exit "${FAKE_STATUS:-0}"'
 # timing_last FILE HOST HOOK PATH STATUS: the last record has these fields, a
 # Unix time and a millisecond count, and nothing else.
+# Without a millisecond clock (no date +%N and no perl) the duration is -.
+have_ms=0
+case $(date +%s%N 2>/dev/null) in
+  ""|*[!0-9]*) ;;
+  ????????????????*) have_ms=1 ;;
+esac
+command -v perl >/dev/null 2>&1 && have_ms=1
 timing_last() {
-  [ -f "$1" ] && awk -F '\t' -v h="$2" -v k="$3" -v p="$4" -v s="$5" '
+  [ -f "$1" ] && awk -F '\t' -v h="$2" -v k="$3" -v p="$4" -v s="$5" -v m="$have_ms" '
     { n = NF; a = $1; b = $2; c = $3; d = $4; e = $5; f = $6; g = $7 }
     END { exit !(n == 7 && a == "1" && b ~ /^[0-9]+$/ && c == h && d == k \
-      && e == p && f == s && g ~ /^[0-9]+$/) }' "$1"
+      && e == p && f == s && (g ~ /^[0-9]+$/ || (m == 0 && g == "-"))) }' "$1"
 }
 lines_of() { # lines_of FILE
   if [ -f "$1" ]; then wc -l <"$1" | tr -d ' '; else echo 0; fi
@@ -721,7 +728,9 @@ for shell in $shells; do
     "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
   wall=$(tail -n 1 "$F" | cut -f 7)
   case "$wall" in ""|*[!0-9]*) wall=0 ;; esac
-  if [ "$wall" -ge 900 ] && [ "$wall" -lt 10000 ]; then
+  if [ "$have_ms" -eq 0 ]; then
+    ok "$shell: timing on records wall milliseconds # SKIP no millisecond clock"
+  elif [ "$wall" -ge 900 ] && [ "$wall" -lt 10000 ]; then
     ok "$shell: timing on records wall milliseconds"
   else
     bad "$shell: timing on records wall milliseconds (got $wall)"
@@ -825,6 +834,40 @@ wait "$nap"'
     fi
   done
 
+  # A second signal while the binary is still cleaning up does not end the
+  # launcher early: it waits until the binary is gone and keeps its status.
+  # shellcheck disable=SC2016 # expanded by the fake binary, not here
+  slow_body='trap '\''sleep 1; echo done >"$0.done"; kill "$nap" 2>/dev/null; exit 77'\'' TERM
+trap : HUP
+echo "$$" >"$0.pid"
+sleep 30 &
+nap=$!
+wait "$nap"'
+  SG="$CASE/timing-sig-$shell-twice"
+  mkdir -p "$SG"
+  fake_version "$SG" 2.0.0 2.0.0 complete "$slow_body"
+  AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$SG/2.0.0/hooks/launch.sh" codex hook-stop "$SG/2.0.0" </dev/null >"$OUT" 2>"$ERR" &
+  launcher_pid=$!
+  tries=0
+  while [ ! -s "$SG/2.0.0/bin/agent-guard.pid" ] && [ "$tries" -lt 100 ]; do
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+  child_pid=$(cat "$SG/2.0.0/bin/agent-guard.pid" 2>/dev/null)
+  kill -TERM "$launcher_pid" 2>/dev/null
+  sleep 0.3
+  kill -HUP "$launcher_pid" 2>/dev/null
+  wait "$launcher_pid"
+  status=$?
+  if [ -n "$child_pid" ] && [ "$status" -eq 77 ] && [ -s "$SG/2.0.0/bin/agent-guard.done" ] \
+     && ! kill -0 "$child_pid" 2>/dev/null && timing_last "$F" codex hook-stop shell 77; then
+    ok "$shell: a second signal does not end a timed hook before the binary is gone"
+  else
+    bad "$shell: a second signal does not end a timed hook before the binary is gone (status $status)"
+    [ -z "$child_pid" ] || kill -KILL "$child_pid" 2>/dev/null
+  fi
+
   # INT: a background binary ignores it, so it goes on as TERM, and the CLI's
   # TERM status 143 becomes the 130 its INT trap would have returned. The
   # launcher starts through perl so that INT is not ignored on entry.
@@ -920,6 +963,61 @@ wait "$nap"'
     bad "$shell: timing log never rotates into a previous path that is a directory"
   fi
   rm -rf "$F.1"
+
+  # An ACL can open a 0700 directory or 0600 file to others: nothing is
+  # written there.
+  S3="$CASE/timing-acl-$shell"
+  mkdir -p "$S3/dir/agent-guard" "$S3/file/agent-guard"
+  chmod 700 "$S3/dir/agent-guard" "$S3/file/agent-guard"
+  (umask 077; : >"$S3/file/agent-guard/hook-timing.log")
+  acl=no
+  if chmod +a 'everyone allow read' "$S3/dir/agent-guard" 2>/dev/null \
+     && chmod +a 'everyone allow read' "$S3/file/agent-guard/hook-timing.log" 2>/dev/null; then
+    acl=yes
+  elif command -v setfacl >/dev/null 2>&1 && setfacl -m o::r,u:nobody:r "$S3/dir/agent-guard" 2>/dev/null \
+     && setfacl -m u:nobody:r "$S3/file/agent-guard/hook-timing.log" 2>/dev/null; then
+    acl=yes
+  fi
+  if [ "$acl" = yes ]; then
+    acl_ok=yes
+    for place in "$S3/dir" "$S3/file"; do
+      printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$place" \
+        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+      [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] || acl_ok=no
+    done
+    if [ "$acl_ok" = yes ] && [ ! -e "$S3/dir/agent-guard/hook-timing.log" ] \
+       && [ ! -s "$S3/file/agent-guard/hook-timing.log" ]; then
+      ok "$shell: timing writes nothing where an ACL opens the directory or file"
+    else
+      bad "$shell: timing writes nothing where an ACL opens the directory or file"
+    fi
+  else
+    ok "$shell: timing writes nothing where an ACL opens the directory or file # SKIP no ACL tool"
+  fi
+
+  # Without a millisecond clock the record keeps every field and the
+  # duration is -.
+  NC="$CASE/no-clock-path-$shell"
+  mkdir -p "$NC"
+  for utility in sh dash bash ls mkdir mv rmdir cat sleep; do
+    utility_path=$(command -v "$utility" 2>/dev/null) || continue
+    ln -s "$utility_path" "$NC/$utility"
+  done
+  real_date=$(command -v date)
+  printf '#!/bin/sh\ncase "$*" in *%%N*) printf "%%sN\\n" "$(%s +%%s)" ;; *) exec %s "$@" ;; esac\n' \
+    "$real_date" "$real_date" >"$NC/date"
+  chmod +x "$NC/date"
+  S4="$CASE/timing-no-clock-$shell"
+  printf '{}' | PATH="$NC" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S4" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq 0 ] && ! PATH="$NC" command -v perl >/dev/null 2>&1 \
+     && awk -F '\t' 'END { exit !(NR == 1 && NF == 7 && $2 ~ /^[0-9]+$/ && $4 == "hook-pre-tool" && $7 == "-") }' \
+       "$S4/agent-guard/hook-timing.log"; then
+    ok "$shell: timing without a millisecond clock records the duration as -"
+  else
+    bad "$shell: timing without a millisecond clock records the duration as - (status $status)"
+  fi
 
   # Hooks that end together across the 1 MiB mark lose no record.
   awk 'BEGIN { for (i = 0; i < 16383; i++) printf "%063d\n", 0 }' >"$F"
