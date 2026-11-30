@@ -744,20 +744,86 @@ for shell in $shells; do
   fi
   printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$shell" "$TL" claude 'hook-pre-tool;echo' "$TC/3.0.9" >"$OUT" 2>"$ERR"
-  if [ "$?" -eq 0 ] && timing_last "$F" - - none 0; then
-    ok "$shell: timing on does not write an unsupported hook name"
+  first=$?
+  first_ok=no
+  timing_last "$F" - - none 0 && first_ok=yes
+  # A well-formed name that is not a hook still runs, recorded as other.
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-timing-example-word "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$first" -eq 0 ] && [ "$first_ok" = yes ] && [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] \
+     && timing_last "$F" claude other shell 0; then
+    ok "$shell: timing on writes no hook name it does not know"
   else
-    bad "$shell: timing on does not write an unsupported hook name"
+    bad "$shell: timing on writes no hook name it does not know (statuses $first $status)"
   fi
 
   # Nothing from the payload, command line or plugin root is written.
   if grep -Fq timing- "$F" || grep -Fq unique-root-word "$F" || grep -Fq "$CASE" "$F" \
-     || grep -Fq session "$F" || grep -Fq '{' "$F" || [ "$(lines_of "$F")" -ne 7 ]; then
+     || grep -Fq session "$F" || grep -Fq '{' "$F" || grep -Fq example "$F" || [ "$(lines_of "$F")" -ne 8 ]; then
     bad "$shell: timing records hold no input text, path or session"
     sed 's/^/  record: /' "$F"
   else
     ok "$shell: timing records hold no input text, path or session"
   fi
+
+  # A timing file that is not private (mode 0644, or a second hard link) is
+  # never written; the hook result is unchanged.
+  cp "$F" "$CASE/timing-keep-$shell"
+  chmod 644 "$F"
+  before=$(lines_of "$F")
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  open_status=$?
+  open_lines=$(lines_of "$F")
+  chmod 600 "$F"
+  ln "$F" "$CASE/timing-link-$shell"
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  link_status=$?
+  if [ "$open_status" -eq 0 ] && [ "$link_status" -eq 0 ] && [ "$open_lines" -eq "$before" ] \
+     && [ "$(lines_of "$F")" -eq "$before" ]; then
+    ok "$shell: timing never writes a file that is open to others or hard-linked"
+  else
+    bad "$shell: timing never writes a file that is open to others or hard-linked ($before $open_lines $(lines_of "$F"))"
+  fi
+  rm -f "$CASE/timing-link-$shell"
+
+  # A signal sent to a timed hook that continues ends it the way exec would:
+  # the binary gets HUP or TERM and the launcher ends with the same signal.
+  # shellcheck disable=SC2016 # expanded by the fake binary, not here
+  sig_body='trap '\''echo hup >"$0.sig"; kill "$nap" 2>/dev/null; exit 129'\'' HUP
+trap '\''echo term >"$0.sig"; kill "$nap" 2>/dev/null; exit 143'\'' TERM
+echo "$$" >"$0.pid"
+sleep 30 &
+nap=$!
+wait "$nap"'
+  for sig in HUP TERM; do
+    SG="$CASE/timing-sig-$shell-$sig"
+    mkdir -p "$SG"
+    fake_version "$SG" 2.0.0 2.0.0 complete "$sig_body"
+    AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+      "$shell" "$SG/2.0.0/hooks/launch.sh" claude hook-stop "$SG/2.0.0" </dev/null >"$OUT" 2>"$ERR" &
+    launcher_pid=$!
+    tries=0
+    while [ ! -s "$SG/2.0.0/bin/agent-guard.pid" ] && [ "$tries" -lt 100 ]; do
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+    child_pid=$(cat "$SG/2.0.0/bin/agent-guard.pid" 2>/dev/null)
+    kill -"$sig" "$launcher_pid" 2>/dev/null
+    wait "$launcher_pid"
+    status=$?
+    case "$sig" in HUP) want=129; word=hup ;; *) want=143; word=term ;; esac
+    if [ -n "$child_pid" ] && [ "$status" -eq "$want" ] \
+       && [ "$(cat "$SG/2.0.0/bin/agent-guard.sig" 2>/dev/null)" = "$word" ] \
+       && ! kill -0 "$child_pid" 2>/dev/null && timing_last "$F" claude hook-stop shell "$want"; then
+      ok "$shell: a $sig sent to a timed hook that continues ends it with $sig"
+    else
+      bad "$shell: a $sig sent to a timed hook that continues ends it with $sig (status $status)"
+      [ -z "$child_pid" ] || kill -KILL "$child_pid" 2>/dev/null
+    fi
+  done
 
   # The size cap: at 1 MiB the file moves to .1 (one generation) and a new one
   # starts; under it, records append.
@@ -781,6 +847,23 @@ for shell in $shells; do
     ok "$shell: timing log appends below 1 MiB"
   else
     bad "$shell: timing log appends below 1 MiB"
+  fi
+
+  # Rotation happens only under the lock: a held lock defers it (the record
+  # still appends), and a lock left behind is broken at 2 MiB.
+  awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
+  mkdir "$G/hook-timing.lock"
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  held=$(lines_of "$F")
+  awk 'BEGIN { for (i = 0; i < 32768; i++) printf "%063d\n", 0 }' >"$F"
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  if [ "$held" -eq 16385 ] && [ "$(lines_of "$F")" -eq 1 ] && [ "$(lines_of "$F.1")" -eq 32768 ] \
+     && [ ! -e "$G/hook-timing.lock" ]; then
+    ok "$shell: timing log rotates only under its lock and breaks a stale one at 2 MiB"
+  else
+    bad "$shell: timing log rotates only under its lock and breaks a stale one at 2 MiB ($held $(lines_of "$F"))"
   fi
 
   # Unsafe places are skipped and the hook result is unchanged: a symlinked

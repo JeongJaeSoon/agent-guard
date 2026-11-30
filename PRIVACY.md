@@ -109,12 +109,15 @@ as well; the caches above are then written, and no event record is.
 With `AGENT_GUARD_HOOK_TIMING=on` (off by default), the hook launcher also
 appends one tab-separated line per hook call to `hook-timing.log` in the same
 directory, whatever `AGENT_GUARD_LOG_MODE` says: a format number, the end
-time, the host (`claude` or `codex`), the hook subcommand, which path ran,
+time, the host (`claude` or `codex`), the hook subcommand (`other` for a name
+that is not one of the six hooks), which path ran,
 the exit status, and the wall time in milliseconds. It holds no command text,
 tool input, prompt, file path, or session identifier. At 1 MiB the file is
 renamed to `hook-timing.log.1`, replacing the previous one, so the two stay
 near 2 MiB. It is written with mode 0600 only under the directory checks above,
-and nothing removes it; delete both files when the measurement is done.
+and an existing file is used only when it is a regular file with mode 0600,
+one link, and the current user as owner. Nothing removes it; delete both files
+when the measurement is done.
 
 ## Optional warm gitleaks helper
 

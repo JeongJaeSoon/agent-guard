@@ -70,10 +70,12 @@ timing_log() {
   tp=$1
   ts=$2
   t1=$(now_ms)
+  # Both samples come from the real-time clock (sh has no monotonic one); a
+  # clock stepped back during the call leaves the duration unknown.
   tw=-
   case "$t0:$t1" in
     :*|*:|*[!0-9:]*) ;;
-    *) tw=$((t1 - t0)) ;;
+    *) [ "$t1" -lt "$t0" ] || tw=$((t1 - t0)) ;;
   esac
   case "$t1" in
     ""|*[!0-9]*) te=$(date +%s 2>/dev/null) ;;
@@ -81,7 +83,13 @@ timing_log() {
   esac
   th=-
   tk=-
-  [ "$args_ok" -ne 1 ] || { th=$host; tk=$sub; }
+  if [ "$args_ok" -eq 1 ]; then
+    th=$host
+    case "$sub" in
+      hook-pre-tool|hook-post-tool|hook-post-tool-failure|hook-user-prompt|hook-stop|hook-session-start) tk=$sub ;;
+      *) tk=other ;;
+    esac
+  fi
   tg=${XDG_STATE_HOME:-${HOME:-}/.local/state}/agent-guard
   case "$tg" in
     /*) ;;
@@ -106,17 +114,41 @@ timing_log() {
   esac
   tf=$tg/hook-timing.log
   [ ! -L "$tf" ] && [ ! -L "$tf.1" ] || return 0
-  if [ -f "$tf" ]; then
-    # shellcheck disable=SC2046 # wc pads its count with blanks on BSD
-    set -- $(wc -c <"$tf" 2>/dev/null)
-    case "${1:-}" in
-      ""|*[!0-9]*) return 0 ;;
-    esac
-    [ "$1" -lt 1048576 ] || mv -f "$tf" "$tf.1" 2>/dev/null || return 0
-  elif [ -e "$tf" ]; then
-    return 0
+  if [ -e "$tf" ]; then
+    timing_file_ok "$tf" || return 0
+    if [ "$tz" -ge 1048576 ]; then
+      # Rotate under a lock and read the size again inside it, so a size read
+      # before another launcher rotated never moves the new file over the old.
+      # A lock left by a killed launcher is broken once the file reaches 2 MiB.
+      tl=$tg/hook-timing.lock
+      if mkdir "$tl" 2>/dev/null \
+         || { [ "$tz" -ge 2097152 ] && rmdir "$tl" 2>/dev/null && mkdir "$tl" 2>/dev/null; }; then
+        if timing_file_ok "$tf" && [ "$tz" -ge 1048576 ]; then
+          mv -f "$tf" "$tf.1" 2>/dev/null
+        fi
+        rmdir "$tl" 2>/dev/null
+      fi
+      [ ! -e "$tf" ] || timing_file_ok "$tf" || return 0
+    fi
   fi
   (umask 077; printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$th" "$tk" "$tp" "$ts" "$tw" >>"$tf") 2>/dev/null || :
+}
+# timing_file_ok FILE: a regular 0600 file with one link that the current
+# user owns; sets tz to its size.
+timing_file_ok() {
+  tq=$1
+  # shellcheck disable=SC2046 # split ls -ln into its fields
+  set -- $(ls -ln "$tq" 2>/dev/null)
+  case "${1:-}:${2:-}" in
+    -rw-------*:1) ;;
+    *) return 1 ;;
+  esac
+  case "${5:-}" in
+    ""|*[!0-9]*) return 1 ;;
+  esac
+  # shellcheck disable=SC3067
+  [ -O "$tq" ] || return 1
+  tz=$5
 }
 host=${1-}
 sub=${2-}
@@ -276,7 +308,16 @@ guard=0
 # input is another descriptor, hence 3.
 got=
 child=
-trap 'got=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
+if [ "$guard" -eq 1 ]; then
+  trap 'got=TERM; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
+else
+  # Timed only: the binary would have taken the signal itself under exec, so
+  # pass it on and end with it. INT goes on as TERM because a background
+  # command ignores INT.
+  trap 'got=TERM; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM
+  trap 'got=INT; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' INT
+  trap 'got=HUP; [ -z "$child" ] || kill -HUP "$child" 2>/dev/null' HUP
+fi
 exec 3<&0
 "$x" "$sub" <&3 3<&- &
 child=$!
@@ -286,7 +327,17 @@ wait "$child"
 s=$?
 # A trapped signal ends that wait early; this one collects the binary.
 [ -z "$got" ] || { wait "$child" 2>/dev/null; s=143; }
-[ "$guard" -eq 1 ] || { timing_log shell "$s"; exit "$s"; }
+if [ "$guard" -eq 0 ]; then
+  [ -n "$got" ] || { timing_log shell "$s"; exit "$s"; }
+  case "$got" in
+    INT) s=130 ;;
+    HUP) s=129 ;;
+  esac
+  timing_log shell "$s"
+  trap - "$got"
+  kill -"$got" "$$"
+  exit "$s"
+fi
 case "$s" in 0|2) timing_log shell "$s"; exit "$s" ;; esac
 echo "agent-guard: the hook ended with status $s before it finished its check$unchecked; blocking because $because; retry the call, and reinstall or update the agent-guard plugin if it keeps failing" >&2
 timing_log shell 2
