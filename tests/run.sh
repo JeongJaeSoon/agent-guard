@@ -27,6 +27,9 @@ export PATH
 # Keep the large deterministic suite out of the developer's support logs.
 # Dedicated audit tests explicitly turn logging on in private temp storage.
 export AGENT_GUARD_LOG_MODE=off
+# Likewise the launcher's opt-in timing log; tests/hook-launcher.sh turns it
+# on under temporary state directories.
+unset AGENT_GUARD_HOOK_TIMING
 # doctor/plugin status look up the latest GitHub release; keep the suite
 # offline and let the release-staleness block opt in with a mock curl.
 export AGENT_GUARD_RELEASE_CHECK=off
