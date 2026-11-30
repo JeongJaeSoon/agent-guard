@@ -853,7 +853,7 @@ for shell in $shells; do
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   if [ "$held_status" -eq 0 ] && [ "$held" -eq 16384 ] && [ "$(lines_of "$F")" -eq 1 ] \
-     && [ "$(lines_of "$F.1")" -eq 16384 ] && [ ! -e "$G/hook-timing.lock" ]; then
+     && [ "$(lines_of "$F.1")" -eq 16384 ] && [ ! -e "$G/hook-timing.lock" ] && [ ! -e "$G/hook-timing.break" ]; then
     ok "$shell: timing writers take turns and break a lock left over a minute"
   else
     bad "$shell: timing writers take turns and break a lock left over a minute ($held $(lines_of "$F"))"
@@ -969,23 +969,18 @@ for shell in $shells; do
 
   # Hooks that end together across the 1 MiB mark lose no record.
   awk 'BEGIN { for (i = 0; i < 16383; i++) printf "%063d\n", 0 }' >"$F"
-  i=0
-  pids=
-  while [ "$i" -lt 40 ]; do
-    printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-      "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >/dev/null 2>&1 &
-    pids="$pids $!"
-    i=$((i + 1))
-  done
-  for p in $pids; do wait "$p"; done
-  # The writers finish after their launchers; give them up to 10 seconds.
-  tries=0
-  while :; do
-    records=$(cat "$F" "$F.1" 2>/dev/null | grep -c '^1') || records=0
-    [ "$records" -lt 40 ] && [ "$tries" -lt 100 ] || break
-    sleep 0.1
-    tries=$((tries + 1))
-  done
+  # The pipe stays open until every launcher and its writer (which inherit
+  # fd 9) has exited.
+  (
+    i=0
+    while [ "$i" -lt 40 ]; do
+      printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" 9>&1 >/dev/null 2>&1 &
+      i=$((i + 1))
+    done
+    wait
+  ) | cat >/dev/null
+  records=$(cat "$F" "$F.1" 2>/dev/null | grep -c '^1') || records=0
   if [ "$records" -eq 40 ] && [ "$(lines_of "$F.1")" -ge 16383 ] && [ ! -e "$G/hook-timing.lock" ]; then
     ok "$shell: timing log keeps every record of hooks that rotate together"
   else

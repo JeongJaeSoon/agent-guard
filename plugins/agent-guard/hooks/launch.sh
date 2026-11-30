@@ -68,15 +68,15 @@ esac
 # a 0700 directory the current user owns.
 timing_log() {
   [ "$timing" -eq 1 ] || return 0
-  # The end sample is taken here; the file work runs in the background, so a
-  # slow or stalled state directory cannot hold up a verdict already made.
-  t1=$(now_ms)
-  timing_write "$1" "$2" "$t1" </dev/null >/dev/null 2>&1 &
+  # Nothing here runs a command: a slow clock or a stalled state directory
+  # cannot hold up a verdict already made. The writer takes the end sample as
+  # its first step, so the duration includes its own start (about a fork).
+  timing_write "$1" "$2" </dev/null >/dev/null 2>&1 &
 }
 timing_write() {
+  t1=$(now_ms)
   tp=$1
   ts=$2
-  t1=$3
   # Both samples come from the real-time clock (sh has no monotonic one); a
   # clock stepped back during the call leaves the duration unknown.
   tw=-
@@ -141,8 +141,14 @@ timing_write() {
     until mkdir hook-timing.lock 2>/dev/null; do
       tn=$((tn + 1))
       if [ "$tn" -ge 60 ]; then
-        [ -n "$(find hook-timing.lock -prune -mmin +1 2>/dev/null)" ] \
-          && rmdir hook-timing.lock && mkdir hook-timing.lock && break
+        # Breaking takes a second lock and looks at the age again inside it,
+        # so two writers that both saw a stale lock cannot remove a new one.
+        mkdir hook-timing.break 2>/dev/null || exit 0
+        if [ -n "$(find hook-timing.lock -prune -mmin +1 2>/dev/null)" ]; then
+          rmdir hook-timing.lock
+        fi
+        rmdir hook-timing.break
+        mkdir hook-timing.lock 2>/dev/null && break
         exit 0
       fi
       sleep 0.05 || sleep 1
