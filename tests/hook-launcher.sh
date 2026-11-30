@@ -703,16 +703,26 @@ for shell in $shells; do
     sed 's/^/  record: /' "$F" 2>/dev/null
   fi
 
-  # A hook that continues keeps its own status (the exec path would too); a
-  # text hook that blocks records the 2 the host sees.
-  printf '{}' | FAKE_STATUS=7 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" codex hook-stop "$TC/3.0.9" >"$OUT" 2>"$ERR"
-  status=$?
-  if [ "$status" -eq 7 ] && [ ! -s "$ERR" ] && timing_last "$F" codex hook-stop shell 7; then
-    ok "$shell: timing on passes a continuing hook's status through and records it"
+  # A hook handed over with exec is not timed and still replaces the
+  # launcher: Stop by default, and a text hook under the open policy.
+  # shellcheck disable=SC2016 # expanded by the fake binary, not here
+  fake_version "$TC" 3.0.11 3.0.11 complete 'cat >/dev/null; echo "$$"; exit 7'
+  before=$(lines_of "$F")
+  exec_ok=yes
+  for hv in hook-stop: hook-pre-tool:open; do
+    rm -f "$CASE/timing-exec.pid"
+    printf '{}' | P="$CASE/timing-exec.pid" AGENT_GUARD_HOOK_TIMING=on \
+      AGENT_GUARD_INFRA_FAILURE_MODE="${hv#*:}" XDG_STATE_HOME="$S" \
+      "$shell" -c 'echo "$$" >"$P"; exec "$0" "$@"' "$shell" "$TL" codex "${hv%%:*}" "$TC/3.0.11" >"$OUT" 2>"$ERR"
+    [ "$?" -eq 7 ] && [ "$(cat "$OUT")" = "$(cat "$CASE/timing-exec.pid" 2>/dev/null)" ] || exec_ok=no
+  done
+  if [ "$exec_ok" = yes ] && [ "$(lines_of "$F")" -eq "$before" ]; then
+    ok "$shell: timing on leaves a hook handed over with exec untimed and unchanged"
   else
-    bad "$shell: timing on passes a continuing hook's status through and records it (status $status)"
+    bad "$shell: timing on leaves a hook handed over with exec untimed and unchanged"
   fi
+
+  # A text hook that blocks records the 2 the host sees.
   printf '{}' | FAKE_STATUS=7 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$shell" "$TL" claude hook-user-prompt "$TC/3.0.9" >"$OUT" 2>"$ERR"
   status=$?
@@ -756,12 +766,12 @@ for shell in $shells; do
   first=$?
   first_ok=no
   timing_last "$F" - - none 0 && first_ok=yes
-  # A well-formed name that is not a hook still runs, recorded as other.
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-timing-example-word "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  # A well-formed name that is not a hook is recorded as other.
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" AGENT_GUARD_WARNING_DIR="$CASE/timing-warn-$shell" \
+    "$shell" "$TL" claude hook-timing-example-word "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
   status=$?
-  if [ "$first" -eq 0 ] && [ "$first_ok" = yes ] && [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] \
-     && timing_last "$F" claude other shell 0; then
+  if [ "$first" -eq 0 ] && [ "$first_ok" = yes ] && [ "$status" -eq 0 ] && [ ! -s "$OUT" ] \
+     && timing_last "$F" claude other none 0; then
     ok "$shell: timing on writes no hook name it does not know"
   else
     bad "$shell: timing on writes no hook name it does not know (statuses $first $status)"
@@ -769,7 +779,7 @@ for shell in $shells; do
 
   # Nothing from the payload, command line or plugin root is written.
   if grep -Fq timing- "$F" || grep -Fq unique-root-word "$F" || grep -Fq "$CASE" "$F" \
-     || grep -Fq session "$F" || grep -Fq '{' "$F" || grep -Fq example "$F" || [ "$(lines_of "$F")" -ne 8 ]; then
+     || grep -Fq session "$F" || grep -Fq '{' "$F" || grep -Fq example "$F" || [ "$(lines_of "$F")" -ne 7 ]; then
     bad "$shell: timing records hold no input text, path or session"
     sed 's/^/  record: /' "$F"
   else
@@ -798,118 +808,12 @@ for shell in $shells; do
   fi
   rm -f "$CASE/timing-link-$shell"
 
-  # A signal sent to a timed hook that continues reaches the binary, and the
-  # launcher ends with the binary's own status, as under exec.
-  # shellcheck disable=SC2016 # expanded by the fake binary, not here
-  sig_body='trap '\''echo hup >"$0.sig"; kill "$nap" 2>/dev/null; exit 129'\'' HUP
-trap '\''echo term >"$0.sig"; kill "$nap" 2>/dev/null; exit 77'\'' TERM
-echo "$$" >"$0.pid"
-sleep 30 &
-nap=$!
-wait "$nap"'
-  for sig in HUP TERM; do
-    SG="$CASE/timing-sig-$shell-$sig"
-    mkdir -p "$SG"
-    fake_version "$SG" 2.0.0 2.0.0 complete "$sig_body"
-    AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-      "$shell" "$SG/2.0.0/hooks/launch.sh" claude hook-stop "$SG/2.0.0" </dev/null >"$OUT" 2>"$ERR" &
-    launcher_pid=$!
-    tries=0
-    while [ ! -s "$SG/2.0.0/bin/agent-guard.pid" ] && [ "$tries" -lt 100 ]; do
-      sleep 0.1
-      tries=$((tries + 1))
-    done
-    child_pid=$(cat "$SG/2.0.0/bin/agent-guard.pid" 2>/dev/null)
-    kill -"$sig" "$launcher_pid" 2>/dev/null
-    wait "$launcher_pid"
-    status=$?
-    case "$sig" in HUP) want=129; word=hup ;; *) want=77; word=term ;; esac
-    if [ -n "$child_pid" ] && [ "$status" -eq "$want" ] \
-       && [ "$(cat "$SG/2.0.0/bin/agent-guard.sig" 2>/dev/null)" = "$word" ] \
-       && ! kill -0 "$child_pid" 2>/dev/null && timing_last "$F" claude hook-stop shell "$want"; then
-      ok "$shell: a $sig sent to a timed hook that continues reaches it and keeps its status"
-    else
-      bad "$shell: a $sig sent to a timed hook that continues reaches it and keeps its status (status $status)"
-      [ -z "$child_pid" ] || kill -KILL "$child_pid" 2>/dev/null
-    fi
-  done
-
-  # A second signal while the binary is still cleaning up does not end the
-  # launcher early: it waits until the binary is gone and keeps its status.
-  # shellcheck disable=SC2016 # expanded by the fake binary, not here
-  slow_body='trap '\''sleep 1; echo done >"$0.done"; kill "$nap" 2>/dev/null; exit 77'\'' TERM
-trap : HUP
-echo "$$" >"$0.pid"
-sleep 30 &
-nap=$!
-wait "$nap"'
-  SG="$CASE/timing-sig-$shell-twice"
-  mkdir -p "$SG"
-  fake_version "$SG" 2.0.0 2.0.0 complete "$slow_body"
-  AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$SG/2.0.0/hooks/launch.sh" codex hook-stop "$SG/2.0.0" </dev/null >"$OUT" 2>"$ERR" &
-  launcher_pid=$!
-  tries=0
-  while [ ! -s "$SG/2.0.0/bin/agent-guard.pid" ] && [ "$tries" -lt 100 ]; do
-    sleep 0.1
-    tries=$((tries + 1))
-  done
-  child_pid=$(cat "$SG/2.0.0/bin/agent-guard.pid" 2>/dev/null)
-  kill -TERM "$launcher_pid" 2>/dev/null
-  sleep 0.3
-  kill -HUP "$launcher_pid" 2>/dev/null
-  wait "$launcher_pid"
-  status=$?
-  if [ -n "$child_pid" ] && [ "$status" -eq 77 ] && [ -s "$SG/2.0.0/bin/agent-guard.done" ] \
-     && ! kill -0 "$child_pid" 2>/dev/null && timing_last "$F" codex hook-stop shell 77; then
-    ok "$shell: a second signal does not end a timed hook before the binary is gone"
-  else
-    bad "$shell: a second signal does not end a timed hook before the binary is gone (status $status)"
-    [ -z "$child_pid" ] || kill -KILL "$child_pid" 2>/dev/null
-  fi
-
-  # INT: a background binary ignores it, so it goes on as TERM, and the CLI's
-  # TERM status 143 becomes the 130 its INT trap would have returned. The
-  # launcher starts through perl so that INT is not ignored on entry.
-  if command -v perl >/dev/null 2>&1; then
-    # shellcheck disable=SC2016 # expanded by the fake binary, not here
-    int_body='trap '\''echo int >"$0.sig"; kill "$nap" 2>/dev/null; exit 130'\'' INT
-trap '\''echo term >"$0.sig"; kill "$nap" 2>/dev/null; exit 143'\'' TERM
-echo "$$" >"$0.pid"
-sleep 30 &
-nap=$!
-wait "$nap"'
-    SG="$CASE/timing-sig-$shell-INT"
-    mkdir -p "$SG"
-    fake_version "$SG" 2.0.0 2.0.0 complete "$int_body"
-    AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or exit 127' \
-      "$shell" "$SG/2.0.0/hooks/launch.sh" claude hook-stop "$SG/2.0.0" </dev/null >"$OUT" 2>"$ERR" &
-    launcher_pid=$!
-    tries=0
-    while [ ! -s "$SG/2.0.0/bin/agent-guard.pid" ] && [ "$tries" -lt 100 ]; do
-      sleep 0.1
-      tries=$((tries + 1))
-    done
-    child_pid=$(cat "$SG/2.0.0/bin/agent-guard.pid" 2>/dev/null)
-    kill -INT "$launcher_pid" 2>/dev/null
-    wait "$launcher_pid"
-    status=$?
-    if [ -n "$child_pid" ] && [ "$status" -eq 130 ] && ! kill -0 "$child_pid" 2>/dev/null \
-       && timing_last "$F" claude hook-stop shell 130; then
-      ok "$shell: an INT sent to a timed hook that continues ends it with the CLI's INT status"
-    else
-      bad "$shell: an INT sent to a timed hook that continues ends it with the CLI's INT status (status $status)"
-      [ -z "$child_pid" ] || kill -KILL "$child_pid" 2>/dev/null
-    fi
-  else
-    ok "$shell: an INT sent to a timed hook that continues ends it with the CLI's INT status # SKIP no perl"
-  fi
-
   # The size cap: at 1 MiB the file moves to .1 (one generation) and a new one
-  # starts; under it, records append.
+  # starts; under it, records append. GNU ls scales its size column by
+  # LS_BLOCK_SIZE, so the size is read in bytes.
   awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
   printf 'old\n' >"$F.1"
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+  printf '{}' | LS_BLOCK_SIZE=1K AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ] && [ "$(wc -c <"$F.1" | tr -d ' ')" -eq 1048576 ] \
@@ -920,7 +824,7 @@ wait "$nap"'
     bad "$shell: timing log rotates to one previous file at 1 MiB (status $status)"
   fi
   awk 'BEGIN { for (i = 0; i < 16383; i++) printf "%063d\n", 0; printf "%062d\n", 0 }' >"$F"
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+  printf '{}' | LS_BLOCK_SIZE=human-readable AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
   if [ "$(lines_of "$F")" -eq 16385 ] && timing_last "$F" claude hook-pre-tool shell 0 \
      && [ "$(lines_of "$F.1")" -eq 16384 ]; then
@@ -1058,6 +962,23 @@ wait "$nap"'
     ok "$shell: timing skips a symlinked log or directory and an open directory"
   else
     bad "$shell: timing skips a symlinked log or directory and an open directory"
+  fi
+
+  # A state path with a . or .. component is refused before anything is
+  # created, as the CLI's plain_absolute_path refuses it.
+  S5="$CASE/timing-dots-$shell"
+  mkdir -p "$S5"
+  dots_ok=yes
+  for place in "$S5/missing/../state" "$S5/./state" "$S5//state"; do
+    printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$place" \
+      "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] || dots_ok=no
+  done
+  if [ "$dots_ok" = yes ] && [ -z "$(ls -A "$S5")" ]; then
+    ok "$shell: timing creates nothing under a state path with a . or .. component"
+  else
+    bad "$shell: timing creates nothing under a state path with a . or .. component"
+    ls -AR "$S5" | sed 's/^/  created: /'
   fi
 done
 

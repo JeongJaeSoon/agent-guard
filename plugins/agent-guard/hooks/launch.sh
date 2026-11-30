@@ -30,9 +30,7 @@
 #   be written still warns. The output of a tool that already ran cannot be
 #   withheld here: only the binary knows the shape each tool's output takes.
 # - The binary runs with AGENT_GUARD_HOOK_HOST pinned and stdin untouched. For
-#   a hook that continues it replaces this shell (exec), unless
-#   AGENT_GUARD_HOOK_TIMING=on keeps this shell to time it and passes its
-#   status through. For a hook that
+#   a hook that continues it replaces this shell (exec). For a hook that
 #   blocks, this shell stays as its parent: 0 and 2 pass through, any other
 #   status is a check that did not finish and becomes exit 2 with the reason,
 #   and a TERM, INT or HUP sent to this shell is passed on to the binary.
@@ -41,14 +39,16 @@
 # before running any of it: a truncated or half-replaced launcher fails as a
 # syntax error instead of running a prefix of the policy.
 {
-# AGENT_GUARD_HOOK_TIMING=on appends one tab-separated record per call to
-# hook-timing.log in the agent-guard state directory: format 1, end time in
-# Unix seconds, host, hook subcommand, the path that ran (shell, or none when
-# no binary ran), the exit status the host sees, and wall milliseconds from
-# here. Nothing from the payload, the command line or the plugin root is
-# written. The file rotates to hook-timing.log.1 at 1 MiB, so the two files stay
-# near 2 MiB. Writing is best effort and never changes the exit status. Any
-# other value turns it off, and the binary replaces this shell as before.
+# AGENT_GUARD_HOOK_TIMING=on appends one tab-separated record to
+# hook-timing.log in the agent-guard state directory for each call that this
+# shell sees end: a hook that blocks when its check cannot run, and any call
+# where no binary ran. A hook handed over with exec is not timed. The record
+# is format 1, end time in Unix seconds, host, hook subcommand (other for a
+# name that is not a hook), the path that ran (shell, or none when no binary
+# ran), the exit status the host sees, and wall milliseconds from here.
+# Nothing from the payload, the command line or the plugin root is written.
+# The file rotates to hook-timing.log.1 at 1 MiB. Writing is best effort and
+# never changes the exit status. Any other value turns it off.
 now_ms() {
   n=$(date +%s%N 2>/dev/null) || n=
   case "$n" in
@@ -90,20 +90,26 @@ timing_log() {
       *) tk=other ;;
     esac
   fi
+  # The CLI's plain_absolute_path, before anything is created: absolute, no
+  # control character, no empty, . or .. component, and no symlink on the way.
   tg=${XDG_STATE_HOME:-${HOME:-}/.local/state}/agent-guard
   case "$tg" in
     /*) ;;
     *) return 0 ;;
   esac
   case "$tg" in *[[:cntrl:]]*) return 0 ;; esac
-  # Create nothing through a symlink: the deepest existing ancestor must
-  # already be its own physical path.
-  ta=$tg
-  while [ ! -d "$ta" ]; do
-    ta=${ta%/*}
-    [ -n "$ta" ] || ta=/
+  ta=
+  tr=${tg#/}
+  while [ -n "$tr" ]; do
+    tc=${tr%%/*}
+    case "$tc" in ''|.|..) return 0 ;; esac
+    ta=$ta/$tc
+    [ ! -L "$ta" ] || return 0
+    case "$tr" in
+      */*) tr=${tr#*/} ;;
+      *) tr= ;;
+    esac
   done
-  [ "$(cd -P "$ta" 2>/dev/null && pwd -P)" = "$ta" ] || return 0
   [ -d "$tg" ] || (umask 077; mkdir -p "$tg") 2>/dev/null || return 0
   # Check and write from inside the directory, so the writes stay in the
   # directory that passed the checks even if an ancestor is renamed after.
@@ -151,24 +157,27 @@ timing_look() {
   return 1
 }
 # timing_file_ok FILE: a regular 0600 file with one link that the current
-# user owns; sets tz to its size.
+# user owns; sets tz to its size in bytes (wc, since GNU ls scales its size
+# column by LS_BLOCK_SIZE).
 timing_file_ok() {
   timing_ls "$1" || return 1
   case "$tm:$tn" in
     -rw-------:1|-rw-------[@.]:1) ;;
     *) return 1 ;;
   esac
-  case "$tv" in
-    ""|*[!0-9]*) return 1 ;;
-  esac
   # shellcheck disable=SC3067
   [ -O "$1" ] || return 1
-  tz=$tv
+  # shellcheck disable=SC2046 # BSD wc pads the count with blanks
+  set -- $(wc -c <"$1" 2>/dev/null)
+  case "${1:-}" in
+    ""|*[!0-9]*) return 1 ;;
+  esac
+  tz=$1
 }
-# timing_ls PATH: sets tm (mode), tn (links) and tv (size), and fails on an
-# ACL, which can open a private mode to others. BSD ls -e lists ACL entries
-# on extra lines (and shows @ over +); GNU and busybox ls have no -e, and GNU
-# marks an ACL with +, which no accepted mode has.
+# timing_ls PATH: sets tm (mode) and tn (links), and fails on an ACL, which
+# can open a private mode to others. BSD ls -e lists ACL entries on extra
+# lines (and shows @ over +); GNU and busybox ls have no -e, and GNU marks an
+# ACL with +, which no accepted mode has.
 timing_ls() {
   tv=$(ls -lnde "$1" 2>/dev/null) || tv=$(ls -lnd "$1" 2>/dev/null) || return 1
   case "$tv" in
@@ -179,7 +188,6 @@ timing_ls() {
   set -- $tv
   tm=${1:-}
   tn=${2:-}
-  tv=${5:-}
 }
 host=${1-}
 sub=${2-}
@@ -330,25 +338,15 @@ fi
 
 AGENT_GUARD_HOOK_HOST=$host
 export AGENT_GUARD_HOOK_HOST
-guard=0
-[ "$mode" = closed ] && [ "$text" -eq 1 ] && guard=1
-[ "$guard" -eq 1 ] || [ "$timing" -eq 1 ] || exec "$x" "$sub"
+# A hook handed over with exec is not timed, so timing never changes how a
+# hook ends.
+[ "$mode" = closed ] && [ "$text" -eq 1 ] || exec "$x" "$sub"
 
-# This shell stays to see how the binary ends, to block on a check that did
-# not finish or to time it. A background command reads /dev/null unless its
-# input is another descriptor, hence 3.
+# This shell stays to see how the binary ends. A background command reads
+# /dev/null unless its input is another descriptor, hence 3.
 got=
 child=
-if [ "$guard" -eq 1 ]; then
-  trap 'got=TERM; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
-else
-  # Timed only: under exec the binary would have taken the signal itself, so
-  # pass it on and end with the binary's own status. INT goes on as TERM
-  # because a background command ignores INT.
-  trap 'got=TERM; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM
-  trap 'got=INT; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' INT
-  trap 'got=HUP; [ -z "$child" ] || kill -HUP "$child" 2>/dev/null' HUP
-fi
+trap 'got=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
 exec 3<&0
 "$x" "$sub" <&3 3<&- &
 child=$!
@@ -357,22 +355,7 @@ exec 3<&-
 wait "$child"
 s=$?
 # A trapped signal ends that wait early; this one collects the binary.
-# Another signal can end it early too, so wait until the binary is gone.
-if [ -n "$got" ]; then
-  while :; do
-    wait "$child" 2>/dev/null
-    w=$?
-    kill -0 "$child" 2>/dev/null || break
-  done
-  if [ "$guard" -eq 1 ]; then
-    s=143
-  elif [ "$w" -ne 127 ]; then
-    s=$w
-    # INT went on as TERM; the CLI ends an INT with 130.
-    [ "$got" != INT ] || [ "$s" -ne 143 ] || s=130
-  fi
-fi
-[ "$guard" -eq 1 ] || { timing_log shell "$s"; exit "$s"; }
+[ -z "$got" ] || { wait "$child" 2>/dev/null; s=143; }
 case "$s" in 0|2) timing_log shell "$s"; exit "$s" ;; esac
 echo "agent-guard: the hook ended with status $s before it finished its check$unchecked; blocking because $because; retry the call, and reinstall or update the agent-guard plugin if it keeps failing" >&2
 timing_log shell 2
