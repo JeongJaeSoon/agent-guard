@@ -200,11 +200,32 @@ mkdir -p "$P2"
 cp -R "$PLUGIN" "$P2/$VERSION"
 set -- $LIST
 rm "$P2/$VERSION/bin/lib/$1"
+# The launcher runs the host-selected root's CLI, which gives the reason in
+# the host's own response.
 manifest_pre_tool "$P2/$VERSION" 'ls'; s1=$?
-if [ "$s1" -eq 2 ] && grep -Fq 'selected root was incomplete' "$ERR"; then
-  ok "plugin cache: the launcher refuses a root missing a lib file"
+if [ "$s1" -eq 2 ] && grep -Fq "protection is DEGRADED because bin/lib/$1 is missing, so no check ran" "$ERR"; then
+  ok "plugin cache: a host-selected root missing a lib file blocks PreToolUse with the reason"
 else
-  bad "plugin cache: the launcher refuses a root missing a lib file ($s1)"
+  bad "plugin cache: a host-selected root missing a lib file blocks PreToolUse with the reason ($s1)"
+fi
+stop_command=$(claude_command Stop)
+printf '{"session_id":"lib-manifest-stop"}' \
+  | env -u AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_WARNING_DIR="$CASE/warn-manifest" CLAUDE_PLUGIN_ROOT="$P2/$VERSION" \
+    sh -c "$stop_command" >"$OUT" 2>"$ERR"
+s1=$?
+if [ "$s1" -eq 0 ] && jq -e --arg n "$1" '.systemMessage | contains("bin/lib/" + $n + " is missing")' "$OUT" >/dev/null 2>&1; then
+  ok "plugin cache: Stop through the launcher continues and shows the reason to Claude"
+else
+  bad "plugin cache: Stop through the launcher continues and shows the reason to Claude ($s1)"
+fi
+printf '{"session_id":"lib-codex"}' \
+  | env AGENT_GUARD_INFRA_FAILURE_MODE=open AGENT_GUARD_WARNING_DIR="$CASE/warn-codex" \
+    sh "$P2/$VERSION/hooks/launch.sh" codex hook-pre-tool "$P2/$VERSION" >"$OUT" 2>"$ERR"
+s1=$?
+if [ "$s1" -eq 0 ] && jq -e --arg n "$1" '.hookSpecificOutput.additionalContext | contains("bin/lib/" + $n + " is missing")' "$OUT" >/dev/null 2>&1; then
+  ok "plugin cache: Codex PreToolUse in the open mode continues and gives the reason as context"
+else
+  bad "plugin cache: Codex PreToolUse in the open mode continues and gives the reason as context ($s1)"
 fi
 "$P2/$VERSION/bin/agent-guard" version >"$OUT" 2>"$ERR"; s1=$?
 if [ "$s1" -eq 2 ] && [ ! -e "$P2/current" ] && [ ! -L "$P2/current" ]; then
@@ -356,6 +377,25 @@ for attempt in first second; do
     ok "a continuing hook warns on the first call of a session, not the next ($attempt call)"
   else
     bad "a continuing hook warns on the first call of a session, not the next ($attempt call, status $status)"
+  fi
+done
+# A blocked PostToolUse withholds the output it could not check, as every
+# infrastructure failure does; Codex takes no replacement.
+break_lib missing
+shown_text="lib-files-output-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+for host in claude codex; do
+  jq -nc --arg t "$shown_text" '{session_id:"lib-withhold",tool_name:"Bash",tool_input:{command:"ls"},tool_response:{stdout:$t,stderr:"",interrupted:false,isImage:false}}' \
+    | env -u AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_HOOK_HOST="$host" "$FB" hook-post-tool >"$OUT" 2>"$ERR"
+  status=$?
+  case "$host" in
+    claude) [ -s "$OUT" ] && jq -e . "$OUT" >/dev/null 2>&1 && ! grep -Fq "$shown_text" "$OUT" \
+      && grep -Fq 'withheld the tool output' "$ERR" && r=yes || r=no ;;
+    codex) [ ! -s "$OUT" ] && r=yes || r=no ;;
+  esac
+  if [ "$status" -eq 2 ] && [ "$r" = yes ]; then
+    ok "a blocked $host PostToolUse withholds what a Claude host can replace"
+  else
+    bad "a blocked $host PostToolUse withholds what a Claude host can replace (status $status)"
   fi
 done
 restore

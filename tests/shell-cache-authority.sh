@@ -98,6 +98,16 @@ rm "$CACHE/current"
 assert_current 3.2.0
 check 'missing current recovers from the newest complete version, skipping partial, mismatched, non-regular and inactive-policy payloads'
 
+payload 12.0.0
+lib_victim=$(cd "$CACHE/12.0.0/bin/lib" && ls | head -n 1)
+rm "$CACHE/12.0.0/bin/lib/$lib_victim"
+for shell in /bin/sh /bin/bash /bin/zsh; do
+  [ -x "$shell" ] || continue
+  rm -f "$CACHE/current"
+  [ "$(snapshot "$shell")" = 3.2.0 ]
+done
+check 'missing current skips a newer version whose bin/lib misses a file, in sh, bash and zsh'
+
 rm "$CACHE/current"
 ln -s 9.0.0 "$CACHE/current"
 [ "$(snapshot /bin/sh)" = 3.2.0 ]

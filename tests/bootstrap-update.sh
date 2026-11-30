@@ -227,6 +227,20 @@ if AGENT_GUARD_BIN_DIR="$CASE_ROOT/custom bin" sh "$ROOT/bootstrap.sh" >"$CASE_R
 installed_state_unchanged
 check 'checksum-valid non-regular policy leaves working installation untouched'
 
+# The installation already holds the file, so only a check of the archive
+# itself sees that it is missing.
+mkdir -p "$CASE_ROOT/invalid-lib"
+tar -xzf "$CASE_ROOT/valid.tar.gz" -C "$CASE_ROOT/invalid-lib"
+lib_victim=$(cd "$CASE_ROOT/invalid-lib/bin/lib" && ls | head -n 1)
+rm "$CASE_ROOT/invalid-lib/bin/lib/$lib_victim"
+[ -f "$AGENT_GUARD_HOME/bin/lib/$lib_victim" ]
+tar -C "$CASE_ROOT/invalid-lib" -czf "$CASE_ROOT/download/agent-guard-2.0.0.tar.gz" .
+(cd "$CASE_ROOT/download" && shasum -a 256 agent-guard-2.0.0.tar.gz >agent-guard-2.0.0.tar.gz.sha256)
+if AGENT_GUARD_BIN_DIR="$CASE_ROOT/custom bin" sh "$ROOT/bootstrap.sh" >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"; then exit 1; fi
+grep -Fq "archive has no complete bin/lib/$lib_victim" "$CASE_ROOT/err"
+installed_state_unchanged
+check 'checksum-valid archive missing a bin/lib file the installation has leaves it untouched'
+
 # A valid checksum alone must not authorize an archive to carry links or
 # unknown top-level entries into an existing installation. Both cases are
 # rejected while still in the private staging directory.

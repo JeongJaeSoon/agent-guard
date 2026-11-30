@@ -638,9 +638,10 @@ for host in claude codex; do
   done
 done
 
-# 16b. bin/lib: a binary that names lib files on the line after VERSION is a
-# complete root only when each of them is a readable regular file in a plain
-# bin/lib directory; a release from before bin/lib names none (3.0.9 above).
+# 16b. bin/lib: a fallback root whose binary names lib files on the line after
+# VERSION is complete only when each of them is a readable regular file in a
+# plain bin/lib directory; a release from before bin/lib names none (3.0.9
+# above). The host-selected root runs its binary, which checks its own lib.
 fake_lib() { # VERSION-DIR STATE
   fl_bin="$1/bin/agent-guard"
   { sed -n '1,2p' "$fl_bin"; printf '%s\n' "AG_LIB_FILES='data-a.sh core.sh'"; sed '1,2d' "$fl_bin"; } >"$fl_bin.new" \
@@ -673,15 +674,10 @@ for state in complete missing symlink directory glob; do
   fi
   printf '{}' | AGENT_GUARD_INFRA_FAILURE_MODE=closed sh "$LC/7.0.0/hooks/launch.sh" claude hook-pre-tool "$LC/7.0.0" >"$OUT" 2>"$ERR"
   status=$?
-  if [ "$state" = complete ]; then
-    [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "selected-7.0.0 host=claude argc=1 args=hook-pre-tool" ] && r=yes || r=no
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "selected-7.0.0 host=claude argc=1 args=hook-pre-tool" ]; then
+    ok "bin/lib $state: the host-selected root runs its own binary"
   else
-    [ "$status" -eq 2 ] && [ ! -s "$OUT" ] && grep -Fq 'selected root was incomplete' "$ERR" && r=yes || r=no
-  fi
-  if [ "$r" = yes ]; then
-    ok "bin/lib $state: the host-selected root is used only when complete"
-  else
-    bad "bin/lib $state: the host-selected root is used only when complete (status $status)"
+    bad "bin/lib $state: the host-selected root runs its own binary (status $status)"
   fi
 done
 

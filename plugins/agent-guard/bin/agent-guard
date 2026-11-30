@@ -25345,13 +25345,30 @@ __agentguard_cache_bin_usable() {
     && __agentguard_policy_file_usable "$__ag_root/config/deny-bash-patterns.txt" \
     || return 1
   __ag_embedded=
+  __ag_lib=
   while IFS= read -r __ag_line; do
     case "$__ag_line" in
-      VERSION=*) __ag_embedded=${__ag_line#VERSION=}; break ;;
+      VERSION=*) __ag_embedded=${__ag_line#VERSION=}; IFS= read -r __ag_lib || __ag_lib=; break ;;
     esac
   done <"$__ag_candidate"
   [ -n "$__ag_embedded" ] \
-    && { [ -z "$__ag_expected" ] || [ "$__ag_embedded" = "$__ag_expected" ]; }
+    && { [ -z "$__ag_expected" ] || [ "$__ag_embedded" = "$__ag_expected" ]; } || return 1
+  # The bin/lib files the binary names on the line after VERSION, split by
+  # hand: zsh does not split an unquoted variable.
+  case "$__ag_lib" in AG_LIB_FILES=*) ;; *) return 0 ;; esac
+  __ag_lib=${__ag_lib#AG_LIB_FILES=}
+  __ag_lib=${__ag_lib#\'}
+  __ag_lib=${__ag_lib%\'}
+  case "$__ag_lib" in *[!a-z0-9.\ -]*) return 1 ;; esac
+  [ -d "$__ag_root/bin/lib" ] && [ ! -L "$__ag_root/bin/lib" ] || return 1
+  __ag_lib="$__ag_lib "
+  while [ -n "$__ag_lib" ]; do
+    __ag_name=${__ag_lib%% *}
+    __ag_lib=${__ag_lib#* }
+    [ -n "$__ag_name" ] || continue
+    [ -f "$__ag_root/bin/lib/$__ag_name" ] && [ ! -L "$__ag_root/bin/lib/$__ag_name" ] \
+      && [ -r "$__ag_root/bin/lib/$__ag_name" ] || return 1
+  done
 }
 __agentguard_latest_plugin_bin() {
   [ -n "${__agentguard_plugin_base:-}" ] || return 1
@@ -26277,8 +26294,9 @@ trap 'exit 143' TERM
 # takes the rule hooks/launch.sh applies to a missing binary: the four hooks
 # whose event carries text to or from the agent block unless
 # AGENT_GUARD_INFRA_FAILURE_MODE is open, and Stop and SessionStart block only
-# when it is closed. The tool output is not withheld: that needs the code that
-# could not load. Any other command exits 2.
+# when it is closed. A blocked PostToolUse withholds the tool output as every
+# infrastructure failure does, so withhold_post_tool_output and what it calls
+# stay in this file. Any other command exits 2.
 ag_lib_load
 [ -n "$AG_LIB_BROKEN" ] || lockfile_table_load
 lib_unusable() {
@@ -26298,6 +26316,8 @@ lib_unusable() {
   case "$lu_event" in PreToolUse|UserPromptSubmit|Stop) claude_block_capture_begin "$lu_event" ;; esac
   lu_input=
   [ "$lu_event" = SessionStart ] || lu_input=$(read_stdin)
+  HOOK_EVENT=$lu_event
+  HOOK_INPUT=$lu_input
   handle_hook_infrastructure_failure "$lu_event" "$lu_input" \
     "$PROGRAM: protection is DEGRADED because $AG_LIB_BROKEN, so no check ran; reinstall or update agent-guard, then restart the host;" "$lu_scan"
   if [ "$lu_event" = SessionStart ] && [ -n "$INFRA_FAILURE_NOTICE" ]; then
