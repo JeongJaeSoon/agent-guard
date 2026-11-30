@@ -657,6 +657,13 @@ timing_last() {
     END { exit !(n == 7 && a == "1" && b ~ /^[0-9]+$/ && c == h && d == k \
       && e == p && f == s && (g ~ /^[0-9]+$/ || (m == 0 && g == "-"))) }' "$1"
 }
+# timed CMD...: runs a launcher with stdout and stderr in OUT and ERR, and
+# returns its status only once a timing writer it left in the background has
+# exited: the writer inherits fd 9, the write end of the pipe cat reads.
+timed() {
+  ( "$@" 9>&1 >"$OUT" 2>"$ERR"; echo "$?" >"$CASE/timed-status" ) | cat >/dev/null
+  return "$(cat "$CASE/timed-status")"
+}
 lines_of() { # lines_of FILE
   if [ -f "$1" ]; then wc -l <"$1" | tr -d ' '; else echo 0; fi
 }
@@ -671,11 +678,11 @@ for shell in $shells; do
   for value in unset '' 1 ON yes; do
     S="$CASE/timing-off-$shell-$value"
     if [ "$value" = unset ]; then
-      printf '%s' "$payload" | env -u AGENT_GUARD_HOOK_TIMING XDG_STATE_HOME="$S" \
-        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+      printf '%s' "$payload" | timed env -u AGENT_GUARD_HOOK_TIMING XDG_STATE_HOME="$S" \
+        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
     else
-      printf '%s' "$payload" | AGENT_GUARD_HOOK_TIMING="$value" XDG_STATE_HOME="$S" \
-        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+      printf '%s' "$payload" | timed env AGENT_GUARD_HOOK_TIMING="$value" XDG_STATE_HOME="$S" \
+        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
     fi
     status=$?
     if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] && [ ! -e "$S" ]; then
@@ -690,8 +697,8 @@ for shell in $shells; do
   F="$G/hook-timing.log"
   # A text hook that passes: stdin reaches the binary and one record is written
   # in a new private directory and file.
-  printf '%s' "$payload" | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '%s' "$payload" | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] \
      && [ "$(lines_of "$F")" -eq 1 ] && timing_last "$F" claude hook-pre-tool shell 0 \
@@ -711,9 +718,9 @@ for shell in $shells; do
   exec_ok=yes
   for hv in hook-stop: hook-pre-tool:open; do
     rm -f "$CASE/timing-exec.pid"
-    printf '{}' | P="$CASE/timing-exec.pid" AGENT_GUARD_HOOK_TIMING=on \
+    printf '{}' | timed env P="$CASE/timing-exec.pid" AGENT_GUARD_HOOK_TIMING=on \
       AGENT_GUARD_INFRA_FAILURE_MODE="${hv#*:}" XDG_STATE_HOME="$S" \
-      "$shell" -c 'echo "$$" >"$P"; exec "$0" "$@"' "$shell" "$TL" codex "${hv%%:*}" "$TC/3.0.11" >"$OUT" 2>"$ERR"
+      "$shell" -c 'echo "$$" >"$P"; exec "$0" "$@"' "$shell" "$TL" codex "${hv%%:*}" "$TC/3.0.11"
     [ "$?" -eq 7 ] && [ "$(cat "$OUT")" = "$(cat "$CASE/timing-exec.pid" 2>/dev/null)" ] || exec_ok=no
   done
   if [ "$exec_ok" = yes ] && [ "$(lines_of "$F")" -eq "$before" ]; then
@@ -723,8 +730,8 @@ for shell in $shells; do
   fi
 
   # A text hook that blocks records the 2 the host sees.
-  printf '{}' | FAKE_STATUS=7 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" codex hook-user-prompt "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env FAKE_STATUS=7 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" codex hook-user-prompt "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 2 ] && grep -Fq 'the hook ended with status 7 before it finished its check' "$ERR" \
      && timing_last "$F" codex hook-user-prompt shell 2; then
@@ -734,8 +741,8 @@ for shell in $shells; do
   fi
 
   # The wall time is measured, not a constant.
-  printf '{}' | FAKE_SLEEP=1 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env FAKE_SLEEP=1 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   wall=$(tail -n 1 "$F" | cut -f 7)
   case "$wall" in ""|*[!0-9]*) wall=0 ;; esac
   if [ "$have_ms" -eq 0 ]; then
@@ -747,12 +754,12 @@ for shell in $shells; do
   fi
 
   # No binary ran: path none, with the infrastructure policy's status.
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" AGENT_GUARD_WARNING_DIR="$CASE/timing-warn-$shell" \
-    "$shell" "$TL" claude hook-pre-tool "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" AGENT_GUARD_WARNING_DIR="$CASE/timing-warn-$shell" \
+    "$shell" "$TL" claude hook-pre-tool "$CASE/missing/0.0.0"
   status=$?
   first=$status
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" AGENT_GUARD_WARNING_DIR="$CASE/timing-warn-$shell" \
-    "$shell" "$TL" claude hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" AGENT_GUARD_WARNING_DIR="$CASE/timing-warn-$shell" \
+    "$shell" "$TL" claude hook-stop "$CASE/missing/0.0.0"
   status=$?
   if [ "$first" -eq 2 ] && [ "$status" -eq 0 ] \
      && tail -n 2 "$F" | head -n 1 >"$CASE/timing-prev" && timing_last "$CASE/timing-prev" claude hook-pre-tool none 2 \
@@ -761,14 +768,14 @@ for shell in $shells; do
   else
     bad "$shell: timing on records path none when no binary ran (statuses $first $status)"
   fi
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude 'hook-pre-tool;echo' "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude 'hook-pre-tool;echo' "$TC/3.0.9"
   first=$?
   first_ok=no
   timing_last "$F" - - none 0 && first_ok=yes
   # A well-formed name that is not a hook is recorded as other.
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" AGENT_GUARD_WARNING_DIR="$CASE/timing-warn-$shell" \
-    "$shell" "$TL" claude hook-timing-example-word "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" AGENT_GUARD_WARNING_DIR="$CASE/timing-warn-$shell" \
+    "$shell" "$TL" claude hook-timing-example-word "$CASE/missing/0.0.0"
   status=$?
   if [ "$first" -eq 0 ] && [ "$first_ok" = yes ] && [ "$status" -eq 0 ] && [ ! -s "$OUT" ] \
      && timing_last "$F" claude other none 0; then
@@ -791,14 +798,14 @@ for shell in $shells; do
   cp "$F" "$CASE/timing-keep-$shell"
   chmod 644 "$F"
   before=$(lines_of "$F")
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   open_status=$?
   open_lines=$(lines_of "$F")
   chmod 600 "$F"
   ln "$F" "$CASE/timing-link-$shell"
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   link_status=$?
   if [ "$open_status" -eq 0 ] && [ "$link_status" -eq 0 ] && [ "$open_lines" -eq "$before" ] \
      && [ "$(lines_of "$F")" -eq "$before" ]; then
@@ -813,8 +820,8 @@ for shell in $shells; do
   # LS_BLOCK_SIZE, so the size is read in bytes.
   awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
   printf 'old\n' >"$F.1"
-  printf '{}' | LS_BLOCK_SIZE=1K AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env LS_BLOCK_SIZE=1K AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 0 ] && [ "$(wc -c <"$F.1" | tr -d ' ')" -eq 1048576 ] \
      && [ "$(lines_of "$F")" -eq 1 ] && timing_last "$F" claude hook-pre-tool shell 0 \
@@ -824,8 +831,8 @@ for shell in $shells; do
     bad "$shell: timing log rotates to one previous file at 1 MiB (status $status)"
   fi
   awk 'BEGIN { for (i = 0; i < 16383; i++) printf "%063d\n", 0; printf "%062d\n", 0 }' >"$F"
-  printf '{}' | LS_BLOCK_SIZE=human-readable AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env LS_BLOCK_SIZE=human-readable AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   if [ "$(lines_of "$F")" -eq 16385 ] && timing_last "$F" claude hook-pre-tool shell 0 \
      && [ "$(lines_of "$F.1")" -eq 16384 ]; then
     ok "$shell: timing log appends below 1 MiB"
@@ -838,17 +845,17 @@ for shell in $shells; do
   # previous file that is not a regular file is never replaced.
   awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
   mkdir "$G/hook-timing.lock"
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   held=$(lines_of "$F")
   awk 'BEGIN { for (i = 0; i < 32768; i++) printf "%063d\n", 0 }' >"$F"
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   capped=$?
   full=$(lines_of "$F")
   rmdir "$G/hook-timing.lock"
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   if [ "$held" -eq 16385 ] && [ "$capped" -eq 0 ] && [ "$full" -eq 32768 ] \
      && [ "$(lines_of "$F")" -eq 1 ] && [ "$(lines_of "$F.1")" -eq 32768 ] && [ ! -e "$G/hook-timing.lock" ]; then
     ok "$shell: timing log rotates only under its lock and stops at 2 MiB while one is held"
@@ -859,8 +866,8 @@ for shell in $shells; do
   mkdir "$F.1"
   printf 'keep\n' >"$F.1/hook-timing.log"
   awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
-  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   if [ "$?" -eq 0 ] && [ "$(cat "$F.1/hook-timing.log")" = keep ] && [ "$(lines_of "$F")" -eq 16385 ]; then
     ok "$shell: timing log never rotates into a previous path that is a directory"
   else
@@ -885,8 +892,8 @@ for shell in $shells; do
   if [ "$acl" = yes ]; then
     acl_ok=yes
     for place in "$S3/dir" "$S3/file"; do
-      printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$place" \
-        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+      printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$place" \
+        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
       [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] || acl_ok=no
     done
     if [ "$acl_ok" = yes ] && [ ! -e "$S3/dir/agent-guard/hook-timing.log" ] \
@@ -912,8 +919,8 @@ for shell in $shells; do
     "$real_date" "$real_date" >"$NC/date"
   chmod +x "$NC/date"
   S4="$CASE/timing-no-clock-$shell"
-  printf '{}' | PATH="$NC" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S4" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env PATH="$NC" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S4" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 0 ] && ! PATH="$NC" command -v perl >/dev/null 2>&1 \
      && awk -F '\t' 'END { exit !(NR == 1 && NF == 7 && $2 ~ /^[0-9]+$/ && $4 == "hook-pre-tool" && $7 == "-") }' \
@@ -923,13 +930,37 @@ for shell in $shells; do
     bad "$shell: timing without a millisecond clock records the duration as - (status $status)"
   fi
   printf '#!/bin/sh\nexit 1\n' >"$NC/date"
-  printf '{}' | PATH="$NC" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S4" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  printf '{}' | timed env PATH="$NC" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S4" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 0 ] && [ "$(lines_of "$S4/agent-guard/hook-timing.log")" -eq 1 ]; then
     ok "$shell: timing without any clock writes no record"
   else
     bad "$shell: timing without any clock writes no record (status $status)"
+  fi
+
+  # The verdict does not wait for the record: with a state directory that
+  # stalls (its first ls takes two seconds), a block ends before its record
+  # is written, and the record still lands.
+  SL="$CASE/slow-ls-$shell"
+  mkdir -p "$SL"
+  printf '#!/bin/sh\n[ -e "%s/slept" ] || { : >"%s/slept"; sleep 2; }\nexec %s "$@"\n' "$SL" "$SL" "$(command -v ls)" >"$SL/ls"
+  chmod +x "$SL/ls"
+  S6="$CASE/timing-slow-$shell"
+  printf '{}' | FAKE_STATUS=2 PATH="$SL:$PATH" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S6" \
+    "$shell" "$TL" claude hook-user-prompt "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  status=$?
+  early=$(lines_of "$S6/agent-guard/hook-timing.log")
+  tries=0
+  while [ "$(lines_of "$S6/agent-guard/hook-timing.log")" -lt 1 ] && [ "$tries" -lt 100 ]; do
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+  if [ "$status" -eq 2 ] && [ "$early" -eq 0 ] \
+     && timing_last "$S6/agent-guard/hook-timing.log" claude hook-user-prompt shell 2; then
+    ok "$shell: a stalled timing write does not hold up the verdict"
+  else
+    bad "$shell: a stalled timing write does not hold up the verdict (status $status, early $early)"
   fi
 
   # Hooks that end together across the 1 MiB mark lose no record.
@@ -943,7 +974,14 @@ for shell in $shells; do
     i=$((i + 1))
   done
   for p in $pids; do wait "$p"; done
-  records=$(cat "$F" "$F.1" 2>/dev/null | grep -c '^1')
+  # The writers finish after their launchers; give them up to 10 seconds.
+  tries=0
+  while :; do
+    records=$(cat "$F" "$F.1" 2>/dev/null | grep -c '^1') || records=0
+    [ "$records" -lt 40 ] && [ "$tries" -lt 100 ] || break
+    sleep 0.1
+    tries=$((tries + 1))
+  done
   if [ "$records" -eq 40 ] && [ "$(lines_of "$F.1")" -ge 16383 ] && [ ! -e "$G/hook-timing.lock" ]; then
     ok "$shell: timing log keeps every record of hooks that rotate together"
   else
@@ -962,8 +1000,8 @@ for shell in $shells; do
   chmod 755 "$S2/open/agent-guard"
   unsafe_ok=yes
   for place in "$S2" "$S2/linked" "$S2/open"; do
-    printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$place" \
-      "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+    printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$place" \
+      "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
     [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] && [ ! -s "$ERR" ] || unsafe_ok=no
   done
   if [ "$unsafe_ok" = yes ] && [ ! -s "$S2/target" ] && [ -z "$(ls -A "$S2/elsewhere")" ] \
@@ -979,8 +1017,8 @@ for shell in $shells; do
   mkdir -p "$S5"
   dots_ok=yes
   for place in "$S5/missing/../state" "$S5/./state" "$S5//state"; do
-    printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$place" \
-      "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+    printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$place" \
+      "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
     [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] || dots_ok=no
   done
   if [ "$dots_ok" = yes ] && [ -z "$(ls -A "$S5")" ]; then

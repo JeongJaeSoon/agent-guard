@@ -47,8 +47,9 @@
 # name that is not a hook), the path that ran (shell, or none when no binary
 # ran), the exit status the host sees, and wall milliseconds from here.
 # Nothing from the payload, the command line or the plugin root is written.
-# The file rotates to hook-timing.log.1 at 1 MiB. Writing is best effort and
-# never changes the exit status. Any other value turns it off.
+# The file rotates to hook-timing.log.1 at 1 MiB. A background writer appends
+# the record, so the exit never waits for it; writing is best effort and never
+# changes the exit status. Any other value turns it off.
 now_ms() {
   n=$(date +%s%N 2>/dev/null) || n=
   case "$n" in
@@ -67,6 +68,11 @@ esac
 # a 0700 directory the current user owns.
 timing_log() {
   [ "$timing" -eq 1 ] || return 0
+  # The hook's exit does not wait for the record, so a slow or stalled state
+  # directory cannot hold up a verdict that is already made.
+  timing_write "$1" "$2" </dev/null >/dev/null 2>&1 &
+}
+timing_write() {
   tp=$1
   ts=$2
   t1=$(now_ms)
@@ -127,7 +133,6 @@ timing_log() {
       drwx------|drwx------[@.]) ;;
       *) exit 0 ;;
     esac
-    [ ! -L hook-timing.log ] && [ ! -L hook-timing.log.1 ] || exit 0
     timing_look || exit 0
     if [ "$tz" -ge 1048576 ]; then
       # Rotate under a lock and read the size again inside it, so a size read
