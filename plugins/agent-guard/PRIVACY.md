@@ -116,7 +116,9 @@ tool input, prompt, file path, or session identifier. At 1 MiB the file is
 renamed to `hook-timing.log.1`, replacing the previous one, so the two stay
 near 2 MiB. It is written with mode 0600 only under the directory checks above,
 and an existing file is used only when it is a regular file with mode 0600,
-one link, and the current user as owner. Nothing removes it; delete both files
+one link, and the current user as owner. Rotation takes the
+`hook-timing.lock` directory; if a killed launcher leaves it behind, writing
+stops at 2 MiB until it is removed. Nothing removes these files; delete them
 when the measurement is done.
 
 ## Optional warm gitleaks helper

@@ -789,11 +789,11 @@ for shell in $shells; do
   fi
   rm -f "$CASE/timing-link-$shell"
 
-  # A signal sent to a timed hook that continues ends it the way exec would:
-  # the binary gets HUP or TERM and the launcher ends with the same signal.
+  # A signal sent to a timed hook that continues reaches the binary, and the
+  # launcher ends with the binary's own status, as under exec.
   # shellcheck disable=SC2016 # expanded by the fake binary, not here
   sig_body='trap '\''echo hup >"$0.sig"; kill "$nap" 2>/dev/null; exit 129'\'' HUP
-trap '\''echo term >"$0.sig"; kill "$nap" 2>/dev/null; exit 143'\'' TERM
+trap '\''echo term >"$0.sig"; kill "$nap" 2>/dev/null; exit 77'\'' TERM
 echo "$$" >"$0.pid"
 sleep 30 &
 nap=$!
@@ -814,13 +814,13 @@ wait "$nap"'
     kill -"$sig" "$launcher_pid" 2>/dev/null
     wait "$launcher_pid"
     status=$?
-    case "$sig" in HUP) want=129; word=hup ;; *) want=143; word=term ;; esac
+    case "$sig" in HUP) want=129; word=hup ;; *) want=77; word=term ;; esac
     if [ -n "$child_pid" ] && [ "$status" -eq "$want" ] \
        && [ "$(cat "$SG/2.0.0/bin/agent-guard.sig" 2>/dev/null)" = "$word" ] \
        && ! kill -0 "$child_pid" 2>/dev/null && timing_last "$F" claude hook-stop shell "$want"; then
-      ok "$shell: a $sig sent to a timed hook that continues ends it with $sig"
+      ok "$shell: a $sig sent to a timed hook that continues reaches it and keeps its status"
     else
-      bad "$shell: a $sig sent to a timed hook that continues ends it with $sig (status $status)"
+      bad "$shell: a $sig sent to a timed hook that continues reaches it and keeps its status (status $status)"
       [ -z "$child_pid" ] || kill -KILL "$child_pid" 2>/dev/null
     fi
   done
@@ -850,7 +850,8 @@ wait "$nap"'
   fi
 
   # Rotation happens only under the lock: a held lock defers it (the record
-  # still appends), and a lock left behind is broken at 2 MiB.
+  # still appends), and at 2 MiB writing stops until the lock is gone. A
+  # previous file that is not a regular file is never replaced.
   awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
   mkdir "$G/hook-timing.lock"
   printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
@@ -859,11 +860,27 @@ wait "$nap"'
   awk 'BEGIN { for (i = 0; i < 32768; i++) printf "%063d\n", 0 }' >"$F"
   printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
-  if [ "$held" -eq 16385 ] && [ "$(lines_of "$F")" -eq 1 ] && [ "$(lines_of "$F.1")" -eq 32768 ] \
-     && [ ! -e "$G/hook-timing.lock" ]; then
-    ok "$shell: timing log rotates only under its lock and breaks a stale one at 2 MiB"
+  capped=$?
+  full=$(lines_of "$F")
+  rmdir "$G/hook-timing.lock"
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  if [ "$held" -eq 16385 ] && [ "$capped" -eq 0 ] && [ "$full" -eq 32768 ] \
+     && [ "$(lines_of "$F")" -eq 1 ] && [ "$(lines_of "$F.1")" -eq 32768 ] && [ ! -e "$G/hook-timing.lock" ]; then
+    ok "$shell: timing log rotates only under its lock and stops at 2 MiB while one is held"
   else
-    bad "$shell: timing log rotates only under its lock and breaks a stale one at 2 MiB ($held $(lines_of "$F"))"
+    bad "$shell: timing log rotates only under its lock and stops at 2 MiB while one is held ($held $full $(lines_of "$F"))"
+  fi
+  rm -f "$F.1"
+  mkdir "$F.1"
+  printf 'keep\n' >"$F.1/hook-timing.log"
+  awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  if [ "$?" -eq 0 ] && [ "$(cat "$F.1/hook-timing.log")" = keep ] && [ "$(lines_of "$F")" -eq 16385 ]; then
+    ok "$shell: timing log never rotates into a previous path that is a directory"
+  else
+    bad "$shell: timing log never rotates into a previous path that is a directory"
   fi
 
   # Unsafe places are skipped and the hook result is unchanged: a symlinked

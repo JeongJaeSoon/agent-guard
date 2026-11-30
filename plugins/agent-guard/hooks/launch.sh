@@ -119,16 +119,19 @@ timing_log() {
     if [ "$tz" -ge 1048576 ]; then
       # Rotate under a lock and read the size again inside it, so a size read
       # before another launcher rotated never moves the new file over the old.
-      # A lock left by a killed launcher is broken once the file reaches 2 MiB.
+      # Only a regular previous file is replaced. A lock left by a killed
+      # launcher stops rotation, and then writing stops at 2 MiB.
       tl=$tg/hook-timing.lock
-      if mkdir "$tl" 2>/dev/null \
-         || { [ "$tz" -ge 2097152 ] && rmdir "$tl" 2>/dev/null && mkdir "$tl" 2>/dev/null; }; then
-        if timing_file_ok "$tf" && [ "$tz" -ge 1048576 ]; then
+      if mkdir "$tl" 2>/dev/null; then
+        if timing_file_ok "$tf" && [ "$tz" -ge 1048576 ] \
+           && { [ ! -e "$tf.1" ] || [ -f "$tf.1" ]; }; then
           mv -f "$tf" "$tf.1" 2>/dev/null
         fi
         rmdir "$tl" 2>/dev/null
       fi
-      [ ! -e "$tf" ] || timing_file_ok "$tf" || return 0
+      if [ -e "$tf" ]; then
+        timing_file_ok "$tf" && [ "$tz" -lt 2097152 ] || return 0
+      fi
     fi
   fi
   (umask 077; printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$th" "$tk" "$tp" "$ts" "$tw" >>"$tf") 2>/dev/null || :
@@ -311,9 +314,9 @@ child=
 if [ "$guard" -eq 1 ]; then
   trap 'got=TERM; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
 else
-  # Timed only: the binary would have taken the signal itself under exec, so
-  # pass it on and end with it. INT goes on as TERM because a background
-  # command ignores INT.
+  # Timed only: under exec the binary would have taken the signal itself, so
+  # pass it on and end with the binary's own status. INT goes on as TERM
+  # because a background command ignores INT.
   trap 'got=TERM; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM
   trap 'got=INT; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' INT
   trap 'got=HUP; [ -z "$child" ] || kill -HUP "$child" 2>/dev/null' HUP
@@ -326,18 +329,16 @@ exec 3<&-
 wait "$child"
 s=$?
 # A trapped signal ends that wait early; this one collects the binary.
-[ -z "$got" ] || { wait "$child" 2>/dev/null; s=143; }
-if [ "$guard" -eq 0 ]; then
-  [ -n "$got" ] || { timing_log shell "$s"; exit "$s"; }
-  case "$got" in
-    INT) s=130 ;;
-    HUP) s=129 ;;
-  esac
-  timing_log shell "$s"
-  trap - "$got"
-  kill -"$got" "$$"
-  exit "$s"
+if [ -n "$got" ]; then
+  wait "$child" 2>/dev/null
+  w=$?
+  if [ "$guard" -eq 1 ]; then
+    s=143
+  elif [ "$w" -ne 127 ]; then
+    s=$w
+  fi
 fi
+[ "$guard" -eq 1 ] || { timing_log shell "$s"; exit "$s"; }
 case "$s" in 0|2) timing_log shell "$s"; exit "$s" ;; esac
 echo "agent-guard: the hook ended with status $s before it finished its check$unchecked; blocking because $because; retry the call, and reinstall or update the agent-guard plugin if it keeps failing" >&2
 timing_log shell 2
