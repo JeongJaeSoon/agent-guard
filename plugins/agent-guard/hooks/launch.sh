@@ -30,7 +30,9 @@
 #   be written still warns. The output of a tool that already ran cannot be
 #   withheld here: only the binary knows the shape each tool's output takes.
 # - The binary runs with AGENT_GUARD_HOOK_HOST pinned and stdin untouched. For
-#   a hook that continues it replaces this shell (exec). For a hook that
+#   a hook that continues it replaces this shell (exec), unless
+#   AGENT_GUARD_HOOK_TIMING=on keeps this shell to time it and passes its
+#   status through. For a hook that
 #   blocks, this shell stays as its parent: 0 and 2 pass through, any other
 #   status is a check that did not finish and becomes exit 2 with the reason,
 #   and a TERM, INT or HUP sent to this shell is passed on to the binary.
@@ -39,6 +41,83 @@
 # before running any of it: a truncated or half-replaced launcher fails as a
 # syntax error instead of running a prefix of the policy.
 {
+# AGENT_GUARD_HOOK_TIMING=on appends one tab-separated record per call to
+# hook-timing.log in the agent-guard state directory: format 1, end time in
+# Unix seconds, host, hook subcommand, the path that ran (shell, or none when
+# no binary ran), the exit status the host sees, and wall milliseconds from
+# here. Nothing from the payload, the command line or the plugin root is
+# written. The file rotates to hook-timing.log.1 at 1 MiB, so the two files stay
+# near 2 MiB. Writing is best effort and never changes the exit status. Any
+# other value turns it off, and the binary replaces this shell as before.
+now_ms() {
+  n=$(date +%s%N 2>/dev/null) || n=
+  case "$n" in
+    ""|*[!0-9]*) ;;
+    *) [ "${#n}" -lt 16 ] || { printf '%s\n' "${n%??????}"; return 0; } ;;
+  esac
+  perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' 2>/dev/null
+}
+timing=0
+t0=
+case "${AGENT_GUARD_HOOK_TIMING:-}" in
+  on) timing=1; t0=$(now_ms) ;;
+esac
+# timing_log PATH STATUS. The directory checks are the ones the CLI applies to
+# its caches: absolute, no control character, reached without a symlink, and
+# a 0700 directory the current user owns.
+timing_log() {
+  [ "$timing" -eq 1 ] || return 0
+  tp=$1
+  ts=$2
+  t1=$(now_ms)
+  tw=-
+  case "$t0:$t1" in
+    :*|*:|*[!0-9:]*) ;;
+    *) tw=$((t1 - t0)) ;;
+  esac
+  case "$t1" in
+    ""|*[!0-9]*) te=$(date +%s 2>/dev/null) ;;
+    *) te=${t1%???} ;;
+  esac
+  th=-
+  tk=-
+  [ "$args_ok" -ne 1 ] || { th=$host; tk=$sub; }
+  tg=${XDG_STATE_HOME:-${HOME:-}/.local/state}/agent-guard
+  case "$tg" in
+    /*) ;;
+    *) return 0 ;;
+  esac
+  case "$tg" in *[[:cntrl:]]*) return 0 ;; esac
+  # Create nothing through a symlink: the deepest existing ancestor must
+  # already be its own physical path.
+  ta=$tg
+  while [ ! -d "$ta" ]; do
+    ta=${ta%/*}
+    [ -n "$ta" ] || ta=/
+  done
+  [ "$(cd -P "$ta" 2>/dev/null && pwd -P)" = "$ta" ] || return 0
+  [ -d "$tg" ] || (umask 077; mkdir -p "$tg") 2>/dev/null || return 0
+  # test -O is in dash, bash, ksh and busybox; a shell without it writes nothing.
+  # shellcheck disable=SC3067
+  [ "$(cd -P "$tg" 2>/dev/null && pwd -P)" = "$tg" ] && [ -O "$tg" ] || return 0
+  case $(ls -ld "$tg" 2>/dev/null) in
+    drwx------*) ;;
+    *) return 0 ;;
+  esac
+  tf=$tg/hook-timing.log
+  [ ! -L "$tf" ] && [ ! -L "$tf.1" ] || return 0
+  if [ -f "$tf" ]; then
+    # shellcheck disable=SC2046 # wc pads its count with blanks on BSD
+    set -- $(wc -c <"$tf" 2>/dev/null)
+    case "${1:-}" in
+      ""|*[!0-9]*) return 0 ;;
+    esac
+    [ "$1" -lt 1048576 ] || mv -f "$tf" "$tf.1" 2>/dev/null || return 0
+  elif [ -e "$tf" ]; then
+    return 0
+  fi
+  (umask 077; printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$th" "$tk" "$tp" "$ts" "$tw" >>"$tf") 2>/dev/null || :
+}
 host=${1-}
 sub=${2-}
 r=${3-}
@@ -148,7 +227,8 @@ if [ ! -x "$x" ]; then
   if [ "$args_ok" -ne 1 ]; then
     # No trustworthy host to key a marker on: say why on every call.
     echo "agent-guard: hook launcher was called with an unsupported host or hook subcommand; $action because $because" >&2
-    [ "$mode" = closed ] && exit 2
+    [ "$mode" = closed ] && { timing_log none 2; exit 2; }
+    timing_log none 0
     exit 0
   fi
   # Same default as the CLI's warning_root: sh has no UID variable.
@@ -180,16 +260,20 @@ if [ ! -x "$x" ]; then
     (set -C; : >"$k") 2>/dev/null || { [ -e "$k" ] && warn=0; }
   fi
   [ "$warn" -eq 0 ] || echo "agent-guard: $root_var env not set, selected root was incomplete, or no installed binary was found$unchecked; $action because $because; reinstall or update the agent-guard plugin, then restart the host" >&2
-  [ "$mode" = closed ] && exit 2
+  [ "$mode" = closed ] && { timing_log none 2; exit 2; }
+  timing_log none 0
   exit 0
 fi
 
 AGENT_GUARD_HOOK_HOST=$host
 export AGENT_GUARD_HOOK_HOST
-[ "$mode" = closed ] && [ "$text" -eq 1 ] || exec "$x" "$sub"
+guard=0
+[ "$mode" = closed ] && [ "$text" -eq 1 ] && guard=1
+[ "$guard" -eq 1 ] || [ "$timing" -eq 1 ] || exec "$x" "$sub"
 
-# This shell stays to see how the binary ends. A background command reads
-# /dev/null unless its input is another descriptor, hence 3.
+# This shell stays to see how the binary ends, to block on a check that did
+# not finish or to time it. A background command reads /dev/null unless its
+# input is another descriptor, hence 3.
 got=
 child=
 trap 'got=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
@@ -202,7 +286,9 @@ wait "$child"
 s=$?
 # A trapped signal ends that wait early; this one collects the binary.
 [ -z "$got" ] || { wait "$child" 2>/dev/null; s=143; }
-case "$s" in 0|2) exit "$s" ;; esac
+[ "$guard" -eq 1 ] || { timing_log shell "$s"; exit "$s"; }
+case "$s" in 0|2) timing_log shell "$s"; exit "$s" ;; esac
 echo "agent-guard: the hook ended with status $s before it finished its check$unchecked; blocking because $because; retry the call, and reinstall or update the agent-guard plugin if it keeps failing" >&2
+timing_log shell 2
 exit 2
 }

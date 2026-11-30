@@ -18,7 +18,7 @@ CASE=$(CDPATH= cd -- "$CASE" && pwd -P) || exit 1
 trap 'chmod -R u+w "$CASE" 2>/dev/null; rm -rf "$CASE"' EXIT HUP INT TERM
 OUT="$CASE/out"
 ERR="$CASE/err"
-unset AGENT_GUARD_SESSION_ID AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_WARNING_DIR
+unset AGENT_GUARD_SESSION_ID AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_WARNING_DIR AGENT_GUARD_HOOK_TIMING
 
 pass=0
 fail=0
@@ -636,6 +636,175 @@ for host in claude codex; do
       bad "$host $event: the manifest command's own fallback has the event's default (want $want unset)"
     fi
   done
+done
+
+# 18. AGENT_GUARD_HOOK_TIMING=on: one metadata record per call in the state
+# directory; off (unset or any other value) writes nothing and changes nothing.
+# shellcheck disable=SC2016 # expanded by the fake binary, not here
+timing_body='p=$(cat); printf "got=%s\n" "$p"; sleep "${FAKE_SLEEP:-0}"; exit "${FAKE_STATUS:-0}"'
+# timing_last FILE HOST HOOK PATH STATUS: the last record has these fields, a
+# Unix time and a millisecond count, and nothing else.
+timing_last() {
+  [ -f "$1" ] && awk -F '\t' -v h="$2" -v k="$3" -v p="$4" -v s="$5" '
+    { n = NF; a = $1; b = $2; c = $3; d = $4; e = $5; f = $6; g = $7 }
+    END { exit !(n == 7 && a == "1" && b ~ /^[0-9]+$/ && c == h && d == k \
+      && e == p && f == s && g ~ /^[0-9]+$/) }' "$1"
+}
+lines_of() { # lines_of FILE
+  if [ -f "$1" ]; then wc -l <"$1" | tr -d ' '; else echo 0; fi
+}
+for shell in $shells; do
+  TC="$CASE/timing-cache-$shell-unique-root-word"
+  make_cache "$TC"
+  fake_version "$TC" 3.0.9 3.0.9 complete "$timing_body"
+  TL="$TC/3.0.9/hooks/launch.sh"
+  payload='{"session_id":"timing-session-word","tool_name":"Bash","tool_input":{"command":"echo timing-command-word","file_path":"/timing/path/word"},"prompt":"timing-prompt-word"}'
+
+  # Off by default, and for values other than on: no state directory appears.
+  for value in unset '' 1 ON yes; do
+    S="$CASE/timing-off-$shell-$value"
+    if [ "$value" = unset ]; then
+      printf '%s' "$payload" | env -u AGENT_GUARD_HOOK_TIMING XDG_STATE_HOME="$S" \
+        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+    else
+      printf '%s' "$payload" | AGENT_GUARD_HOOK_TIMING="$value" XDG_STATE_HOME="$S" \
+        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+    fi
+    status=$?
+    if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] && [ ! -e "$S" ]; then
+      ok "$shell: timing $value is off and writes nothing"
+    else
+      bad "$shell: timing $value is off and writes nothing (status $status)"
+    fi
+  done
+
+  S="$CASE/timing-on-$shell"
+  G="$S/agent-guard"
+  F="$G/hook-timing.log"
+  # A text hook that passes: stdin reaches the binary and one record is written
+  # in a new private directory and file.
+  printf '%s' "$payload" | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] \
+     && [ "$(lines_of "$F")" -eq 1 ] && timing_last "$F" claude hook-pre-tool shell 0 \
+     && case $(ls -ld "$G") in drwx------*) true ;; *) false ;; esac \
+     && case $(ls -l "$F") in -rw-------*) true ;; *) false ;; esac; then
+    ok "$shell: timing on writes one private record for a passing hook"
+  else
+    bad "$shell: timing on writes one private record for a passing hook (status $status)"
+    sed 's/^/  record: /' "$F" 2>/dev/null
+  fi
+
+  # A hook that continues keeps its own status (the exec path would too); a
+  # text hook that blocks records the 2 the host sees.
+  printf '{}' | FAKE_STATUS=7 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" codex hook-stop "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq 7 ] && [ ! -s "$ERR" ] && timing_last "$F" codex hook-stop shell 7; then
+    ok "$shell: timing on passes a continuing hook's status through and records it"
+  else
+    bad "$shell: timing on passes a continuing hook's status through and records it (status $status)"
+  fi
+  printf '{}' | FAKE_STATUS=7 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-user-prompt "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq 2 ] && grep -Fq 'the hook ended with status 7 before it finished its check' "$ERR" \
+     && timing_last "$F" claude hook-user-prompt shell 2; then
+    ok "$shell: timing on keeps the block on an unfinished check and records 2"
+  else
+    bad "$shell: timing on keeps the block on an unfinished check and records 2 (status $status)"
+  fi
+
+  # The wall time is measured, not a constant.
+  printf '{}' | FAKE_SLEEP=1 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  wall=$(tail -n 1 "$F" | cut -f 7)
+  case "$wall" in ""|*[!0-9]*) wall=0 ;; esac
+  if [ "$wall" -ge 900 ] && [ "$wall" -lt 10000 ]; then
+    ok "$shell: timing on records wall milliseconds"
+  else
+    bad "$shell: timing on records wall milliseconds (got $wall)"
+  fi
+
+  # No binary ran: path none, with the infrastructure policy's status.
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" AGENT_GUARD_WARNING_DIR="$CASE/timing-warn-$shell" \
+    "$shell" "$TL" claude hook-pre-tool "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+  status=$?
+  first=$status
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" AGENT_GUARD_WARNING_DIR="$CASE/timing-warn-$shell" \
+    "$shell" "$TL" claude hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$first" -eq 2 ] && [ "$status" -eq 0 ] \
+     && tail -n 2 "$F" | head -n 1 >"$CASE/timing-prev" && timing_last "$CASE/timing-prev" claude hook-pre-tool none 2 \
+     && timing_last "$F" claude hook-stop none 0; then
+    ok "$shell: timing on records path none when no binary ran"
+  else
+    bad "$shell: timing on records path none when no binary ran (statuses $first $status)"
+  fi
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude 'hook-pre-tool;echo' "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  if [ "$?" -eq 0 ] && timing_last "$F" - - none 0; then
+    ok "$shell: timing on does not write an unsupported hook name"
+  else
+    bad "$shell: timing on does not write an unsupported hook name"
+  fi
+
+  # Nothing from the payload, command line or plugin root is written.
+  if grep -Fq timing- "$F" || grep -Fq unique-root-word "$F" || grep -Fq "$CASE" "$F" \
+     || grep -Fq session "$F" || grep -Fq '{' "$F" || [ "$(lines_of "$F")" -ne 7 ]; then
+    bad "$shell: timing records hold no input text, path or session"
+    sed 's/^/  record: /' "$F"
+  else
+    ok "$shell: timing records hold no input text, path or session"
+  fi
+
+  # The size cap: at 1 MiB the file moves to .1 (one generation) and a new one
+  # starts; under it, records append.
+  awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
+  printf 'old\n' >"$F.1"
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq 0 ] && [ "$(wc -c <"$F.1" | tr -d ' ')" -eq 1048576 ] \
+     && [ "$(lines_of "$F")" -eq 1 ] && timing_last "$F" claude hook-pre-tool shell 0 \
+     && [ ! -e "$F.2" ]; then
+    ok "$shell: timing log rotates to one previous file at 1 MiB"
+  else
+    bad "$shell: timing log rotates to one previous file at 1 MiB (status $status)"
+  fi
+  awk 'BEGIN { for (i = 0; i < 16383; i++) printf "%063d\n", 0; printf "%062d\n", 0 }' >"$F"
+  printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  if [ "$(lines_of "$F")" -eq 16385 ] && timing_last "$F" claude hook-pre-tool shell 0 \
+     && [ "$(lines_of "$F.1")" -eq 16384 ]; then
+    ok "$shell: timing log appends below 1 MiB"
+  else
+    bad "$shell: timing log appends below 1 MiB"
+  fi
+
+  # Unsafe places are skipped and the hook result is unchanged: a symlinked
+  # log, a symlinked state directory, and a directory open to others.
+  S2="$CASE/timing-unsafe-$shell"
+  mkdir -p "$S2/agent-guard" "$S2/elsewhere"
+  chmod 700 "$S2/agent-guard"
+  : >"$S2/target"
+  ln -s "$S2/target" "$S2/agent-guard/hook-timing.log"
+  ln -s "$S2/elsewhere" "$S2/linked"
+  mkdir -p "$S2/open/agent-guard"
+  chmod 755 "$S2/open/agent-guard"
+  unsafe_ok=yes
+  for place in "$S2" "$S2/linked" "$S2/open"; do
+    printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$place" \
+      "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] && [ ! -s "$ERR" ] || unsafe_ok=no
+  done
+  if [ "$unsafe_ok" = yes ] && [ ! -s "$S2/target" ] && [ -z "$(ls -A "$S2/elsewhere")" ] \
+     && [ ! -e "$S2/open/agent-guard/hook-timing.log" ]; then
+    ok "$shell: timing skips a symlinked log or directory and an open directory"
+  else
+    bad "$shell: timing skips a symlinked log or directory and an open directory"
+  fi
 done
 
 # 17. A truncated launcher (interrupted copy) fails to parse instead of
