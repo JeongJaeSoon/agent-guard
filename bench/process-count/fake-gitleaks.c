@@ -11,7 +11,10 @@
  *     (the cache refuses #! scripts), so steady-state hooks are measured.
  * Test-only knobs, all unset by the bench: FAKE_GITLEAKS_CALLS names a file
  * that gets one line (the mode) per invocation; FAKE_GITLEAKS_STDIN_EXIT forces
- * the stdin exit status ("kill" ends it with SIGKILL, as a host timeout does);
+ * the stdin exit status ("kill" ends it with SIGKILL, as a host timeout does;
+ * "segv" with SIGSEGV, as a crash does); FAKE_GITLEAKS_STDIN_SEGV_ONCE names a
+ * file whose absence makes one stdin scan create it and end with SIGSEGV;
+ * FAKE_GITLEAKS_STDIN_SAVE names a file each stdin scan appends its input to;
  * FAKE_GITLEAKS_STDIN_NOISE prints an error line and exits 0;
  * FAKE_GITLEAKS_STDIN_APPEND names a file that each stdin scan appends a line
  * to (a config edited while the scan runs); FAKE_GITLEAKS_STDIN_RELINK_TARGET
@@ -126,7 +129,22 @@ int main(int argc, char **argv) {
           fclose(a);
         }
       }
+      const char *save = getenv("FAKE_GITLEAKS_STDIN_SAVE");
+      const char *segv_once = getenv("FAKE_GITLEAKS_STDIN_SEGV_ONCE");
+      if (save && *save) {
+        FILE *s = fopen(save, "ab");
+        if (s) {
+          fwrite(buf, 1, len, s);
+          fclose(s);
+        }
+      }
+      if (segv_once && *segv_once && access(segv_once, F_OK) != 0) {
+        FILE *m = fopen(segv_once, "w");
+        if (m) fclose(m);
+        raise(SIGSEGV);
+      }
       if (forced && strcmp(forced, "kill") == 0) raise(SIGKILL);
+      if (forced && strcmp(forced, "segv") == 0) raise(SIGSEGV);
       if (forced && *forced) return atoi(forced);
       if (getenv("FAKE_GITLEAKS_STDIN_NOISE")) {
         puts("error: simulated scanner error");

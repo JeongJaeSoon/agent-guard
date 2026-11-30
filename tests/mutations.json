@@ -5011,5 +5011,59 @@
     "tests": [
       "tests/unit-token-records.sh"
     ]
+  },
+  {
+    "id": "scan-input-no-retry",
+    "rule": "scan_input_status: a scanner killed by a signal is run once more on the same bytes",
+    "old": "  [ \"$ag_sis_status\" -gt 128 ] || return \"$ag_sis_status\"\n",
+    "new": "  return \"$ag_sis_status\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-scanner-signal-swallowed",
+    "rule": "gitleaks_scan: a scanner signal reaches the retry instead of becoming a scanner error",
+    "old": "  if [ \"$status\" -gt 128 ] && [ -n \"${AG_SCAN_SIGNAL_RETRY:-}\" ]; then\n",
+    "new": "  if false; then\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-producer-no-retry",
+    "rule": "scan_command_output: a writer killed by a signal writes the input once more",
+    "old": "  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
+    "new": "  if false; then\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-producer-failure-scanned",
+    "rule": "scan_command_output: the output of a writer that failed is never scanned",
+    "old": "  if [ \"$ag_sco_status\" -eq 0 ]; then\n",
+    "new": "  if :; then\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-text-pipe",
+    "rule": "scan_text_input: hook text reaches the scanner from a private file",
+    "old": "  if ! scan_input_claim; then\n    printf '%s\\n' \"$2\" | run_gitleaks_stdin",
+    "new": "  if :; then\n    printf '%s\\n' \"$2\" | run_gitleaks_stdin",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-command-pipe",
+    "rule": "scan_command_output: produced input reaches the scanner from a private file",
+    "old": "  if ! scan_input_claim; then\n    \"$@\" | run_gitleaks_stdin",
+    "new": "  if :; then\n    \"$@\" | run_gitleaks_stdin",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
   }
 ]

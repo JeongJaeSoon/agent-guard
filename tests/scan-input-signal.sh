@@ -1,0 +1,161 @@
+#!/bin/sh
+# A scan whose input or scanner process dies by a signal gives no verdict.
+# Hook text and produced input reach the scanner from a private file, so a
+# writer that dies cannot leave the scanner an empty stream; a scanner killed
+# by a signal is run once more on the same bytes, and a second signal follows
+# the infrastructure-failure policy. A signal never stores a clean verdict.
+set -u
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+GUARD=${AGENT_GUARD_TEST_BINARY:-$ROOT/plugins/agent-guard/bin/agent-guard}
+CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-scan-signal.XXXXXX") || exit 1
+CASE=$(CDPATH= cd -- "$CASE" && pwd -P)
+trap 'rm -rf "$CASE"' 0 HUP INT TERM
+mkdir -p "$CASE/bin" "$CASE/catbin" "$CASE/home" "$CASE/w"
+export HOME="$CASE/home" XDG_STATE_HOME="$CASE/state" AGENT_GUARD_LOG_MODE=on
+export AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_PII_HOOK_MODE=off
+export AGENT_GUARD_WARNING_DIR="$CASE/warnings"
+cp "$ROOT/plugins/agent-guard/config/gitleaks.toml" "$CASE/gitleaks.toml"
+export AGENT_GUARD_GITLEAKS_CONFIG="$CASE/gitleaks.toml"
+export AGENT_GUARD_GITLEAKS_BIN="$CASE/bin/gitleaks"
+export FAKE_GITLEAKS_CALLS="$CASE/calls"
+unset AI_AGENT AGENT_GUARD_SCAN_CACHE AGENT_GUARD_INFRA_FAILURE_MODE GITLEAKS_CONFIG_TOML \
+  FAKE_GITLEAKS_STDIN_EXIT FAKE_GITLEAKS_STDIN_NOISE FAKE_GITLEAKS_STDIN_SEGV_ONCE \
+  FAKE_GITLEAKS_STDIN_SAVE AGENT_GUARD_GITLEAKS_HELPER
+STORE="$XDG_STATE_HOME/agent-guard/gitleaks-clean"
+pass=0 fail=0
+ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
+bad() { fail=$((fail + 1)); printf 'not ok - %s\n' "$*"; }
+check() { label=$1; shift; if "$@"; then ok "$label"; else bad "$label"; sed 's/^/  stderr: /' "$CASE/err"; fi; }
+scans() { grep -cx stdin "$FAKE_GITLEAKS_CALLS" 2>/dev/null || :; }
+entries() { ls "$STORE" 2>/dev/null | grep -cE '^[0-9a-f]{64}$' || :; }
+reset() {
+  rm -rf "$XDG_STATE_HOME" "$AGENT_GUARD_WARNING_DIR" "$CASE/once" "$CASE/cat-once" "$CASE/saved"
+  : >"$FAKE_GITLEAKS_CALLS"
+}
+marker="AGENT_GUARD_TEST_""SECRET"
+seq_n=0
+# $1 hook, $2 tool input JSON; prints the hook status.
+hook_status() {
+  seq_n=$((seq_n + 1))
+  jq -nc --arg t "$1" --argjson i "$2" --arg d "$CASE/w" --arg s "scan-signal-$seq_n" \
+    '{tool_name:$t,tool_input:$i,cwd:$d,session_id:$s}' >"$CASE/in"
+  (cd "$CASE/w" && AGENT_GUARD_HOOK_HOST=claude "$GUARD" "$3" <"$CASE/in" >"$CASE/out" 2>"$CASE/err")
+  echo $?
+}
+bash_status() { hook_status Bash "$(jq -nc --arg c "$1" '{command:$c}')" hook-pre-tool; }
+# Prints "scans it started:hook status".
+scan_and_status() {
+  before=$(scans)
+  s=$(bash_status "$1")
+  echo "$(($(scans) - before)):$s"
+}
+err_has() { grep -Fq "$1" "$CASE/err"; }
+
+if ! command -v cc >/dev/null 2>&1 \
+    || ! cc -O2 -o "$CASE/bin/gitleaks" "$ROOT/bench/process-count/fake-gitleaks.c" 2>/dev/null; then
+  # The signal comes from a native stand-in, and the cache trusts only one.
+  if [ "${CI:-}" = true ] && [ "$(uname -s)" = Linux ]; then
+    bad 'a C compiler is required for the scan signal checks on Linux CI'
+  else
+    printf '# no C compiler; skipped scan signal checks\n'
+  fi
+  printf '%s passed, %s failed\n' "$pass" "$fail"
+  [ "$fail" -eq 0 ]
+  exit
+fi
+
+# --- the scanner dies by a signal ------------------------------------------
+reset
+check 'a scanner killed by SIGSEGV once is scanned again and a clean command passes' \
+  test "$(FAKE_GITLEAKS_STDIN_SEGV_ONCE="$CASE/once" FAKE_GITLEAKS_STDIN_SAVE="$CASE/saved" \
+    scan_and_status 'git grep -n parkTurnRequests')" = 2:0
+check 'the second scan reads the same bytes as the first' \
+  test "$(cat "$CASE/saved")" = "$(printf '%s\n%s' 'git grep -n parkTurnRequests' 'git grep -n parkTurnRequests')"
+reset
+check 'a secret found on the second scan blocks' \
+  test "$(FAKE_GITLEAKS_STDIN_SEGV_ONCE="$CASE/once" scan_and_status "echo $marker")" = 2:2
+check 'the block after a scanner signal is a finding' err_has 'secret-like value detected'
+for mode in '' closed; do
+  reset
+  check "a scanner killed by SIGSEGV twice blocks under the ${mode:-default} policy, after two scans" \
+    test "$(AGENT_GUARD_INFRA_FAILURE_MODE=$mode FAKE_GITLEAKS_STDIN_EXIT=segv \
+      scan_and_status 'echo twice')" = 2:2
+  check "the ${mode:-default} policy names a scanner failure" \
+    err_has 'scanner infrastructure failed before it could verify the command'
+done
+reset
+check 'a scanner killed by SIGSEGV twice continues under the open policy, after two scans' \
+  test "$(AGENT_GUARD_INFRA_FAILURE_MODE=open FAKE_GITLEAKS_STDIN_EXIT=segv \
+    scan_and_status 'echo open')" = 2:0
+check 'the open policy says it continues' err_has 'continuing'
+check 'forced scanner results stay inside their own case' \
+  test -z "${FAKE_GITLEAKS_STDIN_EXIT-}${FAKE_GITLEAKS_STDIN_SEGV_ONCE-}${AGENT_GUARD_INFRA_FAILURE_MODE-}"
+
+# --- no clean verdict is stored for a signal --------------------------------
+if [ -x /usr/bin/shasum ] || [ -x /usr/bin/sha256sum ]; then
+  reset
+  (AGENT_GUARD_INFRA_FAILURE_MODE=open FAKE_GITLEAKS_STDIN_EXIT=segv bash_status 'echo no-store' >/dev/null)
+  check 'two scanner signals store no clean verdict' test "$(entries)" = 0
+  check 'the same command is scanned again afterwards' \
+    test "$(scan_and_status 'echo no-store')" = 1:0
+  reset
+  (FAKE_GITLEAKS_STDIN_SEGV_ONCE="$CASE/once" bash_status 'echo retried' >/dev/null)
+  n=$(entries)
+  check 'a clean second scan stores its verdict like any complete scan' \
+    test "$(scan_and_status 'echo retried')" = "0:0"
+  check 'that verdict is the only entry' test "$n" = 1
+fi
+
+# --- the writer of the scanned bytes dies by a signal -----------------------
+# A cat that dies by SIGSEGV once, when asked for a private scan file holding
+# the marker: the writer of the scanner's input, as filter_lockfile_hashes
+# runs it for proposed and written file content.
+printf '%s\n' '#!/bin/sh' \
+  'case "${2:-}" in' \
+  '  */agent-guard-run.*/agent-guard.*)' \
+  '    if { [ -n "${CAT_SEGV_ALWAYS:-}" ] || [ ! -e "$CAT_SEGV_ONCE" ]; } && grep -q "$CAT_SEGV_MARKER" "$2" 2>/dev/null; then' \
+  '      : >"$CAT_SEGV_ONCE"; kill -SEGV $$' \
+  '    fi ;;' \
+  'esac' \
+  "exec $(command -v cat) \"\$@\"" >"$CASE/catbin/cat"
+chmod +x "$CASE/catbin/cat"
+export CAT_SEGV_ONCE="$CASE/cat-once" CAT_SEGV_MARKER="$marker"
+
+reset
+write_input=$(jq -nc --arg p "$CASE/w/notes.txt" --arg c "token $marker" '{file_path:$p,content:$c}')
+check 'proposed Write content whose writer died by SIGSEGV is written again and blocks' \
+  test "$(PATH="$CASE/catbin:$PATH" hook_status Write "$write_input" hook-pre-tool)" = 2
+check 'the writer signal happened' test -e "$CASE/cat-once"
+check 'the Write block is a finding' err_has 'secret-like'
+
+reset
+check 'proposed Write content whose writer dies by SIGSEGV every time is not scanned clean' \
+  test "$(CAT_SEGV_ALWAYS=1 PATH="$CASE/catbin:$PATH" hook_status Write "$write_input" hook-pre-tool)" = 2
+check 'the writer that never finished is a scanner failure' \
+  err_has 'scanner infrastructure failed before it could verify the command'
+
+reset
+printf 'token %s\n' "$marker" >"$CASE/w/written.txt"
+written_input=$(jq -nc --arg p "$CASE/w/written.txt" --arg c "token $marker" '{file_path:$p,content:$c}')
+(PATH="$CASE/catbin:$PATH" hook_status Write "$written_input" hook-post-tool >/dev/null)
+check 'the writer signal happened for a written file' test -e "$CASE/cat-once"
+check 'a written file whose scan writer died by SIGSEGV is scanned again and reported' \
+  err_has 'the file this tool call wrote contains secret-like values'
+
+reset
+clean_input=$(jq -nc --arg p "$CASE/w/clean.txt" --arg c 'plain text' '{file_path:$p,content:$c}')
+check 'must-pass control: clean proposed Write content passes' \
+  test "$(PATH="$CASE/catbin:$PATH" hook_status Write "$clean_input" hook-pre-tool)" = 0
+check 'must-pass control: a clean command passes with one scan' \
+  test "$(scan_and_status 'ls -la')" = 1:0
+check 'must-fail control: a secret command with no signal blocks after one scan' \
+  test "$(scan_and_status "echo $marker")" = 1:2
+reset
+check 'must-fail control: proposed Write content with a secret and no signal blocks' \
+  test "$(hook_status Write "$write_input" hook-pre-tool)" = 2
+check 'no writer signal happened in the must-fail control' test ! -e "$CASE/cat-once"
+
+check 'no forced result or PATH leaked out of a case' \
+  test -z "${FAKE_GITLEAKS_STDIN_EXIT-}${FAKE_GITLEAKS_STDIN_SEGV_ONCE-}${AGENT_GUARD_INFRA_FAILURE_MODE-}${CAT_SEGV_ALWAYS-}" -a "$(command -v cat)" != "$CASE/catbin/cat"
+printf '%s passed, %s failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
