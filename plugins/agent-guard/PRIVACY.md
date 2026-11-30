@@ -71,7 +71,7 @@ standard output. Neither command exports inspected content, file paths,
 environment values, host session identifiers, or arbitrary tool names.
 
 Only when a policy pack is installed (see
-[Policy packs](docs/configuration.md#policy-packs)), the same directory also
+[Policy packs](https://github.com/JeongJaeSoon/agent-guard/blob/main/docs/configuration.md#policy-packs)), the same directory also
 holds `policy-audit.jsonl` (and, past 1 MiB, the previous `policy-audit.jsonl.1`):
 one line per pack rule that applied to a tool call, with the time, the `run_id`,
 the host, the event, the tool name (`other` when it holds characters outside

@@ -772,7 +772,7 @@ Facts:
 | `tool.input` | the tool input as compact JSON text |
 | `tool.input.<a>.<b>` | a value inside the tool input, by object keys; a key that is not there reads as `null` |
 | `tool.kind` | the classifiers that hold for the call; compare with `eq`, `ne`, `in` or `not_in` and a kind the pack defines |
-| `agent.is_subagent` | on Claude Code, `true` when the input carries an `agent_id` (a subagent) and `false` otherwise; on Codex, `true` with an `agent_id` and unknown without one |
+| `agent.is_subagent` | `true` when the input carries an `agent_id` (a subagent). Without one: `false` on Claude Code when the hook sees `AI_AGENT` (Claude Code sends `agent_id` since 2.1.69, and `AI_AGENT` since 2.1.120); unknown on an older Claude Code, which a hook cannot tell from a main session, and on Codex |
 | `agent.type` | the input's `agent_type`, or unknown |
 | `host.name` | `claude` or `codex` |
 | `host.os` | the lower-case kernel name, such as `darwin` or `linux` |
@@ -798,9 +798,11 @@ cannot be read leads to the stricter outcome.
 
 Rules from both layers are evaluated together and the strictest effect wins:
 `deny`, then `warn`, then `audit`. A personal pack can add to the
-organization's rules but cannot lift an organization `deny`. The existing
-checks (secret scans, protected paths, deny patterns) run whatever the packs
-decide, and their block wins.
+organization's rules but cannot lift an organization `deny`. The packs are
+evaluated before the existing checks (secret scans, protected paths, deny
+patterns): a pack `deny` refuses the call at once, and after a `warn` or
+`audit` the existing checks run as before. Their block wins over a pack
+warning, which is then not shown.
 
 Packs see only the tools a host sends to the hook. Claude Code sends the tools
 in the plugin's `PreToolUse` matcher (file, search, shell, web, delegation and

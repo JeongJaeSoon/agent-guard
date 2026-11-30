@@ -61,6 +61,7 @@ PUBLISH=$(call mcp__example__publish '{"doc":"draft","visibility":"public"}')
 PUBLISH_SUB=$(call mcp__example__publish '{"doc":"draft"}' '{"agent_id":"sub-1","agent_type":"general-purpose"}')
 READ_TOOL=$(call mcp__example__read '{"doc":"draft"}')
 BASH_LS=$(call Bash '{"command":"ls"}')
+AI=AI_AGENT=claude-code_2-1-300_test
 out_lines() { wc -l <"$CASE/out" | tr -d ' '; }
 err_has() { grep -Fq -- "$1" "$CASE/err"; }
 out_has() { grep -Fq -- "$1" "$CASE/out"; }
@@ -100,12 +101,19 @@ hook claude "$PUBLISH_SUB" AI_AGENT=claude-code_2-1-300_test
 check 'claude with AI_AGENT: the deny is a permissionDecision deny carrying the reason' \
   '[ "$status" -eq 2 ] && jq -e ".hookSpecificOutput.permissionDecision == \"deny\" and (.hookSpecificOutput.permissionDecisionReason | contains(\"policy pack demo rule no-subagent-publish\"))" "$CASE/out" >/dev/null'
 
+# Claude Code sends agent_id since 2.1.69, and a hook can tell the version
+# only from AI_AGENT: without it a missing agent_id is unknown.
 hook claude "$PUBLISH"
-check 'claude: a main-session publish warns once on stdout as systemMessage and additionalContext' \
+check 'claude without AI_AGENT: a missing agent_id is unknown, so the deny applies and says so' \
+  '[ "$status" -eq 2 ] && err_has "publish from the main session (a fact the rule tests could not be read)"'
+hook claude "$PUBLISH" "$AI"
+check 'claude with AI_AGENT: a main-session publish warns once on stdout as systemMessage and additionalContext' \
   '[ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && jq -e "(.systemMessage | contains(\"policy pack demo rule publish-notice (personal layer) warns: this publishes a document\")) and .hookSpecificOutput.hookEventName == \"PreToolUse\" and .hookSpecificOutput.additionalContext == .systemMessage" "$CASE/out" >/dev/null'
-hook claude "$PUBLISH" AI_AGENT=claude-code_2-1-300_test
-check 'claude with AI_AGENT: a warning is the same single response' \
+pack demo.json "$(printf '%s' "$DEMO" | jq -c '.rules[0].on_unknown = "skip"')"
+hook claude "$PUBLISH"
+check 'claude without AI_AGENT: with on_unknown skip the warning is the single response' \
   '[ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && jq -e ".systemMessage | contains(\"warns: this publishes a document\")" "$CASE/out" >/dev/null'
+pack demo.json "$DEMO"
 
 # Codex has no agent_id contract: is_subagent is unknown there, and a rule
 # without on_unknown applies its own effect.
@@ -134,7 +142,7 @@ rm -f "$PERSONAL/deleg.json"
 # --- Audit records -------------------------------------------------------------
 pack demo.json "$DEMO"
 rm -f "$AUDIT"
-hook claude "$PUBLISH"
+hook claude "$PUBLISH" "$AI"
 check 'audit: the log is private' '[ -f "$AUDIT" ] && [ ! -L "$AUDIT" ] && [ "$(ls -l "$AUDIT" | cut -c1-10)" = "-rw-------" ]'
 check 'audit: one record per rule that applied, with the final decision' \
   '[ "$(wc -l <"$AUDIT" | tr -d " ")" = 2 ] && jq -se "map(.rule) == [\"publish-notice\",\"publish-audit\"] and all(.[]; .decision == \"warn\" and .layer == \"personal\" and .pack == \"demo\" and .pack_version == 3 and .tool == \"mcp__example__publish\" and .subagent == false and .host == \"claude\" and .event == \"PreToolUse\")" "$AUDIT" >/dev/null'
@@ -148,7 +156,7 @@ hook claude "$PUBLISH_SUB"
 check 'audit: the metadata log names the block reason policy-pack, and export keeps it' \
   '[ "$status" -eq 2 ] && "$GUARD" logs export 2>/dev/null | jq -se "map(select(.command == \"hook-pre-tool\" and .phase == \"finished\")) | length == 1 and .[0].outcome == \"blocked\" and .[0].reason == \"policy-pack\"" >/dev/null'
 rm -f "$AUDIT"
-hook claude "$PUBLISH" AGENT_GUARD_LOG_MODE=off
+hook claude "$PUBLISH" "$AI" AGENT_GUARD_LOG_MODE=off
 check 'audit: nothing is written with AGENT_GUARD_LOG_MODE=off, and the warning still shows' \
   '[ ! -e "$AUDIT" ] && [ "$status" -eq 0 ] && out_has "warns: this publishes a document"'
 
@@ -237,7 +245,7 @@ hook claude "$BASH_LS"
 check 'personal: a policy directory that cannot be listed stops the call' \
   '[ "$status" -eq 2 ] && err_has "the personal policy directory cannot be read"'
 chmod 700 "$PERSONAL"
-RUN_DIR=$HOME hook claude "$(jq -nc --arg d "$HOME" '{tool_name:"mcp__example__publish",tool_input:{doc:"x"},cwd:$d,session_id:"policy-packs"}')"
+RUN_DIR=$HOME hook claude "$(jq -nc --arg d "$HOME" '{tool_name:"mcp__example__publish",tool_input:{doc:"x"},cwd:$d,session_id:"policy-packs"}')" "$AI"
 check 'personal: a session working in HOME (not a work tree) still uses the pack' \
   '[ "$status" -eq 0 ] && out_has "warns: this publishes a document"'
 REPO_HOME="$CASE/repo-home"
@@ -274,9 +282,13 @@ check 'empty hook input with a pack installed stops the call' '[ "$status" -eq 2
 NO_JQ_BIN="$CASE/no-jq-bin"
 mkdir -p "$NO_JQ_BIN"
 for tool in sh awk dirname pwd; do ln -s "$(command -v "$tool")" "$NO_JQ_BIN/$tool"; done
-for mode in open closed; do
-  hook claude "$BASH_LS" PATH="$NO_JQ_BIN" AGENT_GUARD_INFRA_FAILURE_MODE="$mode"
-  check "no jq, $mode mode: a pack installed stops the call" '[ "$status" -eq 2 ] && err_has "policy packs could not be used"'
+hook claude "$BASH_LS" PATH="$NO_JQ_BIN" AGENT_GUARD_INFRA_FAILURE_MODE=open
+check 'no jq, open mode: a pack installed stops the call instead of passing it unchecked' \
+  '[ "$status" -eq 2 ] && err_has "policy packs could not be used: the checks the hook needs could not start"'
+for mode in closed ''; do
+  hook claude "$BASH_LS" PATH="$NO_JQ_BIN" ${mode:+AGENT_GUARD_INFRA_FAILURE_MODE=$mode}
+  check "no jq, mode '$mode': the existing closed block keeps its own reason" \
+    '[ "$status" -eq 2 ] && err_has "protection is DEGRADED" && err_has "Blocking because" && ! err_has "policy pack"'
 done
 rm -f "$PERSONAL/demo.json"
 hook claude "$BASH_LS" PATH="$NO_JQ_BIN" AGENT_GUARD_INFRA_FAILURE_MODE=open
@@ -290,6 +302,10 @@ for host in claude codex; do
     AGENT_GUARD_INFRA_FAILURE_MODE=open AGENT_GUARD_GITLEAKS_BIN="$CASE/no-such-gitleaks"
   check "$host: a pack warning and the scanner notice are one JSON response" \
     '[ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && jq -e ".hookSpecificOutput.additionalContext | contains(\"AGENT_GUARD_INFRA_FAILURE_MODE=open\") and contains(\"policy pack bashwarn rule w (personal layer) warns: shell call\")" "$CASE/out" >/dev/null'
+  # A pack warning never turns an existing block into a pass.
+  hook "$host" "$(call Bash "{\"command\":\"echo AGENT_GUARD_TEST_SECRET\"}")"
+  check "$host: an existing secret block wins over a pack warning, with no warning response" \
+    '[ "$status" -eq 2 ] && ! out_has "warns: shell call" && err_has "secret"'
 done
 clear_packs
 
@@ -314,12 +330,12 @@ org_pack org.json '{"id":"org-base","version":1,
   "classifiers":{"tool.kind=publish":[{"tool_name":"^mcp__example__publish$"}]},
   "rules":[{"id":"org-warn","events":["PreToolUse"],"when":{"fact":"tool.kind","eq":"publish"},"effect":"warn","message":"org notice"},
            {"id":"org-deny-sub","events":["PreToolUse"],"when":{"all":[{"fact":"tool.kind","eq":"publish"},{"fact":"agent.is_subagent","eq":true}]},"effect":"deny"}]}'
-BIN=$BIN hook claude "$PUBLISH"
+BIN=$BIN hook claude "$PUBLISH" "$AI"
 check 'organization: a warn rule applies' '[ "$status" -eq 0 ] && out_has "policy pack org-base rule org-warn (organization layer) warns: org notice"'
 pack mine.json '{"id":"mine","version":1,"rules":[{"id":"mine-deny","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"deny","message":"not from me"}]}'
-BIN=$BIN hook claude "$PUBLISH"
+BIN=$BIN hook claude "$PUBLISH" "$AI"
 check 'stricter composes: a personal deny wins over an organization warning' \
-  '[ "$status" -eq 2 ] && err_has "policy pack mine rule mine-deny (personal layer): not from me" && [ ! -s "$CASE/out" ]'
+  '[ "$status" -eq 2 ] && err_has "policy pack mine rule mine-deny (personal layer): not from me" && ! out_has "warns"'
 pack mine.json '{"id":"mine","version":1,"rules":[{"id":"mine-audit","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"audit"}]}'
 BIN=$BIN hook codex "$PUBLISH_SUB"
 check 'an organization deny is not lifted by a personal pack' \

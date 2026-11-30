@@ -17904,7 +17904,9 @@ hook_pre_tool() {
     # that need no scanner. The closed policy still blocks every call here.
     if [ "$(infrastructure_failure_mode scan)" = closed ] \
       || ! hook_policy_dependencies_ready; then
-      ! policy_packs_present \
+      # The closed policy blocks below with its own reason; only the open one
+      # would let the call through without the packs.
+      [ "$(infrastructure_failure_mode scan)" = closed ] || ! policy_packs_present \
         || policy_pack_refuse 'the checks the hook needs could not start'
       emit_degraded_hook_warning PreToolUse "$input"
       return 0
@@ -23595,8 +23597,13 @@ policy_pack_check() {
     || policy_pack_refuse 'a temporary file could not be created'
   printf '%s' "$pc_event" >"$pc_tmp" || policy_pack_refuse 'a temporary file could not be written'
   pc_os=${AG_OS:-$(uname -s 2>/dev/null)}
+  # Claude Code sends agent_id inside a subagent since 2.1.69; a hook learns
+  # the version only from AI_AGENT (2.1.120 and later). Without it a missing
+  # agent_id may be an older host, so the fact stays unknown.
+  pc_agent_known=0
+  case "$(hook_host):${AI_AGENT:-}" in claude:claude-code_*) pc_agent_known=1 ;; esac
   policy_pack_jq "$pc_out" -nr --slurpfile evs "$pc_tmp" --argjson files "[$pc_files]" \
-    --arg event "$pc_hook" --arg host "$(hook_host)" --arg os "$pc_os" \
+    --arg event "$pc_hook" --arg host "$(hook_host)" --arg os "$pc_os" --arg agent_known "$pc_agent_known" \
     --arg run_id "${AG_AUDIT_ID:-}" --arg time "${AG_AUDIT_START:-0}" \
     "$POLICY_PACK_JQ" "$@"
   pc_status=$?
@@ -23782,7 +23789,7 @@ def pk_fact($f):
     elif $f == "host.os" then [$os | select(length > 0) | ascii_downcase]
     elif $f == "agent.is_subagent" then
       if ($ev.agent_id | type) == "string" and ($ev.agent_id | length) > 0 then [true]
-      elif $host == "claude" then [false]
+      elif $host == "claude" and $agent_known == "1" then [false]
       else [] end
     elif $f == "agent.type" then [$ev.agent_type | strings | select(length > 0)]
     elif ($f | startswith("tool.input.")) then
