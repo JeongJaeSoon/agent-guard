@@ -118,10 +118,11 @@ renamed to `hook-timing.log.1`, replacing the previous one, so the two stay
 near 2 MiB. It is written with mode 0600 only under the directory checks above
 (an ACL on the directory or file counts as not private), and an existing file
 is used only when it is a regular file with mode 0600, one link, and the
-current user as owner. Rotation takes the
-`hook-timing.lock` directory; if a killed launcher leaves it behind, writing
-stops at 2 MiB until it is removed. Nothing removes these files; delete them
-when the measurement is done.
+current user as owner. A background writer appends the record after the hook
+has ended. Writers take turns through a `hook-timing.lock` directory: one that
+cannot take it within about three seconds drops its record, and a lock older
+than a minute is removed. Nothing removes these files; delete them when the
+measurement is done.
 
 ## Optional warm gitleaks helper
 

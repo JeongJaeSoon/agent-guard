@@ -68,14 +68,15 @@ esac
 # a 0700 directory the current user owns.
 timing_log() {
   [ "$timing" -eq 1 ] || return 0
-  # The hook's exit does not wait for the record, so a slow or stalled state
-  # directory cannot hold up a verdict that is already made.
-  timing_write "$1" "$2" </dev/null >/dev/null 2>&1 &
+  # The end sample is taken here; the file work runs in the background, so a
+  # slow or stalled state directory cannot hold up a verdict already made.
+  t1=$(now_ms)
+  timing_write "$1" "$2" "$t1" </dev/null >/dev/null 2>&1 &
 }
 timing_write() {
   tp=$1
   ts=$2
-  t1=$(now_ms)
+  t1=$3
   # Both samples come from the real-time clock (sh has no monotonic one); a
   # clock stepped back during the call leaves the duration unknown.
   tw=-
@@ -133,44 +134,42 @@ timing_write() {
       drwx------|drwx------[@.]) ;;
       *) exit 0 ;;
     esac
-    timing_look || exit 0
-    if [ "$tz" -ge 1048576 ]; then
-      # Rotate under a lock and read the size again inside it, so a size read
-      # before another launcher rotated never moves the new file over the
-      # old. Only a regular previous file is replaced. A lock left by a
-      # killed launcher stops rotation, and then writing stops at 2 MiB.
-      if mkdir hook-timing.lock 2>/dev/null; then
-        if timing_look && [ "$tz" -ge 1048576 ] \
-           && { [ ! -e hook-timing.log.1 ] || [ -f hook-timing.log.1 ]; }; then
-          mv -f hook-timing.log hook-timing.log.1
-        fi
-        rmdir hook-timing.lock
+    # One writer at a time: the lock covers the file checks, the rotation and
+    # the append. A writer waits about three seconds for it, then drops its
+    # record. A lock older than a minute was left by a killed writer.
+    tn=0
+    until mkdir hook-timing.lock 2>/dev/null; do
+      tn=$((tn + 1))
+      if [ "$tn" -ge 60 ]; then
+        [ -n "$(find hook-timing.lock -prune -mmin +1 2>/dev/null)" ] \
+          && rmdir hook-timing.lock && mkdir hook-timing.lock && break
+        exit 0
       fi
-      timing_look && [ "$tz" -lt 2097152 ] || exit 0
-    fi
+      sleep 0.05 || sleep 1
+    done
+    trap 'rmdir hook-timing.lock' EXIT
     umask 077
-    # A default ACL on the directory can widen a new file past the umask, so
-    # a new file gets an explicit 0600 (which also closes the ACL mask) and
-    # is checked again before the first record.
-    if [ ! -e hook-timing.log ]; then
-      (set -C; : >hook-timing.log)
-      chmod 600 hook-timing.log
-      timing_look || exit 0
+    timing_ready || exit 0
+    # At 1 MiB the file moves to .1, which is replaced only when it is a
+    # regular file. A file that cannot move stops taking records at 2 MiB.
+    if [ "$tz" -ge 1048576 ] && { [ ! -e hook-timing.log.1 ] || [ -f hook-timing.log.1 ]; }; then
+      mv -f hook-timing.log hook-timing.log.1 || exit 0
+      timing_ready || exit 0
     fi
+    [ "$tz" -lt 2097152 ] || exit 0
     printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$th" "$tk" "$tp" "$ts" "$tw" >>hook-timing.log
   ) 2>/dev/null || :
 }
-# timing_look (inside the state directory): sets tz to the size of
-# hook-timing.log, 0 when it is missing (it is created on write), and fails
-# when it is not a private file. A file that another launcher's rotation
-# renamed between two looks gets one more look.
-timing_look() {
-  tz=0
-  for _ in 1 2; do
-    timing_file_ok hook-timing.log && return 0
-    [ -e hook-timing.log ] || [ -L hook-timing.log ] || { tz=0; return 0; }
-  done
-  return 1
+# timing_ready (inside the state directory, under the lock): hook-timing.log
+# is a private file; sets tz to its size. A missing one is created with an
+# explicit 0600, since a default ACL on the directory can widen a new file past
+# the umask (chmod also closes the ACL mask).
+timing_ready() {
+  if [ ! -e hook-timing.log ] && [ ! -L hook-timing.log ]; then
+    (set -C; : >hook-timing.log) || return 1
+    chmod 600 hook-timing.log || return 1
+  fi
+  timing_file_ok hook-timing.log
 }
 # timing_file_ok FILE: a regular 0600 file with one link that the current
 # user owns; sets tz to its size in bytes (wc, since GNU ls scales its size

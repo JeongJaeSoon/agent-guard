@@ -840,38 +840,42 @@ for shell in $shells; do
     bad "$shell: timing log appends below 1 MiB"
   fi
 
-  # Rotation happens only under the lock: a held lock defers it (the record
-  # still appends), and at 2 MiB writing stops until the lock is gone. A
-  # previous file that is not a regular file is never replaced.
+  # One writer at a time: while another writer holds a fresh lock this one
+  # drops its record after its wait, and a lock older than a minute (left by
+  # a killed writer) is broken.
   awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
   mkdir "$G/hook-timing.lock"
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+  held_status=$?
   held=$(lines_of "$F")
-  awk 'BEGIN { for (i = 0; i < 32768; i++) printf "%063d\n", 0 }' >"$F"
+  touch -t 200001010000 "$G/hook-timing.lock"
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
-  capped=$?
-  full=$(lines_of "$F")
-  rmdir "$G/hook-timing.lock"
-  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
-  if [ "$held" -eq 16385 ] && [ "$capped" -eq 0 ] && [ "$full" -eq 32768 ] \
-     && [ "$(lines_of "$F")" -eq 1 ] && [ "$(lines_of "$F.1")" -eq 32768 ] && [ ! -e "$G/hook-timing.lock" ]; then
-    ok "$shell: timing log rotates only under its lock and stops at 2 MiB while one is held"
+  if [ "$held_status" -eq 0 ] && [ "$held" -eq 16384 ] && [ "$(lines_of "$F")" -eq 1 ] \
+     && [ "$(lines_of "$F.1")" -eq 16384 ] && [ ! -e "$G/hook-timing.lock" ]; then
+    ok "$shell: timing writers take turns and break a lock left over a minute"
   else
-    bad "$shell: timing log rotates only under its lock and stops at 2 MiB while one is held ($held $full $(lines_of "$F"))"
+    bad "$shell: timing writers take turns and break a lock left over a minute ($held $(lines_of "$F"))"
   fi
+  # A previous path that is not a regular file is never replaced, and a log
+  # that cannot move stops taking records at 2 MiB.
   rm -f "$F.1"
   mkdir "$F.1"
   printf 'keep\n' >"$F.1/hook-timing.log"
   awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
-  if [ "$?" -eq 0 ] && [ "$(cat "$F.1/hook-timing.log")" = keep ] && [ "$(lines_of "$F")" -eq 16385 ]; then
-    ok "$shell: timing log never rotates into a previous path that is a directory"
+  first=$?
+  grown=$(lines_of "$F")
+  awk 'BEGIN { for (i = 0; i < 32768; i++) printf "%063d\n", 0 }' >"$F"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+  if [ "$first" -eq 0 ] && [ "$?" -eq 0 ] && [ "$(cat "$F.1/hook-timing.log")" = keep ] \
+     && [ "$grown" -eq 16385 ] && [ "$(lines_of "$F")" -eq 32768 ]; then
+    ok "$shell: timing log never rotates into a directory and stops at 2 MiB when it cannot move"
   else
-    bad "$shell: timing log never rotates into a previous path that is a directory"
+    bad "$shell: timing log never rotates into a directory and stops at 2 MiB when it cannot move ($grown $(lines_of "$F"))"
   fi
   rm -rf "$F.1"
 
