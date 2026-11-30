@@ -11,8 +11,10 @@
 #
 # Invariants (the manifest resolver's, moved here unchanged):
 # - A complete host-selected root is authoritative: its bin/agent-guard is
-#   executable, its three policy files are readable, and the VERSION embedded
-#   in the binary equals the directory name when that name is semver.
+#   executable, its three policy files are readable, the VERSION embedded
+#   in the binary equals the directory name when that name is semver, and
+#   every file of bin/lib that the binary names on the line after VERSION
+#   (AG_LIB_FILES) is a readable regular file in a plain bin/lib directory.
 # - Only when that root no longer exists (a plugin update deleted it
 #   mid-session) is `current` used, if it names a complete semver version,
 #   else the highest complete semver sibling.
@@ -110,10 +112,20 @@ root_ok() {
     && [ -r "$q/config/deny-read-paths.txt" ] \
     && [ -r "$q/config/deny-bash-patterns.txt" ] || return 1
   u=
+  f=
   while IFS= read -r l; do
-    case "$l" in VERSION=*) u=${l#VERSION=}; break ;; esac
+    case "$l" in VERSION=*) u=${l#VERSION=}; IFS= read -r f || f=; break ;; esac
   done <"$z"
-  [ -n "$u" ] && { [ -z "$e" ] || [ "$u" = "$e" ]; }
+  [ -n "$u" ] && { [ -z "$e" ] || [ "$u" = "$e" ]; } || return 1
+  case "$f" in AG_LIB_FILES=*) ;; *) return 0 ;; esac
+  f=${f#AG_LIB_FILES=}
+  f=${f#\'}
+  f=${f%\'}
+  case "$f" in *[!a-z0-9.\ -]*) return 1 ;; esac
+  [ -d "$q/bin/lib" ] && [ ! -L "$q/bin/lib" ] || return 1
+  for n in $f; do
+    [ -f "$q/bin/lib/$n" ] && [ ! -L "$q/bin/lib/$n" ] && [ -r "$q/bin/lib/$n" ] || return 1
+  done
 }
 
 x=

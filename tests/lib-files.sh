@@ -1,0 +1,404 @@
+#!/usr/bin/env sh
+# bin/lib: the files bin/agent-guard sources (#195). Checks the list and the
+# form of the data files, runs the CLI as installed (release tarball, a
+# symlinked command, a plugin cache through the hook manifest and its current
+# link), then with each kind of unusable lib file for every hook and policy,
+# and with files planted where only a cwd, PATH or environment would find them.
+set -u
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+PLUGIN="$ROOT/plugins/agent-guard"
+BIN="$PLUGIN/bin/agent-guard"
+LIB="$PLUGIN/bin/lib"
+CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-lib-files.XXXXXX") || exit 1
+CASE=$(CDPATH= cd -- "$CASE" && pwd -P) || exit 1
+trap 'chmod -R u+rwx "$CASE" 2>/dev/null; rm -rf "$CASE"' EXIT HUP INT TERM
+OUT="$CASE/out"
+ERR="$CASE/err"
+unset AGENT_GUARD_SESSION_ID AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_WARNING_DIR AGENT_GUARD_HOOK_HOST AG_LIB_DIR
+export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
+mkdir "$CASE/scanner"
+cp "$ROOT/tests/fixtures/mock-gitleaks" "$CASE/scanner/gitleaks" && chmod 755 "$CASE/scanner/gitleaks" || exit 1
+PATH="$CASE/scanner:$PATH"
+export PATH
+
+pass=0
+fail=0
+ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$1"; }
+bad() {
+  fail=$((fail + 1))
+  printf 'not ok - %s\n' "$1"
+  [ ! -s "$OUT" ] || sed 's/^/  stdout: /' "$OUT"
+  [ ! -s "$ERR" ] || sed 's/^/  stderr: /' "$ERR"
+}
+
+VERSION=$(sed -n 's/^VERSION=//p' "$BIN")
+LIST=$(awk '/^VERSION=/ { getline; print; exit }' "$BIN")
+case "$LIST" in
+  "AG_LIB_FILES='"*"'") LIST=${LIST#AG_LIB_FILES=\'}; LIST=${LIST%\'} ;;
+  *) LIST= ;;
+esac
+
+# --- The list and the files ----------------------------------------------
+
+if [ -n "$LIST" ]; then
+  ok "AG_LIB_FILES is the line right after VERSION"
+else
+  bad "AG_LIB_FILES is the line right after VERSION"
+fi
+listed=$(printf '%s\n' $LIST | LC_ALL=C sort)
+present=$(cd "$LIB" && for f in * .[!.]*; do [ -e "$f" ] && printf '%s\n' "$f"; done | LC_ALL=C sort)
+if [ -n "$listed" ] && [ "$listed" = "$present" ]; then
+  ok "bin/lib holds exactly the listed files"
+else
+  bad "bin/lib holds exactly the listed files (listed: $listed; present: $present)"
+fi
+seen_code=0
+order_ok=yes
+for name in $LIST; do
+  case "$name" in
+    data-*) [ "$seen_code" -eq 0 ] || order_ok=no ;;
+    *) seen_code=1 ;;
+  esac
+  case "$name" in *[!a-z0-9.-]*|[!a-z]*) order_ok=no ;; esac
+  case "$name" in *.sh) ;; *) order_ok=no ;; esac
+done
+if [ "$order_ok" = yes ]; then
+  ok "lib names are lowercase .sh files and the data files come first"
+else
+  bad "lib names are lowercase .sh files and the data files come first ($LIST)"
+fi
+for name in $LIST; do
+  f="$LIB/$name"
+  if [ -f "$f" ] && [ ! -L "$f" ] && [ "$(tail -n 1 "$f")" = "AG_LIB_VERSION=$VERSION" ] && sh -n "$f"; then
+    ok "$name is a regular file that parses and ends with AG_LIB_VERSION=$VERSION"
+  else
+    bad "$name is a regular file that parses and ends with AG_LIB_VERSION=$VERSION"
+  fi
+done
+
+# A data file holds comments and quoted assignments only: NAME='...', joined
+# to further quoted parts by a backslash at the end of a line, and the last
+# line AG_LIB_VERSION=X.Y.Z. Nothing outside the quotes can expand or run.
+data_form() {
+  awk '
+    function fail(why) { print FILENAME ":" FNR ": " why; bad = 1; exit 1 }
+    {
+      line = $0
+      if (state == "S") {
+        if (line ~ /^[ \t]*(#.*)?$/) next
+        if (line ~ /^AG_LIB_VERSION=[0-9]+\.[0-9]+\.[0-9]+$/) { last = FNR; next }
+        if (!match(line, /^[A-Z_][A-Z0-9_]*=\047/)) fail("not a quoted assignment")
+        line = substr(line, RLENGTH + 1); state = "Q"
+      } else if (state == "C") {
+        if (substr(line, 1, 1) != "\047") fail("a continuation does not open a quote")
+        line = substr(line, 2); state = "Q"
+      }
+      while (state == "Q") {
+        p = index(line, "\047")
+        if (!p) next
+        line = substr(line, p + 1)
+        if (line == "") state = "S"
+        else if (line == "\\") state = "C"
+        else fail("text after a closing quote")
+      }
+    }
+    END {
+      if (bad) exit 1
+      if (state != "S") { print FILENAME ": ends inside an assignment"; exit 1 }
+      if (!last || last != FNR) { print FILENAME ": the last line is not AG_LIB_VERSION"; exit 1 }
+    }
+  ' state=S "$1"
+}
+
+for name in $LIST; do
+  case "$name" in data-*) ;; *) continue ;; esac
+  if data_form "$LIB/$name" >"$OUT" 2>"$ERR"; then
+    ok "$name holds only comments and quoted assignments"
+  else
+    bad "$name holds only comments and quoted assignments"
+  fi
+done
+# Controls for the form check: one accepted shape, five refused ones.
+printf '%s\n' '# c' "A='x'" "B='y'\\" "'z'" "C='multi" "line'" 'AG_LIB_VERSION=1.2.3' >"$CASE/form-good"
+printf '%s\n' "A='x'" 'touch planted' 'AG_LIB_VERSION=1.2.3' >"$CASE/form-command"
+printf '%s\n' "A='x'\$(touch planted)" 'AG_LIB_VERSION=1.2.3' >"$CASE/form-subst"
+printf '%s\n' 'A=$HOME' 'AG_LIB_VERSION=1.2.3' >"$CASE/form-unquoted"
+printf '%s\n' "A='x" 'AG_LIB_VERSION=1.2.3' >"$CASE/form-open"
+printf '%s\n' "A='x'" 'AG_LIB_VERSION=1.2.3' "B='y'" >"$CASE/form-late-version"
+if data_form "$CASE/form-good" >"$OUT" 2>"$ERR"; then
+  ok "the form check accepts comments, quoted and continued assignments"
+else
+  bad "the form check accepts comments, quoted and continued assignments"
+fi
+for shape in command subst unquoted open late-version; do
+  if data_form "$CASE/form-$shape" >"$OUT" 2>"$ERR"; then
+    bad "the form check refuses a data file with $shape"
+  else
+    ok "the form check refuses a data file with $shape"
+  fi
+done
+
+# --- Installed forms -------------------------------------------------------
+
+# hook_rows LABEL BIN: a denied read blocks and a plain command passes.
+hook_rows() {
+  jq -nc --arg c 'cat .env' --arg d "$CASE" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' \
+    | AGENT_GUARD_HOOK_HOST=claude "$2" hook-pre-tool >"$OUT" 2>"$ERR"
+  s1=$?
+  jq -nc --arg c 'ls' --arg d "$CASE" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' \
+    | AGENT_GUARD_HOOK_HOST=claude "$2" hook-pre-tool >"$OUT" 2>"$ERR"
+  s2=$?
+  "$2" version >"$OUT" 2>"$ERR"
+  s3=$?
+  if [ "$s1" -eq 2 ] && [ "$s2" -eq 0 ] && [ "$s3" -eq 0 ] && [ "$(cat "$OUT")" = "agent-guard $VERSION" ]; then
+    ok "$1: a denied read blocks, a plain command passes and version runs"
+  else
+    bad "$1: a denied read blocks, a plain command passes and version runs ($s1 $s2 $s3)"
+  fi
+}
+
+hook_rows "the checkout" "$BIN"
+sh "$ROOT/scripts/build-release-tarball.sh" "$VERSION" "$CASE/release.tar.gz" >"$OUT" 2>"$ERR" \
+  && mkdir "$CASE/tar" && tar -xzf "$CASE/release.tar.gz" -C "$CASE/tar" || bad "build and extract the release tarball"
+for name in $LIST; do
+  cmp -s "$LIB/$name" "$CASE/tar/bin/lib/$name" || bad "the release tarball carries bin/lib/$name"
+done
+hook_rows "the release tarball" "$CASE/tar/bin/agent-guard"
+mkdir "$CASE/public-bin"
+ln -s "$CASE/tar/bin/agent-guard" "$CASE/public-bin/agent-guard"
+hook_rows "a symlinked command (bootstrap layout)" "$CASE/public-bin/agent-guard"
+
+# A plugin cache: the host runs the manifest command with the selected root.
+claude_command() {
+  jq -r --arg e "$1" '.hooks[$e][0].hooks[0].command' "$PLUGIN/hooks/hooks.json"
+}
+pre_tool_command=$(claude_command PreToolUse)
+manifest_pre_tool() { # ROOT COMMAND-TEXT
+  jq -nc --arg c "$2" --arg d "$CASE" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' \
+    | env CLAUDE_PLUGIN_ROOT="$1" sh -c "$pre_tool_command" >"$OUT" 2>"$ERR"
+}
+P="$CASE/cache/agent-guard/agent-guard"
+mkdir -p "$P"
+cp -R "$PLUGIN" "$P/$VERSION"
+manifest_pre_tool "$P/$VERSION" 'cat .env'; s1=$?
+manifest_pre_tool "$P/$VERSION" 'ls'; s2=$?
+if [ "$s1" -eq 2 ] && [ "$s2" -eq 0 ] && [ "$(readlink "$P/current" 2>/dev/null)" = "$VERSION" ]; then
+  ok "plugin cache: the manifest command runs the hooks and the CLI links current"
+else
+  bad "plugin cache: the manifest command runs the hooks and the CLI links current ($s1 $s2)"
+fi
+manifest_pre_tool "$P/0.0.1" 'cat .env'; s1=$?
+manifest_pre_tool "$P/0.0.1" 'ls'; s2=$?
+if [ "$s1" -eq 2 ] && [ "$s2" -eq 0 ]; then
+  ok "plugin cache: a deleted root runs through current"
+else
+  bad "plugin cache: a deleted root runs through current ($s1 $s2)"
+fi
+P2="$CASE/cache2/agent-guard/agent-guard"
+mkdir -p "$P2"
+cp -R "$PLUGIN" "$P2/$VERSION"
+set -- $LIST
+rm "$P2/$VERSION/bin/lib/$1"
+manifest_pre_tool "$P2/$VERSION" 'ls'; s1=$?
+if [ "$s1" -eq 2 ] && grep -Fq 'selected root was incomplete' "$ERR"; then
+  ok "plugin cache: the launcher refuses a root missing a lib file"
+else
+  bad "plugin cache: the launcher refuses a root missing a lib file ($s1)"
+fi
+"$P2/$VERSION/bin/agent-guard" version >"$OUT" 2>"$ERR"; s1=$?
+if [ "$s1" -eq 2 ] && [ ! -e "$P2/current" ] && [ ! -L "$P2/current" ]; then
+  ok "plugin cache: a root missing a lib file never becomes current"
+else
+  bad "plugin cache: a root missing a lib file never becomes current ($s1)"
+fi
+# A newer cached root that current names, as a stale process left it: it keeps
+# current only while complete.
+P3="$CASE/cache3/agent-guard/agent-guard"
+mkdir -p "$P3"
+cp -R "$PLUGIN" "$P3/$VERSION"
+cp -R "$PLUGIN" "$P3/99.0.0"
+sed 's/^VERSION=.*/VERSION=99.0.0/' "$BIN" >"$P3/99.0.0/bin/agent-guard"
+for name in $LIST; do
+  sed 's/^AG_LIB_VERSION=.*/AG_LIB_VERSION=99.0.0/' "$LIB/$name" >"$P3/99.0.0/bin/lib/$name"
+done
+ln -s 99.0.0 "$P3/current"
+"$P3/$VERSION/bin/agent-guard" version >"$OUT" 2>"$ERR"; s1=$?
+if [ "$s1" -eq 0 ] && [ "$(readlink "$P3/current")" = 99.0.0 ]; then
+  ok "plugin cache: a complete newer root keeps current"
+else
+  bad "plugin cache: a complete newer root keeps current ($s1 $(readlink "$P3/current"))"
+fi
+set -- $LIST
+rm "$P3/99.0.0/bin/lib/$1"
+"$P3/$VERSION/bin/agent-guard" version >"$OUT" 2>"$ERR"; s1=$?
+if [ "$s1" -eq 0 ] && [ "$(readlink "$P3/current")" = "$VERSION" ]; then
+  ok "plugin cache: a newer root missing a lib file loses current to the root that runs"
+else
+  bad "plugin cache: a newer root missing a lib file loses current to the root that runs ($s1 $(readlink "$P3/current"))"
+fi
+
+# --- Unusable lib files: every hook, every policy -----------------------------
+
+F="$CASE/fail"
+cp -R "$PLUGIN" "$F"
+FB="$F/bin/agent-guard"
+set -- $LIST
+VICTIM=$1
+VPATH="$F/bin/lib/$VICTIM"
+restore() {
+  chmod -R u+rwx "$F/bin" 2>/dev/null
+  rm -rf "$F/bin/lib"
+  cp -R "$LIB" "$F/bin/lib"
+}
+# break_lib KIND: leave the victim (or the directory) in that state; fails
+# when this system cannot show the kind (an unreadable file a root user reads).
+break_lib() {
+  restore
+  case "$1" in
+    missing) rm "$VPATH" ;;
+    unreadable) chmod 000 "$VPATH"; [ ! -r "$VPATH" ] || return 1 ;;
+    symlink) rm "$VPATH" && ln -s "$LIB/$VICTIM" "$VPATH" ;;
+    version) sed 's/^AG_LIB_VERSION=.*/AG_LIB_VERSION=0.0.1/' "$LIB/$VICTIM" >"$VPATH" ;;
+    truncated) sed '$d' "$LIB/$VICTIM" >"$VPATH" ;;
+    directory) mv "$F/bin/lib" "$CASE/lib-elsewhere" && ln -s "$CASE/lib-elsewhere" "$F/bin/lib" ;;
+  esac
+}
+why_for() {
+  case "$1" in
+    missing) printf '%s\n' "bin/lib/$VICTIM is missing" ;;
+    unreadable) printf '%s\n' "bin/lib/$VICTIM is not readable" ;;
+    symlink) printf '%s\n' "bin/lib/$VICTIM is not a regular file" ;;
+    version) printf '%s\n' "bin/lib/$VICTIM is from another release" ;;
+    truncated) printf '%s\n' "bin/lib/$VICTIM did not load to its end" ;;
+    directory) printf '%s\n' "bin/lib is missing or not a plain directory" ;;
+  esac
+}
+HOOKS='hook-pre-tool hook-user-prompt hook-post-tool hook-post-tool-failure hook-stop hook-session-start'
+row=0
+for kind in missing unreadable symlink version truncated directory; do
+  if ! break_lib "$kind"; then
+    ok "skipped, this user reads a mode-000 file: the $kind rows"
+    continue
+  fi
+  why=$(why_for "$kind")
+  for hook in $HOOKS; do
+    case "$hook" in
+      hook-stop|hook-session-start) text=0 ;;
+      *) text=1 ;;
+    esac
+    for mode in unset open closed; do
+      row=$((row + 1))
+      case "$mode:$text" in
+        open:*) want=0; how='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open.' ;;
+        closed:*) want=2; how='Blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed.' ;;
+        unset:1) want=2; how='Blocking because the secret scan did not run' ;;
+        unset:0) want=0; how='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default).' ;;
+      esac
+      if [ "$mode" = unset ]; then
+        printf '{"session_id":"lib-row-%s"}' "$row" \
+          | env -u AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_SESSION_ID="lib-row-$row" AGENT_GUARD_WARNING_DIR="$CASE/warn" AGENT_GUARD_HOOK_HOST=claude \
+            "$FB" "$hook" >"$OUT" 2>"$ERR"
+      else
+        printf '{"session_id":"lib-row-%s"}' "$row" \
+          | env AGENT_GUARD_INFRA_FAILURE_MODE="$mode" AGENT_GUARD_SESSION_ID="lib-row-$row" AGENT_GUARD_WARNING_DIR="$CASE/warn" AGENT_GUARD_HOOK_HOST=claude \
+            "$FB" "$hook" >"$OUT" 2>"$ERR"
+      fi
+      status=$?
+      # Claude shows a continuing hook's notice only from stdout JSON. A
+      # blocking hook's reason is its stderr, which a Claude host new enough
+      # (AI_AGENT) also gets as the block's JSON reason.
+      shown=yes
+      if [ "$want" -eq 0 ]; then
+        jq -e --arg why "$why" --arg how "$how" \
+          '.systemMessage | contains("protection is DEGRADED because " + $why + ", so no check ran") and contains($how)' \
+          "$OUT" >/dev/null 2>&1 || shown=no
+      elif [ -s "$OUT" ]; then
+        jq -e --arg why "$why" \
+          '[.. | strings] | any(contains("protection is DEGRADED because " + $why + ", so no check ran"))' \
+          "$OUT" >/dev/null 2>&1 || shown=no
+      fi
+      if [ "$status" -eq "$want" ] && [ "$shown" = yes ] \
+         && grep -Fq "agent-guard: protection is DEGRADED because $why, so no check ran" "$ERR" \
+         && grep -Fq "$how" "$ERR"; then
+        ok "$kind lib file, $hook, mode $mode: exit $want with the reason"
+      else
+        bad "$kind lib file, $hook, mode $mode: exit $want with the reason (got $status)"
+      fi
+    done
+  done
+  for command in version 'scan-path .'; do
+    for mode in unset open; do
+      # shellcheck disable=SC2086 # the command and its operand
+      (cd "$CASE" && env AGENT_GUARD_INFRA_FAILURE_MODE="$mode" "$FB" $command) >"$OUT" 2>"$ERR" </dev/null
+      status=$?
+      if [ "$status" -eq 2 ] && grep -Fq "agent-guard: $why; the command did not run; reinstall or update agent-guard ($FB)" "$ERR"; then
+        ok "$kind lib file, $command, mode $mode: exit 2 with the reason"
+      else
+        bad "$kind lib file, $command, mode $mode: exit 2 with the reason (got $status)"
+      fi
+    done
+  done
+done
+
+# A hook that continues warns on a session's first call, and again only after
+# the interval every infrastructure notice keeps.
+break_lib missing
+for attempt in first second; do
+  printf '{"session_id":"lib-once"}' | AGENT_GUARD_WARNING_DIR="$CASE/warn-once" AGENT_GUARD_HOOK_HOST=claude \
+    "$FB" hook-stop >"$OUT" 2>"$ERR"
+  status=$?
+  case "$attempt" in
+    first) [ "$status" -eq 0 ] && [ -s "$ERR" ] && [ -s "$OUT" ] && r=yes || r=no ;;
+    second) [ "$status" -eq 0 ] && [ ! -s "$ERR" ] && [ ! -s "$OUT" ] && r=yes || r=no ;;
+  esac
+  if [ "$r" = yes ]; then
+    ok "a continuing hook warns on the first call of a session, not the next ($attempt call)"
+  else
+    bad "a continuing hook warns on the first call of a session, not the next ($attempt call, status $status)"
+  fi
+done
+restore
+hook_rows "the restored copy (control)" "$FB"
+
+# --- Planted files -----------------------------------------------------------
+
+PLANT="$CASE/plant"
+mkdir -p "$PLANT/lib"
+for name in $LIST; do
+  { printf 'touch %s\n' "$CASE/planted-ran"; cat "$LIB/$name"; } >"$PLANT/lib/$name"
+done
+printf 'touch %s\n' "$CASE/planted-ran" >"$F/bin/lib/zz-unlisted.sh"
+(cd "$PLANT" && AG_LIB_DIR="$PLANT/lib" "$FB" version) >"$OUT" 2>"$ERR"
+status=$?
+if [ "$status" -eq 0 ] && [ ! -e "$CASE/planted-ran" ]; then
+  ok "neither the working directory, AG_LIB_DIR nor an unlisted file in bin/lib is sourced"
+else
+  bad "neither the working directory, AG_LIB_DIR nor an unlisted file in bin/lib is sourced (status $status)"
+fi
+rm -f "$F/bin/lib/zz-unlisted.sh" "$CASE/planted-ran"
+# bash runs a bare script name from PATH when the working directory has no
+# such file, and $0 is then that bare name.
+if command -v bash >/dev/null 2>&1; then
+  (cd "$PLANT" && PATH="$F/bin:$PATH" bash agent-guard version) >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq 2 ] && [ ! -e "$CASE/planted-ran" ] && grep -Fq 'cannot tell which file runs' "$ERR"; then
+    ok "bash agent-guard found through PATH refuses to read lib from the working directory"
+  else
+    bad "bash agent-guard found through PATH refuses to read lib from the working directory (status $status)"
+  fi
+  rm -f "$CASE/planted-ran"
+  (cd "$PLANT" && bash "$FB" version) >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq 0 ] && [ ! -e "$CASE/planted-ran" ]; then
+    ok "bash with the path to agent-guard runs it from the same working directory (control)"
+  else
+    bad "bash with the path to agent-guard runs it from the same working directory (control, status $status)"
+  fi
+else
+  ok "skipped, no bash: the bare-name PATH rows"
+fi
+rm -f "$CASE/planted-ran"
+
+printf 'passed: %s\nfailed: %s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

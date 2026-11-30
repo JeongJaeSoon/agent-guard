@@ -148,6 +148,10 @@ main() {
     && [ -x "$stage/install.sh" ] || die "expected regular installer not found in archive"
   sh -n "$stage/bin/agent-guard" && sh -n "$stage/install.sh" \
     || die "archive contains invalid shell scripts"
+  for lib_file in "$stage"/bin/lib/*.sh; do
+    [ -e "$lib_file" ] || continue
+    sh -n "$lib_file" || die "archive contains invalid shell scripts"
+  done
   for policy in gitleaks.toml deny-read-paths.txt deny-bash-patterns.txt; do
     [ -f "$stage/config/$policy" ] && [ ! -L "$stage/config/$policy" ] \
       && [ -r "$stage/config/$policy" ] || die "archive has no regular policy file: $policy"

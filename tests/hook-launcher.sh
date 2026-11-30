@@ -638,6 +638,53 @@ for host in claude codex; do
   done
 done
 
+# 16b. bin/lib: a binary that names lib files on the line after VERSION is a
+# complete root only when each of them is a readable regular file in a plain
+# bin/lib directory; a release from before bin/lib names none (3.0.9 above).
+fake_lib() { # VERSION-DIR STATE
+  fl_bin="$1/bin/agent-guard"
+  { sed -n '1,2p' "$fl_bin"; printf '%s\n' "AG_LIB_FILES='data-a.sh core.sh'"; sed '1,2d' "$fl_bin"; } >"$fl_bin.new" \
+    && mv "$fl_bin.new" "$fl_bin" && chmod +x "$fl_bin"
+  mkdir -p "$1/bin/lib"
+  : >"$1/bin/lib/data-a.sh"
+  : >"$1/bin/lib/core.sh"
+  case "$2" in
+    missing) rm "$1/bin/lib/core.sh" ;;
+    symlink) rm "$1/bin/lib/core.sh" && ln -s data-a.sh "$1/bin/lib/core.sh" ;;
+    directory) mv "$1/bin/lib" "$1/bin/lib-real" && ln -s lib-real "$1/bin/lib" ;;
+    glob) sed "s/^AG_LIB_FILES=.*/AG_LIB_FILES='data-a.sh *'/" "$fl_bin" >"$fl_bin.new" \
+      && mv "$fl_bin.new" "$fl_bin" && chmod +x "$fl_bin" && : >"$1/bin/lib/x" ;;
+  esac
+}
+for state in complete missing symlink directory glob; do
+  LC="$CASE/lib-cache-$state"
+  mkdir -p "$LC"
+  fake_version "$LC" 6.0.0
+  fake_lib "$LC/6.0.0" complete
+  fake_version "$LC" 7.0.0
+  fake_lib "$LC/7.0.0" "$state"
+  printf '{}' | sh "$LC/6.0.0/hooks/launch.sh" claude hook-stop "$LC/0.0.1" >"$OUT" 2>"$ERR"
+  status=$?
+  case "$state" in complete) want=selected-7.0.0 ;; *) want=selected-6.0.0 ;; esac
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "$want host=claude argc=1 args=hook-stop" ]; then
+    ok "bin/lib $state: a deleted root recovers $want"
+  else
+    bad "bin/lib $state: a deleted root recovers $want (status $status)"
+  fi
+  printf '{}' | AGENT_GUARD_INFRA_FAILURE_MODE=closed sh "$LC/7.0.0/hooks/launch.sh" claude hook-pre-tool "$LC/7.0.0" >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$state" = complete ]; then
+    [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "selected-7.0.0 host=claude argc=1 args=hook-pre-tool" ] && r=yes || r=no
+  else
+    [ "$status" -eq 2 ] && [ ! -s "$OUT" ] && grep -Fq 'selected root was incomplete' "$ERR" && r=yes || r=no
+  fi
+  if [ "$r" = yes ]; then
+    ok "bin/lib $state: the host-selected root is used only when complete"
+  else
+    bad "bin/lib $state: the host-selected root is used only when complete (status $status)"
+  fi
+done
+
 # 17. A truncated launcher (interrupted copy) fails to parse instead of
 # running a prefix of the policy or reaching a binary.
 T="$CASE/truncated"

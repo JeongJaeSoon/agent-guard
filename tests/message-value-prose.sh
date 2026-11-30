@@ -1272,7 +1272,8 @@ fi
 # shows the reading accepts an ordinary word.
 sh "$ROOT/tests/helpers/extract-functions.sh" "$BIN" "$CASE" default_word_mark || bad "isolate default_word_mark"
 {
-  grep -E "^(DEFAULT_WORD_MARK|SHELL_SET_VARIABLES_ERE|SHELL_STARTUP_VARIABLES_ERE|SHELL_BUILTIN_NAMES_ERE|INERT_SEGMENT_COMMANDS_ERE)=" "$BIN"
+  grep -E "^DEFAULT_WORD_MARK=" "$BIN"
+  cat "$ROOT/plugins/agent-guard/bin/lib/data-shell-names.sh" "$ROOT/plugins/agent-guard/bin/lib/data-inert-commands.sh"
   cat "$CASE/default_word_mark.sh"
   printf '%s\n' 'mark_ok() { default_word_mark "\"\${$1:-tool}\" status" >/dev/null; }' \
     '[ "$(default_word_mark "\"\${TOOL:-tool}\" status")" = "${DEFAULT_WORD_MARK}tool status" ] || echo "control: TOOL is not read"' \

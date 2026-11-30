@@ -24,6 +24,7 @@ cp -R "$ROOT/plugins/agent-guard/config" "$CASE/unavailable-plugin/"
 awk '{ sub("/bin/ps -o stat=", "/nonexistent-agent-guard-test/ps -o stat="); print }' \
   "$GUARD" >"$CASE/unavailable-plugin/bin/agent-guard"
 chmod +x "$CASE/unavailable-plugin/bin/agent-guard"
+cp -R "$(dirname -- "$GUARD")/lib" "$CASE/unavailable-plugin/bin/lib"
 cat >"$CASE/gitleaks" <<'SCANNER'
 #!/bin/sh
 [ "$1" = version ] || exit 9

@@ -146,6 +146,7 @@ check 'legacy Homebrew Cellar receipt refuses standalone updater before download
 plugin_root="$CASE_ROOT/plugin-cache/2.0.0"
 mkdir -p "$plugin_root/bin"
 cp "$AGENT_GUARD_HOME/bin/agent-guard" "$plugin_root/bin/agent-guard"
+cp -R "$AGENT_GUARD_HOME/bin/lib" "$plugin_root/bin/lib"
 chmod +x "$plugin_root/bin/agent-guard"
 if PATH="$CASE_ROOT/no-curl-bin:$PATH" "$plugin_root/bin/agent-guard" update >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"; then exit 1; fi
 grep -q 'update is unavailable for plugin installs' "$CASE_ROOT/err"

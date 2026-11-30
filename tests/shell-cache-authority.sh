@@ -15,6 +15,10 @@ payload() {
   mkdir -p "$CACHE/$1/bin"
   sed "s/^VERSION=.*/VERSION=$1/" "$ROOT/plugins/agent-guard/bin/agent-guard" >"$CACHE/$1/bin/agent-guard"
   chmod +x "$CACHE/$1/bin/agent-guard"
+  mkdir -p "$CACHE/$1/bin/lib"
+  for lib_file in "$ROOT/plugins/agent-guard/bin/lib/"*.sh; do
+    sed "s/^AG_LIB_VERSION=.*/AG_LIB_VERSION=$1/" "$lib_file" >"$CACHE/$1/bin/lib/${lib_file##*/}"
+  done
   cp -R "$ROOT/plugins/agent-guard/config" "$CACHE/$1/config"
 }
 run_guard() {
@@ -198,6 +202,7 @@ check 'external symlink alias cannot re-enter a rejected mismatched cache payloa
 # baked executable is still executable but can no longer emit shell-init.
 mkdir -p "$CASE_ROOT/standalone/bin" "$CASE_ROOT/path-bin"
 cp "$ROOT/plugins/agent-guard/bin/agent-guard" "$CASE_ROOT/standalone/bin/agent-guard"
+cp -R "$ROOT/plugins/agent-guard/bin/lib" "$CASE_ROOT/standalone/bin/lib"
 cp -R "$ROOT/plugins/agent-guard/config" "$CASE_ROOT/standalone/config"
 env HOME="$CASE_ROOT/home" "$CASE_ROOT/standalone/bin/agent-guard" \
   setup-shell --rc "$RC" >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"

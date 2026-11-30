@@ -247,6 +247,16 @@ validate_versions() {
   codex_version=$(jq -r '.version // ""' "$PLUGIN_ROOT/.codex-plugin/plugin.json")
   marketplace_version=$(jq -r '.plugins[] | select(.name == "agent-guard") | .version // ""' "$ROOT/.claude-plugin/marketplace.json")
   managed_claude_ref=$(jq -r '.extraKnownMarketplaces["agent-guard"].source.ref // ""' "$ROOT/deployment/claude-managed-settings.example.json")
+  lib_versions_ok=yes
+  for lib_file in "$PLUGIN_ROOT"/bin/lib/*.sh; do
+    [ -e "$lib_file" ] || continue
+    [ "$(sed -n 's/^AG_LIB_VERSION=//p' "$lib_file")" = "$cli_version" ] || lib_versions_ok=no
+  done
+  if [ -n "$cli_version" ] && [ "$lib_versions_ok" = yes ]; then
+    ok "bin/lib files name the CLI version ($cli_version)"
+  else
+    fail "bin/lib files name the CLI version ($cli_version)"
+  fi
 
   if printf '%s\n' "$cli_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
     ok "Agent Guard CLI version is plain semver"
