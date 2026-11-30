@@ -5049,19 +5049,37 @@
     ]
   },
   {
-    "id": "scan-input-text-pipe",
-    "rule": "scan_text_input: hook text reaches the scanner from a private file",
-    "old": "  if ! scan_input_claim; then\n    printf '%s\\n' \"$2\" | run_gitleaks_stdin",
-    "new": "  if :; then\n    printf '%s\\n' \"$2\" | run_gitleaks_stdin",
+    "id": "scan-input-claim-failure-pipe",
+    "rule": "scan_command_output: with no private file the input is not scanned through a pipe",
+    "old": "    return 2\n  fi\n  ( \"$@\" ) >|\"$scan_input_path\"\n",
+    "new": "    \"$@\" | run_gitleaks_stdin \"$ag_sco_label\" \"$ag_sco_repo\"\n    return\n  fi\n  ( \"$@\" ) >|\"$scan_input_path\"\n",
     "tests": [
       "tests/scan-input-signal.sh"
     ]
   },
   {
-    "id": "scan-input-command-pipe",
-    "rule": "scan_command_output: produced input reaches the scanner from a private file",
-    "old": "  if ! scan_input_claim; then\n    \"$@\" | run_gitleaks_stdin",
-    "new": "  if :; then\n    \"$@\" | run_gitleaks_stdin",
+    "id": "scan-input-write-in-hook-shell",
+    "rule": "scan_command_output: the private file is written by a subshell, never by the hook shell",
+    "old": "  ( \"$@\" ) >|\"$scan_input_path\"\n  ag_sco_status=$?\n  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
+    "new": "  { \"$@\"; } >|\"$scan_input_path\"\n  ag_sco_status=$?\n  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-shell-command-pipe",
+    "rule": "scan_shell_command_text: the command reaches the scanner from a private file",
+    "old": "  scan_command_output \"shell command\" '' printf '%s\\n' \"$1\"\n",
+    "new": "  printf '%s\\n' \"$1\" | run_gitleaks_stdin \"shell command\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-text-direct-pipe",
+    "rule": "scan_text_direct: hook text reaches the scanner from a private file",
+    "old": "  scan_command_output \"$label\" \"${3:-}\" printf '%s\\n' \"$text\"\n",
+    "new": "  printf '%s\\n' \"$text\" | run_gitleaks_stdin \"$label\" \"${3:-}\"\n",
     "tests": [
       "tests/scan-input-signal.sh"
     ]

@@ -155,6 +155,49 @@ check 'must-fail control: proposed Write content with a secret and no signal blo
   test "$(hook_status Write "$write_input" hook-pre-tool)" = 2
 check 'no writer signal happened in the must-fail control' test ! -e "$CASE/cat-once"
 
+# --- hook text in other hooks and limits on the private file ----------------
+reset
+jq -nc --arg p 'please summarize the notes' --arg d "$CASE/w" --arg s scan-signal-prompt \
+  '{prompt:$p,cwd:$d,session_id:$s}' >"$CASE/prompt-in"
+before=$(scans)
+(cd "$CASE/w" && FAKE_GITLEAKS_STDIN_SEGV_ONCE="$CASE/once" AGENT_GUARD_HOOK_HOST=claude \
+  "$GUARD" hook-user-prompt <"$CASE/prompt-in" >"$CASE/out" 2>"$CASE/err")
+prompt_status=$?
+check 'a user prompt whose scanner died by SIGSEGV once is scanned again and passes' \
+  test "$(($(scans) - before)):$prompt_status" = 2:0
+
+# A file size limit below the text stops the write of the private file: that
+# ends only the writing subshell, and the scan that could not run follows the
+# policy instead of ending the hook. The state caches are written first.
+reset
+bash_status 'ls' >/dev/null
+long="echo $(awk 'BEGIN { for (i = 0; i < 3000; i++) printf "word%d ", i }')"
+jq -nc --arg c "$long" --arg d "$CASE/w" --arg s scan-signal-long \
+  '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:$s}' >"$CASE/long-in"
+(cd "$CASE/w" && ulimit -f 16 && AGENT_GUARD_HOOK_HOST=claude "$GUARD" hook-pre-tool \
+  <"$CASE/long-in" >"$CASE/out" 2>"$CASE/err")
+long_status=$?
+check 'a command longer than the file size limit is a scan that did not run, under the policy' \
+  test "$long_status" = 2
+check 'the hook says the scan did not run' \
+  err_has 'scanner infrastructure failed before it could verify the command'
+
+# No private file (mktemp -d fails, so there is no run directory): the
+# repository's staged text is not scanned through a pipe instead.
+mkdir -p "$CASE/stub" "$CASE/repo"
+printf '#!/bin/sh\n[ "$1" != -d ] || exit 1\nexec "%s" "$@"\n' "$(command -v mktemp)" >"$CASE/stub/mktemp"
+chmod +x "$CASE/stub/mktemp"
+git -C "$CASE/repo" -c init.templateDir= init -q
+printf 'plain text\n' >"$CASE/repo/notes.txt"
+git -C "$CASE/repo" add notes.txt
+(cd "$CASE/repo" && PATH="$CASE/stub:$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+  "$GUARD" scan-staged >"$CASE/out" 2>"$CASE/err")
+staged_status=$?
+check 'staged text with no private file to scan it from is a scanner error' test "$staged_status" = 2
+check 'the scan says it had no private file' err_has 'no private file to scan staged added lines from'
+(cd "$CASE/repo" && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$GUARD" scan-staged >/dev/null 2>"$CASE/err")
+check 'must-pass control: the same staged text scans clean with a run directory' test "$?" = 0
+
 check 'no forced result or PATH leaked out of a case' \
   test -z "${FAKE_GITLEAKS_STDIN_EXIT-}${FAKE_GITLEAKS_STDIN_SEGV_ONCE-}${AGENT_GUARD_INFRA_FAILURE_MODE-}${CAT_SEGV_ALWAYS-}" -a "$(command -v cat)" != "$CASE/catbin/cat"
 printf '%s passed, %s failed\n' "$pass" "$fail"
