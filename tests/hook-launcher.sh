@@ -724,10 +724,10 @@ for shell in $shells; do
 
   # A text hook that blocks records the 2 the host sees.
   printf '{}' | FAKE_STATUS=7 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-user-prompt "$TC/3.0.9" >"$OUT" 2>"$ERR"
+    "$shell" "$TL" codex hook-user-prompt "$TC/3.0.9" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ] && grep -Fq 'the hook ended with status 7 before it finished its check' "$ERR" \
-     && timing_last "$F" claude hook-user-prompt shell 2; then
+     && timing_last "$F" codex hook-user-prompt shell 2; then
     ok "$shell: timing on keeps the block on an unfinished check and records 2"
   else
     bad "$shell: timing on keeps the block on an unfinished check and records 2 (status $status)"
@@ -903,7 +903,7 @@ for shell in $shells; do
   # duration is -.
   NC="$CASE/no-clock-path-$shell"
   mkdir -p "$NC"
-  for utility in sh dash bash ls mkdir mv rmdir cat sleep; do
+  for utility in sh dash bash ls mkdir mv rmdir chmod wc cat sleep; do
     utility_path=$(command -v "$utility" 2>/dev/null) || continue
     ln -s "$utility_path" "$NC/$utility"
   done
@@ -921,6 +921,15 @@ for shell in $shells; do
     ok "$shell: timing without a millisecond clock records the duration as -"
   else
     bad "$shell: timing without a millisecond clock records the duration as - (status $status)"
+  fi
+  printf '#!/bin/sh\nexit 1\n' >"$NC/date"
+  printf '{}' | PATH="$NC" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S4" \
+    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq 0 ] && [ "$(lines_of "$S4/agent-guard/hook-timing.log")" -eq 1 ]; then
+    ok "$shell: timing without any clock writes no record"
+  else
+    bad "$shell: timing without any clock writes no record (status $status)"
   fi
 
   # Hooks that end together across the 1 MiB mark lose no record.

@@ -81,6 +81,9 @@ timing_log() {
     ""|*[!0-9]*) te=$(date +%s 2>/dev/null) ;;
     *) te=${t1%???} ;;
   esac
+  case "$te" in
+    ""|*[!0-9]*) return 0 ;;
+  esac
   th=-
   tk=-
   if [ "$args_ok" -eq 1 ]; then
@@ -141,6 +144,14 @@ timing_log() {
       timing_look && [ "$tz" -lt 2097152 ] || exit 0
     fi
     umask 077
+    # A default ACL on the directory can widen a new file past the umask, so
+    # a new file gets an explicit 0600 (which also closes the ACL mask) and
+    # is checked again before the first record.
+    if [ ! -e hook-timing.log ]; then
+      (set -C; : >hook-timing.log)
+      chmod 600 hook-timing.log
+      timing_look || exit 0
+    fi
     printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$th" "$tk" "$tp" "$ts" "$tw" >>hook-timing.log
   ) 2>/dev/null || :
 }
