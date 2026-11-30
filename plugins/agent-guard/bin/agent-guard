@@ -5727,12 +5727,16 @@ scan_input_claim() {
 # Scans file $2 as stdin text ($3 = repo, as for run_gitleaks_stdin) from a
 # subshell, as the reader of a pipe was. A status above 128 is a shell or
 # scanner killed by a signal before it gave a verdict, so the same bytes are
-# scanned once more; a second signal stays a scanner error.
+# scanned once more; a second signal stays a scanner error. Each subshell
+# opens the file itself: a file it cannot open is a scanner error (2), where
+# bash gives a failed redirection status 1, which reads as a finding.
 scan_input_status() {
-  ( AG_SCAN_SIGNAL_RETRY=1; run_gitleaks_stdin "$1" "${3:-}" ) <"$2"
+  ( { command exec <"$2"; } 2>/dev/null || exit 2
+    AG_SCAN_SIGNAL_RETRY=1; run_gitleaks_stdin "$1" "${3:-}" )
   ag_sis_status=$?
   [ "$ag_sis_status" -gt 128 ] || return "$ag_sis_status"
-  ( run_gitleaks_stdin "$1" "${3:-}" ) <"$2"
+  ( { command exec <"$2"; } 2>/dev/null || exit 2
+    run_gitleaks_stdin "$1" "${3:-}" )
 }
 
 # $1 = label, $2 = repo or empty (run_gitleaks_stdin); the rest is a command
@@ -5766,7 +5770,9 @@ scan_command_output() {
   else
     ag_sco_status=2
   fi
-  : >|"$scan_input_path"
+  # Not ":": a failed redirection of that special builtin ends the shell
+  # before the verdict is returned.
+  { true >|"$scan_input_path"; } 2>/dev/null
   return "$ag_sco_status"
 }
 

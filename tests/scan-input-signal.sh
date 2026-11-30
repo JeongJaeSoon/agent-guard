@@ -29,7 +29,8 @@ check() { label=$1; shift; if "$@"; then ok "$label"; else bad "$label"; sed 's/
 scans() { grep -cx stdin "$FAKE_GITLEAKS_CALLS" 2>/dev/null || :; }
 entries() { ls "$STORE" 2>/dev/null | grep -cE '^[0-9a-f]{64}$' || :; }
 reset() {
-  rm -rf "$XDG_STATE_HOME" "$AGENT_GUARD_WARNING_DIR" "$CASE/once" "$CASE/cat-once" "$CASE/saved"
+  rm -rf "$XDG_STATE_HOME" "$AGENT_GUARD_WARNING_DIR" "$CASE/once" "$CASE/cat-once" "$CASE/saved" \
+    "$CASE/unlinked" "$CASE/locked"
   : >"$FAKE_GITLEAKS_CALLS"
 }
 marker="AGENT_GUARD_TEST_""SECRET"
@@ -39,7 +40,8 @@ hook_status() {
   seq_n=$((seq_n + 1))
   jq -nc --arg t "$1" --argjson i "$2" --arg d "$CASE/w" --arg s "scan-signal-$seq_n" \
     '{tool_name:$t,tool_input:$i,cwd:$d,session_id:$s}' >"$CASE/in"
-  (cd "$CASE/w" && AGENT_GUARD_HOOK_HOST=claude "$GUARD" "$3" <"$CASE/in" >"$CASE/out" 2>"$CASE/err")
+  (cd "$CASE/w" && AGENT_GUARD_HOOK_HOST=claude ${GUARD_SHELL:+"$GUARD_SHELL"} "$GUARD" "$3" \
+    <"$CASE/in" >"$CASE/out" 2>"$CASE/err")
   echo $?
 }
 bash_status() { hook_status Bash "$(jq -nc --arg c "$1" '{command:$c}')" hook-pre-tool; }
@@ -113,6 +115,9 @@ fi
 printf '%s\n' '#!/bin/sh' \
   'case "${2:-}" in' \
   '  */agent-guard-run.*/agent-guard.*)' \
+  '    if [ -n "${CAT_UNLINK_OUT:-}" ]; then' \
+  '      for f in "${2%/*}"/agent-guard.*; do [ "$f" = "$2" ] || rm -f "$f"; done; : >"$CAT_UNLINK_OUT"' \
+  '    fi' \
   '    if { [ -n "${CAT_SEGV_ALWAYS:-}" ] || [ ! -e "$CAT_SEGV_ONCE" ]; } && grep -q "$CAT_SEGV_MARKER" "$2" 2>/dev/null; then' \
   '      : >"$CAT_SEGV_ONCE"; kill -SEGV $$' \
   '    fi ;;' \
@@ -154,6 +159,48 @@ reset
 check 'must-fail control: proposed Write content with a secret and no signal blocks' \
   test "$(hook_status Write "$write_input" hook-pre-tool)" = 2
 check 'no writer signal happened in the must-fail control' test ! -e "$CASE/cat-once"
+
+# --- the private file cannot be opened, or emptied once scanned ------------
+# A cat that removes the file it writes to: the scan cannot open it. That is a
+# scanner error under the policy in every shell, never a finding.
+for sh_run in '' bash; do
+  [ -z "$sh_run" ] || { command -v bash >/dev/null 2>&1 && [ "$(head -c 2 "$GUARD")" = '#!' ]; } || continue
+  name=${sh_run:-default shell}
+  reset
+  check "a scan file that cannot be opened is a scanner error ($name)" \
+    test "$(GUARD_SHELL=$sh_run CAT_UNLINK_OUT="$CASE/unlinked" PATH="$CASE/catbin:$PATH" hook_status Write "$clean_input" hook-pre-tool)" = 2
+  check "the scan file was removed ($name)" test -e "$CASE/unlinked"
+  check "the hook says that scan did not run ($name)" \
+    err_has 'scanner infrastructure failed before it could verify the command'
+  check "the open policy continues past that scan ($name)" \
+    test "$(AGENT_GUARD_INFRA_FAILURE_MODE=open GUARD_SHELL=$sh_run CAT_UNLINK_OUT="$CASE/unlinked" PATH="$CASE/catbin:$PATH" \
+      hook_status Write "$clean_input" hook-pre-tool)" = 0
+done
+
+# A scanner that removes its input file and makes the run directory read-only:
+# emptying the file afterwards fails, and the verdict still comes back.
+printf '%s\n' '#!/bin/sh' \
+  'if [ "${1:-}" = stdin ] && [ ! -e "$LOCK_TMP/../locked" ]; then' \
+  '  for d in "$LOCK_TMP"/agent-guard-run.*; do' \
+  '    rm -f "$d"/agent-guard.*; chmod 500 "$d"; : >"$LOCK_TMP/../locked"' \
+  '  done' \
+  'fi' \
+  "exec \"$CASE/bin/gitleaks\" \"\$@\"" >"$CASE/lock-gitleaks"
+chmod +x "$CASE/lock-gitleaks"
+locked_status() {
+  mkdir -p "$CASE/tmp"
+  (TMPDIR="$CASE/tmp" LOCK_TMP="$CASE/tmp" AGENT_GUARD_GITLEAKS_BIN="$CASE/lock-gitleaks" bash_status "$1")
+  chmod -R u+rwx "$CASE/tmp"
+  rm -rf "$CASE/tmp"
+}
+reset
+check 'a clean scan whose file cannot be emptied afterwards still passes' \
+  test "$(locked_status 'ls -la')" = 0
+check 'the run directory was made read-only' test -e "$CASE/locked"
+reset
+check 'a finding whose file cannot be emptied afterwards still blocks' \
+  test "$(locked_status "echo $marker")" = 2
+check 'that block is the finding' err_has 'secret-like'
 
 # --- hook text in other hooks and limits on the private file ----------------
 reset

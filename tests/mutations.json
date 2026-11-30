@@ -5083,5 +5083,23 @@
     "tests": [
       "tests/scan-input-signal.sh"
     ]
+  },
+  {
+    "id": "scan-input-open-failure-finding",
+    "rule": "scan_input_status: a scan file that cannot be opened is a scanner error, not a finding",
+    "old": "  ( { command exec <\"$2\"; } 2>/dev/null || exit 2\n    AG_SCAN_SIGNAL_RETRY=1; run_gitleaks_stdin \"$1\" \"${3:-}\" )\n",
+    "new": "  ( AG_SCAN_SIGNAL_RETRY=1; run_gitleaks_stdin \"$1\" \"${3:-}\" ) <\"$2\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-cleanup-ends-shell",
+    "rule": "scan_command_output: emptying the scan file cannot end the shell before the verdict returns",
+    "old": "  { true >|\"$scan_input_path\"; } 2>/dev/null\n",
+    "new": "  : >|\"$scan_input_path\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
   }
 ]
