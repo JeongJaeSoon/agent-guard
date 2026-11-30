@@ -5616,6 +5616,10 @@ fi
 run_expect 0 "a field value that repeats the field name is code on both hosts; config literals stay masked" \
   sh "$ROOT/tests/key-name-masking.sh"
 
+# About 70 hook runs; partition 3 had room (see CONTRIBUTING.md#test-partitions).
+run_expect 0 "policy packs deny, warn and audit on both hosts from the organization and personal layers, and stop a call when a pack cannot be used" \
+  sh "$ROOT/tests/policy-packs.sh"
+
 fi # end of shard 3
 
 if in_shard 2; then

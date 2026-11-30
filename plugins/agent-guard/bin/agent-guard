@@ -1500,7 +1500,7 @@ AUDIT_NOTES='warned masked error degraded blocked'
 # Fixed codes for why an invocation blocked. A host can drop the block reason
 # a hook prints (codex exec shows only "hook: UserPromptSubmit Blocked"), so
 # the metadata log keeps the code. Never a value, path, or rule text.
-AUDIT_REASONS='secret-rule secret-assignment pii pii-detector-failure infra-failure-closed'
+AUDIT_REASONS='secret-rule secret-assignment pii pii-detector-failure infra-failure-closed policy-pack'
 
 # Succeeds when $1 is one word of the space-separated list $2.
 audit_word_in() {
@@ -3049,14 +3049,20 @@ handle_hook_infrastructure_failure() {
   begin_infrastructure_failure "${2:-}" "$hif_detail" "${4:-}" "${5:-}"
   [ -n "$INFRA_FAILURE_NOTICE" ] || return 0
   [ "$INFRA_FAILURE_NOTICE_EMITTED" = 0 ] || return 0
+  # A policy pack warning rides along: the hook has one response.
+  hif_notice=$INFRA_FAILURE_NOTICE
+  if [ -n "$POLICY_PACK_NOTICE" ] && [ "$hif_event" = PreToolUse ]; then
+    hif_notice="$hif_notice $POLICY_PACK_NOTICE"
+    POLICY_PACK_NOTICE=
+  fi
   case "$(hook_host):$hif_event" in
     codex:PreToolUse|codex:PostToolUse|codex:PostToolUseFailure|codex:UserPromptSubmit)
-      printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_event" "$INFRA_FAILURE_NOTICE"
+      printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_event" "$hif_notice"
       INFRA_FAILURE_NOTICE_EMITTED=1
       ;;
     codex:*) ;;
     *:PreToolUse|*:PostToolUse|*:PostToolUseFailure|*:UserPromptSubmit)
-      printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$INFRA_FAILURE_NOTICE" "$hif_event" "$INFRA_FAILURE_NOTICE"
+      printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_notice" "$hif_event" "$hif_notice"
       INFRA_FAILURE_NOTICE_EMITTED=1
       ;;
     *:Stop)
@@ -17898,6 +17904,8 @@ hook_pre_tool() {
     # that need no scanner. The closed policy still blocks every call here.
     if [ "$(infrastructure_failure_mode scan)" = closed ] \
       || ! hook_policy_dependencies_ready; then
+      ! policy_packs_present \
+        || policy_pack_refuse 'the checks the hook needs could not start'
       emit_degraded_hook_warning PreToolUse "$input"
       return 0
     fi
@@ -17905,6 +17913,7 @@ hook_pre_tool() {
   fi
   need_cmd jq
   if [ -z "$input" ]; then
+    ! policy_packs_present || policy_pack_refuse 'the hook input is empty'
     finish_pre_tool_scanner_unavailable
     return 0
   fi
@@ -17932,6 +17941,7 @@ hook_pre_tool() {
 
   json_value_to "$JV_TOOL" "$input"
   tool=$jv_out
+  policy_pack_check "$input" PreToolUse
 
   case "$tool" in
     Write|Edit|MultiEdit|NotebookEdit|apply_patch)
@@ -17963,6 +17973,7 @@ hook_pre_tool() {
 
   check_pii_hook_input "$input" "$tool"
   finish_pre_tool_scanner_unavailable
+  policy_pack_emit_notice
 }
 
 # Reached only when no check blocked, so the open warning never shares stdout
@@ -23268,9 +23279,12 @@ mask_allow_acl() (
 # Prints the resolved path of allow file $1 when it may be used: outside every
 # git work tree, outside workdir $2 (or the current directory) and its work
 # tree, with the file and its directory owned by the current user and
-# writable by no one else. Otherwise prints the reason and returns 1.
+# writable by no one else. Otherwise prints the reason and returns 1. $3 names
+# the file in a reason (default mask-allow-keys.txt). With $4 = tree-only the
+# workdir itself may hold the file; its work tree still may not.
 mask_allow_source() (
-  ma_unchecked='mask-allow-keys.txt could not be checked'
+  ma_label=${3:-mask-allow-keys.txt}
+  ma_unchecked="$ma_label could not be checked"
   # Returns 0 when $1 or a directory above it holds a .git entry.
   ma_git_above() {
     ma_up=$1
@@ -23309,7 +23323,7 @@ mask_allow_source() (
     printf '%s' "$ma_unchecked"
     exit 1
   fi
-  ma_inside='mask-allow-keys.txt is inside the repository or the working directory'
+  ma_inside="$ma_label is inside the repository or the working directory"
   # The agent can run a tool from any directory, so the workdir alone cannot
   # tell a HOME that a project setting moved into a repository.
   if ma_git_above "$ma_dir"; then
@@ -23330,7 +23344,8 @@ mask_allow_source() (
     printf '%s' "$ma_unchecked"
     exit 1
   fi
-  for ma_root in "$ma_work" ${ma_top:+"$ma_top"}; do
+  [ "${4:-}" != tree-only ] || ma_work=
+  for ma_root in ${ma_work:+"$ma_work"} ${ma_top:+"$ma_top"}; do
     case $ma_real in
       "${ma_root%/}"/*)
         printf '%s' "$ma_inside"
@@ -23339,17 +23354,17 @@ mask_allow_source() (
     esac
   done
   ma_uid=$(id -u 2>/dev/null) || { printf '%s' "$ma_unchecked"; exit 1; }
-  ma_acl='an access control list on mask-allow-keys.txt or a directory above it lets others write'
+  ma_acl="an access control list on $ma_label or a directory above it lets others write"
   for ma_node in "$ma_real" "$ma_dir"; do
     ma_node_facts "$ma_node" || exit 1
     [ "$ma_owner" = "$ma_uid" ] || {
-      printf 'mask-allow-keys.txt or its directory is not owned by the current user'
+      printf '%s or its directory is not owned by the current user' "$ma_label"
       exit 1
     }
     case $ma_mode in
       ''|*[!0-7]*) printf '%s' "$ma_unchecked"; exit 1 ;;
       *[2367]|*[2367]?)
-        printf 'mask-allow-keys.txt or its directory is writable by group or others'
+        printf '%s or its directory is writable by group or others' "$ma_label"
         exit 1
         ;;
     esac
@@ -23363,13 +23378,13 @@ mask_allow_source() (
     ma_node=${ma_up:-/}
     ma_node_facts "$ma_node" || exit 1
     if [ "$ma_owner" != "$ma_uid" ] && [ "$ma_owner" != 0 ]; then
-      printf 'a directory above mask-allow-keys.txt belongs to another user'
+      printf 'a directory above %s belongs to another user' "$ma_label"
       exit 1
     fi
     case $ma_mode in
       *[2367]|*[2367]?)
         if [ ! -k "$ma_node" ]; then
-          printf 'a directory above mask-allow-keys.txt is writable by group or others'
+          printf 'a directory above %s is writable by group or others' "$ma_label"
           exit 1
         fi
         ;;
@@ -23377,6 +23392,478 @@ mask_allow_source() (
   done
   printf '%s' "$ma_real"
 )
+
+# --- Policy packs (#744) ------------------------------------------------------
+# Opt-in rules kept as data. They are read only from two fixed places, which no
+# variable turns on or moves: an organization directory that root owns, and the
+# user's own directory. With no *.json name in either, the engine never runs.
+AG_POLICY_ORG_DIR_DARWIN='/Library/Application Support/agent-guard/policies'
+AG_POLICY_ORG_DIR=/etc/agent-guard/policies
+AG_POLICY_ORG_OWNER=0
+AG_POLICY_MAX_FILES=32
+AG_POLICY_TIMEOUT_SECONDS=5
+AG_POLICY_AUDIT_MAX_BYTES=1048576
+# A warning the packs gave, JSON-escaped, until the hook publishes it.
+POLICY_PACK_NOTICE=
+
+# Succeeds when a pack may be installed: a *.json name in a policy directory,
+# or a policy path that exists but cannot be listed. Builtins only, so a hook
+# without packs starts no process here.
+policy_packs_present() {
+  for ag_pp_dir in "$AG_POLICY_ORG_DIR_DARWIN" "$AG_POLICY_ORG_DIR" \
+      ${HOME:+"$HOME/.config/agent-guard/policies"}; do
+    [ -e "$ag_pp_dir" ] || [ -L "$ag_pp_dir" ] || continue
+    { [ -d "$ag_pp_dir" ] && [ -r "$ag_pp_dir" ] && [ -x "$ag_pp_dir" ]; } || return 0
+    for ag_pp_file in "$ag_pp_dir"/*.json; do
+      if [ -e "$ag_pp_file" ] || [ -L "$ag_pp_file" ]; then return 0; fi
+    done
+  done
+  return 1
+}
+
+# A pack that is installed but cannot be used stops the call: dropping it
+# would silently drop the protection someone turned on.
+policy_pack_refuse() {
+  audit_note blocked
+  audit_reason policy-pack
+  info "$PROGRAM: policy packs could not be used: $1; blocking because a policy pack is installed"
+  exit 2
+}
+
+# The file name a reason may show: plain characters only, never pack text.
+policy_pack_label() {
+  case ${1##*/} in
+    ''|*[!A-Za-z0-9._-]*) printf 'a policy file' ;;
+    *) printf '%s' "${1##*/}" ;;
+  esac
+}
+
+# Prints the physical path of organization pack $1 when the file and its
+# directory belong to AG_POLICY_ORG_OWNER and no one else can write them, every
+# directory above belongs to that owner or root and is writable by no one else
+# unless sticky, and no access control list lets anyone in. Otherwise prints
+# the reason and returns 1.
+policy_org_source() (
+  po_label="organization pack $(policy_pack_label "$1")"
+  po_dir=$(CDPATH= cd -P -- "${1%/*}" 2>/dev/null && pwd -P) \
+    || { printf '%s could not be checked' "$po_label"; exit 1; }
+  po_node="${po_dir%/}/${1##*/}"
+  if [ -L "$po_node" ] || [ ! -f "$po_node" ]; then
+    printf '%s is not a regular file' "$po_label"
+    exit 1
+  fi
+  po_file=$po_node
+  po_depth=0
+  while :; do
+    mask_allow_acl "$po_node"
+    case $? in
+      0) ;;
+      1) printf 'an access control list on %s or a directory above it lets others in' "$po_label"; exit 1 ;;
+      *) printf '%s could not be checked' "$po_label"; exit 1 ;;
+    esac
+    po_stat=$(file_stat access -P "$po_node")
+    case $po_stat in
+      :*|*:|*[!0-9:]*|*:*:*) printf '%s could not be checked' "$po_label"; exit 1 ;;
+    esac
+    po_owner=${po_stat%%:*}
+    po_mode=${po_stat#*:}
+    if [ "$po_depth" -lt 2 ]; then
+      [ "$po_owner" = "$AG_POLICY_ORG_OWNER" ] || {
+        printf '%s or its directory is not owned by root' "$po_label"
+        exit 1
+      }
+      case $po_mode in
+        *[2367]|*[2367]?) printf '%s or its directory is writable by group or others' "$po_label"; exit 1 ;;
+      esac
+    else
+      [ "$po_owner" = "$AG_POLICY_ORG_OWNER" ] || [ "$po_owner" = 0 ] || {
+        printf 'a directory above %s belongs to another user' "$po_label"
+        exit 1
+      }
+      case $po_mode in
+        *[2367]|*[2367]?)
+          [ -k "$po_node" ] || {
+            printf 'a directory above %s is writable by group or others' "$po_label"
+            exit 1
+          }
+          ;;
+      esac
+    fi
+    [ "$po_node" != / ] || break
+    po_node=${po_node%/*}
+    po_node=${po_node:-/}
+    po_depth=$((po_depth + 1))
+  done
+  printf '%s' "$po_file"
+)
+
+# Runs jq with stdout in file $1 under the policy timer, so a pattern that
+# backtracks for minutes cannot hold the hook. Returns jq's status, 137 when
+# the timer killed it, or 125 when there is no timer.
+policy_pack_jq() (
+  pj_out=$1
+  shift
+  command -v sleep >/dev/null 2>&1 || exit 125
+  jq "$@" >"$pj_out" 2>/dev/null &
+  pj_pid=$!
+  (
+    pj_sleep=
+    trap '[ -z "$pj_sleep" ] || kill -TERM "$pj_sleep" 2>/dev/null; exit 0' TERM
+    sleep "$AG_POLICY_TIMEOUT_SECONDS" &
+    pj_sleep=$!
+    wait "$pj_sleep" 2>/dev/null || exit 0
+    kill -KILL "$pj_pid" 2>/dev/null
+  ) </dev/null >/dev/null 2>&1 &
+  pj_dog=$!
+  wait "$pj_pid"
+  pj_status=$?
+  kill -TERM "$pj_dog" 2>/dev/null
+  wait "$pj_dog" 2>/dev/null
+  exit "$pj_status"
+)
+
+# Appends the audit records in $1 (one JSON object per line) to the private
+# state directory. Only while the metadata log is on; never a value or input.
+policy_pack_audit() {
+  [ -n "$1" ] && [ -n "$AG_AUDIT_FILE" ] && [ -n "$AG_STATE_DIR" ] || return 0
+  ag_pa_file="$AG_STATE_DIR/policy-audit.jsonl"
+  if [ -L "$ag_pa_file" ] || { [ -e "$ag_pa_file" ] && [ ! -f "$ag_pa_file" ]; }; then
+    return 0
+  fi
+  if [ -e "$ag_pa_file" ]; then
+    [ "$(file_stat access -P "$ag_pa_file")" = "${AG_UID:-$(id -u)}:600" ] || return 0
+    ag_pa_size=$(wc -c <"$ag_pa_file" 2>/dev/null | tr -d ' ')
+    case $ag_pa_size in
+      ''|*[!0-9]*) return 0 ;;
+    esac
+    if [ "$ag_pa_size" -gt "$AG_POLICY_AUDIT_MAX_BYTES" ]; then
+      mv -f "$ag_pa_file" "$ag_pa_file.1" 2>/dev/null || return 0
+    fi
+  fi
+  (umask 077; printf '%s\n' "$1" >>"$ag_pa_file") 2>/dev/null || :
+  return 0
+}
+
+# Evaluates the installed packs for hook input $1 of event $2. A deny exits 2
+# with the rule's reason; a warning waits in POLICY_PACK_NOTICE for the hook's
+# single response; every rule that applied is audited.
+policy_pack_check() {
+  policy_packs_present || return 0
+  command -v jq >/dev/null 2>&1 || policy_pack_refuse 'jq is not available'
+  [ -n "$1" ] || policy_pack_refuse 'the hook input is empty'
+  json_value_to "$JV_WORKDIR" "$1"
+  pc_workdir=$jv_out
+  pc_files=
+  pc_count=0
+  for pc_dir in "$AG_POLICY_ORG_DIR_DARWIN" "$AG_POLICY_ORG_DIR" \
+      ${HOME:+"$HOME/.config/agent-guard/policies"}; do
+    [ -e "$pc_dir" ] || [ -L "$pc_dir" ] || continue
+    case $pc_dir in
+      "$AG_POLICY_ORG_DIR_DARWIN"|"$AG_POLICY_ORG_DIR") pc_layer=organization ;;
+      *) pc_layer=personal ;;
+    esac
+    { [ -d "$pc_dir" ] && [ -r "$pc_dir" ] && [ -x "$pc_dir" ]; } \
+      || policy_pack_refuse "the $pc_layer policy directory cannot be read"
+    pc_layer_count=0
+    for pc_file in "$pc_dir"/*.json; do
+      [ -e "$pc_file" ] || [ -L "$pc_file" ] || continue
+      pc_layer_count=$((pc_layer_count + 1))
+      [ "$pc_layer_count" -le "$AG_POLICY_MAX_FILES" ] \
+        || policy_pack_refuse "the $pc_layer policy directory holds more than $AG_POLICY_MAX_FILES packs"
+      if [ "$pc_layer" = organization ]; then
+        pc_src=$(policy_org_source "$pc_file") || policy_pack_refuse "$pc_src"
+      else
+        pc_src=$(mask_allow_source "$pc_file" "$pc_workdir" \
+          "personal pack $(policy_pack_label "$pc_file")" tree-only) || policy_pack_refuse "$pc_src"
+      fi
+      [ -r "$pc_src" ] || policy_pack_refuse "$pc_layer pack $(policy_pack_label "$pc_file") cannot be read"
+      # The list below is JSON written by hand, so a path must not need escaping.
+      case $pc_src in
+        *'"'*|*'\'*|*[[:cntrl:]]*)
+          policy_pack_refuse "the path of $pc_layer pack $(policy_pack_label "$pc_file") holds a quote, backslash or control character" ;;
+      esac
+      pc_files="$pc_files${pc_files:+,}[\"$pc_layer\",\"$pc_src\"]"
+      pc_count=$((pc_count + 1))
+      set -- "$@" "$pc_src"
+    done
+  done
+  [ "$pc_count" -gt 0 ] || return 0
+  pc_event=$1
+  pc_hook=$2
+  shift 2
+  pc_tmp=$(mktemp_file) && pc_out=$(mktemp_file) \
+    || policy_pack_refuse 'a temporary file could not be created'
+  printf '%s' "$pc_event" >"$pc_tmp" || policy_pack_refuse 'a temporary file could not be written'
+  pc_os=${AG_OS:-$(uname -s 2>/dev/null)}
+  policy_pack_jq "$pc_out" -nr --slurpfile evs "$pc_tmp" --argjson files "[$pc_files]" \
+    --arg event "$pc_hook" --arg host "$(hook_host)" --arg os "$pc_os" \
+    --arg run_id "${AG_AUDIT_ID:-}" --arg time "${AG_AUDIT_START:-0}" \
+    "$POLICY_PACK_JQ" "$@"
+  pc_status=$?
+  case $pc_status in
+    0) ;;
+    137) policy_pack_refuse "evaluating the packs took more than $AG_POLICY_TIMEOUT_SECONDS seconds" ;;
+    125) policy_pack_refuse 'the policy timer could not start' ;;
+    *)
+      # Only now find which file jq could not parse, to name it.
+      for pc_file in "$@"; do
+        jq -se 'length == 1 and (.[0] | type) == "object"' "$pc_file" >/dev/null 2>&1 \
+          || policy_pack_refuse "pack $(policy_pack_label "$pc_file") is not one JSON object"
+      done
+      policy_pack_refuse 'the packs could not be evaluated'
+      ;;
+  esac
+  pc_deny=
+  pc_audit=
+  pc_warn=
+  while IFS= read -r pc_line || [ -n "$pc_line" ]; do
+    case $pc_line in
+      'E '*) policy_pack_refuse "${pc_line#E }" ;;
+      'D '*) pc_deny=${pc_line#D } ;;
+      'W '*) pc_warn=${pc_line#W } ;;
+      'J '*) POLICY_PACK_NOTICE=${pc_line#J } ;;
+      'A '*) pc_audit="$pc_audit${pc_audit:+
+}${pc_line#A }" ;;
+    esac
+  done <"$pc_out"
+  policy_pack_audit "$pc_audit"
+  if [ -n "$pc_deny" ]; then
+    POLICY_PACK_NOTICE=
+    audit_note blocked
+    audit_reason policy-pack
+    info "$pc_deny"
+    exit 2
+  fi
+  if [ -n "$pc_warn" ]; then
+    audit_note warned
+    info "$pc_warn"
+  fi
+  return 0
+}
+
+# Publishes a pack warning that no infrastructure notice carried. The hook's
+# only JSON response, so it runs last and only when no check blocked.
+policy_pack_emit_notice() {
+  [ -n "$POLICY_PACK_NOTICE" ] || return 0
+  [ "$INFRA_FAILURE_NOTICE_EMITTED" = 0 ] || return 0
+  case "$(hook_host)" in
+    codex)
+      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$POLICY_PACK_NOTICE" ;;
+    *)
+      printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' \
+        "$POLICY_PACK_NOTICE" "$POLICY_PACK_NOTICE" ;;
+  esac
+  POLICY_PACK_NOTICE=
+}
+
+# The pack engine, one jq program. Input: the pack files; $evs the hook input;
+# $files [layer, path] in reading order. Output lines, each a tag and a space:
+# E a pack that cannot be used, D the deny reason, W and J the warning as text
+# and JSON-escaped, A one audit record. Validation messages never quote pack
+# text. Facts are three-valued: true, false or null for unknown.
+POLICY_PACK_JQ='
+def pk_fail($m): error($m);
+def pk_id: type == "string" and test("\\A[a-z0-9][a-z0-9._-]{0,63}\\z");
+def pk_text($max): type == "string" and length <= $max and (test("[[:cntrl:]]") | not);
+def pk_scalar: type == "string" or type == "number" or type == "boolean";
+def pk_scalars($max): type == "array" and length >= 1 and length <= $max and all(.[]; pk_scalar);
+def pk_regex($what):
+  if type == "string" and length >= 1 and length <= 512 then
+    . as $r
+    | if (try ("" | test($r) | true) catch false) then empty
+      else pk_fail("\($what) is not a valid regular expression") end
+  else pk_fail("\($what) must be a regular expression of 1 to 512 characters") end;
+def pk_fact_name:
+  . as $f
+  | type == "string"
+    and (any("event", "tool.name", "tool.input", "tool.kind", "agent.is_subagent",
+             "agent.type", "host.name", "host.os"; . == $f)
+         or test("\\Atool\\.input(\\.[^.]{1,128}){1,16}\\z")
+         or test("\\A(account|env|value)\\.[A-Za-z0-9_.-]{1,128}\\z"));
+def pk_cond($kinds; $params; $in_cls; $depth):
+  if $depth > 16 then pk_fail("a condition is nested more than 16 levels deep")
+  elif type != "object" then pk_fail("a condition is not an object")
+  elif (keys | length) == 1 and (has("all") or has("any")) then
+    keys[0] as $k
+    | if (.[$k] | type) == "array" and (.[$k] | length) >= 1 and (.[$k] | length) <= 64
+      then .[$k][] | pk_cond($kinds; $params; $in_cls; $depth + 1)
+      else pk_fail("\"\($k)\" must list 1 to 64 conditions") end
+  elif (keys | length) == 1 and has("not") then .not | pk_cond($kinds; $params; $in_cls; $depth + 1)
+  elif (keys | length) == 1 and has("tool_name") then .tool_name | pk_regex("tool_name")
+  elif (keys | length) == 1 and has("tool_input_matches") then .tool_input_matches | pk_regex("tool_input_matches")
+  elif (keys | length) == 2 and has("fact") then
+    .fact as $f | (keys - ["fact"])[0] as $op | .[$op] as $v
+    | if ($f | pk_fact_name | not) then pk_fail("a condition names an unknown fact")
+      elif $f == "tool.kind" then
+        if $in_cls then pk_fail("a classifier cannot test tool.kind")
+        elif $op == "eq" or $op == "ne" then
+          if ($v | type) == "string" and any($kinds[]; . == $v) then empty
+          else pk_fail("tool.kind is compared with a kind no classifier defines") end
+        elif $op == "in" or $op == "not_in" then
+          if ($v | type) == "array" and ($v | length) >= 1
+             and all($v[]; type == "string" and (. as $x | any($kinds[]; . == $x)))
+          then empty
+          else pk_fail("tool.kind is compared with a kind no classifier defines") end
+        else pk_fail("tool.kind takes only eq, ne, in and not_in") end
+      elif $op == "eq" or $op == "ne" then
+        if ($v | pk_scalar) then empty else pk_fail("\"\($op)\" needs a string, number or boolean") end
+      elif $op == "in" or $op == "not_in" then
+        if ($v | pk_scalars(256)) then empty else pk_fail("\"\($op)\" needs a list of 1 to 256 strings, numbers or booleans") end
+      elif $op == "matches" then $v | pk_regex("matches")
+      elif $op == "in_param" or $op == "not_in_param" then
+        if ($v | type) == "string" and ($params | has($v)) and ($params[$v] | type) == "array" then empty
+        else pk_fail("\"\($op)\" names no list in params") end
+      else pk_fail("a condition uses an unknown operator") end
+  else pk_fail("a condition has an unknown shape") end;
+def pk_rule($kinds; $params):
+  if type != "object" then pk_fail("a rule is not an object")
+  elif (keys - ["id", "description", "events", "when", "effect", "message", "on_unknown", "sinks", "ttl"]) != []
+  then pk_fail("a rule has an unknown key")
+  elif (.id | pk_id | not) then pk_fail("a rule id is missing or not of the form [a-z0-9][a-z0-9._-]{0,63}")
+  else .id as $id
+    | if has("description") and (.description | pk_text(512) | not) then
+        pk_fail("rule \($id): description must be text of up to 512 characters")
+      elif (.events | type) != "array" or (.events | length) < 1
+           or any(.events[]; (. == "PreToolUse" or . == "PostToolUse") | not)
+      then pk_fail("rule \($id): events must list PreToolUse or PostToolUse")
+      elif (.effect as $e | any("deny", "warn", "audit", "mask", "show", "pass-by-ref"; . == $e) | not)
+      then pk_fail("rule \($id): unknown effect")
+      elif has("message") and (.message | pk_text(200) | not) then
+        pk_fail("rule \($id): message must be text of up to 200 characters")
+      elif has("on_unknown") and (.on_unknown as $u | any("deny", "warn", "audit", "skip"; . == $u) | not)
+      then pk_fail("rule \($id): on_unknown must be deny, warn, audit or skip")
+      elif (has("sinks") or has("ttl")) and .effect != "pass-by-ref" then
+        pk_fail("rule \($id): sinks and ttl belong to pass-by-ref")
+      elif has("sinks") and ((.sinks | type) != "array" or (.sinks | length) > 32 or any(.sinks[]; pk_id | not))
+      then pk_fail("rule \($id): sinks must list kind names")
+      elif has("ttl") and (.ttl | pk_text(64) | not) then pk_fail("rule \($id): ttl must be text")
+      elif has("when") | not then pk_fail("rule \($id): when is missing")
+      else .when | pk_cond($kinds; $params; false; 0) end
+  end;
+def pk_validate:
+  if type != "object" then pk_fail("the pack is not a JSON object")
+  elif (keys - ["id", "version", "description", "classifiers", "rules", "params"]) != []
+  then pk_fail("the pack has an unknown key")
+  elif (.id | pk_id | not) then pk_fail("the pack id is missing or not of the form [a-z0-9][a-z0-9._-]{0,63}")
+  elif (.version | type) != "number" or .version < 1 or .version > 999999999 or .version != (.version | floor)
+  then pk_fail("version must be a positive integer")
+  elif has("description") and (.description | pk_text(512) | not) then pk_fail("description must be text of up to 512 characters")
+  elif has("params") and (.params | type) != "object" then pk_fail("params must be an object")
+  elif has("params") and any(.params | to_entries[];
+         (.key | pk_id | not) or ((.value | pk_scalar) or (.value | pk_scalars(1024)) | not))
+  then pk_fail("a param has an invalid name or value")
+  elif has("classifiers") and (.classifiers | type) != "object" then pk_fail("classifiers must be an object")
+  elif has("classifiers") and any(.classifiers | keys[];
+         test("\\A(tool|value)\\.kind=[a-z0-9][a-z0-9._-]{0,63}\\z") | not)
+  then pk_fail("a classifier name is not tool.kind=<name> or value.kind=<name>")
+  elif (.rules | type) != "array" or (.rules | length) < 1 or (.rules | length) > 128
+  then pk_fail("rules must list 1 to 128 rules")
+  else
+    (.params // {}) as $params
+    | [(.classifiers // {}) | keys[] | select(startswith("tool.kind=")) | ltrimstr("tool.kind=")] as $kinds
+    | ((.classifiers // {}) | to_entries[]
+        | if (.value | type) != "array" or (.value | length) < 1 or (.value | length) > 64
+          then pk_fail("a classifier must list 1 to 64 conditions")
+          else .value[] | pk_cond($kinds; $params; true; 0) end),
+      (.rules[] | pk_rule($kinds; $params)),
+      (if ([.rules[].id] | unique | length) != (.rules | length) then pk_fail("two rules share an id") else empty end)
+  end;
+def pk_and: reduce .[] as $x (true;
+  if . == false or $x == false then false elif . == null or $x == null then null else true end);
+def pk_or: reduce .[] as $x (false;
+  if . == true or $x == true then true elif . == null or $x == null then null else false end);
+def pk_not: if . == null then null else not end;
+def pk_fact($f):
+  $evs[0] as $ev
+  | if $f == "event" then [$event]
+    elif $f == "tool.name" then [$ev.tool_name | strings]
+    elif $f == "tool.input" then [$ev.tool_input | select(. != null) | tojson]
+    elif $f == "host.name" then [$host]
+    elif $f == "host.os" then [$os | select(length > 0) | ascii_downcase]
+    elif $f == "agent.is_subagent" then
+      if ($ev.agent_id | type) == "string" and ($ev.agent_id | length) > 0 then [true]
+      elif $host == "claude" then [false]
+      else [] end
+    elif $f == "agent.type" then [$ev.agent_type | strings | select(length > 0)]
+    elif ($f | startswith("tool.input.")) then
+      if ($ev.tool_input | type) == "object"
+      then [$ev.tool_input | try getpath($f | ltrimstr("tool.input.") | split(".")) catch null]
+      else [] end
+    else [] end;
+def pk_eval($c; $km; $params):
+  if ($c | has("all")) then [$c.all[] as $s | pk_eval($s; $km; $params)] | pk_and
+  elif ($c | has("any")) then [$c.any[] as $s | pk_eval($s; $km; $params)] | pk_or
+  elif ($c | has("not")) then pk_eval($c.not; $km; $params) | pk_not
+  elif ($c | has("tool_name")) then pk_eval({fact: "tool.name", matches: $c.tool_name}; $km; $params)
+  elif ($c | has("tool_input_matches")) then pk_eval({fact: "tool.input", matches: $c.tool_input_matches}; $km; $params)
+  else
+    $c.fact as $f | ($c | keys - ["fact"])[0] as $op | $c[$op] as $arg
+    | if $f == "tool.kind" then
+        if $op == "eq" then $km[$arg]
+        elif $op == "ne" then $km[$arg] | pk_not
+        elif $op == "in" then [$arg[] | $km[.]] | pk_or
+        else [$arg[] | $km[.]] | pk_or | pk_not end
+      else
+        pk_fact($f) as $fv
+        | if $fv == [] then null
+          else $fv[0] as $v
+            | if $op == "eq" then $v == $arg
+              elif $op == "ne" then $v != $arg
+              elif $op == "in" then any($arg[]; . == $v)
+              elif $op == "not_in" then any($arg[]; . == $v) | not
+              elif $op == "matches" then ($v | if type == "string" then . else tojson end) | test($arg)
+              elif $op == "in_param" then any($params[$arg][]; . == $v)
+              else any($params[$arg][]; . == $v) | not end
+          end
+      end
+  end;
+def pk_label: split("/") | last | if test("\\A[A-Za-z0-9._-]{1,128}\\z") then . else "a policy file" end;
+def pk_suffix: (if .message then ": " + .message else "" end)
+  + (if .unknown then " (a fact the rule tests could not be read)" else "" end);
+[inputs | [input_filename, .]] as $read
+| [$files[] as [$layer, $path]
+   | [$read[] | select(.[0] == $path) | .[1]] as $values
+   | {layer: $layer, label: ($path | pk_label),
+      pack: (if ($values | length) == 1 then $values[0] else null end),
+      error: (if ($values | length) != 1 then "the file is not one JSON object"
+              else [try ([$values[0] | pk_validate] | empty) catch .] | .[0] end)}] as $loaded
+| ([$loaded[] | select(.error != null)
+    | "\(.layer) pack \(.label) is not a valid policy pack: \(.error)"]
+   + [$loaded | group_by(.layer)[] | select(([.[].pack.id] | unique | length) != length)
+      | "two \(.[0].layer) packs share an id"]) as $errors
+| if $errors != [] then "E " + $errors[0]
+  else
+    [$loaded[] as $l | $l.pack as $p | ($p.params // {}) as $params
+     | (($p.classifiers // {}) | to_entries | map(select(.key | startswith("tool.kind="))
+         | {key: (.key | ltrimstr("tool.kind=")),
+            value: ([.value[] as $c | pk_eval($c; {}; $params)] | pk_or)}) | from_entries) as $km
+     | $p.rules[]
+     | select(any(.events[]; . == $event))
+     | select(.effect == "deny" or .effect == "warn" or .effect == "audit")
+     | pk_eval(.when; $km; $params) as $r
+     | (if $r == true then .effect elif $r == null then (.on_unknown // .effect) else "skip" end) as $applied
+     | select($applied != "skip")
+     | {layer: $l.layer, pack: $p.id, pack_version: $p.version, rule: .id, effect: $applied,
+        unknown: ($r == null), message: (.message // null)}] as $hits
+    | (if any($hits[]; .effect == "deny") then "deny"
+       elif any($hits[]; .effect == "warn") then "warn"
+       elif $hits != [] then "audit" else "none" end) as $decision
+    | ($evs[0].tool_name | if type == "string" and test("\\A[A-Za-z0-9_.:-]{1,128}\\z") then . else "other" end) as $tool
+    | (pk_fact("agent.is_subagent") | if . == [] then null else .[0] end) as $sub
+    | (if $decision == "deny" then
+         [$hits[] | select(.effect == "deny")][0]
+         | "D agent-guard: blocked by policy pack \(.pack) rule \(.rule) (\(.layer) layer)" + pk_suffix
+       else empty end),
+      (if $decision == "warn" then
+         ([$hits[] | select(.effect == "warn")
+           | "agent-guard: policy pack \(.pack) rule \(.rule) (\(.layer) layer) warns" + pk_suffix] | join(" ")) as $w
+         | "W " + $w, "J " + ($w | tojson | .[1:-1])
+       else empty end),
+      ($hits[] | "A " + ({schema: 1, time: ($time | tonumber), run_id: $run_id, host: $host, event: $event,
+                          tool: $tool, subagent: $sub, layer, pack, pack_version, rule, effect,
+                          unknown, decision: $decision} | tojson))
+  end
+'
 
 # Prints masked view $2 of file $1 with the values the allow list names shown,
 # or returns 1 when it shows none. $3 is the hook workdir. Values are chosen

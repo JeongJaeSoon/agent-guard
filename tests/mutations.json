@@ -5011,5 +5011,50 @@
     "tests": [
       "tests/unit-token-records.sh"
     ]
+  },
+  {
+    "id": "policy-pack-unlistable-dir-absent",
+    "rule": "policy packs: a policy directory that cannot be listed counts as installed",
+    "old": "    { [ -d \"$ag_pp_dir\" ] && [ -r \"$ag_pp_dir\" ] && [ -x \"$ag_pp_dir\" ]; } || return 0",
+    "new": "    { [ -d \"$ag_pp_dir\" ] && [ -r \"$ag_pp_dir\" ] && [ -x \"$ag_pp_dir\" ]; } || continue",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-unknown-and-true",
+    "rule": "policy packs: all() of a true and an unknown fact is unknown",
+    "old": "  if . == false or $x == false then false elif . == null or $x == null then null else true end);",
+    "new": "  if . == false or $x == false then false else true end);",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-deny-loses",
+    "rule": "policy packs: a deny wins over every other effect",
+    "old": "    | (if any($hits[]; .effect == \"deny\") then \"deny\"",
+    "new": "    | (if false then \"deny\"",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-personal-untrusted",
+    "rule": "policy packs: a personal pack that fails the ownership checks is not used",
+    "old": "\"personal pack $(policy_pack_label \"$pc_file\")\" tree-only) || policy_pack_refuse \"$pc_src\"",
+    "new": "\"personal pack $(policy_pack_label \"$pc_file\")\" tree-only) || pc_src=$pc_file",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-org-any-owner",
+    "rule": "policy packs: an organization pack and its directory belong to root",
+    "old": "      [ \"$po_owner\" = \"$AG_POLICY_ORG_OWNER\" ] || {\n        printf '%s or its directory is not owned by root' \"$po_label\"",
+    "new": "      [ -n \"$po_owner\" ] || {\n        printf '%s or its directory is not owned by root' \"$po_label\"",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
   }
 ]

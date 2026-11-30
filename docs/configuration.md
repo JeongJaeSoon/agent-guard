@@ -666,6 +666,191 @@ conservatively, so some harmless commands are refused as well, such as any
 variable on a container `exec` line or a database client named anywhere in a
 call that has a container `exec`.
 
+## Policy packs
+
+Policy packs are opt-in rules kept as data: a tool call can be refused, warned
+about or recorded depending on what it is and who makes it. With no pack
+installed nothing changes and the engine does not run. This release
+implements the input side (`PreToolUse`); output effects come later and are
+listed below as reserved.
+
+### Where packs are read from
+
+Every file whose name ends in `.json` in these directories is one pack. Other
+names, such as a `README.md`, are ignored.
+
+| Layer | Directory | Who can change it |
+| --- | --- | --- |
+| organization | `/Library/Application Support/agent-guard/policies/` and `/etc/agent-guard/policies/` (both are read when present) | root, for example a device-management profile |
+| personal | `$HOME/.config/agent-guard/policies/` | the user |
+
+No variable turns a layer on or points it elsewhere, `XDG_CONFIG_HOME`
+included: a host's project settings, which a repository can commit, can set
+the variables a hook runs with.
+
+A pack is used only when where it comes from checks out:
+
+- organization: the file is a regular file (not a symlink); the file and its
+  directory belong to root and neither is writable by group or others; every
+  directory above belongs to root and one that group or others can write is
+  sticky; no access control list lets anyone else in (on macOS any `allow`
+  entry, elsewhere any POSIX ACL).
+- personal: the checks of [`mask-allow-keys.txt`](#values-to-show-allow-list)
+  with one difference. The file must be outside every git work tree, owned by
+  the current user and not writable by group or others, with the same rules
+  for the directories above and for access control lists, and a symlink is
+  followed first. Unlike `mask-allow-keys.txt`, a session working in `HOME`
+  itself (not a work tree) may still use it.
+
+A directory may hold at most 32 packs; more stops the call.
+
+### Pack format
+
+```json
+{
+  "id": "publish-guard",
+  "version": 1,
+  "description": "Keep document publishing in the main session",
+  "classifiers": {
+    "tool.kind=publish": [
+      { "tool_name": "^mcp__example__publish$" },
+      { "tool_input_matches": "\"visibility\":\"public\"" }
+    ]
+  },
+  "rules": [
+    {
+      "id": "no-subagent-publish",
+      "events": ["PreToolUse"],
+      "when": { "all": [
+        { "fact": "tool.kind", "eq": "publish" },
+        { "fact": "agent.is_subagent", "eq": true }
+      ] },
+      "effect": "deny",
+      "message": "publish from the main session"
+    },
+    {
+      "id": "blocked-docs",
+      "events": ["PreToolUse"],
+      "when": { "fact": "tool.input.doc", "in_param": "blocked_docs" },
+      "effect": "warn"
+    }
+  ],
+  "params": { "blocked_docs": ["launch-plan"] }
+}
+```
+
+- `id` (pack, rule, classifier name and param name) is 1 to 64 characters of
+  `a-z`, `0-9`, `.`, `_` and `-`, starting with a letter or digit. Pack ids
+  are unique within a layer, rule ids within a pack.
+- `version` is the pack's own revision, a positive integer. It is recorded
+  with each audit record.
+- `classifiers` maps `tool.kind=<name>` to a list of conditions; a tool is of
+  that kind when any of them holds. A classifier cannot test `tool.kind`.
+- `rules` lists 1 to 128 rules. A rule has `id`, `events`, `when` and
+  `effect`, and may have `message` (up to 200 characters, no control
+  characters), `on_unknown` and `description`.
+- `params` holds values a pack shares between rules, such as an
+  organization's own ids, so the rest of the pack can be shared as it is.
+
+A condition is one of:
+
+| Form | Meaning |
+| --- | --- |
+| `{"all": [...]}`, `{"any": [...]}`, `{"not": {...}}` | 1 to 64 conditions; at most 16 levels deep |
+| `{"fact": F, "eq": V}`, `"ne"` | equal or not; `V` is a string, number or boolean |
+| `{"fact": F, "in": [...]}`, `"not_in"` | one of a list of 1 to 256 such values, or none |
+| `{"fact": F, "matches": RE}` | a jq (Oniguruma) regular expression of up to 512 characters; a value that is not a string is matched as JSON text |
+| `{"fact": F, "in_param": P}`, `"not_in_param"` | one of the list `params.P`, or none |
+| `{"tool_name": RE}`, `{"tool_input_matches": RE}` | short for `matches` on `tool.name` and `tool.input` |
+
+Facts:
+
+| Fact | Value |
+| --- | --- |
+| `event` | `PreToolUse` |
+| `tool.name` | the tool name the host sends |
+| `tool.input` | the tool input as compact JSON text |
+| `tool.input.<a>.<b>` | a value inside the tool input, by object keys; a key that is not there reads as `null` |
+| `tool.kind` | the classifiers that hold for the call; compare with `eq`, `ne`, `in` or `not_in` and a kind the pack defines |
+| `agent.is_subagent` | on Claude Code, `true` when the input carries an `agent_id` (a subagent) and `false` otherwise; on Codex, `true` with an `agent_id` and unknown without one |
+| `agent.type` | the input's `agent_type`, or unknown |
+| `host.name` | `claude` or `codex` |
+| `host.os` | the lower-case kernel name, such as `darwin` or `linux` |
+| `account.*`, `env.*`, `value.*` | reserved: always unknown in this release |
+
+Any other fact name makes the pack invalid, so a typo does not read as unknown.
+
+A condition is true, false or unknown. `all` is false when any part is false,
+otherwise unknown when any part is unknown; `any` is true when any part is
+true, otherwise unknown when any part is unknown; `not` leaves unknown as it
+is. A rule whose `when` is unknown applies its `on_unknown` (`deny`, `warn`,
+`audit` or `skip`); without one it applies its own effect, so a fact that
+cannot be read leads to the stricter outcome.
+
+### Effects
+
+| Effect | Event | What happens |
+| --- | --- | --- |
+| `deny` | `PreToolUse` | The call is refused (exit status 2) with `agent-guard: blocked by policy pack <pack> rule <rule> (<layer> layer)` and the rule's message |
+| `warn` | `PreToolUse` | The call goes on; the warning reaches the model in `additionalContext` and, on Claude Code, the user as `systemMessage`, in the hook's one response |
+| `audit` | `PreToolUse` | The call goes on and is recorded |
+| `mask`, `show`, `pass-by-ref` | reserved | Accepted and skipped: default masking applies. `sinks` and `ttl` are accepted on `pass-by-ref` only |
+
+Rules from both layers are evaluated together and the strictest effect wins:
+`deny`, then `warn`, then `audit`. A personal pack can add to the
+organization's rules but cannot lift an organization `deny`. The existing
+checks (secret scans, protected paths, deny patterns) run whatever the packs
+decide, and their block wins.
+
+Packs see only the tools a host sends to the hook. Claude Code sends the tools
+in the plugin's `PreToolUse` matcher (file, search, shell, web, delegation and
+`mcp__` tools); Codex sends `Bash`, `apply_patch`, `Agent`, `Task` and `mcp__`
+tools. A rule about any other tool name never applies. A subagent's tool calls
+and the delegation call (`Agent`, or `Task` on older hosts) go through the
+same rules.
+
+### A pack that cannot be used
+
+When any `*.json` name is in a policy directory, every call the hook checks is
+refused until the problem is fixed if:
+
+- a pack is not one JSON object or breaks the format above, including an
+  unknown key, effect, event, fact or operator, or a regular expression that
+  does not compile;
+- a pack fails the checks of its layer, cannot be read, or is a link that
+  points nowhere; a policy directory cannot be listed;
+- jq is missing, the hook input is empty, or evaluating the packs takes more
+  than 5 seconds (a regular expression that backtracks without end).
+
+The reason names the layer, the file and the problem, never pack text:
+
+```text
+agent-guard: policy packs could not be used: personal pack publish.json is not a valid policy pack: rule no-subagent-publish: unknown effect; blocking because a policy pack is installed
+```
+
+Dropping a pack that cannot be used would silently remove a protection that
+someone turned on, so the call is refused instead, whatever
+`AGENT_GUARD_INFRA_FAILURE_MODE` says. Remove or fix the file to recover.
+
+### Audit records
+
+While the [metadata log](../PRIVACY.md#local-support-log) is on, each rule
+that applied adds one line to `policy-audit.jsonl` in the same private state
+directory (`${XDG_STATE_HOME:-~/.local/state}/agent-guard`, mode 0600). When
+the file grows past 1 MiB it is moved to `policy-audit.jsonl.1`, replacing
+the previous one.
+
+```json
+{"schema":1,"time":1796000000,"run_id":"1796000000-Ab3dE6","host":"claude","event":"PreToolUse","tool":"mcp__example__publish","subagent":true,"layer":"personal","pack":"publish-guard","pack_version":1,"rule":"no-subagent-publish","effect":"deny","unknown":false,"decision":"deny"}
+```
+
+`effect` is what the rule applied, `decision` what the packs decided for the
+call, and `unknown` whether the rule's condition could not be read. A tool
+name outside `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-` is recorded as
+`other`. No tool input or value is recorded. With
+`AGENT_GUARD_LOG_MODE=off` nothing is written; deny and warn still apply.
+`agent-guard logs export` does not include these records.
+
 ## Environment reference
 
 The settings are grouped by purpose. Most users need only the hook modes. What
@@ -810,8 +995,11 @@ the plugin directory to be readable, even when they are replaced; `check` with
 replacement files does not test that.
 
 The user files `mask-deny-values.txt`, `mask-allow-keys.txt` and
-`protected-containers.txt` are read from `$HOME/.config/agent-guard/`.
-`XDG_CONFIG_HOME` does not move that directory.
+`protected-containers.txt`, and the personal [policy packs](#policy-packs) in
+`policies/`, are read from `$HOME/.config/agent-guard/`.
+`XDG_CONFIG_HOME` does not move that directory. Organization policy packs are
+read only from `/Library/Application Support/agent-guard/policies/` and
+`/etc/agent-guard/policies/`.
 
 ### `.gitleaksignore`
 

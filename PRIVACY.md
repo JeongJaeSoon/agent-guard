@@ -56,8 +56,8 @@ identifier.
 `pass` only means the invocation returned without a block; it is not evidence
 that every scanner or host route was clean.
 A record of a blocked call may carry a fixed `reason` code: `secret-rule`,
-`secret-assignment`, `pii`, `pii-detector-failure`, or
-`infra-failure-closed`. The code names the check
+`secret-assignment`, `pii`, `pii-detector-failure`, `infra-failure-closed`, or
+`policy-pack`. The code names the check
 that stopped the call, never the value, path, or rule text.
 
 The default retention target is 1,000 invocations and seven days. Cleanup runs
@@ -69,6 +69,16 @@ on the signal/exit path. Logging is best-effort and never changes a guard decisi
 local log state and `agent-guard logs export` writes the safe metadata JSONL to
 standard output. Neither command exports inspected content, file paths,
 environment values, host session identifiers, or arbitrary tool names.
+
+Only when a policy pack is installed (see
+[Policy packs](docs/configuration.md#policy-packs)), the same directory also
+holds `policy-audit.jsonl` (and, past 1 MiB, the previous `policy-audit.jsonl.1`):
+one line per pack rule that applied to a tool call, with the time, the `run_id`,
+the host, the event, the tool name (`other` when it holds characters outside
+`A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-`), whether a subagent made the call,
+the layer, the pack id and version, the rule id, the effect and the decision.
+It never holds tool input or a value. `agent-guard logs export` does not include
+it, and nothing is written to it with `AGENT_GUARD_LOG_MODE=off`.
 
 The same directory holds three local caches. They make repeated hooks faster
 and never stand in for a scan:

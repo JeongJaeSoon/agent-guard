@@ -1,0 +1,348 @@
+#!/usr/bin/env sh
+# Policy packs (#744), Phase 1: the PreToolUse engine with deny, warn and audit,
+# tool classifiers, and the organization and personal layers, on Claude (with
+# and without the JSON block reply) and Codex. The organization layer is read
+# from a fixed root-owned path, so its cases run a copy of the plugin whose
+# path, owner and timer constants are rewritten; the unmodified CLI is checked
+# to read no variable that would move either layer.
+set -u
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+GUARD=${AGENT_GUARD_TEST_BIN:-"$ROOT/plugins/agent-guard/bin/agent-guard"}
+MOCK_GITLEAKS="$ROOT/tests/fixtures/mock-gitleaks"
+CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-policy-packs.XXXXXX") || exit 1
+[ -n "$CASE" ] && [ -d "$CASE" ] || exit 1
+CASE=$(CDPATH= cd -- "$CASE" && pwd -P) || exit 1
+trap 'chmod -R u+rwx "$CASE" 2>/dev/null; rm -rf "$CASE"' 0
+unset AI_AGENT AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_LOG_MODE AGENT_GUARD_SCAN_CACHE \
+  AGENT_GUARD_SESSION_ID XDG_CONFIG_HOME XDG_STATE_HOME AGENT_GUARD_GITLEAKS_HELPER
+export HOME="$CASE/home"
+export AGENT_GUARD_GITLEAKS_BIN="$MOCK_GITLEAKS"
+pass=0; fail=0
+ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$1"; }
+bad() {
+  fail=$((fail + 1))
+  printf 'not ok - %s\n' "$1"
+  sed 's/^/  stdout: /' "$CASE/out" 2>/dev/null
+  sed 's/^/  stderr: /' "$CASE/err" 2>/dev/null
+}
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+
+W="$CASE/work"
+PERSONAL="$HOME/.config/agent-guard/policies"
+ORG="$CASE/org/policies"
+STATE="$HOME/.local/state/agent-guard"
+AUDIT="$STATE/policy-audit.jsonl"
+mkdir -p "$W" "$PERSONAL"
+chmod 700 "$HOME" "$HOME/.config" "$HOME/.config/agent-guard" "$PERSONAL"
+
+# pack NAME JSON writes a personal pack with mode 0600.
+pack() { printf '%s\n' "$2" >"$PERSONAL/$1"; chmod 600 "$PERSONAL/$1"; }
+clear_packs() { rm -f "$PERSONAL"/* "$ORG"/* 2>/dev/null; }
+n=0
+# hook HOST JSON [VAR=VALUE...] runs hook-pre-tool from WORK with its own
+# warning directory, so every case gets its own once-per-session markers.
+hook() {
+  hook_host=$1 hook_json=$2
+  shift 2
+  n=$((n + 1))
+  (
+    cd "${RUN_DIR:-$W}" || exit 99
+    printf '%s' "$hook_json" | env AGENT_GUARD_HOOK_HOST="$hook_host" \
+      AGENT_GUARD_WARNING_DIR="$CASE/warn-$n" "$@" "${BIN:-$GUARD}" hook-pre-tool
+  ) >"$CASE/out" 2>"$CASE/err"
+  status=$?
+}
+call() {
+  jq -nc --arg t "$1" --argjson i "${2:-{\}}" --arg d "$W" --arg extra "${3:-}" \
+    '{tool_name:$t, tool_input:$i, cwd:$d, session_id:"policy-packs"}
+     + (if $extra == "" then {} else ($extra | fromjson) end)'
+}
+PUBLISH=$(call mcp__example__publish '{"doc":"draft","visibility":"public"}')
+PUBLISH_SUB=$(call mcp__example__publish '{"doc":"draft"}' '{"agent_id":"sub-1","agent_type":"general-purpose"}')
+READ_TOOL=$(call mcp__example__read '{"doc":"draft"}')
+BASH_LS=$(call Bash '{"command":"ls"}')
+out_lines() { wc -l <"$CASE/out" | tr -d ' '; }
+err_has() { grep -Fq -- "$1" "$CASE/err"; }
+out_has() { grep -Fq -- "$1" "$CASE/out"; }
+quiet() { [ ! -s "$CASE/out" ] && [ ! -s "$CASE/err" ]; }
+
+DEMO='{"id":"demo","version":3,
+  "classifiers":{"tool.kind=publish":[{"tool_name":"^mcp__example__publish$"}]},
+  "rules":[
+    {"id":"no-subagent-publish","events":["PreToolUse"],
+     "when":{"all":[{"fact":"tool.kind","eq":"publish"},{"fact":"agent.is_subagent","eq":true}]},
+     "effect":"deny","message":"publish from the main session"},
+    {"id":"publish-notice","events":["PreToolUse"],
+     "when":{"fact":"tool.kind","eq":"publish"},"effect":"warn","message":"this publishes a document"},
+    {"id":"publish-audit","events":["PreToolUse"],
+     "when":{"fact":"tool.input.visibility","eq":"public"},"effect":"audit"}]}'
+
+# --- No pack: the engine never runs -----------------------------------------
+hook claude "$PUBLISH"
+check 'no policy directory: the call passes with no output' '[ "$status" -eq 0 ] && quiet'
+printf 'notes\n' >"$PERSONAL/README.md"
+hook claude "$PUBLISH"
+check 'a policy directory without *.json: the call passes with no output' '[ "$status" -eq 0 ] && quiet'
+check 'no pack: no policy audit file is created' '[ ! -e "$AUDIT" ]'
+rm -f "$PERSONAL/README.md"
+
+# --- Personal layer: deny, warn, audit ----------------------------------------
+pack demo.json "$DEMO"
+for host in claude codex; do
+  hook "$host" "$PUBLISH_SUB"
+  check "$host: a subagent publish is denied with the pack, rule, layer and message" \
+    '[ "$status" -eq 2 ] && err_has "agent-guard: blocked by policy pack demo rule no-subagent-publish (personal layer): publish from the main session"'
+  check "$host: a deny writes no stdout" '[ ! -s "$CASE/out" ]'
+  hook "$host" "$READ_TOOL"
+  check "$host: a tool no classifier names passes with no output" '[ "$status" -eq 0 ] && quiet'
+done
+hook claude "$PUBLISH_SUB" AI_AGENT=claude-code_2-1-300_test
+check 'claude with AI_AGENT: the deny is a permissionDecision deny carrying the reason' \
+  '[ "$status" -eq 2 ] && jq -e ".hookSpecificOutput.permissionDecision == \"deny\" and (.hookSpecificOutput.permissionDecisionReason | contains(\"policy pack demo rule no-subagent-publish\"))" "$CASE/out" >/dev/null'
+
+hook claude "$PUBLISH"
+check 'claude: a main-session publish warns once on stdout as systemMessage and additionalContext' \
+  '[ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && jq -e "(.systemMessage | contains(\"policy pack demo rule publish-notice (personal layer) warns: this publishes a document\")) and .hookSpecificOutput.hookEventName == \"PreToolUse\" and .hookSpecificOutput.additionalContext == .systemMessage" "$CASE/out" >/dev/null'
+hook claude "$PUBLISH" AI_AGENT=claude-code_2-1-300_test
+check 'claude with AI_AGENT: a warning is the same single response' \
+  '[ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && jq -e ".systemMessage | contains(\"warns: this publishes a document\")" "$CASE/out" >/dev/null'
+
+# Codex has no agent_id contract: is_subagent is unknown there, and a rule
+# without on_unknown applies its own effect.
+hook codex "$PUBLISH"
+check 'codex: an unknown subagent fact applies the deny and says so' \
+  '[ "$status" -eq 2 ] && err_has "(personal layer): publish from the main session (a fact the rule tests could not be read)"'
+pack demo.json "$(printf '%s' "$DEMO" | jq -c '.rules[0].on_unknown = "skip"')"
+hook codex "$PUBLISH"
+check 'codex: on_unknown skip lets the warn rule answer, in additionalContext only' \
+  '[ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && jq -e "(has(\"systemMessage\") | not) and (.hookSpecificOutput.additionalContext | contains(\"warns: this publishes a document\"))" "$CASE/out" >/dev/null'
+pack demo.json "$(printf '%s' "$DEMO" | jq -c '.rules[0].on_unknown = "warn"')"
+hook codex "$PUBLISH"
+check 'codex: on_unknown warn turns the unknown deny into a warning' \
+  '[ "$status" -eq 0 ] && jq -e ".hookSpecificOutput.additionalContext | contains(\"rule no-subagent-publish (personal layer) warns: publish from the main session (a fact the rule tests could not be read)\")" "$CASE/out" >/dev/null'
+
+# Delegation is checked too: the Agent tool call itself.
+pack deleg.json '{"id":"deleg","version":1,"rules":[{"id":"no-delegate","events":["PreToolUse"],
+  "when":{"any":[{"tool_name":"^(Agent|Task)$"}]},"effect":"deny"}]}'
+for tool in Agent Task; do
+  hook claude "$(call "$tool" '{"prompt":"do it","subagent_type":"general-purpose"}')"
+  check "a $tool delegation call is evaluated like any tool" \
+    '[ "$status" -eq 2 ] && err_has "policy pack deleg rule no-delegate (personal layer)"'
+done
+rm -f "$PERSONAL/deleg.json"
+
+# --- Audit records -------------------------------------------------------------
+pack demo.json "$DEMO"
+rm -f "$AUDIT"
+hook claude "$PUBLISH"
+check 'audit: the log is private' '[ -f "$AUDIT" ] && [ ! -L "$AUDIT" ] && [ "$(ls -l "$AUDIT" | cut -c1-10)" = "-rw-------" ]'
+check 'audit: one record per rule that applied, with the final decision' \
+  '[ "$(wc -l <"$AUDIT" | tr -d " ")" = 2 ] && jq -se "map(.rule) == [\"publish-notice\",\"publish-audit\"] and all(.[]; .decision == \"warn\" and .layer == \"personal\" and .pack == \"demo\" and .pack_version == 3 and .tool == \"mcp__example__publish\" and .subagent == false and .host == \"claude\" and .event == \"PreToolUse\")" "$AUDIT" >/dev/null'
+check 'audit: no tool input value is recorded' '! grep -q draft "$AUDIT" && ! grep -q public "$AUDIT"'
+rm -f "$AUDIT"
+hook claude "$(call 'mcp__example__publish"x' '{"visibility":"public"}')"
+check 'audit: a tool name outside the plain character set is recorded as other' \
+  '[ "$status" -eq 0 ] && jq -se "all(.[]; .tool == \"other\")" "$AUDIT" >/dev/null'
+rm -f "$STATE"/event-*
+hook claude "$PUBLISH_SUB"
+check 'audit: the metadata log names the block reason policy-pack, and export keeps it' \
+  '[ "$status" -eq 2 ] && "$GUARD" logs export 2>/dev/null | jq -se "map(select(.command == \"hook-pre-tool\" and .phase == \"finished\")) | length == 1 and .[0].outcome == \"blocked\" and .[0].reason == \"policy-pack\"" >/dev/null'
+rm -f "$AUDIT"
+hook claude "$PUBLISH" AGENT_GUARD_LOG_MODE=off
+check 'audit: nothing is written with AGENT_GUARD_LOG_MODE=off, and the warning still shows' \
+  '[ ! -e "$AUDIT" ] && [ "$status" -eq 0 ] && out_has "warns: this publishes a document"'
+
+# --- Facts and operators ---------------------------------------------------------
+clear_packs
+pack ops.json '{"id":"ops","version":1,
+  "params":{"blocked_docs":["secret-plan","draft"]},
+  "classifiers":{"tool.kind=publish":[{"tool_name":"^mcp__example__publish$"},
+                                      {"tool_input_matches":"\"visibility\":\"public\""}]},
+  "rules":[
+    {"id":"param","events":["PreToolUse"],"when":{"all":[
+       {"fact":"tool.kind","in":["publish"]},{"fact":"tool.input.doc","in_param":"blocked_docs"}]},"effect":"deny"},
+    {"id":"nested","events":["PreToolUse"],"when":{"all":[
+       {"fact":"tool.input.meta.owner","eq":"bot"},{"not":{"fact":"host.name","eq":"codex"}}]},"effect":"deny"}]}'
+hook claude "$(call mcp__example__publish '{"doc":"draft"}')"
+check 'in_param: a value in the params list matches' '[ "$status" -eq 2 ] && err_has "rule param"'
+hook claude "$(call mcp__example__publish '{"doc":"final"}')"
+check 'in_param: a value outside the list does not' '[ "$status" -eq 0 ] && quiet'
+hook claude "$(call mcp__other__send '{"doc":"draft","visibility":"public"}')"
+check 'a classifier matches by input shape as well as by name' '[ "$status" -eq 2 ] && err_has "rule param"'
+hook claude "$(call mcp__other__send '{"meta":{"owner":"bot"}}')"
+check 'a nested tool.input path and not: matches on claude' '[ "$status" -eq 2 ] && err_has "rule nested"'
+hook codex "$(call mcp__other__send '{"meta":{"owner":"bot"}}')"
+check 'host.name under not: does not match on codex' '[ "$status" -eq 0 ] && quiet'
+hook claude "$(call mcp__other__send '{"meta":"flat"}')"
+check 'a tool.input path through a non-object is absent, not unknown' '[ "$status" -eq 0 ] && quiet'
+
+# Reserved vocabulary of later phases is skipped, so default masking applies.
+clear_packs
+pack later.json '{"id":"later","version":1,
+  "classifiers":{"value.kind=media-token":[{"all":[{"fact":"value.shape","eq":"jwt"},
+                   {"fact":"value.key_path","matches":"(^|\\.)mediaToken\\.token$"}]}],
+                 "tool.kind=media-sink":[{"tool_name":"^mcp__example__upload$"}]},
+  "rules":[{"id":"by-ref","events":["PostToolUse"],"when":{"fact":"value.kind","eq":"media-token"},
+            "effect":"pass-by-ref","sinks":["media-sink"],"ttl":"claim:exp"},
+           {"id":"show-cursor","events":["PreToolUse"],"when":{"fact":"tool.kind","eq":"media-sink"},"effect":"show"}]}'
+hook claude "$(call mcp__example__upload '{"x":1}')"
+check 'a pack of later-phase effects and events is accepted and changes nothing yet' '[ "$status" -eq 0 ] && quiet'
+
+# --- Invalid packs stop the call and never quote pack text -----------------------
+MARK=zq-pack-text-marker
+invalid() {
+  clear_packs
+  pack bad.json "$2"
+  hook claude "$BASH_LS"
+  want=$3
+  check "invalid: $1" '[ "$status" -eq 2 ] && err_has "policy packs could not be used: " && err_has "$want" && ! grep -q "$MARK" "$CASE/err"'
+}
+invalid 'not JSON' 'not json' 'pack bad.json is not one JSON object'
+invalid 'two JSON values' '{"id":"a","version":1,"rules":[]} {}' 'personal pack bad.json is not a valid policy pack: the file is not one JSON object'
+invalid 'an unknown top-level key' "{\"id\":\"a\",\"version\":1,\"$MARK\":1,\"rules\":[]}" 'the pack has an unknown key'
+invalid 'a bad pack id' "{\"id\":\"$MARK!\",\"version\":1,\"rules\":[]}" 'the pack id is missing'
+invalid 'no rules' '{"id":"a","version":1,"rules":[]}' 'rules must list 1 to 128 rules'
+invalid 'an unknown effect' "{\"id\":\"a\",\"version\":1,\"rules\":[{\"id\":\"r\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"x\"},\"effect\":\"$MARK\"}]}" 'rule r: unknown effect'
+invalid 'an unknown fact' "{\"id\":\"a\",\"version\":1,\"rules\":[{\"id\":\"r\",\"events\":[\"PreToolUse\"],\"when\":{\"fact\":\"tool.$MARK\",\"eq\":1},\"effect\":\"deny\"}]}" 'a condition names an unknown fact'
+invalid 'a broken regular expression' "{\"id\":\"a\",\"version\":1,\"rules\":[{\"id\":\"r\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"($MARK\"},\"effect\":\"deny\"}]}" 'tool_name is not a valid regular expression'
+invalid 'a kind no classifier defines' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"fact":"tool.kind","eq":"publish"},"effect":"deny"}]}' 'tool.kind is compared with a kind no classifier defines'
+invalid 'a missing param list' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"fact":"tool.name","in_param":"nope"},"effect":"deny"}]}' 'names no list in params'
+invalid 'two rules with one id' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"x"},"effect":"deny"},{"id":"r","events":["PreToolUse"],"when":{"tool_name":"y"},"effect":"warn"}]}' 'two rules share an id'
+invalid 'a control character in a message' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"x"},"effect":"deny","message":"a\u0007b"}]}' 'rule r: message must be text of up to 200 characters'
+invalid 'an unknown event' '{"id":"a","version":1,"rules":[{"id":"r","events":["Stop"],"when":{"tool_name":"x"},"effect":"deny"}]}' 'rule r: events must list PreToolUse or PostToolUse'
+invalid 'a classifier testing tool.kind' '{"id":"a","version":1,"classifiers":{"tool.kind=k":[{"fact":"tool.kind","eq":"k"}]},"rules":[{"id":"r","events":["PreToolUse"],"when":{"fact":"tool.kind","eq":"k"},"effect":"deny"}]}' 'a classifier cannot test tool.kind'
+clear_packs
+pack one.json '{"id":"same","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"x"},"effect":"deny"}]}'
+pack two.json '{"id":"same","version":2,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"y"},"effect":"deny"}]}'
+hook claude "$BASH_LS"
+check 'invalid: two packs of one layer with one id' '[ "$status" -eq 2 ] && err_has "two personal packs share an id"'
+clear_packs
+ln -s "$CASE/nowhere.json" "$PERSONAL/dangling.json"
+hook claude "$BASH_LS"
+check 'a dangling pack link counts as installed and stops the call' '[ "$status" -eq 2 ] && err_has "policy packs could not be used"'
+clear_packs
+
+# --- Personal layer trust checks ---------------------------------------------------
+pack demo.json "$DEMO"
+chmod 620 "$PERSONAL/demo.json"
+hook claude "$BASH_LS"
+check 'personal: a group-writable pack stops the call' \
+  '[ "$status" -eq 2 ] && err_has "personal pack demo.json or its directory is writable by group or others"'
+chmod 600 "$PERSONAL/demo.json"; chmod 770 "$PERSONAL"
+hook claude "$BASH_LS"
+check 'personal: a group-writable policy directory stops the call' \
+  '[ "$status" -eq 2 ] && err_has "personal pack demo.json or its directory is writable by group or others"'
+chmod 000 "$PERSONAL"
+hook claude "$BASH_LS"
+check 'personal: a policy directory that cannot be listed stops the call' \
+  '[ "$status" -eq 2 ] && err_has "the personal policy directory cannot be read"'
+chmod 700 "$PERSONAL"
+RUN_DIR=$HOME hook claude "$(jq -nc --arg d "$HOME" '{tool_name:"mcp__example__publish",tool_input:{doc:"x"},cwd:$d,session_id:"policy-packs"}')"
+check 'personal: a session working in HOME (not a work tree) still uses the pack' \
+  '[ "$status" -eq 0 ] && out_has "warns: this publishes a document"'
+REPO_HOME="$CASE/repo-home"
+mkdir -p "$REPO_HOME/.config/agent-guard/policies"
+git init -q "$REPO_HOME"
+chmod 700 "$REPO_HOME" "$REPO_HOME/.config" "$REPO_HOME/.config/agent-guard" "$REPO_HOME/.config/agent-guard/policies"
+cp "$PERSONAL/demo.json" "$REPO_HOME/.config/agent-guard/policies/demo.json"
+chmod 600 "$REPO_HOME/.config/agent-guard/policies/demo.json"
+hook claude "$BASH_LS" HOME="$REPO_HOME"
+check 'personal: a HOME inside a git work tree stops the call' \
+  '[ "$status" -eq 2 ] && err_has "personal pack demo.json is inside the repository or the working directory"'
+rm -f "$PERSONAL/demo.json"
+ln -s "$REPO_HOME/.config/agent-guard/policies/demo.json" "$PERSONAL/demo.json"
+hook claude "$BASH_LS"
+check 'personal: a pack linked from a repository stops the call' \
+  '[ "$status" -eq 2 ] && err_has "personal pack demo.json is inside the repository or the working directory"'
+rm -f "$PERSONAL/demo.json"
+
+# --- Neither layer moves with a variable ------------------------------------------
+ELSEWHERE="$CASE/elsewhere"
+mkdir -p "$ELSEWHERE/agent-guard/policies"
+printf '%s\n' "$DEMO" >"$ELSEWHERE/agent-guard/policies/demo.json"
+for var in XDG_CONFIG_HOME AGENT_GUARD_POLICY_DIR AGENT_GUARD_POLICY_PACKS AGENT_GUARD_POLICIES; do
+  hook claude "$PUBLISH_SUB" "$var=$ELSEWHERE/agent-guard/policies" XDG_CONFIG_HOME="$ELSEWHERE"
+  check "no variable moves a layer: $var" '[ "$status" -eq 0 ] && quiet'
+done
+
+# --- Could not evaluate --------------------------------------------------------------
+pack demo.json "$DEMO"
+printf '' | (cd "$W" && env AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_WARNING_DIR="$CASE/warn-empty" "$GUARD" hook-pre-tool) \
+  >"$CASE/out" 2>"$CASE/err"
+status=$?
+check 'empty hook input with a pack installed stops the call' '[ "$status" -eq 2 ] && err_has "the hook input is empty"'
+NO_JQ_BIN="$CASE/no-jq-bin"
+mkdir -p "$NO_JQ_BIN"
+for tool in sh awk dirname pwd; do ln -s "$(command -v "$tool")" "$NO_JQ_BIN/$tool"; done
+for mode in open closed; do
+  hook claude "$BASH_LS" PATH="$NO_JQ_BIN" AGENT_GUARD_INFRA_FAILURE_MODE="$mode"
+  check "no jq, $mode mode: a pack installed stops the call" '[ "$status" -eq 2 ] && err_has "policy packs could not be used"'
+done
+rm -f "$PERSONAL/demo.json"
+hook claude "$BASH_LS" PATH="$NO_JQ_BIN" AGENT_GUARD_INFRA_FAILURE_MODE=open
+check 'no jq, open mode, no pack: the degraded-open behaviour is unchanged' \
+  '[ "$status" -eq 0 ] && err_has "AGENT_GUARD_INFRA_FAILURE_MODE=open" && ! err_has "policy pack"'
+
+# A warning and the scanner notice share the hook's one response.
+pack bashwarn.json '{"id":"bashwarn","version":1,"rules":[{"id":"w","events":["PreToolUse"],"when":{"tool_name":"^Bash$"},"effect":"warn","message":"shell call"}]}'
+for host in claude codex; do
+  hook "$host" "$(call Bash '{"command":"echo hi"}')" \
+    AGENT_GUARD_INFRA_FAILURE_MODE=open AGENT_GUARD_GITLEAKS_BIN="$CASE/no-such-gitleaks"
+  check "$host: a pack warning and the scanner notice are one JSON response" \
+    '[ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && jq -e ".hookSpecificOutput.additionalContext | contains(\"AGENT_GUARD_INFRA_FAILURE_MODE=open\") and contains(\"policy pack bashwarn rule w (personal layer) warns: shell call\")" "$CASE/out" >/dev/null'
+done
+clear_packs
+
+# --- Organization layer, on a copy with its constants rewritten -----------------------
+mkdir -p "$ORG"
+chmod 755 "$CASE/org" "$ORG"
+copy_plugin() {
+  rm -rf "$CASE/plugin-$1"
+  cp -R "$ROOT/plugins/agent-guard" "$CASE/plugin-$1"
+  sed -e "s|^AG_POLICY_ORG_DIR_DARWIN=.*|AG_POLICY_ORG_DIR_DARWIN='$ORG'|" \
+      -e 's|^AG_POLICY_ORG_DIR=.*|AG_POLICY_ORG_DIR=/nonexistent/agent-guard-policies|' \
+      -e "s|^AG_POLICY_ORG_OWNER=.*|AG_POLICY_ORG_OWNER=$2|" \
+      -e 's|^AG_POLICY_TIMEOUT_SECONDS=.*|AG_POLICY_TIMEOUT_SECONDS=1|' \
+      "$GUARD" >"$CASE/plugin-$1/bin/agent-guard"
+  chmod 755 "$CASE/plugin-$1/bin/agent-guard"
+  [ "$(grep -Fxc -e "AG_POLICY_ORG_DIR_DARWIN='$ORG'" -e "AG_POLICY_ORG_OWNER=$2" -e "AG_POLICY_TIMEOUT_SECONDS=1" "$CASE/plugin-$1/bin/agent-guard")" = 3 ]
+}
+org_pack() { printf '%s\n' "$2" >"$ORG/$1"; chmod 644 "$ORG/$1"; }
+if copy_plugin own "$(id -u)"; then ok 'the organization copy has its constants rewritten'; else bad 'the organization copy has its constants rewritten'; fi
+BIN="$CASE/plugin-own/bin/agent-guard"
+org_pack org.json '{"id":"org-base","version":1,
+  "classifiers":{"tool.kind=publish":[{"tool_name":"^mcp__example__publish$"}]},
+  "rules":[{"id":"org-warn","events":["PreToolUse"],"when":{"fact":"tool.kind","eq":"publish"},"effect":"warn","message":"org notice"},
+           {"id":"org-deny-sub","events":["PreToolUse"],"when":{"all":[{"fact":"tool.kind","eq":"publish"},{"fact":"agent.is_subagent","eq":true}]},"effect":"deny"}]}'
+BIN=$BIN hook claude "$PUBLISH"
+check 'organization: a warn rule applies' '[ "$status" -eq 0 ] && out_has "policy pack org-base rule org-warn (organization layer) warns: org notice"'
+pack mine.json '{"id":"mine","version":1,"rules":[{"id":"mine-deny","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"deny","message":"not from me"}]}'
+BIN=$BIN hook claude "$PUBLISH"
+check 'stricter composes: a personal deny wins over an organization warning' \
+  '[ "$status" -eq 2 ] && err_has "policy pack mine rule mine-deny (personal layer): not from me" && [ ! -s "$CASE/out" ]'
+pack mine.json '{"id":"mine","version":1,"rules":[{"id":"mine-audit","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"audit"}]}'
+BIN=$BIN hook codex "$PUBLISH_SUB"
+check 'an organization deny is not lifted by a personal pack' \
+  '[ "$status" -eq 2 ] && err_has "policy pack org-base rule org-deny-sub (organization layer)"'
+rm -f "$PERSONAL/mine.json"
+chmod 775 "$ORG"
+BIN=$BIN hook claude "$READ_TOOL"
+check 'organization: a group-writable directory stops the call' \
+  '[ "$status" -eq 2 ] && err_has "organization pack org.json or its directory is writable by group or others"'
+chmod 755 "$ORG"
+org_pack bad.json 'oops'
+BIN=$BIN hook claude "$READ_TOOL"
+check 'organization: an invalid pack stops the call' '[ "$status" -eq 2 ] && err_has "pack bad.json is not one JSON object"'
+rm -f "$ORG/bad.json"
+org_pack slow.json '{"id":"slow","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"fact":"tool.input","matches":"(a+)+$"},"effect":"deny"}]}'
+BIN=$BIN hook claude "$(call mcp__example__read "$(jq -nc '{q: ("a" * 5000 + "!")}')")"
+check 'a pattern that cannot finish in time stops the call' \
+  '[ "$status" -eq 2 ] && err_has "policy packs could not be used"'
+rm -f "$ORG/slow.json"
+if copy_plugin root 0; then ok 'the root-owner copy has its constants rewritten'; else bad 'the root-owner copy has its constants rewritten'; fi
+BIN="$CASE/plugin-root/bin/agent-guard" hook claude "$READ_TOOL"
+check 'organization: a directory the user owns is refused when root must own it' \
+  '[ "$status" -eq 2 ] && err_has "organization pack org.json or its directory is not owned by root"'
+
+printf '# passed: %s, failed: %s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
