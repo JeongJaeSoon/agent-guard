@@ -5157,6 +5157,15 @@
     ]
   },
   {
+    "id": "producer-signal-text-open-reads-no-match",
+    "rule": "text_pipe: a text file that cannot be opened again is an error, not no match",
+    "old": "      [ -n \"$tp_ran\" ] || { producer_signal_mark 255; return 2; }\n",
+    "new": "",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
     "id": "producer-signal-text-limit-ends-shell",
     "rule": "text_pipe: a file size limit fails the write instead of ending the hook",
     "old": "    trap '' XFSZ\n    { printf '%s\\n' \"$1\" >|\"$GREP_TEXT_FILE\"; } 2>/dev/null\n",

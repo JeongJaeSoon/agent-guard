@@ -3110,8 +3110,13 @@ text_pipe() {
     trap - XFSZ
     if [ "$tp_status" -eq 0 ]; then
       shift
-      "$@" <"$GREP_TEXT_FILE"
-      producer_signal_mark "$?"
+      # A file that cannot be opened again gives the shell's own status, which
+      # could read as no match: only a command that ran sets tp_ran.
+      tp_ran=
+      { tp_ran=1; "$@"; } <"$GREP_TEXT_FILE"
+      tp_status=$?
+      [ -n "$tp_ran" ] || { producer_signal_mark 255; return 2; }
+      producer_signal_mark "$tp_status"
       return
     fi
   fi

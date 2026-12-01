@@ -106,6 +106,18 @@ text_pipe 'x' grep -q x
 check 'a text text_pipe could not write reaches the command through a pipe' test "$?" = 0
 check 'a text text_pipe could not write leaves the check unmarked' unmarked
 producer_signal_reset again
+: >"$CASE/write-only"
+chmod 200 "$CASE/write-only"
+GREP_TEXT_FILE=$CASE/write-only
+if [ -r "$CASE/write-only" ]; then
+  ok 'skipped: a write-only file stays readable here (root)'
+  ok 'skipped: a write-only file stays readable here (root)'
+else
+  text_pipe 'x' grep -q y 2>/dev/null
+  check 'a text text_pipe cannot open again gives 2, not no match' test "$?" = 2
+  check 'a text text_pipe cannot open again marks the check' marked
+fi
+producer_signal_reset again
 long=$(awk 'BEGIN { for (i = 0; i < 600; i++) printf "word%d ", i }')
 got=$( (ulimit -f 1) 2>/dev/null && ulimit -f 1 2>/dev/null; text_pipe "$long" wc -l; echo alive)
 check 'a text over the file size limit fails the write, not the shell, and reaches the command' \
