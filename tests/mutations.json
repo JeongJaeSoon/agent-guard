@@ -5760,5 +5760,14 @@
       "tests/hook-extract-unit.sh",
       "tests/hook-extract-signal.sh"
     ]
+  },
+  {
+    "id": "private-input-cleanup-exits-shell",
+    "rule": "private_input: emptying the private file uses a regular built-in, so a file that cannot be emptied never ends the shell",
+    "old": "      [ -n \"$pi_ran\" ] || pi_status=255\n      { true >|\"$pi_file\"; } 2>/dev/null\n",
+    "new": "      [ -n \"$pi_ran\" ] || pi_status=255\n      { : >|\"$pi_file\"; } 2>/dev/null\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
   }
 ]

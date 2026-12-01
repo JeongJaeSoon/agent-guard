@@ -2581,10 +2581,10 @@ private_input() {
       { pi_ran=1; "$@"; } <"$pi_file"
       pi_status=$?
       [ -n "$pi_ran" ] || pi_status=255
-      { : >|"$pi_file"; } 2>/dev/null
+      { true >|"$pi_file"; } 2>/dev/null
       return "$pi_status"
     fi
-    { : >|"$pi_file"; } 2>/dev/null
+    { true >|"$pi_file"; } 2>/dev/null
   fi
   trap - XFSZ
   pi_text=$1
@@ -4325,7 +4325,7 @@ extract_added_lines() {
       filter_lockfile_records '' "$eal_file"
       eal_status=$?
     fi
-    { : >|"$eal_file"; } 2>/dev/null
+    { true >|"$eal_file"; } 2>/dev/null
     producer_signal_mark "$eal_status"
     # A failure here is a scan that could not run (2), never a finding (1).
     [ "$eal_status" -eq 0 ] || return 2
@@ -4356,13 +4356,13 @@ extract_patch_added_lines() {
     && extract_patch_added_records <"$epal_in" >|"$epal_out"
   epal_status=$?
   trap - XFSZ
-  { : >|"$epal_in"; } 2>/dev/null
+  { true >|"$epal_in"; } 2>/dev/null
   if [ "$epal_status" -eq 0 ]; then
     filter_lockfile_records '' "$epal_out" || epal_status=255
   else
     epal_status=255
   fi
-  { : >|"$epal_out"; } 2>/dev/null
+  { true >|"$epal_out"; } 2>/dev/null
   return "$epal_status"
 }
 extract_patch_added_records() {

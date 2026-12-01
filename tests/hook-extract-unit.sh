@@ -55,6 +55,10 @@ check 'a text over the file size limit fails the write, not the shell, and gives
   sh -c 'case $1 in *600:alive:255) exit 0 ;; esac; exit 1' _ "$(printf '%s' "$got" | tr -d ' ' | tr '\n' :)"
 emptied
 check 'a text that could not be written leaves no copy' test "$?" = 0
+# The empty redirection on a special built-in (:) would end the shell.
+got=$(private_input x sh -c 'cat >/dev/null; rm -rf "$1"; exit 3' _ "$CASE/run"; echo ":alive:$?")
+mkdir -m 700 "$CASE/run"
+check 'a private file that cannot be emptied keeps the shell and the status' test "$got" = ':alive:3'
 
 # --- json_value, past the field cache ----------------------------------------
 out=$(json_value '.a' '{"a":"x"}')
