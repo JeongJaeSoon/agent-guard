@@ -117,8 +117,13 @@ pub fn selected_bash(_args: &Args) -> Result<()> {
     let source = Path::new(&root).join("plugins/agent-guard/bin/agent-guard");
     let manifest = read_json(root.join("tests/selected-bash-locations.json"))?;
     let manifest = manifest.as_object().ok_or("invalid manifest")?;
-    let source_text = std::fs::read_to_string(&source)?;
-    let source_lines: Vec<_> = source_text.lines().collect();
+    // Source lines are counted in the file that defines the function.
+    let mut source_texts = Vec::new();
+    for path in cli_sources(&source)? {
+        let text = std::fs::read_to_string(&path)?;
+        source_texts.push((path, text));
+    }
+    let mut defined_in = std::collections::BTreeMap::new();
     let dir = selected_functions(&root, manifest)?;
     let functions = dir.path().join("functions");
     let mut locations = Vec::new();
@@ -127,11 +132,19 @@ pub fn selected_bash(_args: &Args) -> Result<()> {
             json!(hash(functions.join(format!("{name}.sh")))?) == entry["body_sha256"],
             format!("selected function changed; review denominator: {name}; then run: sh scripts/devtools.sh refresh-selected-bash"),
         )?;
-        let start = source_lines
+        let header = format!("{name}() {{");
+        let (path, start) = source_texts
             .iter()
-            .position(|line| *line == format!("{name}() {{"))
-            .ok_or("function not found")?
-            + 1;
+            .find_map(|(path, text)| {
+                text.lines()
+                    .position(|line| line == header)
+                    .map(|index| (path, index + 1))
+            })
+            .ok_or("function not found")?;
+        defined_in.insert(
+            name.clone(),
+            path.strip_prefix(&root).unwrap_or(path).display().to_string(),
+        );
         let lines: Vec<_> = entry["relative_lines"]
             .as_array()
             .ok_or("invalid lines")?
@@ -212,7 +225,7 @@ pub fn selected_bash(_args: &Args) -> Result<()> {
     }
     std::fs::write(&control, definitions)?;
     let (_, controls) = collect(&control)?;
-    let rows:Vec<_>=locations.iter().map(|(name,lines)|json!({"function":name,"eligible_source_lines":lines.iter().map(|(_,src)|src).collect::<Vec<_>>(),"observed_source_lines":lines.iter().filter(|(rel,_)|observed.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>(),"missing_source_lines":lines.iter().filter(|(rel,_)|!observed.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>(),"definition_only_source_lines":lines.iter().filter(|(rel,_)|controls.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>()})).collect();
+    let rows:Vec<_>=locations.iter().map(|(name,lines)|json!({"function":name,"source":defined_in[name],"eligible_source_lines":lines.iter().map(|(_,src)|src).collect::<Vec<_>>(),"observed_source_lines":lines.iter().filter(|(rel,_)|observed.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>(),"missing_source_lines":lines.iter().filter(|(rel,_)|!observed.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>(),"definition_only_source_lines":lines.iter().filter(|(rel,_)|controls.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>()})).collect();
     emit(
         &json!({"source_sha256":hash(source)?,"bash":version(&["/bin/bash","--version"])?.lines().next().unwrap(),"denominator":locations.iter().map(|(_,lines)|lines.len()).sum::<usize>(),"observed":observed.len(),"definition_only_observed":controls.len(),"suites":suites,"functions":rows}),
     )?;

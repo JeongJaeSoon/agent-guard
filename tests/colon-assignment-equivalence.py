@@ -22,7 +22,9 @@ WS = "[ \\t\\r]"
 
 
 def program():
-    lines = SOURCE.read_text().split("\n")
+    # The CLI and its code modules, as tests/helpers/extract-functions.sh reads them.
+    files = [SOURCE, *sorted((SOURCE.parent / "lib").glob("*.sh"))]
+    lines = "\n".join(path.read_text() for path in files).split("\n")
     lines = lines[lines.index("secretish_env_values() {"):]
 
     def first(prefix):

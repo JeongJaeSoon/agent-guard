@@ -229,6 +229,28 @@ pub fn cli() -> Result<String> {
         .display()
         .to_string())
 }
+// The CLI and the code modules in lib/ beside it, in the order the extractor
+// reads them: a function the CLI defines is in exactly one of these files.
+pub fn cli_sources(cli: &Path) -> Result<Vec<PathBuf>> {
+    let mut sources = vec![cli.to_path_buf()];
+    let lib = cli.parent().ok_or("CLI directory missing")?.join("lib");
+    match std::fs::read_dir(lib) {
+        Ok(entries) => {
+            let mut modules = Vec::new();
+            for entry in entries {
+                let path = entry?.path();
+                if path.extension().is_some_and(|ext| ext == "sh") {
+                    modules.push(path);
+                }
+            }
+            modules.sort();
+            sources.extend(modules);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(sources)
+}
 pub fn absolute(path: impl AsRef<Path>) -> Result<String> {
     Ok(std::fs::canonicalize(path)?.display().to_string())
 }

@@ -20,6 +20,9 @@ test "$status" = 7
 jq -e '.wall_seconds >= 0 and .user_cpu_seconds >= 0 and .system_cpu_seconds >= 0 and .max_child_peak_rss_kib > 0' "$CASE/resources.json" >/dev/null
 "$TOOLS" measure-selected-bash >"$CASE/locations.json"
 jq -e '.denominator > 0 and .observed > 0 and .definition_only_observed == 0' "$CASE/locations.json" >/dev/null
+# Each selected function's lines are counted in the file that defines it.
+jq -e '[.functions[] | select(.function == "sh_squote" or .function == "frame_json_string_leaves") | .source]
+  == ["plugins/agent-guard/bin/agent-guard", "plugins/agent-guard/bin/lib/masking.sh"]' "$CASE/locations.json" >/dev/null
 # Refresh only a disposable repository, never the checked-in pin during tests.
 mkdir -p "$CASE/pins/plugins/agent-guard/bin" "$CASE/pins/tests/helpers"
 cp tests/helpers/extract-functions.sh "$CASE/pins/tests/helpers/"
