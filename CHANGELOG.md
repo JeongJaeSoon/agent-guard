@@ -1,3 +1,8 @@
+## v3.16.8 - 2026-12-01
+
+- feat(launcher): AGENT_GUARD_HOOK_TIMING=on이면 hook 실행 시간을 기록한다 (#748)
+- fix(scan): 스캐너 입력을 파일로 넘기고, signal로 죽은 스캔은 한 번 다시 실행한다 (#746)
+
 ## v3.16.7 - 2026-11-29
 
 - perf(post-tool): JWT·bearer 토큰 기록을 jq 한 번으로 만든다 (#742)
