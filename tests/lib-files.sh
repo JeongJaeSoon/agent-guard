@@ -173,10 +173,11 @@ code_runs_nothing() {
   for cr_sh in sh dash; do
     command -v "$cr_sh" >/dev/null 2>&1 || continue
     rm -rf "$CASE/code-run"
-    mkdir -p "$CASE/code-run/empty" || return 1
-    env -i HOME="$CASE/code-run" PATH="$CASE/code-run/empty" "$(command -v "$cr_sh")" \
-      -c 'set -x; . "$1"; set +x' sh "$1" >"$CASE/code-run/trace" 2>&1
-    awk -v src="+ . $1" '
+    mkdir -p "$CASE/code-run/empty" && cp "$1" "$CASE/code-run/module.sh" || return 1
+    # A fixed relative name: a shell may quote a path with spaces in the trace.
+    (cd "$CASE/code-run" && env -i HOME="$CASE/code-run" PATH="$CASE/code-run/empty" \
+      "$(command -v "$cr_sh")" -c 'set -x; . ./module.sh; set +x') >"$CASE/code-run/trace" 2>&1
+    awk -v src="+ . ./module.sh" '
       $0 == src && !seen_src { seen_src = 1; next }
       $0 == "+ set +x" && !seen_end { seen_end = 1; next }
       /^\++ [A-Z_][A-Z0-9_]*=/ { next }
