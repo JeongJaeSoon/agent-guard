@@ -204,8 +204,25 @@ jobs:
             exit 0
           fi
           [ "$status" -eq 0 ]
+          # The corpora are generated; a stale fixture fails here.
+          python3 -I native/hook-core/corpus.py tests/fixtures/cli-differential.json \
+            "$RUNNER_TEMP/native-hook-corpus.json" plugins/agent-guard/config/deny-read-paths.txt \
+            "$RUNNER_TEMP/native-hook-control-corpus.json"
+          cmp "$RUNNER_TEMP/native-hook-corpus.json" tests/fixtures/native-hook-differential.json
+          cmp "$RUNNER_TEMP/native-hook-control-corpus.json" tests/fixtures/native-hook-helper-control.json
           native/devtools/target/release/agent-guard-devtools cli-differential \
             --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
             --scanner "$RUNNER_TEMP/native-bin/gitleaks" --entry manifest --candidate-native \
+            --native-allow Read --native-allow Write --native-allow Edit \
             --corpus tests/fixtures/native-hook-differential.json --out "$RUNNER_TEMP/native-hook-differential.json"
+          # The control: a helper stand-in that records its calls outside the
+          # helper allowlist must make the comparison fail, on that case alone.
+          if native/devtools/target/release/agent-guard-devtools cli-differential \
+            --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
+            --scanner "$RUNNER_TEMP/native-bin/gitleaks" --entry manifest --candidate-native \
+            --corpus tests/fixtures/native-hook-helper-control.json --out "$RUNNER_TEMP/native-hook-helper-control.json"; then
+            echo '::error::the helper control found no difference: helper state outside the allowlist is no longer compared'
+            exit 1
+          fi
+          "$RUNNER_TEMP/native-bin/jq" -e '.complete == true and .different_cases == ["helper-unlisted-finding"]' "$RUNNER_TEMP/native-hook-helper-control.json"
           sh tests/native-hook-pin.sh "$PWD/plugins/agent-guard"

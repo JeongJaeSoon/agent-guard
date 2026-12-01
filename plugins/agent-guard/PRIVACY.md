@@ -134,6 +134,13 @@ descriptors: one for the core, one for the CLI if the core leaves the call to
 it. A directory left by a launcher that was killed in between is removed by
 the CLI's run-directory cleanup, as for its own scan input files.
 
+For a `Write` or `Edit` call the native core scans the proposed text
+itself: it writes the text to a file created with mode 0600 in its own run
+directory (made like the CLI's, mode 0700) and deletes the name before
+gitleaks or the helper client starts, which reads it on standard input; the
+scanner's output goes to a second file handled the same way, and the run
+directory is removed when the core exits.
+
 ## Optional warm gitleaks helper
 
 Used once `agent-guard setup --install` or

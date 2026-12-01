@@ -214,6 +214,21 @@ step can be `exec`, which runs a command. Its `env` may set only
 `{{HEX}}` and `{{KEY_BLOCK}}`; the last three are values built at run time
 that a scanner must report, so the corpus itself holds none.
 
+`--candidate-native` turns on `AGENT_GUARD_NATIVE_HOOKS` for the candidate
+and records the line the native core traced for each step; a step's
+`native` field names the line it must trace, and each `--native-allow TOOL`
+requires the core to have answered at least one call of that tool. A core
+that allows a call the CLI does not allow cleanly fails the run. A call the
+core leaves to the CLI after a scan has run the gitleaks helper client twice,
+so the helper's own entries in the state directory (the list in
+[docs/configuration.md](docs/configuration.md#environment-reference)) are
+not compared; any other entry the helper writes is.
+`tests/fixtures/native-hook-helper-control.json` is the control: a helper
+stand-in that records its calls outside that list, which must make the run
+fail. The helper stand-ins also record the arguments and standard input
+the scanner is given, so the core must hand over the bytes the CLI does.
+Both corpora are written by `native/hook-core/corpus.py`.
+
 Before trusting a result, qualify the comparison on the machine at hand: a
 build against itself must report no difference (run it twice), and
 `tests/devtools.sh` shows that a changed message and a changed deny list are
