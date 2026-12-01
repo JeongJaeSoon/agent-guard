@@ -22958,7 +22958,6 @@ hook_post_tool_failure() {
   [ -n "$input" ] || return 0
   # The same switch that turns off masking of successful tool output.
   output_redact_enabled || return 0
-  hook_input_file_write
   # A malformed envelope cannot be inspected, and exit 2 would block nothing:
   # the tool already failed. Pass it through with a diagnostic, unless the
   # reader died partway and left the rest of the event unread, or the check
@@ -22989,14 +22988,20 @@ hook_post_tool_failure() {
   fi
   # The output detectors take the value as a JSON string. An event without an
   # error field is not one this hook knows, so it passes through.
+  # The input file is written after the scanner check, which writes files of
+  # its own, and let go once the two values below are read.
+  hook_input_file_write
   if ! failure_output=$(hook_input_run jq -c '
       .error | if . == null then empty
                elif type == "string" then .
                else tojson end' 2>/dev/null); then
+    hook_input_file_release
     post_tool_failure_unverified "$input" \
       "$PROGRAM: the failed tool output could not be parsed;"
     return 0
   fi
+  failure_tool=$(hook_input_run jq -r '.tool_name // empty' 2>/dev/null)
+  hook_input_file_release
   case "$failure_output" in ''|'""') return 0 ;; esac
   # The detector treats an over-cap value as one whole-leaf secret. That is
   # right for a rewrite, but here it would report an exposure nobody saw.
@@ -23005,10 +23010,9 @@ hook_post_tool_failure() {
       "$PROGRAM: the failed tool output is too large to scan (over $OUTPUT_SCAN_MAX_BYTES bytes), so ask for less at a time, such as a smaller read, head or a file range;"
     return 0
   fi
-  if is_figma_mcp_tool "$(hook_input_run jq -r '.tool_name // empty' 2>/dev/null)"; then
+  if is_figma_mcp_tool "$failure_tool"; then
     failure_output=$(figma_file_key_scan_view "$failure_output")
   fi
-  hook_input_file_release
   failure_bundle=
   if ! failure_bundle=$(detect_output_secret_bundle "$failure_output") \
     || ! classify_secret_bundle "$failure_bundle"; then
