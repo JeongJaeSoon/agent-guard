@@ -29,7 +29,8 @@
       "file_path": "{{REPO}}/notes.md",
       "content": "note line 1\nnote line 2\n"
      }
-    }
+    },
+    "native": "allow"
    }
   ]
  },
@@ -131,7 +132,8 @@
       "file_path": "{{REPO}}/.env",
       "content": "MODE=dev\n"
      }
-    }
+    },
+    "native": "allow"
    }
   ]
  },
@@ -166,7 +168,8 @@
       "old_string": "return x + 1;",
       "new_string": "return x + 2;"
      }
-    }
+    },
+    "native": "allow"
    }
   ]
  },
@@ -603,7 +606,8 @@
       "file_path": "{{REPO}}/\ubb38\uc11c/\uba54\ubaa8.md",
       "content": "# \uba54\ubaa8\n\u65e5\u672c\u8a9e\u306e\u884c\n\ud83d\ude00 \uc774\ubaa8\uc9c0\n"
      }
-    }
+    },
+    "native": "allow"
    }
   ]
  },
@@ -3692,5 +3696,2113 @@
     "deny": true
    }
   ]
+ },
+ {
+  "name": "write-trailing-newlines",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "line one\nline two\n\n\n"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-crlf",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "one\r\ntwo\r\n"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-leading-newlines",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "\n\nafter blank lines"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-tab-escape",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "a\tb\u001b[0m c"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-unicode",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "\ud55c\uae00 \uba54\ubaa8 \ud83d\ude00\n"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-no-path",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "content": "plain text"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-path-key",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-path-null",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": null,
+      "path": "{{REPO}}/go.sum",
+      "content": "plain"
+     }
+    },
+    "native": "defer lockfile"
+   }
+  ]
+ },
+ {
+  "name": "write-empty",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": ""
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-only-newlines",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "\n\n\n"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-null-content",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": null
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-no-content",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-65536",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{TEXT_65536}}"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-65537",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{TEXT_65537}}"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-250000",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{TEXT_250000}}"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-over-input-limit",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{TEXT_270000}}"
+     }
+    },
+    "native": "defer input-size"
+   }
+  ]
+ },
+ {
+  "name": "write-go-sum",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/go.sum",
+      "content": "plain"
+     }
+    },
+    "native": "defer lockfile"
+   }
+  ]
+ },
+ {
+  "name": "write-package-lock",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/package-lock.json",
+      "content": "{}"
+     }
+    },
+    "native": "defer lockfile"
+   }
+  ]
+ },
+ {
+  "name": "write-yarn-lock",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/sub/yarn.lock",
+      "content": "plain"
+     }
+    },
+    "native": "defer lockfile"
+   }
+  ]
+ },
+ {
+  "name": "write-cargo-lock",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "Cargo.lock",
+      "content": "plain"
+     }
+    },
+    "native": "defer lockfile"
+   }
+  ]
+ },
+ {
+  "name": "write-uv-lock",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/uv.lock\n",
+      "content": "plain"
+     }
+    },
+    "native": "defer lockfile"
+   }
+  ]
+ },
+ {
+  "name": "write-lock-like",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/go.sum.bak",
+      "content": "plain"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "write-nul",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "a\u0000b"
+     }
+    },
+    "native": "defer text-bytes"
+   }
+  ]
+ },
+ {
+  "name": "write-number",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": 3
+     }
+    },
+    "native": "defer tool-input"
+   }
+  ]
+ },
+ {
+  "name": "write-true",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": true
+     }
+    },
+    "native": "defer tool-input"
+   }
+  ]
+ },
+ {
+  "name": "write-token",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "token = {{TOKEN}}\n"
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ]
+ },
+ {
+  "name": "write-key-block",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{KEY_BLOCK}}"
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ]
+ },
+ {
+  "name": "write-string-input",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": "{\"file_path\": \"{{REPO}}/a.txt\", \"content\": \"x\"}"
+    },
+    "native": "defer tool-input"
+   }
+  ]
+ },
+ {
+  "name": "edit-clean",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text\n",
+      "old_string": "old"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "edit-empty",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "",
+      "old_string": "old"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "edit-lockfile",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/go.sum",
+      "new_string": "plain",
+      "old_string": "o"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "edit-token",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "{{TOKEN}}",
+      "old_string": "o"
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ]
+ },
+ {
+  "name": "multiedit",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "MultiEdit",
+     "tool_input": {
+      "file_path": "{{REPO}}/a.txt",
+      "edits": [
+       {
+        "old_string": "a",
+        "new_string": "b"
+       }
+      ]
+     }
+    },
+    "native": "defer tool"
+   }
+  ]
+ },
+ {
+  "name": "notebookedit",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "NotebookEdit",
+     "tool_input": {
+      "notebook_path": "{{REPO}}/a.ipynb",
+      "new_source": "x"
+     }
+    },
+    "native": "defer tool"
+   }
+  ]
+ },
+ {
+  "name": "helper-clean",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_LISTED}}"
+  }
+ },
+ {
+  "name": "helper-finding",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{TOKEN}}"
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_LISTED}}"
+  }
+ },
+ {
+  "name": "helper-unlisted-clean",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "helper-off",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "off"
+  }
+ },
+ {
+  "name": "helper-not-executable",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_NOT_EXECUTABLE}}"
+  }
+ },
+ {
+  "name": "helper-missing",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "/nonexistent/agent-guard-scan"
+  }
+ },
+ {
+  "name": "write-trailing-newlines-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "line one\nline two\n\n\n"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-crlf-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "one\r\ntwo\r\n"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-leading-newlines-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "\n\nafter blank lines"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-tab-escape-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "a\tb\u001b[0m c"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-unicode-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "\ud55c\uae00 \uba54\ubaa8 \ud83d\ude00\n"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-no-path-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "content": "plain text"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-path-key-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-empty-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": ""
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-only-newlines-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "\n\n\n"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-null-content-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": null
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-no-content-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-65536-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{TEXT_65536}}"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-65537-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{TEXT_65537}}"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-250000-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{TEXT_250000}}"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "write-lock-like-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/go.sum.bak",
+      "content": "plain"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "edit-clean-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text\n",
+      "old_string": "old"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "edit-empty-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "",
+      "old_string": "old"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
+ },
+ {
+  "name": "edit-lockfile-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/go.sum",
+      "new_string": "plain",
+      "old_string": "o"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  }
  }
 ]

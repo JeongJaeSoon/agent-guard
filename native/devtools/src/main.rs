@@ -102,6 +102,7 @@ const COMMANDS: &[Subcommand] = &[
             "--timeout",
             "--locale",
             "--out",
+            "--native-allow",
         ]),
         flags: &["--names", "--candidate-native"],
         run: parity::differential,

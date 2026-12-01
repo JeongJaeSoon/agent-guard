@@ -50,6 +50,25 @@ const GITLEAKS_MIN_VERSION: &str = "8.30.0";
 const DENY_READ_PATHS: &[u8] =
     include_bytes!("../../../plugins/agent-guard/config/deny-read-paths.txt");
 
+// LOCKFILE_TABLE's names (bin/lib/data-lockfiles.sh): a Write to one is
+// filtered before its scan, which this core does not do.
+const LOCKFILES: [&str; 5] = [
+    "go.sum",
+    "package-lock.json",
+    "yarn.lock",
+    "Cargo.lock",
+    "uv.lock",
+];
+const GITLEAKS_SCAN_FLAGS: [&str; 5] = [
+    "--redact",
+    "--no-banner",
+    "--no-color",
+    "--log-level",
+    "error",
+];
+// A scan still running then is killed, and the call deferred: the CLI scans
+// again within the launcher's budget.
+const SCAN_LIMIT: Duration = Duration::from_secs(1);
 const INPUT_LIMIT: usize = 262_144;
 const DEADLINE: Duration = Duration::from_secs(2);
 const JQ_LIMIT: Duration = Duration::from_secs(1);
@@ -66,7 +85,12 @@ const AUDIT_LIST_LIMIT: usize = 2000;
 extern "C" {
     fn geteuid() -> u32;
     fn access(path: *const c_char, mode: c_int) -> c_int;
+    fn kill(pid: c_int, sig: c_int) -> c_int;
 }
+const SIGKILL: c_int = 9;
+// The scan input and output, each unlinked once open: only an interrupted
+// unlink leaves one, and cleanup removes it with the run directory.
+const SCAN_FILES: [&str; 2] = ["native-scan-input", "native-scan-output"];
 
 type Step<T> = Result<T, &'static str>;
 
@@ -74,6 +98,8 @@ type Step<T> = Result<T, &'static str>;
 static COMMIT: Mutex<bool> = Mutex::new(false);
 static RUNDIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+// The scanner while it runs, so the deadline stops it before deferring.
+static CHILD: Mutex<Option<c_int>> = Mutex::new(None);
 
 fn main() {
     START.get_or_init(std::time::Instant::now);
@@ -82,6 +108,9 @@ fn main() {
         // Held through exit: a commit cannot land between the check and exit.
         let committed = COMMIT.lock();
         if !matches!(committed.as_deref(), Ok(true)) {
+            if let Ok(Some(pid)) = CHILD.lock().as_deref() {
+                unsafe { kill(*pid, SIGKILL) };
+            }
             cleanup();
             trace("defer deadline");
             exit(EXIT_DEFER);
@@ -105,6 +134,9 @@ fn main() {
 fn cleanup() {
     if let Ok(mut guard) = RUNDIR.try_lock() {
         if let Some(dir) = guard.take() {
+            for name in SCAN_FILES {
+                let _ = fs::remove_file(dir.join(name));
+            }
             let _ = fs::remove_dir(dir);
         }
     }
@@ -167,7 +199,7 @@ fn run(args: &[OsString]) -> Step<()> {
     if input.is_empty() || input.len() > INPUT_LIMIT {
         return Err("input-size");
     }
-    let leaves = read_leaves(&input)?;
+    let call = parse_call(&input)?;
 
     let root = plugin_root(&args[1])?;
     let patterns = deny_patterns(&root)?;
@@ -184,9 +216,15 @@ fn run(args: &[OsString]) -> Step<()> {
     let key = make_rundir(&env.tmpdir, uid)?;
     rundir_reap_idle(&env.state_dir, &key, start)?;
     let gitleaks = resolve_gitleaks(&env)?;
-    probe_cache_fresh(&env.state_dir, &gitleaks, start)?;
-    for leaf in &leaves {
-        deny_read_clear(leaf, &env.home, &patterns)?;
+    let version = probe_cache_fresh(&env.state_dir, &gitleaks, start)?;
+    match &call {
+        Call::Read(leaves) => {
+            for leaf in leaves {
+                deny_read_clear(leaf, &env.home, &patterns)?;
+            }
+        }
+        Call::Scan(Some(text)) => scan_clean(&env, &root, &gitleaks, &version, text)?,
+        Call::Scan(None) => {}
     }
     commit(&env.state_dir, uid, start)?;
     cleanup();
@@ -303,19 +341,80 @@ fn read_env() -> Step<Env> {
     })
 }
 
-// The string leaves of tool_input, as check_sensitive_reads reads them with
-// jq -r: a leaf with a newline would be several candidates, so any control
-// character, like any byte outside printable ASCII, defers.
-fn read_leaves(input: &[u8]) -> Step<Vec<String>> {
+enum Call {
+    // The string leaves check_sensitive_reads compares with deny-read-paths.
+    Read(Vec<String>),
+    // The bytes scan_proposed_write gives gitleaks, or None when it scans nothing.
+    Scan(Option<Vec<u8>>),
+}
+
+fn parse_call(input: &[u8]) -> Step<Call> {
     let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
     let obj = value.as_object().ok_or("json-object")?;
-    if obj.get("tool_name").and_then(Value::as_str) != Some("Read") {
+    let tool = obj.get("tool_name").and_then(Value::as_str);
+    if !matches!(tool, Some("Read" | "Write" | "Edit")) {
         return Err("tool");
     }
     let tool_input = obj.get("tool_input").ok_or("tool-input")?;
     if !tool_input.is_object() {
         return Err("tool-input");
     }
+    Ok(match tool {
+        Some("Read") => Call::Read(read_leaves(tool_input)?),
+        Some("Write") => {
+            // scan_file_text_direct filters a lockfile's checksum fields first.
+            if let Some(path) = jq_alternative(tool_input, &["file_path", "path"])? {
+                let path = path.trim_end_matches('\n');
+                if path.contains('\0') {
+                    return Err("path-bytes");
+                }
+                if LOCKFILES.contains(&path.rsplit('/').next().unwrap_or_default()) {
+                    return Err("lockfile");
+                }
+            }
+            Call::Scan(scan_bytes(jq_alternative(tool_input, &["content"])?)?)
+        }
+        _ => Call::Scan(scan_bytes(jq_alternative(tool_input, &["new_string"])?)?),
+    })
+}
+
+// '.tool_input.a // .tool_input.b // empty' read with jq -r: the first value
+// that is neither null nor false. A value of another type would print as JSON
+// text, which this core does not reproduce.
+fn jq_alternative<'a>(tool_input: &'a Value, keys: &[&str]) -> Step<Option<&'a str>> {
+    for key in keys {
+        match tool_input.get(key) {
+            None | Some(Value::Null) | Some(Value::Bool(false)) => continue,
+            Some(Value::String(text)) => return Ok(Some(text)),
+            Some(_) => return Err("tool-input"),
+        }
+    }
+    Ok(None)
+}
+
+// The text a command substitution leaves (every trailing newline removed),
+// then printf '%s\n': nothing when that is empty. A NUL is dropped or warned
+// about by the shell, so it defers.
+fn scan_bytes(text: Option<&str>) -> Step<Option<Vec<u8>>> {
+    let Some(text) = text else {
+        return Ok(None);
+    };
+    if text.contains('\0') {
+        return Err("text-bytes");
+    }
+    let text = text.trim_end_matches('\n');
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.push(b'\n');
+    Ok(Some(bytes))
+}
+
+// The string leaves of tool_input, as check_sensitive_reads reads them with
+// jq -r: a leaf with a newline would be several candidates, so any control
+// character, like any byte outside printable ASCII, defers.
+fn read_leaves(tool_input: &Value) -> Step<Vec<String>> {
     let mut leaves = Vec::new();
     let mut stack = vec![tool_input];
     while let Some(v) = stack.pop() {
@@ -495,6 +594,194 @@ fn jq_accepts(jq: &Path, input: &[u8]) -> Step<()> {
     } else {
         Err("jq")
     }
+}
+
+// gitleaks_scan for hook input: from the run directory this process made and
+// owns, holding no ignore file, through the helper client when the CLI would
+// select one. Only exit 0 with no output is clean; a finding, an error, a
+// signal or a scan past SCAN_LIMIT defers, and the CLI scans and reports.
+fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]) -> Step<()> {
+    let dir = RUNDIR
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+        .ok_or("scan-dir")?;
+    match fs::symlink_metadata(dir.join(".gitleaksignore")) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        _ => return Err("scan-dir"),
+    }
+    let mut input = private_scan_file(&dir, SCAN_FILES[0])?;
+    input.write_all(text).map_err(|_| "scan-file")?;
+    std::io::Seek::rewind(&mut input).map_err(|_| "scan-file")?;
+    let output = private_scan_file(&dir, SCAN_FILES[1])?;
+    // gitleaks_exec: the client takes gitleaks's place, then its arguments.
+    let helper = helper_client(env, root)?;
+    let mut command = std::process::Command::new(helper.as_deref().unwrap_or(Path::new(gitleaks)));
+    if helper.is_some() {
+        command.args(["--gitleaks", gitleaks, "--gitleaks-version", version]);
+        command.args(["--state-dir", &env.state_dir, "--"]);
+    }
+    command
+        .arg("stdin")
+        .args(GITLEAKS_SCAN_FLAGS)
+        .arg("--config")
+        .arg(root.join("config/gitleaks.toml"))
+        .args(["--exit-code", "1"])
+        .current_dir(&dir)
+        .stdin(input)
+        .stdout(output.try_clone().map_err(|_| "scan-file")?)
+        .stderr(output.try_clone().map_err(|_| "scan-file")?);
+    let mut child = {
+        let mut guard = CHILD.lock().map_err(|_| "scan")?;
+        let child = command.spawn().map_err(|_| "scan-start")?;
+        *guard = Some(child.id() as c_int);
+        child
+    };
+    let started = std::time::Instant::now();
+    let status = loop {
+        {
+            // Reaped and forgotten under one lock: the deadline never signals
+            // a process id the system may have given to another process.
+            let mut guard = CHILD.lock().map_err(|_| "scan")?;
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    *guard = None;
+                    break status;
+                }
+                Ok(None) if started.elapsed() < SCAN_LIMIT => {}
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    *guard = None;
+                    return Err("scan-timeout");
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    match status.code() {
+        Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => Ok(()),
+        Some(0) => Err("scan-output"),
+        Some(1) => Err("scan-finding"),
+        _ => Err("scan-status"),
+    }
+}
+
+// A new 0600 file in the run directory, unlinked at once: what it holds
+// leaves with this process.
+fn private_scan_file(dir: &Path, name: &str) -> Step<fs::File> {
+    let path = dir.join(name);
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|_| "scan-file")?;
+    fs::remove_file(&path).map_err(|_| "scan-file")?;
+    Ok(file)
+}
+
+// gitleaks_helper_selected, after the settings the environment check already
+// requires (no AGENT_GUARD_GITLEAKS_BIN, log mode on, a probed version): the
+// client AGENT_GUARD_GITLEAKS_HELPER names when absolute, none for any other
+// non-empty value, else the installed one. A client that is not an executable
+// file leaves gitleaks to run directly.
+fn helper_client(env: &Env, root: &Path) -> Step<Option<PathBuf>> {
+    let client = match std::env::var_os("AGENT_GUARD_GITLEAKS_HELPER") {
+        Some(value) if !value.is_empty() => {
+            if !value.as_bytes().starts_with(b"/") {
+                return Ok(None);
+            }
+            PathBuf::from(value)
+        }
+        _ => match helper_installed(env, root)? {
+            Some(client) => client,
+            None => return Ok(None),
+        },
+    };
+    // A client named relative to the hook's directory is run as it resolves
+    // from there; this core does not.
+    if !client.is_absolute() {
+        return Err("helper-path");
+    }
+    let file = fs::metadata(&client).is_ok_and(|m| m.is_file());
+    Ok((file && executable(&client)).then_some(client))
+}
+
+// gitleaks_helper_installed: the client beside the private gitleaks when the
+// checksums its install recorded are the ones config/gitleaks-helper.sha256
+// pins for this platform (aarch64-apple-darwin, the only one with a core).
+fn helper_installed(env: &Env, root: &Path) -> Step<Option<PathBuf>> {
+    let dir = Path::new(&env.gitleaks_dir).join("gitleaks-helper");
+    let client = dir.join("agent-guard-scan");
+    let pins = root.join("config/gitleaks-helper.sha256");
+    let is_file = |path: &Path| fs::metadata(path).is_ok_and(|m| m.is_file());
+    if !is_file(&client) || !is_file(&dir.join("SHA256SUMS")) || !is_file(&pins) {
+        return Ok(None);
+    }
+    let Ok(sums) = fs::read(dir.join("SHA256SUMS")) else {
+        return Ok(None);
+    };
+    // Two reads, each needing its newline.
+    let mut lines = sums.split(|b| *b == b'\n');
+    let (Some(helper), Some(scan)) = (lines.next(), lines.next()) else {
+        return Ok(None);
+    };
+    if sums.iter().filter(|b| **b == b'\n').count() < 2 {
+        return Ok(None);
+    }
+    // A line ending in two spaces and NAME gives the text before its first
+    // two spaces.
+    let sum = |line: &[u8], name: &[u8]| -> Option<Vec<u8>> {
+        let suffix = [b"  ".as_slice(), name].concat();
+        if !line.ends_with(&suffix) {
+            return None;
+        }
+        let end = line.windows(2).position(|w| w == b"  ")?;
+        Some(line[..end].to_vec())
+    };
+    let (Some(helper), Some(scan)) = (
+        sum(helper, b"agent-guard-gitleaks-helper"),
+        sum(scan, b"agent-guard-scan"),
+    ) else {
+        return Ok(None);
+    };
+    // The shell counts characters in the locale: only ASCII is certain.
+    if !helper.is_ascii() || !scan.is_ascii() {
+        return Err("helper-sums");
+    }
+    if helper.len() != 64 || scan.len() != 64 {
+        return Ok(None);
+    }
+    let Ok(pinned) = fs::read(&pins) else {
+        return Ok(None);
+    };
+    // read in a loop drops a last line with no newline.
+    let complete = match pinned.iter().rposition(|b| *b == b'\n') {
+        Some(end) => &pinned[..end],
+        None => return Ok(None),
+    };
+    let helper_suffix = b"/agent-guard-gitleaks-helper";
+    let lead = [helper.as_slice(), b"  "].concat();
+    let mut target: Vec<u8> = Vec::new();
+    let mut matched: Vec<u8> = Vec::new();
+    for line in complete.split(|b| *b == b'\n') {
+        if line.starts_with(&lead)
+            && line.len() >= lead.len() + helper_suffix.len()
+            && line.ends_with(helper_suffix)
+        {
+            // The text after the first two spaces, less the helper's name.
+            let start = line.windows(2).position(|w| w == b"  ").unwrap_or(0) + 2;
+            let rest = &line[start..];
+            target = rest[..rest.len() - helper_suffix.len()].to_vec();
+        } else if !target.is_empty()
+            && line == [scan.as_slice(), b"  ", &target, b"/agent-guard-scan"].concat()
+        {
+            matched = target.clone();
+        }
+    }
+    Ok((matched == b"aarch64-apple-darwin").then_some(client))
 }
 
 fn bsd_mode_owner_ok(meta: &fs::Metadata, uid: u32, mode: u32) -> bool {
@@ -681,7 +968,7 @@ fn resolve_gitleaks(env: &Env) -> Step<String> {
 }
 
 // gitleaks_probe_cache_lookup: defers unless the cached probe answers.
-fn probe_cache_fresh(state_dir: &str, bin: &str, start: u64) -> Step<()> {
+fn probe_cache_fresh(state_dir: &str, bin: &str, start: u64) -> Step<String> {
     let mut real = bin.to_string();
     let mut hops = 0;
     while fs::symlink_metadata(&real)
@@ -762,7 +1049,8 @@ fn probe_cache_fresh(state_dir: &str, bin: &str, start: u64) -> Step<()> {
     if t > start || start - t >= STATE_CACHE_TTL_SECONDS {
         return Err("probe-stale");
     }
-    Ok(())
+    // GITLEAKS_PROBE_VERSION: digits and dots, as version_at_least checked.
+    Ok(String::from_utf8_lossy(v).into_owned())
 }
 
 // semver_at_least on plain dotted numbers; any other shape defers.
@@ -1110,6 +1398,233 @@ mod tests {
         fs::write(root.join("bin/agent-guard"), next).unwrap();
         assert_eq!(plugin_root(root.as_os_str()), Err("root-bin"));
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_lockfile_names_are_the_cli_table() {
+        let (_, data) = CLI_LIB
+            .iter()
+            .find(|(name, _)| *name == "data-lockfiles.sh")
+            .unwrap();
+        let text = String::from_utf8_lossy(data);
+        let table = text.split("LOCKFILE_TABLE='").nth(1).unwrap();
+        let table = &table[..table.find('\'').unwrap()];
+        let names: Vec<&str> = table
+            .lines()
+            .map(|row| row.split(' ').next().unwrap())
+            .collect();
+        assert_eq!(names, LOCKFILES);
+    }
+
+    #[test]
+    fn scan_bytes_like_the_shell() {
+        let bytes = |text: &str| scan_bytes(Some(text));
+        assert_eq!(bytes("a\n\n\n"), Ok(Some(b"a\n".to_vec())));
+        assert_eq!(bytes("a\r\n"), Ok(Some(b"a\r\n".to_vec())));
+        assert_eq!(bytes("\n a \n"), Ok(Some(b"\n a \n".to_vec())));
+        assert_eq!(bytes("\t\x1bx"), Ok(Some(b"\t\x1bx\n".to_vec())));
+        assert_eq!(bytes(""), Ok(None));
+        assert_eq!(bytes("\n\n"), Ok(None));
+        assert_eq!(bytes("a\0b"), Err("text-bytes"));
+        assert_eq!(scan_bytes(None), Ok(None));
+    }
+
+    #[test]
+    fn alternatives_like_jq() {
+        let value = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        let keys = ["file_path", "path"];
+        let pick =
+            |text: &str| jq_alternative(&value(text), &keys).map(|found| found.map(str::to_owned));
+        assert_eq!(
+            pick(r#"{"file_path":"a","path":"b"}"#),
+            Ok(Some("a".into()))
+        );
+        assert_eq!(
+            pick(r#"{"file_path":null,"path":"b"}"#),
+            Ok(Some("b".into()))
+        );
+        assert_eq!(
+            pick(r#"{"file_path":false,"path":"b"}"#),
+            Ok(Some("b".into()))
+        );
+        assert_eq!(pick(r#"{"file_path":"","path":"b"}"#), Ok(Some("".into())));
+        assert_eq!(pick(r#"{"file_path":1}"#), Err("tool-input"));
+        assert_eq!(pick(r#"{"file_path":true}"#), Err("tool-input"));
+        assert_eq!(pick(r#"{"file_path":["a"]}"#), Err("tool-input"));
+        assert_eq!(pick(r#"{}"#), Ok(None));
+    }
+
+    #[test]
+    fn calls_the_core_scans() {
+        let call = |text: &str| parse_call(text.as_bytes());
+        let scanned = |text: &str| match call(text) {
+            Ok(Call::Scan(bytes)) => Ok(bytes),
+            Ok(Call::Read(_)) => Err("read"),
+            Err(reason) => Err(reason),
+        };
+        assert_eq!(
+            scanned(
+                r#"{"tool_name":"Write","tool_input":{"file_path":"/r/a.md","content":"x\n"}}"#
+            ),
+            Ok(Some(b"x\n".to_vec()))
+        );
+        assert_eq!(
+            scanned(
+                r#"{"tool_name":"Edit","tool_input":{"file_path":"/r/a.md","new_string":"y"}}"#
+            ),
+            Ok(Some(b"y\n".to_vec()))
+        );
+        // Every lockfile name, also with the newlines a substitution removes;
+        // an Edit is not filtered and is scanned as it is.
+        for name in LOCKFILES {
+            let write = format!(
+                r#"{{"tool_name":"Write","tool_input":{{"file_path":"/r/{name}\n","content":"x"}}}}"#
+            );
+            assert_eq!(scanned(&write), Err("lockfile"));
+            let edit = write
+                .replace("Write", "Edit")
+                .replace("content", "new_string");
+            assert_eq!(scanned(&edit), Ok(Some(b"x\n".to_vec())));
+        }
+        assert_eq!(
+            scanned(r#"{"tool_name":"Write","tool_input":{"path":"go.sum","content":"x"}}"#),
+            Err("lockfile")
+        );
+        assert_eq!(
+            scanned(
+                r#"{"tool_name":"Write","tool_input":{"file_path":"/r/go.sum.txt","content":"x"}}"#
+            ),
+            Ok(Some(b"x\n".to_vec()))
+        );
+        // A JSON escape of NUL in the path.
+        let nul = [
+            r#"{"tool_name":"Write","tool_input":{"file_path":"/r/a"#,
+            "\\",
+            r#"u0000","content":"x"}}"#,
+        ]
+        .concat();
+        assert_eq!(scanned(&nul), Err("path-bytes"));
+        assert_eq!(
+            scanned(r#"{"tool_name":"Write","tool_input":{"file_path":"/r/a","content":null}}"#),
+            Ok(None)
+        );
+        assert_eq!(
+            scanned(r#"{"tool_name":"Write","tool_input":{"content":3}}"#),
+            Err("tool-input")
+        );
+        for tool in ["MultiEdit", "NotebookEdit", "apply_patch", "Grep"] {
+            let text = format!(r#"{{"tool_name":"{tool}","tool_input":{{"new_string":"x"}}}}"#);
+            assert_eq!(scanned(&text), Err("tool"));
+        }
+        assert_eq!(
+            scanned(r#"{"tool_name":"Write","tool_input":"{\"content\":\"x\"}"}"#),
+            Err("tool-input")
+        );
+    }
+
+    #[test]
+    fn only_a_pinned_helper_for_this_platform_is_installed() {
+        let root = fresh_dir("helper-root");
+        let bin = fresh_dir("helper-bin");
+        let dir = bin.join("gitleaks-helper");
+        fs::create_dir_all(root.join("config")).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("agent-guard-scan"), b"").unwrap();
+        let env = Env {
+            home: "/nonexistent".into(),
+            path: b"/usr/bin".to_vec(),
+            state_dir: "/nonexistent/state".into(),
+            tmpdir: "/tmp".into(),
+            gitleaks_dir: bin.display().to_string(),
+        };
+        let (h, c) = ("a".repeat(64), "b".repeat(64));
+        let sums = format!("{h}  agent-guard-gitleaks-helper\n{c}  agent-guard-scan\n");
+        let pins = |target: &str| {
+            format!(
+                "{h}  x86_64-unknown-linux-musl/agent-guard-gitleaks-helper\n{h}  {target}/agent-guard-gitleaks-helper\n{c}  {target}/agent-guard-scan\n"
+            )
+        };
+        let installed = |sums: &str, pins: &str| {
+            fs::write(dir.join("SHA256SUMS"), sums).unwrap();
+            fs::write(root.join("config/gitleaks-helper.sha256"), pins).unwrap();
+            helper_installed(&env, &root)
+        };
+        let client = Some(dir.join("agent-guard-scan"));
+        assert_eq!(
+            installed(&sums, &pins("aarch64-apple-darwin")),
+            Ok(client.clone())
+        );
+        // Another platform's helper, a last line with no newline, or a sum
+        // of another length: not installed.
+        assert_eq!(
+            installed(&sums, &pins("x86_64-unknown-linux-musl")),
+            Ok(None)
+        );
+        let cut = pins("aarch64-apple-darwin");
+        assert_eq!(installed(&sums, cut.trim_end_matches('\n')), Ok(None));
+        assert_eq!(installed(sums.trim_end_matches('\n'), &cut), Ok(None));
+        let short = sums.replacen(&h, &h[1..], 1);
+        assert_eq!(installed(&short, &cut.replace(&h, &h[1..])), Ok(None));
+        // A sum the shell would count in characters defers.
+        let wide = sums.replacen(&h, &format!("{}\u{e9}", &h[2..]), 1);
+        assert_eq!(installed(&wide, &cut), Err("helper-sums"));
+        // The client must be named after the helper line of the same target.
+        let swapped = format!(
+            "{c}  aarch64-apple-darwin/agent-guard-scan\n{h}  aarch64-apple-darwin/agent-guard-gitleaks-helper\n"
+        );
+        assert_eq!(installed(&sums, &swapped), Ok(None));
+        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&bin).unwrap();
+    }
+
+    #[test]
+    fn only_an_exit_0_with_no_output_is_clean() {
+        let root = fresh_dir("scan-root");
+        let bin = fresh_dir("scan-bin");
+        let run = fresh_dir("scan-run");
+        let env = Env {
+            home: "/nonexistent".into(),
+            path: b"/usr/bin:/bin".to_vec(),
+            state_dir: "/nonexistent/state".into(),
+            tmpdir: "/tmp".into(),
+            gitleaks_dir: bin.display().to_string(),
+        };
+        *RUNDIR.lock().unwrap() = Some(run.clone());
+        let scanner = bin.join("gitleaks");
+        let verdict = |body: &str| {
+            fs::write(&scanner, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&scanner, fs::Permissions::from_mode(0o755)).unwrap();
+            scan_clean(&env, &root, scanner.to_str().unwrap(), "8.30.1", b"x\n")
+        };
+        // The scanner reads its input, from the run directory, with the CLI's
+        // arguments.
+        let expected = format!(
+            "stdin --redact --no-banner --no-color --log-level error --config {}/config/gitleaks.toml --exit-code 1",
+            root.display()
+        );
+        let check = format!(
+            r#"[ "$(cat)" = x ] && [ "$(pwd -P)" = "$(cd {} && pwd -P)" ] && [ "$*" = "{expected}" ]"#,
+            run.display()
+        );
+        assert_eq!(verdict(&check), Ok(()));
+        assert_eq!(verdict("exit 1"), Err("scan-finding"));
+        assert_eq!(verdict("echo note >&2"), Err("scan-output"));
+        assert_eq!(verdict("exit 2"), Err("scan-status"));
+        assert_eq!(verdict("kill -9 $$"), Err("scan-status"));
+        let started = std::time::Instant::now();
+        assert_eq!(verdict("exec sleep 5"), Err("scan-timeout"));
+        assert!(started.elapsed() < Duration::from_secs(3));
+        // An ignore file in the run directory: no scan.
+        fs::write(run.join(".gitleaksignore"), b"").unwrap();
+        assert_eq!(verdict("exit 0"), Err("scan-dir"));
+        fs::remove_file(run.join(".gitleaksignore")).unwrap();
+        // Nothing is left in the run directory, and no child is recorded.
+        assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
+        assert!(CHILD.lock().unwrap().is_none());
+        *RUNDIR.lock().unwrap() = None;
+        for dir in [&root, &bin, &run] {
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

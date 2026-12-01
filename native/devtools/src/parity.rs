@@ -10,7 +10,8 @@ use std::path::Path;
 // the comparison. Everything else is compared byte for byte.
 const UNSTABLE: &[&str] = &[
     "audit events: run_id, time and duration_seconds, and the event file's name",
-    "the CLI's cache files in the state directory (gitleaks-probe, gitleaks-clean, deny-path-regex, gitleaks-helper): content, and in their names every run of digits and every run of 8 or more hexadecimal characters (times, file identities, hashes)",
+    "the CLI's cache files in the state directory (gitleaks-probe, gitleaks-clean, deny-path-regex): content, and in their names every run of digits and every run of 8 or more hexadecimal characters (times, file identities, hashes)",
+    "the gitleaks helper's own state, which a call the native core defers after a scan may change too: the directory gitleaks-helper in the state directory and the <key>.sock, <key>.lock, <key>.spawn and <key>.unsupported entries in it (key: 20 lowercase hexadecimal characters); any other entry there is compared",
     "inside the repository's .git: content of the logs and the objects (the logs hold times; an object is named by its content), and the index beyond what git ls-files --stage -v lists (file times and sizes)",
     "the warning directory: the user number in its name, and a line of digits only in a marker (the time it was written)",
     "each side's own plugin root in output, read as one placeholder",
@@ -174,11 +175,10 @@ fn scanner_directory(bin: &Path) -> Result<Vec<Listed>> {
 
 /// How one path is compared, and the label the report may show for it.
 fn change(path: &str, entry: &Entry) -> Change {
-    const CACHES: [&str; 4] = [
+    const CACHES: [&str; 3] = [
         "s/agent-guard/gitleaks-probe",
         "s/agent-guard/gitleaks-clean/",
         "s/agent-guard/deny-path-regex-",
-        "s/agent-guard/gitleaks-helper/",
     ];
     // The logs hold times; an object is named by its content.
     const GIT_VOLATILE: [&str; 2] = ["repo/.git/logs/", "repo/.git/objects/"];
@@ -309,14 +309,35 @@ fn clear(base: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The gitleaks helper's own state (its socket directory and, per key, the
+/// socket, lock, spawn and unsupported marks): the helper client the native
+/// core runs may change it before the core defers, and the CLI then runs the
+/// client again. Nothing else the helper or a step leaves is excused.
+fn helper_owned(path: &str) -> bool {
+    match path.strip_prefix("s/agent-guard/gitleaks-helper/") {
+        Some("") => true,
+        Some(name) => name.split_once('.').is_some_and(|(key, kind)| {
+            key.len() == 20
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                && ["sock", "lock", "spawn", "unsupported"].contains(&kind)
+        }),
+        None => false,
+    }
+}
+
 /// What one step changed, in a fixed order.
 fn transition(before: &BTreeMap<String, Entry>, after: &BTreeMap<String, Entry>) -> Vec<Change> {
     let mut out: Vec<Change> = after
         .iter()
-        .filter(|(path, entry)| before.get(*path) != Some(entry))
+        .filter(|(path, entry)| !helper_owned(path) && before.get(*path) != Some(entry))
         .map(|(path, entry)| change(path, entry))
         .collect();
-    for path in before.keys().filter(|path| !after.contains_key(*path)) {
+    for path in before
+        .keys()
+        .filter(|path| !helper_owned(path) && !after.contains_key(*path))
+    {
         out.push(("removed", change(path, &(0, Vec::new())).1, 0, Vec::new()));
     }
     out.sort();
@@ -600,11 +621,36 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     let bin = sandbox.base.join("bin");
     std::fs::create_dir(&bin)?;
     std::fs::copy(&scanner, bin.join("gitleaks"))?;
+    // Stand-ins for the gitleaks helper client a case may name in
+    // AGENT_GUARD_GITLEAKS_HELPER: each records a call in a file of the
+    // helper's state directory, then runs the gitleaks it was given. The
+    // listed one writes a file the helper owns; the unlisted one a file it
+    // does not, which a comparison must show; the last cannot be run.
+    let mut stubs = Vec::new();
+    for (name, file, mode) in [
+        ("helper-listed", "0123456789abcdef0123.spawn", 0o755),
+        ("helper-unlisted", "other", 0o755),
+        ("helper-not-executable", "0123456789abcdef0123.spawn", 0o644),
+    ] {
+        use std::os::unix::fs::PermissionsExt;
+        let path = bin.join(name);
+        std::fs::write(&path, HELPER_STUB.replace("{FILE}", file))?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
+        stubs.push(path.display().to_string());
+    }
     let installed = scanner_directory(&bin)?;
     // Asked before any step: a side may leave no repository to ask from.
     let scanner_version =
         sandbox.version(&[&bin.join("gitleaks").display().to_string(), "version"])?;
     let digest = |label: &str| format!("{:x}", Sha256::digest(label));
+    let filler = |length: usize| -> String {
+        "plain words of a long note
+"
+        .chars()
+        .cycle()
+        .take(length)
+        .collect()
+    };
     let vars = [
         ("{{REPO}}", sandbox.repo.clone()),
         ("{{KEY_BLOCK}}", key_block()),
@@ -613,6 +659,14 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             format!("{}{}", "ghp_", &digest("synthetic token")[..36]),
         ),
         ("{{HEX}}", digest("synthetic value")[..40].to_owned()),
+        // Long plain texts of an exact length, for the size limits of a hook input.
+        ("{{TEXT_65536}}", filler(65536)),
+        ("{{TEXT_65537}}", filler(65537)),
+        ("{{TEXT_250000}}", filler(250_000)),
+        ("{{TEXT_270000}}", filler(270_000)),
+        ("{{HELPER_LISTED}}", stubs[0].clone()),
+        ("{{HELPER_UNLISTED}}", stubs[1].clone()),
+        ("{{HELPER_NOT_EXECUTABLE}}", stubs[2].clone()),
     ];
     // The whole corpus is checked before anything runs.
     let mut cases = Vec::new();
@@ -641,6 +695,14 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 }),
                 invalid("deny is true, false or the reason the native core defers"),
             )?;
+            ensure(
+                step.get("native").is_none_or(|native| {
+                    native.as_str().is_some_and(|line| {
+                        !line.is_empty() && line.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+                    })
+                }),
+                invalid("native is the line the native core traces: allow or defer REASON"),
+            )?;
         }
         for (field, key_ok) in [("env", true), ("files", false)] {
             let fields = case.get(field).map(|v| v.as_object().ok_or(()));
@@ -650,7 +712,10 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 Some(Ok(fields)) => fields.iter().all(|(key, value)| {
                     value.is_string()
                         && if key_ok {
-                            setting_ok(key, value.as_str().unwrap_or_default())
+                            let value = value.as_str().unwrap_or_default();
+                            setting_ok(key, value)
+                                || key == "AGENT_GUARD_GITLEAKS_HELPER"
+                                    && stubs.iter().any(|s| s == value)
                         } else {
                             !key.starts_with('/') && !key.split('/').any(|part| part == "..")
                         }
@@ -792,6 +857,15 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     let mut deny_missed = 0;
     let mut deny_unchecked = 0;
     let mut deny_reasons: BTreeMap<String, usize> = BTreeMap::new();
+    // Steps the corpus marks "native" with the line the core must trace, and
+    // those where it traced another.
+    let mut native_expected = 0;
+    let mut native_unexpected = 0;
+    // Calls the core answered, by tool, and those the baseline did not pass
+    // cleanly (any status but 0, or any output): an answer is only ever a
+    // silent pass.
+    let mut allow_by_tool: BTreeMap<String, usize> = BTreeMap::new();
+    let mut allowed_unclean = 0;
     // A step that cannot run ends the comparison; the report then says it is
     // incomplete instead of leaving an earlier result in place.
     let mut aborted = Value::Null;
@@ -851,6 +925,18 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 } else {
                     deny_decided += 1;
                 }
+            }
+            if let Some(line) = case["steps"][index]["native"].as_str() {
+                native_expected += 1;
+                native_unexpected += usize::from(b.native != [line]);
+            }
+            if b.native.iter().any(|line| line == "allow") {
+                let tool = case["steps"][index]["input"]["tool_name"]
+                    .as_str()
+                    .unwrap_or("other");
+                *allow_by_tool.entry(tool.to_owned()).or_insert(0) += 1;
+                allowed_unclean +=
+                    usize::from(a.status != 0 || !a.stdout.is_empty() || !a.stderr.is_empty());
             }
             for line in &b.native {
                 match line.strip_prefix("defer ") {
@@ -942,7 +1028,8 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         "aborted": aborted,
         "differences": different.len(),
         "different_cases": different,
-        "native": {"allow": native_allow, "defer": native_defer},
+        "native": {"allow": native_allow, "allow_by_tool": allow_by_tool, "allowed_unclean": allowed_unclean, "defer": native_defer},
+        "native_expected": {"steps": native_expected, "unexpected": native_unexpected},
         "native_on_deny_matches": {"steps": deny_steps, "deferred": deny_deferred, "decided": deny_decided, "untraced": deny_untraced},
         "expected_deny": {"steps": expected_deny, "missed": deny_missed, "not_deferred_as_expected": deny_unchecked, "native_reasons": deny_reasons},
     });
@@ -987,9 +1074,48 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             deny_untraced == 0,
             "a call the baseline blocked on a deny match left no native trace",
         )?;
+        ensure(
+            allowed_unclean == 0,
+            "the native core answered a call the baseline did not pass silently",
+        )?;
+        ensure(
+            native_unexpected == 0,
+            "the native core traced another line than a step marks native",
+        )?;
+        // Each tool named must have been answered at least once: a corpus
+        // where only Read is answered must not pass for Write.
+        for tool in args.all("--native-allow") {
+            ensure(
+                allow_by_tool.get(&tool).is_some_and(|n| *n > 0),
+                format!("the native core answered no {tool} call"),
+            )?;
+        }
     }
     Ok(())
 }
+
+/// The helper client stand-in: a call leaves a line in {FILE} of the
+/// helper's state directory, then the given gitleaks scans.
+const HELPER_STUB: &str = r#"#!/bin/sh
+# Every argument, a path as its last part (each side has its own plugin root
+# and state directory), in the order the caller gave them.
+all=$(for arg do printf ' %s' "${arg##*/}"; done)
+bin= state=
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --gitleaks) bin=$2; shift 2 ;;
+    --gitleaks-version) shift 2 ;;
+    --state-dir) state=$2; shift 2 ;;
+    --) shift; break ;;
+    *) exit 2 ;;
+  esac
+done
+[ -n "$bin" ] && [ -n "$state" ] || exit 2
+record=$state/gitleaks-helper/{FILE}
+mkdir -p "$state/gitleaks-helper" && printf 'call%s\n' "$all" >>"$record" || exit 2
+# Then the bytes on standard input as they reach the scanner.
+tee -a "$record" | "$bin" "$@"
+"#;
 
 /// What the CLI prints when a deny-read-paths match blocks a call; the tests
 /// of the read path expect the first.
@@ -1013,6 +1139,31 @@ mod tests {
         assert!(!setting_ok("AGENT_GUARD_X", "/nonexistent/../tmp"));
         assert!(!setting_ok("AGENT_GUARD_X", "rel/a"));
         assert!(!setting_ok("HOME", "x"));
+    }
+
+    #[test]
+    fn only_the_helpers_own_entries_are_excused() {
+        for path in [
+            "s/agent-guard/gitleaks-helper/",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef0123.sock",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef0123.lock",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef0123.spawn",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef0123.unsupported",
+        ] {
+            assert!(helper_owned(path), "{path}");
+        }
+        for path in [
+            "s/agent-guard/gitleaks-helper/other",
+            "s/agent-guard/gitleaks-helper/0123456789ABCDEF0123.sock",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef012.sock",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef0123.log",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef0123.sock/x",
+            "s/agent-guard/gitleaks-helper",
+            "s/agent-guard/event-1",
+            "t/gitleaks-helper/0123456789abcdef0123.sock",
+        ] {
+            assert!(!helper_owned(path), "{path}");
+        }
     }
     #[test]
     fn names_lose_only_what_changes_between_runs() {
