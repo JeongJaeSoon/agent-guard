@@ -5583,7 +5583,7 @@
   {
     "id": "post-tool-failure-object-check-signal",
     "rule": "hook_post_tool_failure: an object check that died by a signal is not a malformed event",
-    "old": "  if [ \"$hptf_object\" -gt 128 ]; then\n    post_tool_failure_unverified \"$input\" \\\n      \"$PROGRAM: a process checking the hook input died by a signal;\"\n    return 0\n  fi\n",
+    "old": "  if [ \"$hptf_object\" -gt 128 ]; then\n    post_tool_failure_unverified \"$input\" \\\n      \"$PROGRAM: a process checking the hook input died by a signal, or the input could not be written to a private file;\"\n    return 0\n  fi\n",
     "new": "",
     "tests": [
       "tests/hook-extract-signal.sh"

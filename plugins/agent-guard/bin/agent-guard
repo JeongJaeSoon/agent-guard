@@ -22918,7 +22918,7 @@ hook_post_tool_failure() {
   fi
   if [ "$hptf_object" -gt 128 ]; then
     post_tool_failure_unverified "$input" \
-      "$PROGRAM: a process checking the hook input died by a signal;"
+      "$PROGRAM: a process checking the hook input died by a signal, or the input could not be written to a private file;"
     return 0
   fi
   if [ "$hptf_object" -ne 0 ]; then
