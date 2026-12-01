@@ -7,6 +7,11 @@ CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-probe-completion.XXXXXX")
 trap 'rm -rf "$CASE"' 0
 mkdir -p "$CASE/plugin/bin" "$CASE/scanner"
 cp -R "$ROOT/plugins/agent-guard/config" "$CASE/plugin/"
+probe_source=${PROBE_COMPLETION_SOURCE:-$ROOT/plugins/agent-guard/bin/agent-guard}
+cp "$probe_source" "$CASE/plugin/bin/agent-guard"
+chmod +x "$CASE/plugin/bin/agent-guard"
+cp -R "$(dirname -- "$probe_source")/lib" "$CASE/plugin/bin/lib"
+# probe_gitleaks is in the gitleaks module.
 awk '
   /  wait "\$AG_GITLEAKS_PROBE_PID" 2>\/dev\/null$/ { waiting = 1 }
   { print }
@@ -16,10 +21,7 @@ awk '
     count++
   }
   END { if (count != 1) exit 1 }
-' "${PROBE_COMPLETION_SOURCE:-$ROOT/plugins/agent-guard/bin/agent-guard}" >"$CASE/plugin/bin/agent-guard"
-chmod +x "$CASE/plugin/bin/agent-guard"
-probe_source=${PROBE_COMPLETION_SOURCE:-$ROOT/plugins/agent-guard/bin/agent-guard}
-cp -R "$(dirname -- "$probe_source")/lib" "$CASE/plugin/bin/lib"
+' "$(dirname -- "$probe_source")/lib/gitleaks.sh" >"$CASE/plugin/bin/lib/gitleaks.sh"
 cat >"$CASE/scanner/gitleaks" <<'SCANNER'
 #!/bin/sh
 case "${1:-}" in
