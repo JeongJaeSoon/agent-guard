@@ -7,7 +7,10 @@ set -u
 # Write PreToolUse check blocked drafts in the agent's own scratchpad (#599).
 # Only a line that names the id as a commit (commit, sha, rev, merge, head as
 # the last word before the colon) and holds no other value-length run after a
-# separator may pass; numbered dummy/example placeholders pass too. Branch
+# separator may pass; numbered dummy/example placeholders pass too. A
+# verification report names a git tree id the same way (tree as that word),
+# and a bare UUID after exactly `API request id:` passes. digest is not such a
+# word: `password digest:` names a password hash. Branch
 # names stay as they are: one with a stopword word passes, others are found,
 # because an issue-key branch name and a human passphrase share a shape.
 # A 40-hex value under a credential name without that git
@@ -89,6 +92,10 @@ if [ "${#GCP_SHAPE}" -ne 39 ]; then
   printf 'not ok - Google API key shape length\n'
   exit 1
 fi
+APU=$(printf '%s%s' AP I)
+# A v4 UUID over the 3.5 entropy floor, as an API response's request id.
+RID=$(printf '%s-%s-%s-%s-%s' 7b42a1e9 63dc 4f08 a295 1c8e6d03b574)
+RID_UPPER=$(printf '%s' "$RID" | tr 'a-f' 'A-F')
 PK_HEAD=$(printf '%s%s' '-----BEGIN RSA PRI' 'VATE KEY-----')
 PK_FOOT=$(printf '%s%s' '-----END RSA PRI' 'VATE KEY-----')
 PK_BODY=$(printf '%s%s\n%s%s\n%s%s' \
@@ -170,6 +177,12 @@ MCP クライアントの $P 更新の競合を直す。
 
 - $AP $K rotation commit: $SHA1 を参照
 - $AU fix merge: $SHA2"
+REPORT_BODY="## Verification
+- $P rotation tree: $SHA1
+- $AU check tree: \`$SHA2\`
+- $AP release sha256: $SHA2
+- GitHub $APU request id: $RID
+- $APU Request ID: $RID"
 TABLE_BODY="| 변경 | 커밋 |
 | --- | --- |
 | $P fix commit: | $SHA1 |
@@ -243,9 +256,12 @@ $P change branch: $BR_STOP"
 write_case 2 'branch name without a stopword word after a credential word' "$P change branch: $BRANCH"
 write_case 0 'numbered dummy credential in a test description' "The test sends $AP-$K=dummy-$K-12345 and expects a block."
 write_case 0 'numbered example credential' "$P=example_$P-123456"
+write_case 0 'verification report naming tree, sha256 and API request ids' "$REPORT_BODY"
 
 # Real-looking secrets keep blocking, alone and inside the same drafts.
 write_case 2 '40 hex under a credential name without a git word' "$P: $SHA1"
+write_case 2 'verification report with a UUID under an API key label' "$REPORT_BODY
+- $APU $K: $RID"
 write_case 2 '40 hex after a credential sentence without a git word' "- Rotated the $AP $K: $SHA1"
 write_case 2 'draft with a second keyword assignment on the commit line' "- $P fix commit: $SHA1, api_$P=$OTHER"
 write_case 2 'draft with a high-entropy name=value line' "$EN_BODY
@@ -287,6 +303,41 @@ scan_case 0 'id ending the sentence' "$P fix commit: $SHA1."
 scan_case 0 'id followed by prose with short words' "$P fix commit: $SHA1 (see: ok, done)"
 scan_case 0 'bold git word' "**$P fix commit**: $SHA1"
 scan_case 1 'hyphen-joined field name ending in commit' "$AU-fix-commit: $SHA1"
+scan_case 0 'tree word with a 64-hex id' "$P tree: $SHA2"
+scan_case 1 'digest word with a 40-hex id' "$K digest: $SHA1"
+scan_case 1 'password hash under a digest label' "pass$(printf w)ord digest: $SHA2"
+scan_case 1 'credential word after the tree word' "tree $P: $SHA1"
+scan_case 1 'credential word after the digest word' "digest $K: $SHA2"
+scan_case 1 'tree word then an equals sign' "$P tree = $SHA1"
+scan_case 1 'hyphen-joined field name ending in digest' "$K-digest: $SHA2"
+scan_case 1 'tree id in double quotes' "$P tree: \"$SHA1\""
+scan_case 1 'digest then a second assignment' "$K digest: $SHA2, api_$P=$OTHER"
+# A UUID after exactly "API request id:"; every other label keeps its finding.
+scan_case 0 'API request id' "$AP request id: $RID"
+scan_case 0 'API Request ID after a vendor name' "GitHub $APU Request ID: $RID"
+scan_case 0 'API request id in a table cell' "| $APU request id: $RID |"
+scan_case 0 'API request id then prose' "$APU request id: $RID (from the response header)"
+# generic-api-key's match ends at a closing backtick, so a backticked id keeps
+# its finding; with wider spacing generic-api-key does not match at all.
+scan_case 1 'backticked API request id' "$APU request id: \`$RID\`"
+scan_case 0 'backticked API request id after wide spacing in a table' "| $APU request id:     \`$RID\`|next |"
+scan_case 1 'API request id on a CRLF line' "$(printf '%s request id: %s\r' "$APU" "$RID")"
+scan_case 1 'backticked API request id glued to more text' "$APU request id: \`$RID\`suffix"
+scan_case 1 'UUID under an API key label' "$APU $K: $RID"
+scan_case 1 'UUID under an API request token label' "$APU request $P: $RID"
+scan_case 1 'UUID under a password reset request id label' "pass$(printf w)ord reset request id: $RID"
+scan_case 1 'credential word before the API request id label' "$P for $APU request id: $RID"
+scan_case 1 'API request id joined to a longer name' "github-$AP request id: $RID"
+scan_case 1 'API request id assigned with an equals sign' "$APU request id = $RID"
+scan_case 1 'API request id in double quotes' "$APU request id: \"$RID\""
+scan_case 1 'API request id glued to more text' "$APU request id: ${RID}x9"
+scan_case 1 'API request id in uppercase hex' "$APU request id: $RID_UPPER"
+scan_case 1 'API request id then an escaped newline' "$APU request id: $RID\\nX"
+scan_case 1 'API request id then a semicolon and more' "$APU request id: $RID;$TWELVE"
+scan_case 1 'API request id on the next line' "$APU request id:
+$RID"
+scan_case 1 'API request id then a keyword assignment' "$APU request id: $RID, api_$P=$OTHER"
+scan_case 1 'UUID in a token assignment' "X_$(printf TOKEN)=$RID"
 scan_case 1 'credential field name ending in commit, assigned' "deploy-$K-commit=$SHA1"
 scan_case 1 'git word then an equals sign' "$P fix commit = $SHA1"
 scan_case 1 'git word then a comma' "$P fix commit, $SHA1"
