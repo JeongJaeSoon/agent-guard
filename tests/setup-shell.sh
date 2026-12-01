@@ -148,7 +148,7 @@ else
 fi
 if [ "$(grep -c '^SHELL_INIT_BOOTSTRAP_FORMAT=' "$PLUGIN_ROOT/bin/agent-guard")" = 1 ] \
    && grep -q "^SHELL_INIT_BOOTSTRAP_FORMAT=$SS_BOOTSTRAP_FORMAT\$" "$PLUGIN_ROOT/bin/agent-guard" \
-   && grep -Fq 'setup_shell_write_bootstrap "$bootstrap" "$SHELL_INIT_BOOTSTRAP_STAMP' "$PLUGIN_ROOT/bin/agent-guard" \
+   && grep -Fq 'setup_shell_write_bootstrap "$bootstrap" "$SHELL_INIT_BOOTSTRAP_STAMP' "$PLUGIN_ROOT/bin/lib/setup.sh" \
    && grep -Fq '"$SHELL_INIT_BOOTSTRAP_STAMP") return 0' "$PLUGIN_ROOT/bin/agent-guard"; then
   ok "the resolver-file writer and the doctor check share one format constant"
 else

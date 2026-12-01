@@ -45,6 +45,18 @@ const CLI_LIB: &[(&str, &[u8])] = &[
         "data-shell-names.sh",
         include_bytes!("../../../plugins/agent-guard/bin/lib/data-shell-names.sh"),
     ),
+    (
+        "setup.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/setup.sh"),
+    ),
+    (
+        "prompt.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/prompt.sh"),
+    ),
+    (
+        "gitleaks.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/gitleaks.sh"),
+    ),
 ];
 const GITLEAKS_MIN_VERSION: &str = "8.30.0";
 const DENY_READ_PATHS: &[u8] =
@@ -93,6 +105,24 @@ const SIGKILL: c_int = 9;
 const SCAN_FILES: [&str; 2] = ["native-scan-input", "native-scan-output"];
 
 type Step<T> = Result<T, &'static str>;
+
+// O_NOFOLLOW | O_NONBLOCK as each kernel numbers them: on aarch64 Linux the
+// x86_64 value of O_NOFOLLOW is O_LARGEFILE, which follows a link. Any other
+// platform does not build rather than guess.
+#[cfg(target_os = "macos")]
+const O_NOFOLLOW_NONBLOCK: i32 = 0x0100 | 0x0004;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const O_NOFOLLOW_NONBLOCK: i32 = 0o400000 | 0o4000;
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const O_NOFOLLOW_NONBLOCK: i32 = 0o100000 | 0o4000;
+#[cfg(not(any(
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+)))]
+compile_error!("no O_NOFOLLOW and O_NONBLOCK values for this platform");
 
 // committed: the audit event is written, so the deadline no longer defers.
 static COMMIT: Mutex<bool> = Mutex::new(false);
@@ -478,11 +508,11 @@ fn plugin_root(arg: &OsStr) -> Step<PathBuf> {
 // followed, and the type and the bytes come from the same file. Non-blocking,
 // so a FIFO in its place is refused instead of holding the call.
 fn lib_matches(path: &Path, bytes: &[u8]) -> bool {
-    #[cfg(target_os = "macos")]
-    const FLAGS: i32 = 0x0100 | 0x0004;
-    #[cfg(not(target_os = "macos"))]
-    const FLAGS: i32 = 0o400000 | 0o4000;
-    let Ok(mut file) = OpenOptions::new().read(true).custom_flags(FLAGS).open(path) else {
+    let Ok(mut file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW_NONBLOCK)
+        .open(path)
+    else {
         return false;
     };
     let mut text = Vec::new();

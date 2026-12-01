@@ -138,6 +138,21 @@ jobs:
           sh tests/native-suite.sh
           sh tests/native-suite.sh audit
 
+  hook-core-linux-arm:
+    # The core's open flags differ by kernel and architecture; ubuntu-latest
+    # covers x86_64 in the contracts job, this covers aarch64.
+    name: Native hook core tests (aarch64 Linux)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Pinned compiler
+        run: rustup toolchain install 1.85.1 --profile minimal
+      - name: Unit tests
+        run: cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
+
   developer-tools:
     name: Developer tools (${{ matrix.os }})
     # macOS runners queue for hours: release PRs, main pushes and manual runs.
