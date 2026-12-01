@@ -7,8 +7,16 @@ pub fn verify(args: &Args) -> Result<()> {
     std::fs::create_dir_all(&out)?;
     let out = std::fs::canonicalize(out)?;
     let core = absolute(args.get("--native-core")?)?;
-    // The CLI and its modules: a module changed during the run is not stable.
-    let before = cli_digest(Path::new(&cli()?))?;
+    // The CLI and its modules: a module changed during the run is not stable,
+    // and one that cannot be read at the start fails the run before it runs.
+    let before = match cli_digest(Path::new(&cli()?)) {
+        Ok(digest) => digest,
+        Err(error) => {
+            let report = json!({"before_sha256": format!("unreadable: {error}"), "stable": false, "results": []});
+            write_json(out.join("verification.json"), &report)?;
+            return Err(error);
+        }
+    };
     let shards: Vec<usize> = if let Some(index) = args.values.iter().rposition(|s| s == "--shards")
     {
         args.values[index + 1..]

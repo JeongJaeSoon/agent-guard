@@ -18123,6 +18123,18 @@ END {
 }
 '
 
+deny_read_mode_notice() {
+  case $1 in
+    mask)
+      case "$(hook_host)" in
+        codex) info "$PROGRAM: for a masked view, read the protected file alone with \`cat <path>\`" ;;
+        *) info "$PROGRAM: for a masked view, read the protected file alone with the read tool or \`cat <path>\`" ;;
+      esac
+      ;;
+    invalid) info "$PROGRAM: AGENT_GUARD_DENY_READ_MODE must be block or mask; no masked view" ;;
+  esac
+}
+
 # PostToolUse output guard. Applies, in one rewrite: secret-literal redaction
 # (AGENT_GUARD_OUTPUT_REDACT, on by default) and PII masking
 # (AGENT_GUARD_PII_HOOK_MODE=mask). Both transform the same tool_response and are

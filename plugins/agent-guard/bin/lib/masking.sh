@@ -3945,18 +3945,6 @@ deny_read_masked_block() {
   exit 2
 }
 
-deny_read_mode_notice() {
-  case $1 in
-    mask)
-      case "$(hook_host)" in
-        codex) info "$PROGRAM: for a masked view, read the protected file alone with \`cat <path>\`" ;;
-        *) info "$PROGRAM: for a masked view, read the protected file alone with the read tool or \`cat <path>\`" ;;
-      esac
-      ;;
-    invalid) info "$PROGRAM: AGENT_GUARD_DENY_READ_MODE must be block or mask; no masked view" ;;
-  esac
-}
-
 # A relative file_path would resolve against the hook's cwd, which need not be
 # the host's.
 read_mask_target() (
