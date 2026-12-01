@@ -139,6 +139,61 @@ for shape in command subst unquoted open late-version; do
   fi
 done
 
+# A code module defines functions and sets plain initial values only. Outside
+# a function body, from a column-0 "name() {" or "name() (" line to the
+# column-0 line that closes it, a line is blank, a comment, NAME=digits,
+# NAME='text' or the last line AG_LIB_VERSION=X.Y.Z: sourcing it runs nothing.
+code_form() {
+  awk '
+    function fail(why) { print FILENAME ":" FNR ": " why; bad = 1; exit 1 }
+    want != "" {
+      if (want == "}" && $0 ~ /^}[ \t]*(#.*)?$/) want = ""
+      else if (want == ")" && $0 ~ /^\)[ \t]*(#.*)?$/) want = ""
+      next
+    }
+    /^[ \t]*(#.*)?$/ { next }
+    /^AG_LIB_VERSION=[0-9]+\.[0-9]+\.[0-9]+$/ { last = FNR; next }
+    /^[A-Za-z_][A-Za-z0-9_]*\(\) *\{[ \t]*(#.*)?$/ { want = "}"; next }
+    /^[A-Za-z_][A-Za-z0-9_]*\(\) *\([ \t]*(#.*)?$/ { want = ")"; next }
+    /^[A-Z_][A-Z0-9_]*=([0-9]+|\047[^\047]*\047)$/ { next }
+    { fail("not a function, a plain assignment or a comment") }
+    END {
+      if (bad) exit 1
+      if (want != "") { print FILENAME ": ends inside a function"; exit 1 }
+      if (!last || last != FNR) { print FILENAME ": the last line is not AG_LIB_VERSION"; exit 1 }
+    }
+  ' "$1"
+}
+
+for name in $LIST; do
+  case "$name" in data-*) continue ;; esac
+  if code_form "$LIB/$name" >"$OUT" 2>"$ERR"; then
+    ok "$name defines functions and plain initial values only"
+  else
+    bad "$name defines functions and plain initial values only"
+  fi
+done
+# Controls for the module check: one accepted shape, six refused ones.
+printf '%s\n' '# c' 'A=0' "B='x y'" 'f() {  # f' '  touch inside' '}' 'g() (' '  : ' ')' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-good"
+printf '%s\n' 'f() {' '}' 'touch planted' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-command"
+printf '%s\n' 'A=$(touch planted)' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-subst"
+printf '%s\n' 'A=$HOME' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-unquoted"
+printf '%s\n' 'f() { :; }; touch planted' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-oneline"
+printf '%s\n' 'f() {' '  :' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-open"
+printf '%s\n' 'A=0' 'AG_LIB_VERSION=1.2.3' 'B=1' >"$CASE/code-late-version"
+if code_form "$CASE/code-good" >"$OUT" 2>"$ERR"; then
+  ok "the module check accepts functions, plain assignments and comments"
+else
+  bad "the module check accepts functions, plain assignments and comments"
+fi
+for shape in command subst unquoted oneline open late-version; do
+  if code_form "$CASE/code-$shape" >"$OUT" 2>"$ERR"; then
+    bad "the module check refuses a code module with $shape"
+  else
+    ok "the module check refuses a code module with $shape"
+  fi
+done
+
 # --- Installed forms -------------------------------------------------------
 
 # hook_rows LABEL BIN: a denied read blocks and a plain command passes.
