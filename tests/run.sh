@@ -239,6 +239,7 @@ for file in \
   "$ROOT/tests/scan-failure-default.sh" \
   "$ROOT/tests/gitleaks-probe-cache.sh" \
   "$ROOT/tests/gitleaks-clean-cache.sh" \
+  "$ROOT/tests/scan-input-signal.sh" \
   "$ROOT/tests/log-off-state-cache.sh" \
   "$ROOT/tests/deny-path-regex-cache.sh" \
   "$ROOT/tests/hook-spawn-reduction.sh" \
@@ -8650,6 +8651,8 @@ run_expect 0 "gitleaks readiness cache reuses only a fresh verdict for the same 
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-cache.sh"
 run_expect 0 "gitleaks clean-verdict cache skips only an identical clean scan (#407)" \
   "$REAL_SH" "$ROOT/tests/gitleaks-clean-cache.sh"
+run_expect 0 "scan input comes from a private file and a scan killed by a signal runs once more" \
+  "$REAL_SH" "$ROOT/tests/scan-input-signal.sh"
 run_expect 0 "hook input is scanned without a repository's .gitleaksignore, and scans of the repository's own files apply it" \
   env AGENT_GUARD_TEST_REAL_GITLEAKS="$REAL_GITLEAKS" \
   "$REAL_SH" "$ROOT/tests/gitleaksignore-scope.sh"

@@ -5011,5 +5011,95 @@
     "tests": [
       "tests/unit-token-records.sh"
     ]
+  },
+  {
+    "id": "scan-input-no-retry",
+    "rule": "scan_input_status: a scanner killed by a signal is run once more on the same bytes",
+    "old": "  [ \"$ag_sis_status\" -gt 128 ] || return \"$ag_sis_status\"\n",
+    "new": "  return \"$ag_sis_status\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-scanner-signal-swallowed",
+    "rule": "gitleaks_scan: a scanner signal reaches the retry instead of becoming a scanner error",
+    "old": "  if [ \"$status\" -gt 128 ] && [ -n \"${AG_SCAN_SIGNAL_RETRY:-}\" ]; then\n",
+    "new": "  if false; then\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-producer-no-retry",
+    "rule": "scan_command_output: a writer killed by a signal writes the input once more",
+    "old": "  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
+    "new": "  if false; then\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-producer-failure-scanned",
+    "rule": "scan_command_output: the output of a writer that failed is never scanned",
+    "old": "  if [ \"$ag_sco_status\" -eq 0 ]; then\n",
+    "new": "  if :; then\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-claim-failure-pipe",
+    "rule": "scan_command_output: with no private file the input is not scanned through a pipe",
+    "old": "    return 2\n  fi\n  ( \"$@\" ) >|\"$scan_input_path\"\n",
+    "new": "    \"$@\" | run_gitleaks_stdin \"$ag_sco_label\" \"$ag_sco_repo\"\n    return\n  fi\n  ( \"$@\" ) >|\"$scan_input_path\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-write-in-hook-shell",
+    "rule": "scan_command_output: the private file is written by a subshell, never by the hook shell",
+    "old": "  ( \"$@\" ) >|\"$scan_input_path\"\n  ag_sco_status=$?\n  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
+    "new": "  { \"$@\"; } >|\"$scan_input_path\"\n  ag_sco_status=$?\n  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-shell-command-pipe",
+    "rule": "scan_shell_command_text: the command reaches the scanner from a private file",
+    "old": "  scan_command_output \"shell command\" '' printf '%s\\n' \"$1\"\n",
+    "new": "  printf '%s\\n' \"$1\" | run_gitleaks_stdin \"shell command\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-text-direct-pipe",
+    "rule": "scan_text_direct: hook text reaches the scanner from a private file",
+    "old": "  scan_command_output \"$label\" \"${3:-}\" printf '%s\\n' \"$text\"\n",
+    "new": "  printf '%s\\n' \"$text\" | run_gitleaks_stdin \"$label\" \"${3:-}\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-open-failure-finding",
+    "rule": "scan_input_status: a scan file that cannot be opened is a scanner error, not a finding",
+    "old": "  ( { command exec <\"$2\"; } 2>/dev/null || exit 2\n    AG_SCAN_SIGNAL_RETRY=1; run_gitleaks_stdin \"$1\" \"${3:-}\" )\n",
+    "new": "  ( AG_SCAN_SIGNAL_RETRY=1; run_gitleaks_stdin \"$1\" \"${3:-}\" ) <\"$2\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-cleanup-ends-shell",
+    "rule": "scan_command_output: emptying the scan file cannot end the shell before the verdict returns",
+    "old": "  { true >|\"$scan_input_path\"; } 2>/dev/null\n",
+    "new": "  : >|\"$scan_input_path\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
   }
 ]

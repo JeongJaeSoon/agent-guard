@@ -26,8 +26,8 @@ Code.
 | CLI and shell wrappers | Only stdin, paths, or command output explicitly passed by the user | On-demand scan or masking | None |
 | Local support log | Random local `run_id`, version, command/event category, host, start/finish time, exit status, and coarse outcome | Diagnose a local installation without retaining inspected data | Local metadata only; no content, paths, environment variables, host session IDs, or arbitrary tool names |
 
-Temporary scan reports and provider responses are created under a single
-per-invocation directory inside the operating system temporary directory and
+Temporary scan input, scan reports and provider responses are created under a
+single per-invocation directory inside the operating system temporary directory and
 removed by a cleanup trap when the operation exits — including on the
 interrupting signals a host sends: SIGTERM when it ends a hook at its timeout,
 SIGINT on Ctrl-C, and SIGHUP when the terminal closes. An un-trappable SIGKILL
