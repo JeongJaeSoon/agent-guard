@@ -229,27 +229,24 @@ pub fn cli() -> Result<String> {
         .display()
         .to_string())
 }
-// The CLI and the code modules in lib/ beside it, in the order the extractor
-// reads them: a function the CLI defines is in exactly one of these files.
-// Like the CLI, a link to it finds lib/ beside the file it names.
+// The CLI and the code modules it sources: the files its AG_LIB_FILES names,
+// in that order, from lib/ beside the file a link to the CLI names, as the CLI
+// finds them. A CLI that declares no modules is one file.
 pub fn cli_sources(cli: &Path) -> Result<Vec<PathBuf>> {
     let cli = std::fs::canonicalize(cli)?;
+    let text = std::fs::read(&cli)?;
     let lib = cli.parent().ok_or("CLI directory missing")?.join("lib");
+    let mut declared = text.split(|byte| *byte == b'\n').filter_map(|line| {
+        line.strip_prefix(b"AG_LIB_FILES='")
+            .and_then(|rest| rest.strip_suffix(b"'"))
+    });
+    let names = declared
+        .next()
+        .map(|names| String::from_utf8_lossy(names).into_owned());
+    ensure(declared.next().is_none(), "AG_LIB_FILES is declared twice")?;
     let mut sources = vec![cli];
-    match std::fs::read_dir(lib) {
-        Ok(entries) => {
-            let mut modules = Vec::new();
-            for entry in entries {
-                let path = entry?.path();
-                if path.extension().is_some_and(|ext| ext == "sh") && path.is_file() {
-                    modules.push(path);
-                }
-            }
-            modules.sort();
-            sources.extend(modules);
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+    for name in names.iter().flat_map(|names| names.split_whitespace()) {
+        sources.push(lib.join(name));
     }
     Ok(sources)
 }

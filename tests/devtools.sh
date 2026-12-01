@@ -64,7 +64,7 @@ grep -q 'failed: 1' "$CASE/failed-partitions/shell-1.log"
 grep -q 'passed: 1' "$CASE/failed-partitions/native-4.log"
 # A code module that changes during the run makes the run unstable.
 mkdir -p "$CASE/module/plugins/agent-guard/bin/lib" "$CASE/module/tests"
-printf 'frozen source\n' >"$CASE/module/plugins/agent-guard/bin/agent-guard"
+printf '%s\n' "AG_LIB_FILES='module.sh'" >"$CASE/module/plugins/agent-guard/bin/agent-guard"
 printf 'f() {\n  :\n}\n' >"$CASE/module/plugins/agent-guard/bin/lib/module.sh"
 printf 'echo "# changed" >>plugins/agent-guard/bin/lib/module.sh; printf "passed: 1\\nfailed: 0\\n"\n' >"$CASE/module/tests/run.sh"
 printf 'printf "passed: 1\\nfailed: 0\\n"\n' >"$CASE/module/tests/native-suite.sh"
