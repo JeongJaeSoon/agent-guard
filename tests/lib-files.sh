@@ -394,6 +394,19 @@ for attempt in first second; do
     bad "a continuing hook warns on the first call of a session, not the next ($attempt call, status $status)"
   fi
 done
+# A closed Stop blocks once; the retry the host sends after it continues.
+break_lib missing
+for active in false true; do
+  printf '{"session_id":"lib-retry","stop_hook_active":%s}' "$active" \
+    | env AGENT_GUARD_INFRA_FAILURE_MODE=closed AGENT_GUARD_HOOK_HOST=claude "$FB" hook-stop >"$OUT" 2>"$ERR"
+  status=$?
+  case "$active" in false) want=2 ;; true) want=0 ;; esac
+  if [ "$status" -eq "$want" ] && grep -Fq "protection is DEGRADED because $(why_for missing), so no check ran" "$ERR"; then
+    ok "a closed Stop with stop_hook_active=$active exits $want with the reason"
+  else
+    bad "a closed Stop with stop_hook_active=$active exits $want with the reason (got $status)"
+  fi
+done
 # SessionStart tells every start, as its own check does, and Codex's model
 # gets the notice too.
 break_lib missing

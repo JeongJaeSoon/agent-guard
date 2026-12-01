@@ -26348,6 +26348,15 @@ lib_unusable() {
   case "$lu_event" in PreToolUse|UserPromptSubmit|Stop) claude_block_capture_begin "$lu_event" ;; esac
   lu_input=$(read_stdin)
   HOOK_INPUT=$lu_input
+  # A Stop the host retries after this block would block again for the same
+  # installation, so the retry continues, as hook_stop's own guard does.
+  if [ "$lu_event" = Stop ] && [ "$(infrastructure_failure_mode)" = closed ] \
+     && command -v jq >/dev/null 2>&1 \
+     && [ "$(json_value '.stop_hook_active // false' "$lu_input" 2>/dev/null)" = true ]; then
+    audit_note degraded
+    info "$lu_detail the stop hook is already active, so it does not block again."
+    exit 0
+  fi
   if [ "$lu_event" = PostToolUseFailure ]; then
     post_tool_failure_unverified "$lu_input" "$lu_detail"
   else
