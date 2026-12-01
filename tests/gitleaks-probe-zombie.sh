@@ -21,10 +21,12 @@ chmod +x "$CASE/bad-bin/ps"
 # Simulate an absent system utility in a test-only copy, preserving its config.
 mkdir -p "$CASE/unavailable-plugin/bin"
 cp -R "$ROOT/plugins/agent-guard/config" "$CASE/unavailable-plugin/"
-awk '{ sub("/bin/ps -o stat=", "/nonexistent-agent-guard-test/ps -o stat="); print }' \
-  "$GUARD" >"$CASE/unavailable-plugin/bin/agent-guard"
+cp "$GUARD" "$CASE/unavailable-plugin/bin/agent-guard"
 chmod +x "$CASE/unavailable-plugin/bin/agent-guard"
 cp -R "$(dirname -- "$GUARD")/lib" "$CASE/unavailable-plugin/bin/lib"
+# probe_gitleaks is in the gitleaks module; the edit must find its ps call.
+awk '{ n += sub("/bin/ps -o stat=", "/nonexistent-agent-guard-test/ps -o stat="); print } END { if (n != 1) exit 1 }' \
+  "$(dirname -- "$GUARD")/lib/gitleaks.sh" >"$CASE/unavailable-plugin/bin/lib/gitleaks.sh" || exit 1
 cat >"$CASE/gitleaks" <<'SCANNER'
 #!/bin/sh
 [ "$1" = version ] || exit 9
