@@ -69,9 +69,9 @@ extractor. Expected bytes are explicit fixtures, independent of the producer
 under test. To repeat a negative control, copy the CLI to a temporary file,
 break one behavior and run, for example,
 `AGENT_GUARD_UNIT_SOURCE=/absolute/path/to/copy sh tests/unit-core.sh`.
-`tests/hook-input-unit.sh` also reads `lib/prompt.sh` beside the copy, as the
-CLI does. This override affects the test harness only; do not point it at
-untrusted code.
+The extractor also reads the `lib/*.sh` code modules beside the copy, as the
+CLI does, so copy `lib/` with it. This override affects the test harness
+only; do not point it at untrusted code.
 
 Direct contracts do not replace the integration suites: private producer
 contracts do not prove path policy, OS behavior or that an enclosing pipeline

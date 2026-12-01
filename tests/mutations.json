@@ -2923,6 +2923,7 @@
   {
     "id": "scan-hook-input-private-directory",
     "rule": "hook input scan: gitleaks stdin runs from the private directory, not beside the repository's ignore file",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "      ag_gs_dir=$GITLEAKS_HOOK_CWD\n",
     "new": "      ag_gs_dir=\n",
     "tests": [
@@ -2941,6 +2942,7 @@
   {
     "id": "scan-hook-directory-ignore-file",
     "rule": "private scan directory: one that holds an ignore file is refused",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "    && [ ! -e \"$GITLEAKS_HOOK_CWD/.gitleaksignore\" ] \\\n",
     "new": "",
     "tests": [
@@ -2950,6 +2952,7 @@
   {
     "id": "scan-hook-directory-ignore-link",
     "rule": "private scan directory: one that holds an ignore file link, even a dangling one, is refused",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "    && [ ! -L \"$GITLEAKS_HOOK_CWD/.gitleaksignore\" ] || return 1\n",
     "new": "    || return 1\n",
     "tests": [
@@ -2959,6 +2962,7 @@
   {
     "id": "scan-hook-directory-absolute",
     "rule": "private scan directory: a relative path is refused",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "  case \"$GITLEAKS_HOOK_CWD\" in /*) ;; *) return 1 ;; esac\n",
     "new": "  case \"$GITLEAKS_HOOK_CWD\" in '') return 1 ;; esac\n",
     "tests": [
@@ -2968,6 +2972,7 @@
   {
     "id": "scan-hook-directory-symlink",
     "rule": "private scan directory: a symlink is refused",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "  [ -d \"$GITLEAKS_HOOK_CWD\" ] && [ ! -L \"$GITLEAKS_HOOK_CWD\" ] \\\n",
     "new": "  [ -d \"$GITLEAKS_HOOK_CWD\" ] \\\n",
     "tests": [
@@ -3013,6 +3018,7 @@
   {
     "id": "scan-hook-client-relative-path",
     "rule": "hook input scan: a scan client named by a relative path is named as it resolves from the hook directory before the scan changes directory",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "    */*) ag_gx_program=$PWD/$ag_gx_program ;;\n",
     "new": "",
     "tests": [
@@ -3022,6 +3028,7 @@
   {
     "id": "scan-hook-config-extend-check",
     "rule": "hook input scan: a custom config that may extend a relative path is not used from the private directory",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "  gitleaks_config_extends_no_relative_path || return 2\n",
     "new": "  return 0\n",
     "tests": [
@@ -3031,6 +3038,7 @@
   {
     "id": "scan-hook-config-relative-path-value",
     "rule": "config extend check: a relative path value is refused",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "!(match(value, /^\"\\/[^\"\\\\]*\"/) || match(value, (\"^\" sq \"/[^\" sq \"]*\" sq)))",
     "new": "!(match(value, /^\"[^\"\\\\]*\"/) || match(value, (\"^\" sq \"[^\" sq \"]*\" sq)))",
     "tests": [
@@ -3040,6 +3048,7 @@
   {
     "id": "scan-hook-config-dotted-extend-key",
     "rule": "config extend check: a key that holds extend in any spelling (dotted, inline table, a dot inside a quoted key) is refused",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "        if (index(key, \"extend\")) { bad = 1; exit }\n",
     "new": "",
     "tests": [
@@ -3049,6 +3058,7 @@
   {
     "id": "scan-hook-config-quoted-table-name",
     "rule": "config extend check: a table name that holds extend but is not the plain [extend] header is refused",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "          if (l !~ /^[ \\t]*\\[[ \\t]*extend[ \\t]*\\][ \\t]*(#.*)?$/ || headers++) { bad = 1; exit }\n",
     "new": "          if (headers++) { bad = 1; exit }\n",
     "tests": [
@@ -3058,6 +3068,7 @@
   {
     "id": "scan-hook-config-multiline-string",
     "rule": "config extend check: a multiline string is followed to its closing delimiter, so its lines are not read as keys or table headers",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "            if (substr(line, i, 3) == c c c) { instr = c; i += 3; continue }\n",
     "new": "",
     "tests": [
@@ -3067,6 +3078,7 @@
   {
     "id": "scan-hook-config-escaped-key",
     "rule": "config extend check: a key with a backslash, whose escape may spell extend, is refused",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "        if (index(key, \"\\\\\")) { bad = 1; exit }\n",
     "new": "",
     "tests": [
@@ -3076,6 +3088,7 @@
   {
     "id": "scan-hook-config-extend-chain",
     "rule": "config extend check: each file a config extends is checked in turn",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "        if (path != \"\") print path\n",
     "new": "",
     "tests": [
@@ -3085,6 +3098,7 @@
   {
     "id": "scan-hook-input-physical-directory",
     "rule": "hook input scan: the scan enters the run directory physically, as the checks saw it",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "    CDPATH= cd -P -- \"$ag_gx_dir\" || exit 2\n",
     "new": "    CDPATH= cd -- \"$ag_gx_dir\" || exit 2\n",
     "tests": [
@@ -3103,6 +3117,7 @@
   {
     "id": "scan-hook-config-read-by-redirection",
     "rule": "config extend check: the config is opened by redirection, so a name of the form name=value is not read as an awk assignment",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "    ' 2>/dev/null <\"$ag_gc_file\") || return 1\n",
     "new": "    ' \"$ag_gc_file\" 2>/dev/null) || return 1\n",
     "tests": [
@@ -3112,6 +3127,7 @@
   {
     "id": "scan-hook-config-array-continuation",
     "rule": "config extend check: a line that continues a value (a multi-line array, a multiline string) is not read as a key or a table header",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "      instr != \"\" || depth > 0 {\n",
     "new": "      0 {\n",
     "tests": [
@@ -3121,6 +3137,7 @@
   {
     "id": "scan-hook-config-comment",
     "rule": "config extend check: a comment ends the line, so a quote in it opens no string",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "          if (c == \"#\") return 1\n",
     "new": "",
     "tests": [
@@ -3130,6 +3147,7 @@
   {
     "id": "scan-hook-input-entered-directory",
     "rule": "hook input scan: no scan starts in a directory that holds an ignore file, checked in the directory entered",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "    # that counts.\n    [ -O . ] && [ ! -e .gitleaksignore ] && [ ! -L .gitleaksignore ] || exit 2\n",
     "new": "    # that counts.\n",
     "tests": [
@@ -3139,6 +3157,7 @@
   {
     "id": "scan-hook-input-entered-directory-owner",
     "rule": "hook input scan: no scan starts in a directory that another user owns",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "    # that counts.\n    [ -O . ] && ",
     "new": "    # that counts.\n    ",
     "tests": [
@@ -3148,6 +3167,7 @@
   {
     "id": "scan-hook-config-closing-quotes",
     "rule": "config extend check: a multiline string that ends in a quote closes with four or five quotes",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "              if (substr(line, i, 1) == instr) i++\n              if (substr(line, i, 1) == instr) i++\n",
     "new": "",
     "tests": [
@@ -3157,6 +3177,7 @@
   {
     "id": "scan-hook-config-extend-depth",
     "rule": "config extend check: the path in the file a config extends is checked too, since gitleaks opens it",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "    [ \"$ag_gc_depth\" -le 2 ] || return 0\n",
     "new": "    [ \"$ag_gc_depth\" -le 1 ] || return 0\n",
     "tests": [
@@ -3175,6 +3196,7 @@
   {
     "id": "scan-hook-input-shim-hint",
     "rule": "hook input scan: when a gitleaks that may be a version manager's shim fails, the message names AGENT_GUARD_GITLEAKS_BIN",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "  gitleaks_hook_scan_shim_hint \"$ag_gs_dir\" \"$out\"\n",
     "new": "",
     "tests": [
@@ -3184,6 +3206,7 @@
   {
     "id": "scan-hook-input-shim-hint-finding-status",
     "rule": "hook input scan: a shim that fails with the status of a finding still gets the line that names AGENT_GUARD_GITLEAKS_BIN",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "    gitleaks_hook_scan_shim_hint \"$ag_gs_dir\" \"$out\" finding\n",
     "new": "",
     "tests": [
@@ -3193,6 +3216,7 @@
   {
     "id": "scan-hook-input-shim-hint-finding-output",
     "rule": "hook input scan: a finding's own output does not get the line about a shim",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "      case \"$ag_gh_line\" in Finding:*) return 0 ;; esac\n",
     "new": "      :\n",
     "tests": [
@@ -3202,6 +3226,7 @@
   {
     "id": "scan-hook-input-shim-hint-empty-output",
     "rule": "hook input scan: a finding reported with no output does not get the line about a shim",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "    [ -s \"$2\" ] || return 0\n    while IFS= read -r ag_gh_line; do\n",
     "new": "    while IFS= read -r ag_gh_line; do\n",
     "tests": [
@@ -5024,6 +5049,7 @@
   {
     "id": "scan-input-scanner-signal-swallowed",
     "rule": "gitleaks_scan: a scanner signal reaches the retry instead of becoming a scanner error",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "  if [ \"$status\" -gt 128 ] && [ -n \"${AG_SCAN_SIGNAL_RETRY:-}\" ]; then\n",
     "new": "  if false; then\n",
     "tests": [
@@ -5205,6 +5231,7 @@
   {
     "id": "producer-signal-clean-cache-stores-marked",
     "rule": "gitleaks_clean_cache_store: a marked check stores no clean verdict",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "  ! producer_signal_seen || return 0\n  # An ignore file",
     "new": "  :\n  # An ignore file",
     "tests": [
