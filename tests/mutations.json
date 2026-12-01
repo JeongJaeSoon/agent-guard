@@ -5898,9 +5898,18 @@
   },
   {
     "id": "post-tool-input-file-not-rewritten",
-    "rule": "hook_post_tool: the hook input file is written again for the output check after the backstops",
-    "old": "  [ -n \"$HOOK_INPUT_FILE\" ] || hook_input_file_write\n",
-    "new": "",
+    "rule": "redact_tool_output: the hook input file is written again for the output reads after the backstops let it go",
+    "old": "  # The backstops let the input file go; the output reads below use it again.\n  [ -n \"$HOOK_INPUT_FILE\" ] || hook_input_file_write\n",
+    "new": "  # The backstops let the input file go; the output reads below use it again.\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "redact-input-file-kept-when-unmasked",
+    "rule": "redact_tool_output: with nothing to mask, the hook input file is let go instead of kept until exit",
+    "old": "  [ \"$secrets_on\" -eq 1 ] || [ \"$pii_on\" -eq 1 ] || { hook_input_file_release; return 0; }\n",
+    "new": "  [ \"$secrets_on\" -eq 1 ] || [ \"$pii_on\" -eq 1 ] || return 0\n",
     "tests": [
       "tests/hook-extract-unit.sh"
     ]

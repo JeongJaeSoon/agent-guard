@@ -24,7 +24,7 @@ sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" private_input
   gitleaks_clean_cache_sums text_pipe producer_signal_mark hook_post_tool hook_pre_tool \
   handle_git_infrastructure_failure block_failed_output_rewrite finish_post_tool_output \
   rewrite_current_response_conservatively json_value_to hook_input_file_write hook_input_run \
-  hook_input_to hook_input_file_release || exit 1
+  hook_input_to hook_input_file_release redact_tool_output || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -334,16 +334,34 @@ fresh
 check 'an input type that could not be read is decoded anyway after the tool output' \
   test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|decoded|tree scanned|output checked|'
 # A large input: the backstops write their own copies, so the hook input file
-# is let go before them and written again for the output check.
+# is let go before them.
 hook_read_input() { input=$big_post; }
 big_post=$(printf '%s' "$big" | sed 's/"Bash"/"Write"/')
 json_value_to() { jv_out=; return 255; }
 scan_working_tree_in() { emptied && printf 'tree scanned with no copy\n' >>"$CASE/info"; return 0; }
-redact_tool_output() { [ -s "$HOOK_INPUT_FILE" ] && printf 'output read from the file\n' >>"$CASE/info"; REDACT_OUTPUT_EMITTED=1; }
+redact_tool_output() { [ -z "$HOOK_INPUT_FILE" ] && printf 'output checked\n' >>"$CASE/info"; REDACT_OUTPUT_EMITTED=1; }
 fresh
 (hook_post_tool)
-check 'a large input file is let go before the backstops and written again for the output' \
-  test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|tree scanned with no copy|output read from the file|'
+check 'a large input file is let go before the backstops' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|tree scanned with no copy|output checked|'
+# The output check writes it again only when it masks anything, and lets it go
+# when it masks nothing.
+. "$CASE/fn/redact_tool_output.sh"
+pii_hook_mode() { PII_HOOK_MODE=off; }
+known_value_redact_enabled() { return 1; }
+is_figma_mcp_tool() { [ -s "$HOOK_INPUT_FILE" ] && printf 'output read from the file\n' >>"$CASE/info"; return 1; }
+big_quiet=$(printf '%s' "$big" | sed 's/"tool_response"/"other"/')
+rm -f "$CASE"/run/agent-guard.*
+fresh
+(output_redact_enabled() { :; }; input=; HOOK_INPUT_FILE=; redact_tool_output "$big_quiet" Write)
+check 'a large input file is written again for the output check' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|output read from the file|'
+check 'the output check lets it go once the output is read' emptied
+fresh
+(output_redact_enabled() { return 1; }; input=$big_quiet; hook_input_file_write; redact_tool_output "$big_quiet" Write
+  [ -z "$HOOK_INPUT_FILE" ] && emptied && printf 'no copy\n' >>"$CASE/info")
+check 'with nothing to mask the output check writes no input file and lets one go' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|no copy|'
 
 # --- block_failed_output_rewrite: a deferred backstop failure ------------------
 audit_note() { :; }
