@@ -15,6 +15,10 @@ payload() {
   mkdir -p "$CACHE/$1/bin"
   sed "s/^VERSION=.*/VERSION=$1/" "$ROOT/plugins/agent-guard/bin/agent-guard" >"$CACHE/$1/bin/agent-guard"
   chmod +x "$CACHE/$1/bin/agent-guard"
+  mkdir -p "$CACHE/$1/bin/lib"
+  for lib_file in "$ROOT/plugins/agent-guard/bin/lib/"*.sh; do
+    sed "s/^AG_LIB_VERSION=.*/AG_LIB_VERSION=$1/" "$lib_file" >"$CACHE/$1/bin/lib/${lib_file##*/}"
+  done
   cp -R "$ROOT/plugins/agent-guard/config" "$CACHE/$1/config"
 }
 run_guard() {
@@ -93,6 +97,25 @@ rm "$CACHE/current"
 [ "$(snapshot /bin/sh)" = 3.2.0 ]
 assert_current 3.2.0
 check 'missing current recovers from the newest complete version, skipping partial, mismatched, non-regular and inactive-policy payloads'
+
+payload 12.0.0
+lib_victim=$(cd "$CACHE/12.0.0/bin/lib" && ls | head -n 1)
+rm "$CACHE/12.0.0/bin/lib/$lib_victim"
+for shell in /bin/sh /bin/bash /bin/zsh; do
+  [ -x "$shell" ] || continue
+  rm -f "$CACHE/current"
+  [ "$(snapshot "$shell")" = 3.2.0 ]
+done
+check 'missing current skips a newer version whose bin/lib misses a file, in sh, bash and zsh'
+
+payload 12.0.0
+printf 'AG_LIB_VERSION=11.9.9\n' >>"$CACHE/12.0.0/bin/lib/$lib_victim"
+for shell in /bin/sh /bin/bash /bin/zsh; do
+  [ -x "$shell" ] || continue
+  rm -f "$CACHE/current"
+  [ "$(snapshot "$shell")" = 3.2.0 ]
+done
+check 'missing current skips a newer version whose bin/lib file ends with another release, in sh, bash and zsh'
 
 rm "$CACHE/current"
 ln -s 9.0.0 "$CACHE/current"
@@ -198,6 +221,7 @@ check 'external symlink alias cannot re-enter a rejected mismatched cache payloa
 # baked executable is still executable but can no longer emit shell-init.
 mkdir -p "$CASE_ROOT/standalone/bin" "$CASE_ROOT/path-bin"
 cp "$ROOT/plugins/agent-guard/bin/agent-guard" "$CASE_ROOT/standalone/bin/agent-guard"
+cp -R "$ROOT/plugins/agent-guard/bin/lib" "$CASE_ROOT/standalone/bin/lib"
 cp -R "$ROOT/plugins/agent-guard/config" "$CASE_ROOT/standalone/config"
 env HOME="$CASE_ROOT/home" "$CASE_ROOT/standalone/bin/agent-guard" \
   setup-shell --rc "$RC" >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"

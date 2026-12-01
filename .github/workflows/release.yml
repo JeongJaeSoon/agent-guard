@@ -209,6 +209,9 @@ jobs:
           # Without this the binary ships a stale literal even after a tag bump
           # (v1.1.1 shipped with VERSION=1.0.0 because this step was missing).
           sed -i -E "s|^VERSION=[0-9]+\.[0-9]+\.[0-9]+$|VERSION=${v}|" plugins/agent-guard/bin/agent-guard
+          # Each bin/lib file names its release on its last line, and the CLI
+          # refuses one that names another.
+          sed -i -E "s|^AG_LIB_VERSION=[0-9]+\.[0-9]+\.[0-9]+$|AG_LIB_VERSION=${v}|" plugins/agent-guard/bin/lib/*.sh
 
       - name: Build CHANGELOG entry
         env:

@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - plugins/agent-guard/bin/agent-guard
+      - 'plugins/agent-guard/bin/lib/**'
       - plugins/agent-guard/config/deny-bash-patterns.txt
       - tests/mutations.json
       - tests/mutation-check.sh
@@ -28,6 +29,7 @@ on:
       - tests/env-lookup-allowlist.sh
       - tests/eval-deferred-capture.sh
       - tests/gate-git-words.sh
+      - tests/gate-producer-signal.sh
       - tests/gh-jq-option.sh
       - tests/gh-program-segments.sh
       - tests/gitleaks-helper-install.sh
@@ -43,6 +45,8 @@ on:
       - tests/prompt-issue-reference.sh
       - tests/prompt-prose-placeholder.sh
       - tests/prompt-prose-reference.sh
+      - tests/producer-signal-unit.sh
+      - tests/scan-input-signal.sh
       - tests/search-operand-ground-truth.sh
       - tests/secret-env-file-write.sh
       - tests/unit-core.sh

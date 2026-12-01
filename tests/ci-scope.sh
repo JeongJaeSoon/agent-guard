@@ -343,6 +343,8 @@ count="$ROOT/.github/workflows/hook-instruction-count.yml"
 sh "$ROOT/tests/hook-instruction-count.sh" > /dev/null || fail 'hook instruction count fixtures'
 awk '/^  pull_request:$/ { on = 1; next } on && /^    paths:$/ { paths = 1; next } paths && !/^      - / { exit } paths' "$count" \
   | grep -Fxq "      - 'plugins/agent-guard/bin/agent-guard'" || fail 'hook PRs run the instruction count'
+awk '/^  pull_request:$/ { on = 1; next } on && /^    paths:$/ { paths = 1; next } paths && !/^      - / { exit } paths' "$count" \
+  | grep -Fxq "      - 'plugins/agent-guard/bin/lib/**'" || fail 'PRs that change bin/lib run the instruction count'
 grep -Fq 'sh head/bench/instruction-count/run.sh base head "$tsv" || status=$?' "$count" \
   && grep -Fq 'sh head/bench/instruction-count/run.sh --render "$tsv"' "$count" \
   || fail 'the instruction count runs the tested script'
@@ -574,7 +576,7 @@ jq -r '[.[].tests[]] | unique | .[]' "$ROOT/tests/mutations.json" > "$mutation_l
 mutation_workflow="$ROOT/.github/workflows/mutation-check.yml"
 mutation_paths=$(awk '/^  pull_request:$/ { on = 1; next } on && /^  [a-z_]+:/ { exit } on && /^      - / { sub(/^      - /, ""); gsub(/\047/, ""); print }' "$mutation_workflow" \
   | grep -Fxv -f "$mutation_listed" | LC_ALL=C sort)
-expected_mutation_paths=$(printf '%s\n' plugins/agent-guard/bin/agent-guard plugins/agent-guard/config/deny-bash-patterns.txt tests/mutations.json tests/mutation-check.sh \
+expected_mutation_paths=$(printf '%s\n' plugins/agent-guard/bin/agent-guard 'plugins/agent-guard/bin/lib/**' plugins/agent-guard/config/deny-bash-patterns.txt tests/mutations.json tests/mutation-check.sh \
   .github/workflows/mutation-check.yml 'tests/*.sh' 'tests/*.py' 'tests/helpers/**' tests/fixtures/mock-gitleaks | LC_ALL=C sort)
 [ "$mutation_paths" = "$expected_mutation_paths" ] \
   || fail "mutation check pull request paths are exactly the code paths: $mutation_paths"

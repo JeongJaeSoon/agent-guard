@@ -9,6 +9,7 @@ CASE=$(mktemp -d)
 trap 'rm -rf "$CASE"' 0
 mkdir -p "$CASE/payload with spaces/bin" "$CASE/payload with spaces/scripts" "$CASE/links" "$CASE/tools"
 cp "$ROOT/plugins/agent-guard/bin/agent-guard" "$CASE/payload with spaces/bin/agent-guard"
+cp -R "$ROOT/plugins/agent-guard/bin/lib" "$CASE/payload with spaces/bin/lib"
 cat >"$CASE/payload with spaces/scripts/gitleaks-checksum.sh" <<'MARKER'
 #!/bin/sh
 test "$#" -eq 1 && test "$1" = location-contract || exit 2
@@ -125,6 +126,7 @@ done
 # A path that names another file by the time the handover looks: the shell
 # that already reads the first file keeps running it.
 mkdir -p "$CASE/swap/bin" "$CASE/swap/scripts"
+cp -R "$ROOT/plugins/agent-guard/bin/lib" "$CASE/swap/bin/lib"
 cp "$CASE/payload with spaces/scripts/gitleaks-checksum.sh" "$CASE/swap/scripts/gitleaks-checksum.sh"
 awk 'NR == 2 { print; print "mv \"$0.next\" \"$0\""; next } { print }' "$ROOT/plugins/agent-guard/bin/agent-guard" >"$CASE/swap/bin/agent-guard"
 printf '%s\n' '#!/bin/sh' 'echo replaced' >"$CASE/swap/bin/agent-guard.next"
@@ -133,8 +135,16 @@ check "$CASE/swap/bin/agent-guard"
 # A login shell reads profile files whose unexported settings die with a
 # handover: it stays the shell it is.
 interpreter sh env HOME="$CASE" sh -l "$CASE/payload with spaces/bin/agent-guard"
+# The forms below run the script from a stream with no directory of its own:
+# the CLI cannot find bin/lib there, so it refuses with its own reason (exit
+# 2), which it prints only once it has read its first lines in order.
+# lib_refused: the CLI ran from its first byte and refused for want of bin/lib.
+lib_refused() {
+  grep -Eq '^agent-guard: (bin/lib is missing or not a plain directory|it cannot tell which file runs [(]run agent-guard by its path[)]); the command did not run' "$CASE/out"
+}
 if [ "$want" = dash ]; then
-  # A script named by a descriptor is not reopened from its first byte.
+  # A script named by a descriptor is not reopened from its first byte. Where
+  # the descriptor's name resolves to the file (a /proc link), the CLI runs.
   ln -s /dev/fd/7 "$CASE/links/descriptor"
   for alias in /dev/fd/7 ./dev/fd/7 fd/7 "$CASE/links/descriptor"; do
     case $alias in
@@ -142,8 +152,9 @@ if [ "$want" = dash ]; then
       fd/7) dir=/dev ;;
       *) dir=$CASE ;;
     esac
-    (cd "$dir" && sh "$alias" version 7<"$CASE/payload with spaces/bin/agent-guard") >"$CASE/out"
-    grep -q '^agent-guard [0-9]' "$CASE/out"
+    status=0
+    (cd "$dir" && sh "$alias" version 7<"$CASE/payload with spaces/bin/agent-guard") >"$CASE/out" 2>&1 || status=$?
+    { [ "$status" -eq 0 ] && grep -q '^agent-guard [0-9]' "$CASE/out"; } || { [ "$status" -eq 2 ] && lib_refused; }
     count=$((count + 1))
     printf 'ok - script location contract %s (named by a descriptor: %s)\n' "$count" "$alias"
   done
@@ -151,8 +162,11 @@ if [ "$want" = dash ]; then
   # wrapper would start over under dash.
   printf '%s\n' '#!/bin/sh' 'echo wrapper-setup' '. "$AG_TEST_PAYLOAD" version' >"$CASE/tools/sourcing"
   chmod 755 "$CASE/tools/sourcing"
-  sh "$CASE/tools/sourcing" >"$CASE/out"
+  status=0
+  sh "$CASE/tools/sourcing" >"$CASE/out" 2>&1 || status=$?
   test "$(grep -c '^wrapper-setup$' "$CASE/out")" = 1
+  test "$status" -eq 2
+  lib_refused
   count=$((count + 1))
   printf 'ok - script location contract %s (sourced by a wrapper)\n' "$count"
   # A named pipe cannot be opened a second time: the handover would wait for
@@ -172,18 +186,21 @@ if [ "$want" = dash ]; then
     exit 1
   fi
   wait "$reader" || :
-  grep -q '^agent-guard [0-9]' "$CASE/out"
+  lib_refused
   count=$((count + 1))
   printf 'ok - script location contract %s (named pipe)\n' "$count"
   # Read from standard input, the script's own name is the shell's.
-  sh -s -- version <"$CASE/payload with spaces/bin/agent-guard" >"$CASE/out"
-  grep -q '^agent-guard [0-9]' "$CASE/out"
+  status=0
+  sh -s -- version <"$CASE/payload with spaces/bin/agent-guard" >"$CASE/out" 2>&1 || status=$?
+  test "$status" -eq 2
+  lib_refused
   count=$((count + 1))
   printf 'ok - script location contract %s (read from standard input)\n' "$count"
 fi
 # A relative path that starts with a hyphen is a path, not shell options.
 mkdir -p "$CASE/-payload/bin" "$CASE/-payload/scripts"
 cp "$CASE/payload with spaces/bin/agent-guard" "$CASE/-payload/bin/agent-guard"
+cp -R "$CASE/payload with spaces/bin/lib" "$CASE/-payload/bin/lib"
 cp "$CASE/payload with spaces/scripts/gitleaks-checksum.sh" "$CASE/-payload/scripts/gitleaks-checksum.sh"
 (cd "$CASE" && check sh -- -payload/bin/agent-guard)
 count=$((count + 1))

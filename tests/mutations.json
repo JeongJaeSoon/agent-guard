@@ -5056,5 +5056,231 @@
     "tests": [
       "tests/policy-packs.sh"
     ]
+  },
+  {
+    "id": "scan-input-no-retry",
+    "rule": "scan_input_status: a scanner killed by a signal is run once more on the same bytes",
+    "old": "  [ \"$ag_sis_status\" -gt 128 ] || return \"$ag_sis_status\"\n",
+    "new": "  return \"$ag_sis_status\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-scanner-signal-swallowed",
+    "rule": "gitleaks_scan: a scanner signal reaches the retry instead of becoming a scanner error",
+    "old": "  if [ \"$status\" -gt 128 ] && [ -n \"${AG_SCAN_SIGNAL_RETRY:-}\" ]; then\n",
+    "new": "  if false; then\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-producer-no-retry",
+    "rule": "scan_command_output: a writer killed by a signal writes the input once more",
+    "old": "  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
+    "new": "  if false; then\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-producer-failure-scanned",
+    "rule": "scan_command_output: the output of a writer that failed is never scanned",
+    "old": "  if [ \"$ag_sco_status\" -eq 0 ]; then\n",
+    "new": "  if :; then\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-claim-failure-pipe",
+    "rule": "scan_command_output: with no private file the input is not scanned through a pipe",
+    "old": "    return 2\n  fi\n  ( \"$@\" ) >|\"$scan_input_path\"\n",
+    "new": "    \"$@\" | run_gitleaks_stdin \"$ag_sco_label\" \"$ag_sco_repo\"\n    return\n  fi\n  ( \"$@\" ) >|\"$scan_input_path\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-write-in-hook-shell",
+    "rule": "scan_command_output: the private file is written by a subshell, never by the hook shell",
+    "old": "  ( \"$@\" ) >|\"$scan_input_path\"\n  ag_sco_status=$?\n  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
+    "new": "  { \"$@\"; } >|\"$scan_input_path\"\n  ag_sco_status=$?\n  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-shell-command-pipe",
+    "rule": "scan_shell_command_text: the command reaches the scanner from a private file",
+    "old": "  scan_command_output \"shell command\" '' printf '%s\\n' \"$1\"\n",
+    "new": "  printf '%s\\n' \"$1\" | run_gitleaks_stdin \"shell command\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-text-direct-pipe",
+    "rule": "scan_text_direct: hook text reaches the scanner from a private file",
+    "old": "  scan_command_output \"$label\" \"${3:-}\" printf '%s\\n' \"$text\"\n",
+    "new": "  printf '%s\\n' \"$text\" | run_gitleaks_stdin \"$label\" \"${3:-}\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-open-failure-finding",
+    "rule": "scan_input_status: a scan file that cannot be opened is a scanner error, not a finding",
+    "old": "  ( { command exec <\"$2\"; } 2>/dev/null || exit 2\n    AG_SCAN_SIGNAL_RETRY=1; run_gitleaks_stdin \"$1\" \"${3:-}\" )\n",
+    "new": "  ( AG_SCAN_SIGNAL_RETRY=1; run_gitleaks_stdin \"$1\" \"${3:-}\" ) <\"$2\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-input-cleanup-ends-shell",
+    "rule": "scan_command_output: emptying the scan file cannot end the shell before the verdict returns",
+    "old": "  { true >|\"$scan_input_path\"; } 2>/dev/null\n",
+    "new": "  : >|\"$scan_input_path\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-reset-no-policy",
+    "rule": "producer_signal_reset: no private record file follows the infrastructure policy at once",
+    "old": "  [ -z \"$PRODUCER_SIGNAL_FILE$PRODUCER_SIGNAL_STUCK\" ] || return 0\n  handle_hook_infrastructure_failure PreToolUse \"${HOOK_INPUT:-}\" \\\n",
+    "new": "  [ -z \"$PRODUCER_SIGNAL_FILE$PRODUCER_SIGNAL_STUCK\" ] || return 0\n  : handle_hook_infrastructure_failure PreToolUse \"${HOOK_INPUT:-}\" \\\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-mark-no-policy",
+    "rule": "producer_signal_mark: a mark that cannot be written follows the infrastructure policy",
+    "old": "  { true >|\"$PRODUCER_SIGNAL_FILE\"; } 2>/dev/null && return \"$1\"\n  handle_hook_infrastructure_failure PreToolUse \"${HOOK_INPUT:-}\" \\\n",
+    "new": "  { true >|\"$PRODUCER_SIGNAL_FILE\"; } 2>/dev/null && return \"$1\"\n  : handle_hook_infrastructure_failure PreToolUse \"${HOOK_INPUT:-}\" \\\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-stuck-unset",
+    "rule": "producer_signal_reset: a record this call did not write reads as marked",
+    "old": "    elif [ -e \"$ag_psr\" ] || [ -L \"$ag_psr\" ]; then\n      PRODUCER_SIGNAL_STUCK=1\n",
+    "new": "    elif [ -e \"$ag_psr\" ] || [ -L \"$ag_psr\" ]; then\n      :\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-seen-ignores-stuck",
+    "rule": "producer_signal_seen: a record this call did not write reads as marked",
+    "old": "  [ -z \"$PRODUCER_SIGNAL_STUCK\" ] || return 0\n  [ -n \"$PRODUCER_SIGNAL_FILE\" ] || return 1\n",
+    "new": "  [ -n \"$PRODUCER_SIGNAL_FILE\" ] || return 1\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-again-through-link",
+    "rule": "producer_signal_reset again: a linked record is refused, never written through",
+    "old": "      if [ -f \"$ag_psr\" ] && [ ! -L \"$ag_psr\" ]; then\n        { printf 1 >|\"$ag_psr\"; }",
+    "new": "      if :; then\n        { printf 1 >|\"$ag_psr\"; }",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-text-write-no-pipe",
+    "rule": "text_pipe: a text it could not write reaches the command through a pipe",
+    "old": "    if [ \"$tp_status\" -eq 0 ]; then\n      shift\n",
+    "new": "    if :; then\n      shift\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-text-open-reads-no-match",
+    "rule": "text_pipe: a text file that cannot be opened again is an error, not no match",
+    "old": "      [ -n \"$tp_ran\" ] || { producer_signal_mark 255; return 2; }\n",
+    "new": "",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-extract-failure-reads-finding",
+    "rule": "extract_added_lines: a failed extractor is a scan that could not run, not a finding",
+    "old": "    [ \"$eal_status\" -eq 0 ] || return 2\n    return 0\n",
+    "new": "    return \"$eal_status\"\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-first-run-notice-shown",
+    "rule": "handle_hook_infrastructure_failure: a marked first Bash check holds its notice for the run again",
+    "old": "  if [ \"$PRODUCER_SIGNAL_ATTEMPT\" = 1 ] && producer_signal_seen; then return 0; fi\n",
+    "new": "",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-run-again-is-first",
+    "rule": "producer_signal_reset again: the run again reports under the policy",
+    "old": "  [ \"${1:-}\" != again ] || PRODUCER_SIGNAL_ATTEMPT=2\n",
+    "new": "",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-text-limit-ends-shell",
+    "rule": "text_pipe: a file size limit fails the write instead of ending the hook",
+    "old": "    trap '' XFSZ\n    { printf '%s\\n' \"$1\" >|\"$GREP_TEXT_FILE\"; } 2>/dev/null\n",
+    "new": "    { printf '%s\\n' \"$1\" >|\"$GREP_TEXT_FILE\"; } 2>/dev/null\n",
+    "tests": [
+      "tests/producer-signal-unit.sh",
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-clean-cache-stores-marked",
+    "rule": "gitleaks_clean_cache_store: a marked check stores no clean verdict",
+    "old": "  ! producer_signal_seen || return 0\n  # An ignore file",
+    "new": "  :\n  # An ignore file",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-deny-cache-stores-marked",
+    "rule": "deny_path_cache_store: a marked check publishes no regex file",
+    "old": "&& ! producer_signal_seen && mv -f \"$dpc_tmp\" \"$dpc_file\"",
+    "new": "&& mv -f \"$dpc_tmp\" \"$dpc_file\"",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-no-run-again",
+    "rule": "hook_pre_tool Bash: a check with a failed process runs once more",
+    "old": "      if producer_signal_seen && producer_signal_reset again; then\n",
+    "new": "      if false; then\n",
+    "tests": [
+      "tests/gate-producer-signal.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-words-empty-input",
+    "rule": "shell_command_words: no input line from printf means its writer died",
+    "old": "    # printf writes a line even for an empty value: no line means it died.\n    END { if (!NR) exit 200 }\n    function flush() { if (w != \"\") print w; w = \"\" }\n",
+    "new": "    function flush() { if (w != \"\") print w; w = \"\" }\n",
+    "tests": [
+      "tests/gate-producer-signal.sh"
+    ]
   }
 ]

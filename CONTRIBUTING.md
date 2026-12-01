@@ -21,7 +21,7 @@ security tiers or test-pyramid layers.
 | Narrow component comparisons | `tests/framed-leaves.sh` | Framing fast path versus byte-decoder reference, escaping, byte boundaries and explicit detector expectations |
 | awk implementation comparison | `tests/assignment-leftmost.sh` (partition 1; `legacy-tools.yml` requires mawk, gawk and busybox awk) | 16 fixture lines with more than one assignment: detector values and Claude/Codex PostToolUse output are the same bytes on the awk on `PATH` and on each of mawk, gawk and busybox awk that is installed. `AGENT_GUARD_TEST_REQUIRE_AWKS` turns a missing implementation into a failure. `tests/key-name-masking.sh` (partition 3) compares its detector records the same way; `legacy-tools.yml` runs its two halves in separate jobs with `AGENT_GUARD_TEST_KEY_NAME_PART=records` (all three awks required) and `=hooks` (the hook cases under mawk) |
 | CLI contracts | `tests/deny-read-mask*.sh`, `source-module-prose.sh`, `hook-outcome-contract.sh`, `gitleaks-resolution.sh`, `audit-log.sh`, `redaction-wrapped-values.sh`, `policy-packs.sh` | Exit status, host payloads, diagnostics, masking and infrastructure policy through the CLI. `redaction-wrapped-values.sh` runs every row of `tests/fixtures/redaction-wrapped-values.json` through Claude and Codex PostToolUse and UserPromptSubmit. `policy-packs.sh` runs the organization layer from a copy of the plugin whose fixed path, owner and timer constants it rewrites, and checks that the unmodified CLI reads no variable that would move a layer |
-| Plugin hook launcher | `tests/hook-launcher.sh` (partition 1) | `plugins/agent-guard/hooks/launch.sh` driven directly for Claude and Codex under `sh`, `dash` and `bash` over a fake plugin cache: authoritative complete root, deleted-root recovery through `current` or the highest complete semver sibling, no substitution for an incomplete root, closed blocks with a reason every time, once-per-session open warning, stdin pass-through and invalid-argument refusal. Not host dispatch |
+| Plugin hook launcher | `tests/hook-launcher.sh` (partition 1) | `plugins/agent-guard/hooks/launch.sh` driven directly for Claude and Codex under `sh`, `dash` and `bash` over a fake plugin cache: authoritative complete root, deleted-root recovery through `current` or the highest complete semver sibling, no substitution for an incomplete root, closed blocks with a reason every time, once-per-session open warning, stdin pass-through and invalid-argument refusal, and the opt-in `AGENT_GUARD_HOOK_TIMING` record: no extra command while off, the record fields with no input text, the private-file checks, rotation and the writer lock; and the opt-in `AGENT_GUARD_NATIVE_HOOKS` hand-over with a stand-in core: no extra command while off, checksum, a 0 or 2 that answers, a deferral, crash, hang or core that cannot start that runs the binary on an unread copy of the input, a saved input that cannot be reopened, the `shasum` fallback, and no input file left. Not host dispatch |
 | OS/tool integration | Git fixtures in `tests/run.sh`, permission/ACL/symlink/signal cases, `pii-utf8.sh`, Linux real-gitleaks block, the rule suites of `tests/real-gitleaks-rules.sh` | Actual filesystem, Git and process behavior; Apple awk and scanner differences |
 | Deployment and service integration | `make smoke-test`, archive/Homebrew validation, opt-in `make test-pleno-integration` | Real scanner/tool dependencies, installation and configured service boundaries |
 | Authenticated host E2E | Separate Claude/Codex host-dispatch verification | Host loads and invokes the installed adapter; direct CLI calls or selecting a host environment variable do not establish this |
@@ -376,7 +376,7 @@ configuration and sessions.
 | 4 | CLI, scanner and output | Real scanner integration, output masking, PII and shell setup |
 | 5 | Shell navigation (Claude), Shell navigation (Codex) | Shell navigation, split by host |
 | 6 | Core, host adapters and Git (with 1 and 3 on Linux; `Core, host adapters and Git (partition 6)` on macOS) | The suites moved from partition 1 that each run the hook hundreds of times: the search, gh/jq program, here-document, environment-lookup, tool-coverage, plugin-management and long-input suites |
-| 7 | Command policies (with 2 and 8 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh` and `tests/handback-values.sh`, moved from partition 2 |
+| 7 | Command policies (with 2 and 8 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh` and `tests/handback-values.sh`, moved from partition 2, and `tests/message-value-prose.sh`, moved from partition 3 |
 | 8 | Command policies (with 2 and 7 on Linux; `Command policies (partition 8)` on macOS) | `tests/deny-rule-characters.sh`, moved from partition 3 |
 
 Partitions are balanced by measured macOS job time, not assertion count. On
@@ -385,15 +385,19 @@ runner runs 2, 7 and 8, so the slowest of each set sets the job time; on macOS e
 runs on its own runner to stay under the 25-minute job limit (partitions 1 and 2
 alone measured 21 to 25 minutes before 6 and 7 were split off). Heavy fixture suites
 that run the hook hundreds of times go where there is room:
-`tests/key-name-masking.sh`, `tests/deny-path-regex-cache.sh` and
-`tests/message-value-prose.sh` run in partition 3, while
+`tests/key-name-masking.sh` and `tests/deny-path-regex-cache.sh` run in
+partition 3, while
 `tests/handback-values.sh`, `tests/bash-path-text-data.sh`,
 `tests/path-operands-only.sh`, `tests/redaction-wrapped-values.sh` and
 `tests/tracked-file-exception.sh` run in partition 2, which had room while
 partition 1 alone reached the 25-minute limit on macOS;
 `tests/deny-rule-characters.sh` runs alone in partition 8: it took 433 seconds
 on macOS and pushed partition 3, which had taken 17 to 19 minutes, past the
-limit. `tests/partition-membership.sh` keeps them there. The CI log of each core job
+limit. Partition 3 later reached 23 to 25 minutes again, so its slowest suite,
+`tests/message-value-prose.sh` (457 seconds on macOS), moved to partition 7.
+Partition 8 had room on macOS but not on Linux, where
+`tests/gate-producer-signal.sh` (Linux only) makes it the slowest partition
+of the command runner. `tests/partition-membership.sh` keeps them there. The CI log of each core job
 prints per-suite seconds and, per partition, the total beside the timed-suite
 sum, so the next move can be chosen from measured numbers. When you move a suite,
 compare the macOS job times of both partitions. Do not raise the timeout, and

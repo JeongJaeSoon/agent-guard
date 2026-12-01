@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - 'plugins/agent-guard/bin/agent-guard'
+      - 'plugins/agent-guard/bin/lib/**'
       - 'plugins/agent-guard/config/**'
       - 'bench/instruction-count/**'
       - 'bench/process-count/fake-gitleaks.c'
@@ -19,6 +20,7 @@ on:
     branches: [main]
     paths:
       - 'plugins/agent-guard/bin/agent-guard'
+      - 'plugins/agent-guard/bin/lib/**'
       - 'plugins/agent-guard/config/**'
       - 'bench/instruction-count/**'
       - 'bench/process-count/fake-gitleaks.c'

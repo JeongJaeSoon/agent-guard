@@ -93,6 +93,8 @@ const COMMANDS: &[Subcommand] = &[
             "--candidate",
             "--baseline-shell",
             "--candidate-shell",
+            "--baseline-env",
+            "--candidate-env",
             "--scanner",
             "--corpus",
             "--entry",
@@ -101,7 +103,7 @@ const COMMANDS: &[Subcommand] = &[
             "--locale",
             "--out",
         ]),
-        flags: &["--names"],
+        flags: &["--names", "--candidate-native"],
         run: parity::differential,
     },
     Subcommand {
