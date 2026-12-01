@@ -69,6 +69,11 @@ fi
 
 PROGRAM=agent-guard
 VERSION=3.16.7
+AG_LIB_FILES='data-lockfiles.sh data-doctor-settings.sh data-inert-commands.sh data-shell-names.sh'
+# The files of bin/lib that this script sources, in this order, and no other.
+# hooks/launch.sh and plugin_cache_root_usable read the line right after
+# VERSION to tell a complete installation, and tests/lib-files.sh keeps it
+# there.
 
 # Where releases are published and what the host plugin managers call them.
 AG_REPO=JeongJaeSoon/agent-guard
@@ -121,6 +126,57 @@ BIN_DIR=$(script_dir)
 ROOT_DIR=$(CDPATH= cd -- "$BIN_DIR/.." && pwd -P)
 # Resolved absolute path of THIS binary, for self re-exec and cache identity.
 SELF_BIN="$BIN_DIR/agent-guard"
+
+# bin/lib holds the rest of this program. Only this script's own resolved
+# directory names it: no PATH entry, working directory or environment variable
+# can, so $0 must be this same file: a script that sources this one leaves $0
+# naming itself, and bash runs "sh agent-guard" from PATH when the working
+# directory has no such file and leaves $0 a bare name, which script_dir reads
+# as the working directory. Each file ends by setting
+# AG_LIB_VERSION to its release: one of another release (an update replaced
+# the directory meanwhile) or one cut short is refused. The files load in
+# their listed order once this script has defined everything else, just
+# before the command runs; AG_LIB_BROKEN says why one could not be used, and
+# lib_unusable then stops the command.
+AG_LIB_DIR=$BIN_DIR/lib
+AG_LIB_BROKEN=
+ag_lib_self=1
+[ "$0" -ef "$SELF_BIN" ] || ag_lib_self=0
+case "$BIN_DIR" in /*) ;; *) ag_lib_self=0 ;; esac
+
+# The reasons are fixed text and listed names only: hook notices embed them in
+# hand-built JSON. Only a failed load pays for working out which one applies.
+ag_lib_load() {
+  if [ "$ag_lib_self" -ne 1 ]; then
+    AG_LIB_BROKEN='it cannot tell which file runs (run agent-guard by its path)'
+    return 0
+  fi
+  if [ ! -d "$AG_LIB_DIR" ] || [ -L "$AG_LIB_DIR" ]; then
+    AG_LIB_BROKEN='bin/lib is missing or not a plain directory'
+    return 0
+  fi
+  for ag_lib_name in $AG_LIB_FILES; do
+    ag_lib_path=$AG_LIB_DIR/$ag_lib_name
+    AG_LIB_VERSION=
+    if [ -f "$ag_lib_path" ] && [ ! -L "$ag_lib_path" ] && command . "$ag_lib_path" 2>/dev/null; then
+      case "$AG_LIB_VERSION" in
+        "$VERSION") continue ;;
+        '') AG_LIB_BROKEN="bin/lib/$ag_lib_name did not load to its end" ;;
+        *) AG_LIB_BROKEN="bin/lib/$ag_lib_name is from another release" ;;
+      esac
+    elif [ ! -e "$ag_lib_path" ] && [ ! -L "$ag_lib_path" ]; then
+      AG_LIB_BROKEN="bin/lib/$ag_lib_name is missing"
+    elif [ -L "$ag_lib_path" ] || [ ! -f "$ag_lib_path" ]; then
+      AG_LIB_BROKEN="bin/lib/$ag_lib_name is not a regular file"
+    elif [ ! -r "$ag_lib_path" ]; then
+      AG_LIB_BROKEN="bin/lib/$ag_lib_name is not readable"
+    else
+      AG_LIB_BROKEN="bin/lib/$ag_lib_name did not load to its end"
+    fi
+    break
+  done
+  unset ag_lib_name ag_lib_path
+}
 
 # Sets ag_sv_1..3 to the first three dot-separated fields of $1 (a missing or
 # empty field is 0). Fails on any other character or a field of 10+ digits,
@@ -207,13 +263,37 @@ plugin_cache_root_usable() (
     && cache_policy_file_usable "$candidate_root/config/deny-bash-patterns.txt" \
     || return 1
   embedded_version=
+  candidate_lib=
   while IFS= read -r candidate_line; do
     case "$candidate_line" in
-      VERSION=*) embedded_version=${candidate_line#VERSION=}; break ;;
+      VERSION=*)
+        embedded_version=${candidate_line#VERSION=}
+        IFS= read -r candidate_lib || candidate_lib=
+        break
+        ;;
     esac
   done <"$candidate_bin"
   [ -n "$embedded_version" ] || return 1
-  [ -z "$expected_version" ] || [ "$embedded_version" = "$expected_version" ]
+  [ -z "$expected_version" ] || [ "$embedded_version" = "$expected_version" ] || return 1
+  # The files of bin/lib it names on the line after VERSION; a release from
+  # before bin/lib names none.
+  case "$candidate_lib" in AG_LIB_FILES=*) ;; *) return 0 ;; esac
+  candidate_lib=${candidate_lib#AG_LIB_FILES=}
+  candidate_lib=${candidate_lib#\'}
+  candidate_lib=${candidate_lib%\'}
+  case "$candidate_lib" in *[!a-z0-9.\ -]*) return 1 ;; esac
+  [ -d "$candidate_root/bin/lib" ] && [ ! -L "$candidate_root/bin/lib" ] || return 1
+  set --
+  for candidate_name in $candidate_lib; do
+    candidate_file="$candidate_root/bin/lib/$candidate_name"
+    [ -f "$candidate_file" ] && [ ! -L "$candidate_file" ] && [ -r "$candidate_file" ] \
+      && [ -s "$candidate_file" ] || return 1
+    set -- "$@" "$candidate_file"
+  done
+  [ "$#" -gt 0 ] || return 0
+  # Each file's last line names this release, as the CLI requires.
+  awk -v w="AG_LIB_VERSION=$embedded_version" \
+    'FNR == 1 && NR > 1 && p != w { b = 1; exit } { p = $0 } END { exit b || p != w }' "$@" </dev/null
 )
 
 refresh_plugin_current_link() {
@@ -5612,15 +5692,7 @@ filter_lockfile_records() {
 # them through stdin after replacing only exact checksum fields; this both fixes
 # checksum false positives and keeps credentials elsewhere detectable.
 #
-# One row per supported lockfile: basename, kind byte for a whole file, kind
-# byte for a diff fragment. A fragment kind is uppercase when the format needs
-# whole-file context that a hunk lacks (see filter_lockfile_records). The
-# path allowlist in config/gitleaks.toml must name the same files.
-LOCKFILE_TABLE='go.sum g g
-package-lock.json p P
-yarn.lock y y
-Cargo.lock c C
-uv.lock u U'
+# LOCKFILE_TABLE (bin/lib/data-lockfiles.sh) lists the lockfiles.
 
 # Derives, once per process, the space-separated LOCKFILE_NAMES and the awk
 # lockfile_kind() that both diff extractors prepend.
@@ -5645,7 +5717,6 @@ lockfile_table_load() {
       return \"-\"
     }"
 }
-lockfile_table_load
 
 # Sets kind to the whole-file kind byte for basename $1, or fails.
 lockfile_whole_kind() {
@@ -8521,15 +8592,7 @@ home_is_plain_path() {
   case $HOME in *[!A-Za-z0-9_./@%+,:-]*|*/../*|*/..) return 1 ;; esac
 }
 
-# The commands message_value_records and search_operand_spans accept before a
-# later command name, and literal_consumers_inert accepts as text consumers:
-# none of them can rebind a name (no builtin that assigns, no loop variable)
-# or write a file a PATH entry resolves it to. All three prepend
-# AWK_INERT_COMMAND and pass the list and path_entries_absolute to awk as
-# -v inert_names and -v cd_ok="1"; it holds no backslash, so -v escape
-# processing leaves it unchanged. cd qualifies only while path_entries_absolute
-# holds, and an awk program given neither variable finds no command inert.
-INERT_SEGMENT_COMMANDS_ERE='^(grep|egrep|fgrep|ls|cat|head|tail|wc|cut|tr|echo|true|false|pwd|cd|jq|diff|comm|basename|dirname|date|sleep)$'
+# INERT_SEGMENT_COMMANDS_ERE: bin/lib/data-inert-commands.sh.
 AWK_INERT_COMMAND='
     function inert_command(w) { return inert_names != "" && w ~ inert_names && (w != "cd" || cd_ok == "1") }'
 
@@ -8849,15 +8912,8 @@ bash_uses_last_argument() {
   return 1
 }
 
-# Variables a shell sets itself or ties to another one: their value in the
-# hook's environment says nothing about the value a command sees.
-SHELL_SET_VARIABLES_ERE='^(_|REPLY|MAPFILE|OPTARG|OPTIND|OPTERR|COPROC.*|BASH.*|PWD|OLDPWD|MATCH|MBEGIN|MEND|LINENO|RANDOM|SRANDOM|SECONDS|EPOCH.*|PPID|UID|EUID|GID|EGID|GROUPS|HOSTNAME|HOSTTYPE|OSTYPE|MACHTYPE|SHLVL|HISTCMD|FUNCNAME|PIPESTATUS|COLUMNS|LINES|ARGV|ARGC|STATUS|ERRNO|PATH|CDPATH|FPATH|MANPATH|MODULE_PATH|PSVAR|HOME|IFS|ZSH.*|TRY_BLOCK_.*|TTYIDLE|SIGNALS|COMP_.*|READLINE_.*|HISTFILE|PS[0-4])$'
-# More that a shell sets when it starts, and the two default_word_mark sets
-# for its own reading.
-SHELL_STARTUP_VARIABLES_ERE='^(DIRSTACK|SHELL|SHELLOPTS|TERM|POSIXLY_CORRECT|CPUTYPE|FIGNORE|FUNCNEST|HISTCHARS|HISTSIZE|HOST|KEYBOARD_HACK|KEYTIMEOUT|LISTMAX|LOGNAME|MAILCHECK|MAILPATH|NULLCMD|READNULLCMD|PROMPT[2-4]?|SAVEHIST|SPROMPT|TIMEFMT|TMPPREFIX|TTY|USERNAME|VENDOR|WATCH|WORDCHARS|ENV|FCEDIT|JOBMAX|TMOUT|KSH_VERSION|LC_ALL|DW_CMD)$'
-# The builtins of bash, zsh, ksh and dash that are no inert command: one may
-# assign a variable its arguments name, or run code, in the shell itself.
-SHELL_BUILTIN_NAMES_ERE='^(alarm|alias|autoload|bg|bind|bindkey|break|builtin|bye|caller|chdir|command|compadd|comparguments|compcall|compctl|compdescribe|compfiles|compgen|compgroups|complete|compopt|compquote|compset|comptags|comptry|compvalues|continue|declare|dirs|disable|disown|echotc|echoti|emulate|enable|enum|eval|exec|exit|export|fc|fg|float|functions|getln|getopts|hash|help|hist|history|integer|jobs|kill|let|limit|local|log|login|logout|mapfile|nameref|newgrp|noglob|popd|print|printf|private|pushd|pushln|r|read|readarray|readonly|rehash|return|sched|set|setopt|shift|shopt|source|suspend|test|times|trap|ttyctl|type|typeset|ulimit|umask|unalias|unfunction|unhash|unlimit|unset|unsetopt|vared|vmap|vpath|wait|whence|where|which|zcompile|zformat|zle|zmodload|zparseopts|zregexparse|zstyle)$'
+# SHELL_SET_VARIABLES_ERE, SHELL_STARTUP_VARIABLES_ERE and
+# SHELL_BUILTIN_NAMES_ERE: bin/lib/data-shell-names.sh.
 
 # The start of the word that stands for one default-value command word while
 # the commit/push gate judges it; what the word runs follows.
@@ -25585,13 +25641,36 @@ __agentguard_cache_bin_usable() {
     && __agentguard_policy_file_usable "$__ag_root/config/deny-bash-patterns.txt" \
     || return 1
   __ag_embedded=
+  __ag_lib=
   while IFS= read -r __ag_line; do
     case "$__ag_line" in
-      VERSION=*) __ag_embedded=${__ag_line#VERSION=}; break ;;
+      VERSION=*) __ag_embedded=${__ag_line#VERSION=}; IFS= read -r __ag_lib || __ag_lib=; break ;;
     esac
   done <"$__ag_candidate"
   [ -n "$__ag_embedded" ] \
-    && { [ -z "$__ag_expected" ] || [ "$__ag_embedded" = "$__ag_expected" ]; }
+    && { [ -z "$__ag_expected" ] || [ "$__ag_embedded" = "$__ag_expected" ]; } || return 1
+  # The bin/lib files the binary names on the line after VERSION, split by
+  # hand: zsh does not split an unquoted variable.
+  case "$__ag_lib" in AG_LIB_FILES=*) ;; *) return 0 ;; esac
+  __ag_lib=${__ag_lib#AG_LIB_FILES=}
+  __ag_lib=${__ag_lib#\'}
+  __ag_lib=${__ag_lib%\'}
+  case "$__ag_lib" in *[!a-z0-9.\ -]*) return 1 ;; esac
+  [ -d "$__ag_root/bin/lib" ] && [ ! -L "$__ag_root/bin/lib" ] || return 1
+  __ag_lib="$__ag_lib "
+  set --
+  while [ -n "$__ag_lib" ]; do
+    __ag_name=${__ag_lib%% *}
+    __ag_lib=${__ag_lib#* }
+    [ -n "$__ag_name" ] || continue
+    [ -f "$__ag_root/bin/lib/$__ag_name" ] && [ ! -L "$__ag_root/bin/lib/$__ag_name" ] \
+      && [ -r "$__ag_root/bin/lib/$__ag_name" ] && [ -s "$__ag_root/bin/lib/$__ag_name" ] || return 1
+    set -- "$@" "$__ag_root/bin/lib/$__ag_name"
+  done
+  [ "$#" -gt 0 ] || return 0
+  # Each file's last line names this release, as the CLI requires.
+  command awk -v w="AG_LIB_VERSION=$__ag_embedded" \
+    'FNR == 1 && NR > 1 && p != w { b = 1; exit } { p = $0 } END { exit b || p != w }' "$@" </dev/null
 }
 __agentguard_latest_plugin_bin() {
   [ -n "${__agentguard_plugin_base:-}" ] || return 1
@@ -25922,7 +26001,7 @@ $end"
 # shell_init_resolver or the bootstrap body do_setup_shell assembles changes;
 # tests/setup-shell.sh pins a hash of the body for the current number and fails
 # when the body changes without a bump.
-SHELL_INIT_BOOTSTRAP_FORMAT=1
+SHELL_INIT_BOOTSTRAP_FORMAT=2
 SHELL_INIT_BOOTSTRAP_STAMP_PREFIX='# agent-guard shell-init bootstrap v'
 SHELL_INIT_BOOTSTRAP_STAMP="$SHELL_INIT_BOOTSTRAP_STAMP_PREFIX$SHELL_INIT_BOOTSTRAP_FORMAT (managed by agent-guard setup-shell; rerun it to regenerate)"
 
@@ -26235,51 +26314,7 @@ doctor_shell_integration_report() {
   return 0
 }
 
-# doctor's settings section: what doctor itself reads in its own environment.
-# Fields: name, kind, default, accepted spellings (comma-separated; mirrors the
-# accepted-values table of docs/configuration.md). A value is printed only when
-# it is an accepted spelling or a plain number; a path or URL prints as "set"
-# and anything unrecognized is never echoed. Kinds: mode (always listed),
-# enum, list, number (accepted = min-max), helper, path, deprecated (accepted =
-# what is deprecated). The deprecated entries are the ones whose warning
-# period runs now; drop each one when its setting is removed.
-DOCTOR_SETTINGS='INFRA_FAILURE_MODE mode unset open,closed
-PROMPT_GUARD_MODE mode block block,warn,off,mask
-OUTPUT_REDACT mode mask mask,off
-DENY_READ_MODE mode block block,mask
-PII_HOOK_MODE mode off off,block,mask
-LOG_MODE mode on on,off
-SESSION_ROLE enum unset review
-COMMAND_WRAPPING enum on on,off,OFF,0,false,FALSE,no,NO
-KEY_NAME_REDACT enum off off,on
-TRACKED_FILE_EXCEPTION enum on on,off
-KNOWN_VALUE_REDACT enum on on,off
-SCAN_CACHE enum on on,off
-RELEASE_CHECK enum on on,off
-CODEX_TRUST_CHECK enum on on,off
-EXPERIMENTAL_REDACTOR enum rust rust,shell
-PII_PROVIDER enum regex regex,http,pleno
-PII_LANGUAGE enum en en,ja
-PII_SKIP list unset EMAIL,PHONE,IP_ADDRESS
-SCAN_INPUT_MAX_BYTES number 10485760 10485760-999999999999999999
-PII_TIMEOUT_SECONDS number 30 1-
-GITLEAKS_HELPER_IDLE_SECONDS number 600 1-86400
-GITLEAKS_HELPER_MAX_RSS_MIB number 160 96-4096
-GITLEAKS_HELPER helper unset -
-DENY_READ_PATHS path bundled -
-DENY_BASH_PATTERNS path bundled -
-GITLEAKS_CONFIG path bundled -
-MASK_DENY_VALUES path unset -
-GITLEAKS_BIN path unset -
-GITLEAKS_BIN_DIR path unset -
-RUST_CORE_BIN path unset -
-PII_REDACT_URL path unset -
-GITLEAKS_HELPER_TRACE path unset -
-BIN path unset -
-BIN_DIR deprecated - gitleaks-dir
-GITLEAKS_CHECKSUMS_URL deprecated - outside-tests
-REPO deprecated - outside-tests
-PII_HOOK_REQUEST deprecated - internal'
+# doctor's settings section reads DOCTOR_SETTINGS (bin/lib/data-doctor-settings.sh).
 
 # Informational only: never changes doctor's status.
 doctor_settings_report() {
@@ -26557,8 +26592,70 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# A bin/lib file that could not be used leaves no check able to run. A hook
+# takes the rule hooks/launch.sh applies to a missing binary: the four hooks
+# whose event carries text to or from the agent block unless
+# AGENT_GUARD_INFRA_FAILURE_MODE is open, and Stop and SessionStart block only
+# when it is closed. Each hook answers as its own check does when it cannot
+# run: a blocked PostToolUse withholds the tool output, so
+# withhold_post_tool_output and what it calls stay in this file; a failed tool
+# result cannot be blocked, so PostToolUseFailure reports to the model on every
+# call; SessionStart tells every start. Any other command exits 2.
+ag_lib_load
+[ -n "$AG_LIB_BROKEN" ] || lockfile_table_load
+lib_unusable() {
+  lu_scan=scan
+  case "$1" in
+    hook-pre-tool) lu_event=PreToolUse ;;
+    hook-user-prompt) lu_event=UserPromptSubmit ;;
+    hook-post-tool) lu_event=PostToolUse ;;
+    hook-post-tool-failure) lu_event=PostToolUseFailure ;;
+    hook-stop) lu_event=Stop lu_scan= ;;
+    hook-session-start) lu_event=SessionStart lu_scan= ;;
+    *)
+      info "$PROGRAM: $AG_LIB_BROKEN; the command did not run; reinstall or update agent-guard ($SELF_BIN)"
+      exit 2
+      ;;
+  esac
+  lu_detail="$PROGRAM: protection is DEGRADED because $AG_LIB_BROKEN, so no check ran; reinstall or update agent-guard, then restart the host;"
+  HOOK_EVENT=$lu_event
+  HOOK_INPUT=
+  if [ "$lu_event" = SessionStart ]; then
+    [ "$(infrastructure_failure_mode)" != closed ] || begin_infrastructure_failure '' "$lu_detail"
+    audit_note degraded
+    lu_notice="$lu_detail continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default for this check)."
+    [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" != open ] \
+      || lu_notice="$lu_detail continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open."
+    info "$lu_notice"
+    case "$(hook_host)" in
+      codex) printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$lu_notice" "$lu_notice" ;;
+      *) printf '{"systemMessage":"%s"}\n' "$lu_notice" ;;
+    esac
+    exit 0
+  fi
+  case "$lu_event" in PreToolUse|UserPromptSubmit|Stop) claude_block_capture_begin "$lu_event" ;; esac
+  lu_input=$(read_stdin)
+  HOOK_INPUT=$lu_input
+  # A Stop the host retries after this block would block again for the same
+  # installation, so the retry continues, as hook_stop's own guard does.
+  if [ "$lu_event" = Stop ] && [ "$(infrastructure_failure_mode)" = closed ] \
+     && command -v jq >/dev/null 2>&1 \
+     && [ "$(json_value '.stop_hook_active // false' "$lu_input" 2>/dev/null)" = true ]; then
+    audit_note degraded
+    info "$lu_detail the stop hook is already active, so it does not block again."
+    exit 0
+  fi
+  if [ "$lu_event" = PostToolUseFailure ]; then
+    post_tool_failure_unverified "$lu_input" "$lu_detail"
+  else
+    handle_hook_infrastructure_failure "$lu_event" "$lu_input" "$lu_detail" "$lu_scan"
+  fi
+  exit 0
+}
+
 cmd=${1:-}
 audit_begin "$cmd"
+[ -z "$AG_LIB_BROKEN" ] || lib_unusable "$cmd"
 rundir_reap
 case "$cmd" in
   hook-pre-tool) claude_block_capture_begin PreToolUse; hook_pre_tool ;;

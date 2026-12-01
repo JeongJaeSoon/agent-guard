@@ -12,10 +12,15 @@
 # Invariants (the manifest resolver's, moved here unchanged):
 # - A complete host-selected root is authoritative: its bin/agent-guard is
 #   executable, its three policy files are readable, and the VERSION embedded
-#   in the binary equals the directory name when that name is semver.
+#   in the binary equals the directory name when that name is semver. The
+#   binary checks its own bin/lib and reports a file it cannot use in the
+#   host's response, which this launcher cannot shape.
 # - Only when that root no longer exists (a plugin update deleted it
 #   mid-session) is `current` used, if it names a complete semver version,
-#   else the highest complete semver sibling.
+#   else the highest complete semver sibling. Such a root is complete only
+#   when every file of bin/lib that its binary names on the line after
+#   VERSION (AG_LIB_FILES) is a readable regular file in a plain bin/lib
+#   directory whose last line sets AG_LIB_VERSION to the binary's VERSION.
 # - A root that exists but is incomplete is never replaced by a sibling: an
 #   interrupted update can leave a higher directory holding only the binary.
 # - The hooks whose event carries text to or from the agent (hook-pre-tool,
@@ -286,10 +291,26 @@ root_ok() {
     && [ -r "$q/config/deny-read-paths.txt" ] \
     && [ -r "$q/config/deny-bash-patterns.txt" ] || return 1
   u=
+  f=
   while IFS= read -r l; do
-    case "$l" in VERSION=*) u=${l#VERSION=}; break ;; esac
+    case "$l" in VERSION=*) u=${l#VERSION=}; IFS= read -r f || f=; break ;; esac
   done <"$z"
-  [ -n "$u" ] && { [ -z "$e" ] || [ "$u" = "$e" ]; }
+  [ -n "$u" ] && { [ -z "$e" ] || [ "$u" = "$e" ]; } || return 1
+  [ -n "${3:-}" ] || return 0
+  case "$f" in AG_LIB_FILES=*) ;; *) return 0 ;; esac
+  f=${f#AG_LIB_FILES=}
+  f=${f#\'}
+  f=${f%\'}
+  case "$f" in *[!a-z0-9.\ -]*) return 1 ;; esac
+  [ -d "$q/bin/lib" ] && [ ! -L "$q/bin/lib" ] || return 1
+  set --
+  for n in $f; do
+    [ -f "$q/bin/lib/$n" ] && [ ! -L "$q/bin/lib/$n" ] && [ -r "$q/bin/lib/$n" ] && [ -s "$q/bin/lib/$n" ] || return 1
+    set -- "$@" "$q/bin/lib/$n"
+  done
+  [ "$#" -gt 0 ] || return 0
+  # Each file's last line names this release, as the CLI requires.
+  awk -v w="AG_LIB_VERSION=$u" 'FNR == 1 && NR > 1 && p != w { b = 1; exit } { p = $0 } END { exit b || p != w }' "$@" </dev/null
 }
 
 x=
@@ -303,7 +324,7 @@ if [ "$args_ok" -eq 1 ] && [ -n "$r" ]; then
     c="$b/current"
     t=
     [ -L "$c" ] && t=$(readlink "$c" 2>/dev/null) || :
-    if semver "$t" && root_ok "$c" "$t"; then
+    if semver "$t" && root_ok "$c" "$t" lib; then
       x="$c/bin/agent-guard"
     else
       x=$(for z in "$b"/*/bin/agent-guard; do
@@ -311,7 +332,7 @@ if [ "$args_ok" -eq 1 ] && [ -n "$r" ]; then
         q=${z%/bin/agent-guard}
         v=${q##*/}
         semver "$v" || continue
-        root_ok "$q" "$v" || continue
+        root_ok "$q" "$v" lib || continue
         printf '%s\t%s\n' "$v" "$z"
       done | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | cut -f 2-)
     fi

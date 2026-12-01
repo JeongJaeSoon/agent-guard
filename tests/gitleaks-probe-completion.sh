@@ -18,6 +18,8 @@ awk '
   END { if (count != 1) exit 1 }
 ' "${PROBE_COMPLETION_SOURCE:-$ROOT/plugins/agent-guard/bin/agent-guard}" >"$CASE/plugin/bin/agent-guard"
 chmod +x "$CASE/plugin/bin/agent-guard"
+probe_source=${PROBE_COMPLETION_SOURCE:-$ROOT/plugins/agent-guard/bin/agent-guard}
+cp -R "$(dirname -- "$probe_source")/lib" "$CASE/plugin/bin/lib"
 cat >"$CASE/scanner/gitleaks" <<'SCANNER'
 #!/bin/sh
 case "${1:-}" in

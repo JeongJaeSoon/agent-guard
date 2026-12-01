@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - plugins/agent-guard/bin/agent-guard
+      - 'plugins/agent-guard/bin/lib/**'
       - plugins/agent-guard/config/deny-bash-patterns.txt
       - tests/mutations.json
       - tests/mutation-check.sh
