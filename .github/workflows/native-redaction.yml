@@ -206,3 +206,4 @@ jobs:
             --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
             --scanner "$RUNNER_TEMP/native-bin/gitleaks" --entry manifest --candidate-native \
             --corpus tests/fixtures/native-hook-differential.json --out "$RUNNER_TEMP/native-hook-differential.json"
+          sh tests/native-hook-pin.sh "$PWD/plugins/agent-guard"

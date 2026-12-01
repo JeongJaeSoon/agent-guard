@@ -971,6 +971,25 @@ mod tests {
     }
 
     #[test]
+    fn only_the_embedded_cli_passes_the_root_check() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/agent-guard");
+        let root = std::env::temp_dir().join(format!("agent-guard-root-{}", std::process::id()));
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::create_dir_all(root.join("config")).unwrap();
+        for policy in ["config/gitleaks.toml", "config/deny-bash-patterns.txt"] {
+            fs::copy(repo.join(policy), root.join(policy)).unwrap();
+        }
+        fs::write(root.join("bin/agent-guard"), CLI_BIN).unwrap();
+        assert!(plugin_root(root.as_os_str()).is_ok());
+        // A later release whose pin was not updated: the core defers.
+        let mut next = CLI_BIN.to_vec();
+        next.extend_from_slice(b"# next release\n");
+        fs::write(root.join("bin/agent-guard"), next).unwrap();
+        assert_eq!(plugin_root(root.as_os_str()), Err("root-bin"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn the_embedded_cli_is_the_release_named_in_audit_records() {
         let version = CLI_BIN
             .split(|b| *b == b'\n')
