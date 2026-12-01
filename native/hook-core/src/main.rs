@@ -340,6 +340,11 @@ fn read_leaves(input: &[u8]) -> Step<Vec<String>> {
 fn plugin_root(arg: &OsStr) -> Step<PathBuf> {
     let bin = Path::new(arg).join("bin/agent-guard");
     let bin = fs::canonicalize(bin).map_err(|_| "root")?;
+    // The CLI loads bin/lib only when it runs as <its resolved dir>/agent-guard:
+    // a link to a file of another name makes it refuse the call.
+    if bin.file_name() != Some(OsStr::new("agent-guard")) {
+        return Err("root-bin");
+    }
     let root = bin
         .parent()
         .and_then(Path::parent)
@@ -351,23 +356,40 @@ fn plugin_root(arg: &OsStr) -> Step<PathBuf> {
     // The CLI reads bin/lib beside its resolved path, refusing a linked
     // directory or file; the core answers only beside the exact files.
     let lib = bin.with_file_name("lib");
-    if !fs::symlink_metadata(&lib).map_err(|_| "root-lib")?.is_dir() {
+    let before = fs::symlink_metadata(&lib).map_err(|_| "root-lib")?;
+    if !before.is_dir()
+        || !CLI_LIB
+            .iter()
+            .all(|(name, bytes)| lib_matches(&lib.join(name), bytes))
+    {
         return Err("root-lib");
     }
-    for (name, bytes) in CLI_LIB {
-        let file = lib.join(name);
-        if !fs::symlink_metadata(&file)
-            .map_err(|_| "root-lib")?
-            .is_file()
-            || fs::read(&file).map_err(|_| "root-lib")? != *bytes
-        {
-            return Err("root-lib");
-        }
+    // A bin/lib swapped while it was read may have supplied other files.
+    let after = fs::symlink_metadata(&lib).map_err(|_| "root-lib")?;
+    if !after.is_dir() || (after.dev(), after.ino()) != (before.dev(), before.ino()) {
+        return Err("root-lib");
     }
     for policy in ["config/gitleaks.toml", "config/deny-bash-patterns.txt"] {
         policy_usable(&root.join(policy))?;
     }
     Ok(root)
+}
+
+// [ -f ] && [ ! -L ] then source, checked on one opened file: no link is
+// followed, and the type and the bytes come from the same file. Non-blocking,
+// so a FIFO in its place is refused instead of holding the call.
+fn lib_matches(path: &Path, bytes: &[u8]) -> bool {
+    #[cfg(target_os = "macos")]
+    const FLAGS: i32 = 0x0100 | 0x0004;
+    #[cfg(not(target_os = "macos"))]
+    const FLAGS: i32 = 0o400000 | 0o4000;
+    let Ok(mut file) = OpenOptions::new().read(true).custom_flags(FLAGS).open(path) else {
+        return false;
+    };
+    let mut text = Vec::new();
+    file.metadata().is_ok_and(|m| m.is_file())
+        && file.read_to_end(&mut text).is_ok()
+        && text == bytes
 }
 
 // policy_file_has_active_rule, read conservatively: a line counts only when
@@ -1051,6 +1073,36 @@ mod tests {
         assert_eq!(plugin_root(root.as_os_str()), Err("root-lib"));
         fs::remove_file(&lib).unwrap();
         fs::rename(root.join("lib-real"), &lib).unwrap();
+        assert!(plugin_root(root.as_os_str()).is_ok());
+        // A FIFO in a lib file's place is refused without waiting for a writer.
+        fs::remove_file(lib.join(name)).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(lib.join(name))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert_eq!(plugin_root(root.as_os_str()), Err("root-lib"));
+        fs::remove_file(lib.join(name)).unwrap();
+        fs::write(lib.join(name), bytes).unwrap();
+        // bin/agent-guard linked to a file of another name: the CLI cannot tell
+        // which file runs and refuses, so the core defers even with lib beside it.
+        fs::rename(
+            root.join("bin/agent-guard"),
+            root.join("bin/agent-guard-real"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            root.join("bin/agent-guard-real"),
+            root.join("bin/agent-guard"),
+        )
+        .unwrap();
+        assert_eq!(plugin_root(root.as_os_str()), Err("root-bin"));
+        fs::remove_file(root.join("bin/agent-guard")).unwrap();
+        fs::rename(
+            root.join("bin/agent-guard-real"),
+            root.join("bin/agent-guard"),
+        )
+        .unwrap();
         assert!(plugin_root(root.as_os_str()).is_ok());
         // A later release whose pin was not updated: the core defers.
         let mut next = CLI_BIN.to_vec();

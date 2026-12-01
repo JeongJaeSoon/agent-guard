@@ -18,6 +18,43 @@ printf '\n# a later release\n' >>"$work/bin-changed/bin/agent-guard"
 # A comment before the line that names the release: the CLI still loads it.
 cp -R "$src" "$work/lib-changed"
 { printf '# a later release\n'; cat "$src/bin/lib/data-lockfiles.sh"; } >"$work/lib-changed/bin/lib/data-lockfiles.sh" || exit 2
+fail=0
+# The build refuses (exit 3, no core) while bin/agent-guard or any bin/lib
+# file differs from the reviewed pin; with the pin matching it goes on to build.
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 2
+# build_status CASE: the build script's status in a copy of its inputs.
+build_status() {
+  mkdir -p "$work/build-$1/scripts" "$work/build-$1/native/hook-core" "$work/build-$1/plugins/agent-guard"
+  cp "$repo/scripts/build-hook-core.sh" "$work/build-$1/scripts/"
+  cp "$repo/native/hook-core/reviewed-cli.sha256" "$work/build-$1/native/hook-core/"
+  cp -R "$repo/plugins/agent-guard/bin" "$work/build-$1/plugins/agent-guard/bin"
+  case $1 in
+    lib-changed) printf '# a later release\n' >>"$work/build-$1/plugins/agent-guard/bin/lib/data-shell-names.sh" ;;
+    lib-added) printf 'AG_LIB_VERSION=0\n' >"$work/build-$1/plugins/agent-guard/bin/lib/data-new.sh" ;;
+  esac
+  # A cargo that records the call: only a build past the pin reaches it.
+  mkdir -p "$work/build-$1/stub"
+  printf '#!/bin/sh\n: >"%s"\nexit 42\n' "$work/build-$1/cargo-called" >"$work/build-$1/stub/cargo"
+  chmod 755 "$work/build-$1/stub/cargo"
+  PATH="$work/build-$1/stub:$PATH" sh "$work/build-$1/scripts/build-hook-core.sh" aarch64-apple-darwin "$work/build-$1/out" >/dev/null 2>&1
+  echo $?
+}
+for build_case in lib-changed lib-added; do
+  status=$(build_status "$build_case")
+  if [ "$status" = 3 ] && [ ! -e "$work/build-$build_case/cargo-called" ] && [ ! -e "$work/build-$build_case/out/agent-guard-hook" ]; then
+    echo "ok - build-$build_case: the build refuses a bin/lib the pin does not name"
+  else
+    echo "not ok - build-$build_case: the build refuses a bin/lib the pin does not name (status $status)" >&2
+    fail=1
+  fi
+done
+status=$(build_status unchanged)
+if [ "$status" = 42 ] && [ -e "$work/build-unchanged/cargo-called" ]; then
+  echo "ok - build-unchanged: the pin of the reviewed files lets the build go on (status $status)"
+else
+  echo "not ok - build-unchanged: the pin of the reviewed files lets the build go on" >&2
+  fail=1
+fi
 mkdir -p "$work/home" "$work/state" "$work/tmp" "$work/repo"
 chmod 700 "$work/state" "$work/tmp"
 printf 'plain\n' >"$work/repo/notes.txt"
@@ -30,7 +67,6 @@ run() {
     sh "$work/$1/hooks/launch.sh" claude hook-pre-tool "$work/$1") >"$work/out.$2" 2>"$work/err.$2"
   echo $? >"$work/status.$2"
 }
-fail=0
 # check PLUGIN REASON
 check() {
   run "$1" off
