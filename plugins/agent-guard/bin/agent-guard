@@ -3010,7 +3010,7 @@ begin_infrastructure_failure() {
     withhold_post_tool_output
     exit 2
   fi
-  bif_open='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default).'
+  bif_open='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default for this check).'
   [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" != open ] \
     || bif_open='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open.'
   if hook_warning_due "${1:-}" "${4:-}"; then
