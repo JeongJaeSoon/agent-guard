@@ -24,8 +24,8 @@ mkdir -p "$DL/bin"
 # new bootstrap installs a pinned older release.
 mkdir "$CASE_ROOT/older"
 tar -xzf "$DL/current.tar.gz" -C "$CASE_ROOT/older"
-sed '/--print-command-wrapping) print_wrapping=1 ;;/d' "$CASE_ROOT/older/bin/agent-guard" \
-  >"$CASE_ROOT/older-cli" && cat "$CASE_ROOT/older-cli" >"$CASE_ROOT/older/bin/agent-guard"
+sed '/--print-command-wrapping) print_wrapping=1 ;;/d' "$CASE_ROOT/older/bin/lib/setup.sh" \
+  >"$CASE_ROOT/older-cli" && cat "$CASE_ROOT/older-cli" >"$CASE_ROOT/older/bin/lib/setup.sh"
 tar -C "$CASE_ROOT/older" -czf "$DL/older.tar.gz" .
 cat >"$DL/bin/curl" <<'STUB'
 #!/bin/sh
