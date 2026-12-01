@@ -4750,9 +4750,13 @@ pii_text_has_match() {
   [ -n "$text" ] || return 1
   masked=$(printf '%s' "$text" | pii_adapter_filter "" hook)
   status=$?
+  # A check that died by a signal did not run (2): a hook that ends with a
+  # signal status reaches the host as an error, which blocks nothing.
+  [ "$status" -le 128 ] || return 2
   [ "$status" -eq 0 ] || exit "$status"
   [ "$masked" != "$text" ]
 }
+PII_CHECK_FAILED="$PROGRAM: a process of the PII check died by a signal, so the text was not checked for PII;"
 
 # Sets PII_HOOK_MODE; like pii_skip_set it runs in the caller's shell so an
 # unsupported value stops the hook instead of turning the gate off.
@@ -4783,14 +4787,16 @@ pii_tier2_present() {
 
 # Input gate. block mode blocks ANY PII (run pii-filter first); mask mode only
 # hard-blocks Tier-2 PII on the way in (Tier-1 — email/phone/IP — is allowed in
-# and masked on the way out instead). off never reaches here.
+# and masked on the way out instead). off never reaches here. A block-mode
+# check that could not run returns 2, and the caller follows the policy.
 block_on_pii_text() {
   label=$1
   text=$2
   pii_hook_mode
   case "$PII_HOOK_MODE" in
     block)
-      pii_text_has_match "$text" || return 0
+      pii_text_has_match "$text"
+      case $? in 0) ;; 1) return 0 ;; *) return 2 ;; esac
       cli_ref_init
       info "$PROGRAM: blocked PII in $label; run $AG_CLI_REF_HOOK pii-filter before using this tool"
       audit_reason pii
@@ -6131,7 +6137,14 @@ extract_patch_added_lines() {
 AG_INSIDE_GIT_PWD=
 inside_git_repo() {
   [ -n "${AG_INSIDE_GIT_PWD:-}" ] && [ "$AG_INSIDE_GIT_PWD" = "$PWD" ] && return 0
-  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { producer_signal_mark "$?"; return 1; }
+  # git reports "not a repository" with 128; a status above it is a signal,
+  # which leaves the answer unknown (2).
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
+    igr_status=$?
+    producer_signal_mark "$igr_status"
+    [ "$igr_status" -le 128 ] || return 2
+    return 1
+  }
   AG_INSIDE_GIT_PWD=$PWD
 }
 
@@ -6140,7 +6153,11 @@ inside_git_repo() {
 # tree" describes agent-guard's plumbing instead of their problem.
 require_git_repo() {
   inside_git_repo && return 0
-  info "$PROGRAM: could not scan: $(pwd) is not a git repository; run the command from inside the repository"
+  if [ "$?" -eq 1 ]; then
+    info "$PROGRAM: could not scan: $(pwd) is not a git repository; run the command from inside the repository"
+  else
+    info "$PROGRAM: could not scan: git died by a signal while checking whether $(pwd) is a git repository"
+  fi
   return "$SCAN_STATUS_UNAVAILABLE"
 }
 
@@ -18145,6 +18162,13 @@ scan_proposed_write() {
     *) return 0 ;;
   esac
   content=$(tool_proposed_text "$input" "$tool")
+  # A process that died by a signal leaves the content short or empty, which
+  # would scan clean; other statuses are the extractor's own result.
+  if [ "$?" -gt 128 ]; then
+    handle_hook_infrastructure_failure "${HOOK_EVENT:-PreToolUse}" "${HOOK_INPUT:-}" \
+      "$PROGRAM: a process reading the proposed $tool content died by a signal;" scan
+    return 0
+  fi
   case "$tool" in
     apply_patch)
       scan_text_direct "proposed apply_patch added lines" "$content" ;;
@@ -18202,22 +18226,29 @@ check_broad_grep_content() {
   fi
 }
 
-hook_pre_tool() {
+# Sets input, HOOK_EVENT and HOOK_INPUT for hook event $1. A reader killed by a
+# signal before it gave anything may have left the input unread, so it is
+# read once more. A part it gave is checked as it is (an incomplete event is
+# refused) and sets HOOK_READ_SIGNAL. When a signal left nothing at all it
+# returns 1, and the hook follows its policy for a check that could not run.
+hook_read_input() {
+  HOOK_EVENT=$1 HOOK_READ_SIGNAL=
   input=$(read_stdin)
-  # A reader killed by a signal before it gave anything may have left the
-  # input unread, so it is read once more. A part it gave is checked as it is
-  # (an incomplete event is refused), and nothing at all follows the policy.
-  if [ "$?" -gt 128 ] && [ -z "$input" ]; then
-    input=$(read_stdin)
-    if [ -z "$input" ]; then
-      HOOK_EVENT=PreToolUse HOOK_INPUT=
-      handle_hook_infrastructure_failure PreToolUse '' \
-        "$PROGRAM: the process reading the hook input died by a signal, and the input could not be read again;"
-      return 0
-    fi
+  if [ "$?" -gt 128 ]; then
+    HOOK_READ_SIGNAL=1
+    [ -n "$input" ] || input=$(read_stdin)
   fi
-  HOOK_EVENT=PreToolUse
   HOOK_INPUT=$input
+  [ -z "$input" ] && [ -n "$HOOK_READ_SIGNAL" ] || return 0
+  HOOK_READ_LOST="$PROGRAM: the process reading the hook input died by a signal, and the input could not be read again;"
+  return 1
+}
+
+hook_pre_tool() {
+  if ! hook_read_input PreToolUse; then
+    handle_hook_infrastructure_failure PreToolUse '' "$HOOK_READ_LOST"
+    return 0
+  fi
   if command -v jq >/dev/null 2>&1 && [ -n "$input" ]; then
     # Refuse an over-limit input before the call copies it ('' resets alike).
     # Inline, not a helper: in dash each function definition costs every hook.
@@ -18305,7 +18336,8 @@ hook_pre_tool() {
       ;;
   esac
 
-  check_pii_hook_input "$input" "$tool"
+  check_pii_hook_input "$input" "$tool" \
+    || handle_hook_infrastructure_failure PreToolUse "$input" "$PII_CHECK_FAILED" scan
   finish_pre_tool_scanner_unavailable
 }
 
@@ -24288,7 +24320,12 @@ post_tool_scan_target() (  # $1 = target, $2 = workdir, $3 = trust_git_backstop
 scan_working_tree_in() (  # $1 = workdir
   [ -z "$1" ] || CDPATH= cd -- "$1" 2>/dev/null \
     || exit "$SCAN_STATUS_UNAVAILABLE"
-  inside_git_repo || exit 0
+  inside_git_repo
+  case "$?" in
+    0) ;;
+    1) exit 0 ;;
+    *) exit "$SCAN_STATUS_UNAVAILABLE" ;;
+  esac
   scan_working_tree
 )
 
@@ -24408,9 +24445,10 @@ scan_post_tool_write_target() {
 }
 
 hook_post_tool() {
-  input=$(read_stdin)
-  HOOK_EVENT=PostToolUse
-  HOOK_INPUT=$input
+  if ! hook_read_input PostToolUse; then
+    handle_hook_infrastructure_failure PostToolUse '' "$HOOK_READ_LOST" scan
+    return 0
+  fi
   if command -v jq >/dev/null 2>&1 && [ -n "$input" ]; then
     # A primed input is exactly one object; any other input still runs the
     # object check, whose failure selects the validation-recovery path below.
@@ -24527,16 +24565,23 @@ post_tool_failure_unverified() {
 }
 
 hook_post_tool_failure() {
-  input=$(read_stdin)
-  HOOK_EVENT=PostToolUseFailure
-  HOOK_INPUT=$input
+  if ! hook_read_input PostToolUseFailure; then
+    ! output_redact_enabled || post_tool_failure_unverified '' "$HOOK_READ_LOST"
+    return 0
+  fi
   [ -n "$input" ] || return 0
   # The same switch that turns off masking of successful tool output.
   output_redact_enabled || return 0
   # A malformed envelope cannot be inspected, and exit 2 would block nothing:
-  # the tool already failed. Pass it through with a diagnostic.
+  # the tool already failed. Pass it through with a diagnostic, unless the
+  # reader died partway and left the rest of the event unread.
   if command -v jq >/dev/null 2>&1 \
     && ! printf '%s' "$input" | jq -e 'type == "object"' >/dev/null 2>&1; then
+    if [ -n "$HOOK_READ_SIGNAL" ]; then
+      post_tool_failure_unverified "$input" \
+        "$PROGRAM: the process reading the hook input died by a signal before it read all of it;"
+      return 0
+    fi
     audit_note error
     info "$PROGRAM: the PostToolUseFailure hook input was not a JSON object; passing it through unchecked because a failed tool result cannot be blocked"
     return 0
@@ -24582,9 +24627,12 @@ hook_post_tool_failure() {
 }
 
 hook_stop() {
-  input=$(read_stdin)
-  HOOK_EVENT=Stop
-  HOOK_INPUT=$input
+  # With no input this scans the hook's own working directory, which need not
+  # be the session's, so an input a signal lost follows the policy instead.
+  if ! hook_read_input Stop; then
+    handle_hook_infrastructure_failure Stop '' "$HOOK_READ_LOST"
+    return 0
+  fi
   if command -v jq >/dev/null 2>&1 && [ -n "$input" ]; then
     validate_hook_object Stop "$input" || return 0
   fi
@@ -24790,15 +24838,17 @@ take_blocked_injection_notice() {
 }
 
 hook_user_prompt() {
-  input=$(read_stdin)
-  HOOK_EVENT=UserPromptSubmit
-  HOOK_INPUT=$input
   # Validate the prompt mode in the main shell (die inside $() would only exit
   # the subshell and silently fail-open).
   prompt_guard_mode >/dev/null
   pii_hook_mode
   pii_skip_set
   prompt_mode=$(prompt_guard_mode)
+  if ! hook_read_input UserPromptSubmit; then
+    [ "$prompt_mode:$PII_HOOK_MODE" = off:off ] \
+      || handle_hook_infrastructure_failure UserPromptSubmit '' "$HOOK_READ_LOST" scan
+    return 0
+  fi
   if ! hook_dependencies_ready; then
     # The assignment check below needs only jq and awk, so a scanner that
     # could not start must not skip it too (#617). As in hook_pre_tool, the
@@ -24829,7 +24879,13 @@ hook_user_prompt() {
   # mode hard-blocks Tier-2. Tier-1 PII cannot be masked in a prompt (no host
   # rewrite exists), a documented limitation.
   block_on_pii_text "user prompt" "$prompt"
-  [ "$prompt_mode" != off ] || { finish_pre_tool_scanner_unavailable; return 0; }
+  pii_status=$?
+  if [ "$prompt_mode" = off ]; then
+    [ "$pii_status" -eq 0 ] \
+      || handle_hook_infrastructure_failure UserPromptSubmit "$input" "$PII_CHECK_FAILED" scan
+    finish_pre_tool_scanner_unavailable
+    return 0
+  fi
 
   # An infrastructure notice raised here is ACCUMULATED, not printed: warn mode
   # still has its own response to write, and two concatenated top-level objects
@@ -24845,6 +24901,12 @@ hook_user_prompt() {
   # no notice carried are kept in prompt_unsaid for the end.
   bif_detail=
   prompt_unsaid=
+  if [ "$pii_status" -ne 0 ]; then
+    begin_infrastructure_failure "$input" "$PII_CHECK_FAILED" scan
+    notice=$INFRA_FAILURE_NOTICE
+    [ -n "$notice" ] || prompt_unsaid=$bif_detail
+    bif_detail=
+  fi
   scan_text_direct "user prompt" "$prompt"
   case $? in
     0) ;;
@@ -24856,15 +24918,16 @@ hook_user_prompt() {
         begin_infrastructure_failure "$input" \
           "$PROGRAM: scanner infrastructure could not verify the prompt;" scan
       fi
-      notice=$INFRA_FAILURE_NOTICE
+      notice=${notice:-$INFRA_FAILURE_NOTICE}
       ;;
     *)
       begin_infrastructure_failure "$input" \
         "$PROGRAM: the prompt scanner failed;" scan
-      notice=$INFRA_FAILURE_NOTICE
+      notice=${notice:-$INFRA_FAILURE_NOTICE}
       ;;
   esac
-  [ -n "$notice" ] || prompt_unsaid=$bif_detail
+  [ -z "$bif_detail" ] || [ -n "$INFRA_FAILURE_NOTICE" ] \
+    || prompt_unsaid="${prompt_unsaid:+$prompt_unsaid }$bif_detail"
   bif_detail=
   if [ "$found" -eq 0 ]; then
     # The assignment probe is super-linear on one large leaf (measured ~0.6s at

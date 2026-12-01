@@ -5237,5 +5237,113 @@
     "tests": [
       "tests/gate-producer-signal.sh"
     ]
+  },
+  {
+    "id": "hook-read-input-no-retry",
+    "rule": "hook_read_input: a reader killed before it gave anything is read once more",
+    "old": "    [ -n \"$input\" ] || input=$(read_stdin)\n",
+    "new": "    :\n",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "hook-read-input-lost-passes",
+    "rule": "hook_read_input: nothing after the read again returns 1 so the hook follows its policy",
+    "old": "  [ -z \"$input\" ] && [ -n \"$HOOK_READ_SIGNAL\" ] || return 0\n",
+    "new": "  return 0\n",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "hook-read-input-signal-unmarked",
+    "rule": "hook_read_input: a killed reader marks the input it gave",
+    "old": "    HOOK_READ_SIGNAL=1\n",
+    "new": "    :\n",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "post-tool-failure-partial-passes",
+    "rule": "hook_post_tool_failure: an event a killed reader cut short is unverified, not passed through",
+    "old": "    if [ -n \"$HOOK_READ_SIGNAL\" ]; then\n      post_tool_failure_unverified \"$input\"",
+    "new": "    if false; then\n      post_tool_failure_unverified \"$input\"",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "hook-stop-lost-input-silent",
+    "rule": "hook_stop: an input a signal lost follows the policy, not a scan of the hook directory",
+    "old": "  if ! hook_read_input Stop; then\n    handle_hook_infrastructure_failure Stop",
+    "new": "  if ! hook_read_input Stop; then\n    : handle_hook_infrastructure_failure Stop",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "inside-git-repo-signal-not-repo",
+    "rule": "inside_git_repo: a git killed by a signal is unknown, not \"not a repository\"",
+    "old": "    [ \"$igr_status\" -le 128 ] || return 2\n",
+    "new": "",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "scan-working-tree-in-unknown-clean",
+    "rule": "scan_working_tree_in: an unknown repository answer is a scan that did not run",
+    "old": "    1) exit 0 ;;\n    *) exit \"$SCAN_STATUS_UNAVAILABLE\" ;;\n  esac\n  scan_working_tree\n",
+    "new": "    *) exit 0 ;;\n  esac\n  scan_working_tree\n",
+    "tests": [
+      "tests/hook-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-proposed-write-signal-ignored",
+    "rule": "scan_proposed_write: a killed reader of the proposed content follows the scan policy",
+    "old": "  if [ \"$?\" -gt 128 ]; then\n    handle_hook_infrastructure_failure \"${HOOK_EVENT:-PreToolUse}\" \"${HOOK_INPUT:-}\" \\\n      \"$PROGRAM: a process reading the proposed",
+    "new": "  if false; then\n    handle_hook_infrastructure_failure \"${HOOK_EVENT:-PreToolUse}\" \"${HOOK_INPUT:-}\" \\\n      \"$PROGRAM: a process reading the proposed",
+    "tests": [
+      "tests/hook-input-signal.sh"
+    ]
+  },
+  {
+    "id": "pii-signal-exits",
+    "rule": "pii_text_has_match: a PII check killed by a signal returns 2 instead of ending the hook with its status",
+    "old": "  [ \"$status\" -le 128 ] || return 2\n  [ \"$status\" -eq 0 ] || exit \"$status\"\n",
+    "new": "  [ \"$status\" -eq 0 ] || exit \"$status\"\n",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "block-on-pii-unchecked-clean",
+    "rule": "block_on_pii_text: a block-mode check that could not run returns 2, not \"no PII\"",
+    "old": "      case $? in 0) ;; 1) return 0 ;; *) return 2 ;; esac\n",
+    "new": "      case $? in 0) ;; *) return 0 ;; esac\n",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "pre-tool-pii-failure-ignored",
+    "rule": "hook_pre_tool: a PII check that could not run follows the scan policy",
+    "old": "  check_pii_hook_input \"$input\" \"$tool\" \\\n    || handle_hook_infrastructure_failure",
+    "new": "  check_pii_hook_input \"$input\" \"$tool\" \\\n    || : handle_hook_infrastructure_failure",
+    "tests": [
+      "tests/hook-input-signal.sh"
+    ]
+  },
+  {
+    "id": "prompt-pii-failure-ignored",
+    "rule": "hook_user_prompt: a PII check that could not run follows the scan policy",
+    "old": "  if [ \"$pii_status\" -ne 0 ]; then\n    begin_infrastructure_failure",
+    "new": "  if false; then\n    begin_infrastructure_failure",
+    "tests": [
+      "tests/hook-input-signal.sh"
+    ]
   }
 ]
