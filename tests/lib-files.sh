@@ -143,6 +143,7 @@ done
 # a function body, from a column-0 "name() {" or "name() (" line to the
 # column-0 line that closes it, a line is blank, a comment, NAME=digits,
 # NAME='text' or the last line AG_LIB_VERSION=X.Y.Z: sourcing it runs nothing.
+# It prints the names of those assignments, in order.
 code_form() {
   awk '
     function fail(why) { print FILENAME ":" FNR ": " why; bad = 1; exit 1 }
@@ -152,10 +153,10 @@ code_form() {
       next
     }
     /^[ \t]*(#.*)?$/ { next }
-    /^AG_LIB_VERSION=[0-9]+\.[0-9]+\.[0-9]+$/ { last = FNR; next }
+    /^AG_LIB_VERSION=[0-9]+\.[0-9]+\.[0-9]+$/ { last = FNR; print "AG_LIB_VERSION"; next }
     /^[A-Za-z_][A-Za-z0-9_]*\(\) *\{[ \t]*(#.*)?$/ { want = "}"; next }
     /^[A-Za-z_][A-Za-z0-9_]*\(\) *\([ \t]*(#.*)?$/ { want = ")"; next }
-    /^[A-Z_][A-Z0-9_]*=([0-9]+|\047[^\047]*\047)$/ { next }
+    /^[A-Z_][A-Z0-9_]*=([0-9]+|\047[^\047]*\047)$/ { sub(/=.*/, ""); print; next }
     { fail("not a function, a plain assignment or a comment") }
     END {
       if (bad) exit 1
@@ -167,8 +168,10 @@ code_form() {
 
 # The form check reads lines, so a function that closes with an indented brace
 # hides the top-level lines after it. Sourcing the module with no command on
-# PATH and the trace on then shows what runs: each traced line must be one of
-# its assignments, besides the source command and set +x of the trace itself.
+# PATH and the trace on then shows what runs: besides the source command and
+# set +x of the trace itself, the traced lines must be exactly the assignments
+# the form check read ($2), in order. bash traces no line for a redirection
+# alone, and dash traces an empty one; sourcing must also leave no new file.
 code_runs_nothing() {
   for cr_sh in sh dash; do
     command -v "$cr_sh" >/dev/null 2>&1 || continue
@@ -178,15 +181,23 @@ code_runs_nothing() {
     (cd "$CASE/code-run" && env -i HOME="$CASE/code-run" PATH="$CASE/code-run/empty" \
       "$(command -v "$cr_sh")" -c 'set -x; . ./module.sh; set +x') >"$CASE/code-run/trace" 2>&1
     awk -v src="+ . ./module.sh" '
+      NR == FNR { want[++n] = $0; next }
       $0 == src && !seen_src { seen_src = 1; next }
       $0 == "+ set +x" && !seen_end { seen_end = 1; next }
-      /^\++ [A-Z_][A-Z0-9_]*=/ { next }
+      /^\++ [A-Z_][A-Z0-9_]*=/ {
+        name = $0; sub(/^\++ /, "", name); sub(/=.*/, "", name)
+        if (want[++k] == name) next
+      }
       { print "runs when sourced: " $0; bad = 1 }
-      END { exit bad || !seen_src || !seen_end }
-    ' "$CASE/code-run/trace" || return 1
+      END { exit bad || k != n || !seen_src || !seen_end }
+    ' "$2" "$CASE/code-run/trace" || return 1
+    [ "$(cd "$CASE/code-run" && ls -A | LC_ALL=C sort | tr '\n' ' ')" = "empty module.sh trace " ] \
+      && [ -z "$(ls -A "$CASE/code-run/empty")" ] || { echo "sourcing it left a file"; return 1; }
   done
 }
-code_module() { code_form "$1" && code_runs_nothing "$1"; }
+code_module() {
+  code_form "$1" >"$CASE/code-names" && code_runs_nothing "$1" "$CASE/code-names"
+}
 
 for name in $LIST; do
   case "$name" in data-*) continue ;; esac
@@ -196,7 +207,7 @@ for name in $LIST; do
     bad "$name defines functions and plain initial values only"
   fi
 done
-# Controls for the module check: one accepted shape, seven refused ones.
+# Controls for the module check: one accepted shape, nine refused ones.
 printf '%s\n' '# c' 'A=0' "B='x y'" 'f() {  # f' '  touch inside' '}' 'g() (' '  : ' ')' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-good"
 printf '%s\n' 'f() {' '}' 'touch planted' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-command"
 printf '%s\n' 'A=$(touch planted)' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-subst"
@@ -205,12 +216,15 @@ printf '%s\n' 'f() { :; }; touch planted' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-on
 printf '%s\n' 'f() {' '  :' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-open"
 printf '%s\n' 'A=0' 'AG_LIB_VERSION=1.2.3' 'B=1' >"$CASE/code-late-version"
 printf '%s\n' 'f() {' '  :' '  }' 'echo planted' 'g() {' '  :' '}' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-indented-close"
+# This one writes outside the directory it is sourced in.
+printf '%s\n' 'f() {' '  :' '  }' "A=1 >'$CASE/code-planted'" 'g() {' '  :' '}' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-hidden-redirect"
+printf '%s\n' 'f() {' '  :' '  }' '>planted' 'g() {' '  :' '}' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-hidden-bare"
 if code_module "$CASE/code-good" >"$OUT" 2>"$ERR"; then
   ok "the module check accepts functions, plain assignments and comments"
 else
   bad "the module check accepts functions, plain assignments and comments"
 fi
-for shape in command subst unquoted oneline open late-version indented-close; do
+for shape in command subst unquoted oneline open late-version indented-close hidden-redirect hidden-bare; do
   if code_module "$CASE/code-$shape" >"$OUT" 2>"$ERR"; then
     bad "the module check refuses a code module with $shape"
   else
