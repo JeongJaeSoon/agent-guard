@@ -5175,6 +5175,24 @@
     ]
   },
   {
+    "id": "producer-signal-first-run-notice-shown",
+    "rule": "handle_hook_infrastructure_failure: a marked first Bash check holds its notice for the run again",
+    "old": "  if [ \"$PRODUCER_SIGNAL_ATTEMPT\" = 1 ] && producer_signal_seen; then return 0; fi\n",
+    "new": "",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-run-again-is-first",
+    "rule": "producer_signal_reset again: the run again reports under the policy",
+    "old": "  [ \"${1:-}\" != again ] || PRODUCER_SIGNAL_ATTEMPT=2\n",
+    "new": "",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
     "id": "producer-signal-text-limit-ends-shell",
     "rule": "text_pipe: a file size limit fails the write instead of ending the hook",
     "old": "    trap '' XFSZ\n    { printf '%s\\n' \"$1\" >|\"$GREP_TEXT_FILE\"; } 2>/dev/null\n",

@@ -3050,10 +3050,12 @@ INFRA_FAILURE_NOTICE_EMITTED=0
 # that was there before this call wrote it.
 PRODUCER_SIGNAL_FILE=
 PRODUCER_SIGNAL_STUCK=
+PRODUCER_SIGNAL_ATTEMPT=
 GREP_TEXT_FILE=
 
 producer_signal_reset() {
-  PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK=
+  PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK= PRODUCER_SIGNAL_ATTEMPT=1
+  [ "${1:-}" != again ] || PRODUCER_SIGNAL_ATTEMPT=2
   if [ -n "${AGENT_GUARD_RUNDIR:-}" ] && [ -d "$AGENT_GUARD_RUNDIR" ] && [ ! -L "$AGENT_GUARD_RUNDIR" ] \
       && private_writes_begin; then
     # A file size limit fails the write rather than ending the hook.
@@ -3127,6 +3129,9 @@ text_pipe() {
 }
 
 handle_hook_infrastructure_failure() {
+  # A first Bash check with a failed process runs again, and that run decides
+  # and reports: this one holds both its notice and a closed-policy block.
+  if [ "$PRODUCER_SIGNAL_ATTEMPT" = 1 ] && producer_signal_seen; then return 0; fi
   hif_event=$1
   hif_detail=$3
   # Another notice can be the first of the session while the scanner is

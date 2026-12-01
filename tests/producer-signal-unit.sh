@@ -15,7 +15,7 @@ mkdir "$CASE/fn"
 sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" producer_signal_reset \
   producer_signal_mark producer_signal_seen text_pipe private_writes_begin private_writes_end \
   rundir_temp_file gitleaks_clean_cache_store deny_path_cache_store deny_path_cache_complete \
-  extract_added_lines || exit 1
+  extract_added_lines handle_hook_infrastructure_failure || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -23,7 +23,7 @@ bad() { fail=$((fail + 1)); printf 'not ok - %s\n' "$*"; }
 check() { label=$1; shift; if "$@"; then ok "$label"; else bad "$label"; fi; }
 
 PROGRAM=agent-guard HOOK_INPUT= AG_UMASK=022 AG_STATE_DIR=
-PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK= GREP_TEXT_FILE=
+PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK= PRODUCER_SIGNAL_ATTEMPT= GREP_TEXT_FILE=
 handle_hook_infrastructure_failure() { printf '%s\n' "$3" >>"$CASE/infra"; return 0; }
 infra_said() { grep -Fq "$1" "$CASE/infra" 2>/dev/null; }
 # A new private run directory, as each hook call has.
@@ -170,6 +170,32 @@ dpc_file=$CASE/dpc-marked
 deny_path_cache_store literal
 check 'a marked check publishes no deny-path regex file and leaves no partial one' \
   sh -c '[ ! -e "$1" ] && ! ls "$1".* >/dev/null 2>&1' _ "$dpc_file"
+
+# The policy handler itself: a marked first run holds its notice (and a
+# closed-policy block) for the run again, which reports.
+. "$CASE/fn/handle_hook_infrastructure_failure.sh"
+begin_infrastructure_failure() { printf '%s\n' "$2" >>"$CASE/begun"; INFRA_FAILURE_NOTICE=; }
+HOOK_SCANNER_UNAVAILABLE=0 PRE_TOOL_UNRESOLVED_READ= INFRA_FAILURE_NOTICE_EMITTED=0
+new_call
+rm -f "$CASE/begun"
+producer_signal_reset
+handle_hook_infrastructure_failure PreToolUse '' 'clean first run'
+check 'control: an unmarked first run follows the policy' grep -Fqx 'clean first run' "$CASE/begun"
+producer_signal_mark 139
+handle_hook_infrastructure_failure PreToolUse '' 'marked first run'
+check 'a marked first run holds its policy notice for the run again' sh -c '! grep -Fq "marked first run" "$1"' _ "$CASE/begun"
+producer_signal_reset again
+producer_signal_mark 139
+handle_hook_infrastructure_failure PreToolUse '' 'marked run again'
+check 'a marked run again follows the policy' grep -Fqx 'marked run again' "$CASE/begun"
+new_call
+rm -f "$CASE/begun"
+producer_signal_reset
+producer_signal_mark 139
+rm -f "$CASE/run/producer-ok"
+ln -s "$CASE/elsewhere" "$CASE/run/producer-ok"
+producer_signal_reset again
+check 'a run again that cannot start follows the policy' grep -Fq 'no private file to record' "$CASE/begun"
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
