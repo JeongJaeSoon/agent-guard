@@ -5,6 +5,9 @@
 # reads a field of the event follows the policy for a check that could not run
 # when its reader failed, instead of checking an empty value. Only these
 # function bodies are sourced; everything they call is a stub.
+# The sourced bodies are not visible to ShellCheck, which takes the stubs
+# defined below for the first definitions.
+# shellcheck disable=SC2218
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 SOURCE=${AGENT_GUARD_UNIT_SOURCE:-"$ROOT/plugins/agent-guard/bin/agent-guard"}
