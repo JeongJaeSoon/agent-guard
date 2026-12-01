@@ -15,7 +15,7 @@ mkdir "$CASE/fn"
 sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" hook_read_input \
   hook_pre_tool hook_post_tool hook_post_tool_failure hook_stop hook_user_prompt \
   inside_git_repo require_git_repo pii_text_has_match block_on_pii_text pii_hook_mode \
-  tool_proposed_text || exit 1
+  tool_proposed_text hook_input_file_release hook_input_file_write hook_input_run || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -23,6 +23,10 @@ bad() { fail=$((fail + 1)); printf 'not ok - %s\n' "$*"; }
 check() { label=$1; shift; if "$@"; then ok "$label"; else bad "$label"; fi; }
 
 PROGRAM=agent-guard SCAN_STATUS_UNAVAILABLE=3 PII_CHECK_FAILED='pii check failed;' AG_CLI_REF_HOOK=agent-guard
+# The hook input reaches its readers as it is; the private file is tested in
+# tests/hook-extract-unit.sh.
+private_input() { pi_text=$1; shift; printf '%s' "$pi_text" | "$@"; }
+HOOK_INPUT_FILE=
 info() { printf '%s\n' "$*" >>"$CASE/info"; }
 audit_reason() { :; }
 audit_note() { :; }

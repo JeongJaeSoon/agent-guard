@@ -2597,11 +2597,15 @@ private_input() {
 # and read from there: passing that text to private_input at every read copies
 # it in the shell once more. Without that file (a smaller input, or one that
 # could not be written) a read goes through private_input, whose status says
-# when its own file could not be written either.
+# when its own file could not be written either. A check that writes its own
+# private copy of the input lets this file go first: one copy at a time.
 HOOK_INPUT_FILE=
-hook_input_file_write() {
+hook_input_file_release() {
   [ -z "$HOOK_INPUT_FILE" ] || { true >|"$HOOK_INPUT_FILE"; } 2>/dev/null
   HOOK_INPUT_FILE=
+}
+hook_input_file_write() {
+  hook_input_file_release
   [ "${#input}" -gt 262144 ] || return 0
   trap '' XFSZ
   if rundir_temp_file >/dev/null; then
@@ -16633,6 +16637,7 @@ hook_pre_tool() {
     return 0
   }
   tool=$jv_out
+  hook_input_file_release
 
   case "$tool" in
     Write|Edit|MultiEdit|NotebookEdit|apply_patch)
@@ -22325,6 +22330,7 @@ redact_tool_output() {
     fi
     block_failed_output_rewrite
   fi
+  hook_input_file_release
   case "$resp" in
     ''|null) return 0 ;;
   esac
@@ -22871,6 +22877,7 @@ hook_post_tool() {
   # rewrite; a disk-only finding still exits 2 below.
   post_tool_disk_finding=0
   if is_mutation_tool "$tool"; then
+    hook_input_file_release
     git_backstop_ok=0
     if ! command -v git >/dev/null 2>&1; then
       handle_git_infrastructure_failure "$input" \
@@ -22903,6 +22910,7 @@ hook_post_tool() {
   # All matched tools: mask secret-like values (and PII, when
   # AGENT_GUARD_PII_HOOK_MODE=mask) using the selected host's output contract.
   POST_TOOL_BACKSTOP_DEFER=0
+  [ -n "$HOOK_INPUT_FILE" ] || hook_input_file_write
   redact_tool_output "$input" "$tool"
   [ -z "$POST_TOOL_BACKSTOP_FAILURE" ] \
     || handle_git_infrastructure_failure "$input" "$POST_TOOL_BACKSTOP_FAILURE"
@@ -22999,6 +23007,7 @@ hook_post_tool_failure() {
   if is_figma_mcp_tool "$(hook_input_run jq -r '.tool_name // empty' 2>/dev/null)"; then
     failure_output=$(figma_file_key_scan_view "$failure_output")
   fi
+  hook_input_file_release
   failure_bundle=
   if ! failure_bundle=$(detect_output_secret_bundle "$failure_output") \
     || ! classify_secret_bundle "$failure_bundle"; then

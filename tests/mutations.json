@@ -5877,5 +5877,32 @@
     "tests": [
       "tests/hook-extract-unit.sh"
     ]
+  },
+  {
+    "id": "pre-tool-input-file-kept",
+    "rule": "hook_pre_tool: the hook input file is let go once the tool name is read, before the checks that write their own copy",
+    "old": "  tool=$jv_out\n  hook_input_file_release\n",
+    "new": "  tool=$jv_out\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "post-tool-input-file-kept-for-backstop",
+    "rule": "hook_post_tool: the hook input file is let go before the changed-file backstops write their own copy",
+    "old": "  if is_mutation_tool \"$tool\"; then\n    hook_input_file_release\n",
+    "new": "  if is_mutation_tool \"$tool\"; then\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "post-tool-input-file-not-rewritten",
+    "rule": "hook_post_tool: the hook input file is written again for the output check after the backstops",
+    "old": "  [ -n \"$HOOK_INPUT_FILE\" ] || hook_input_file_write\n",
+    "new": "",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
   }
 ]

@@ -24,7 +24,7 @@ sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" private_input
   gitleaks_clean_cache_sums text_pipe producer_signal_mark hook_post_tool hook_pre_tool \
   handle_git_infrastructure_failure block_failed_output_rewrite finish_post_tool_output \
   rewrite_current_response_conservatively json_value_to hook_input_file_write hook_input_run \
-  hook_input_to || exit 1
+  hook_input_to hook_input_file_release || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -333,6 +333,17 @@ fresh
 (hook_post_tool)
 check 'an input type that could not be read is decoded anyway after the tool output' \
   test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|decoded|tree scanned|output checked|'
+# A large input: the backstops write their own copies, so the hook input file
+# is let go before them and written again for the output check.
+hook_read_input() { input=$big_post; }
+big_post=$(printf '%s' "$big" | sed 's/"Bash"/"Write"/')
+json_value_to() { jv_out=; return 255; }
+scan_working_tree_in() { emptied && printf 'tree scanned with no copy\n' >>"$CASE/info"; return 0; }
+redact_tool_output() { [ -s "$HOOK_INPUT_FILE" ] && printf 'output read from the file\n' >>"$CASE/info"; REDACT_OUTPUT_EMITTED=1; }
+fresh
+(hook_post_tool)
+check 'a large input file is let go before the backstops and written again for the output' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|tree scanned with no copy|output read from the file|'
 
 # --- block_failed_output_rewrite: a deferred backstop failure ------------------
 audit_note() { :; }
@@ -362,6 +373,15 @@ fresh
 (hook_pre_tool)
 check 'an input type that could not be read is decoded anyway and the tool is still checked' \
   test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|decoded|read checked|'
+hook_read_input() { input=$(printf '%s' "$big" | sed 's/"Bash"/"Read"/'); }
+json_value_to() { jv_out=; return 255; }
+check_sensitive_reads() { emptied && printf 'read checked with no copy\n' >>"$CASE/info"; }
+# A hook that ended in a subshell above left its file to the exit trap.
+rm -f "$CASE"/run/agent-guard.*
+fresh
+(hook_pre_tool)
+check 'PreToolUse lets a large input file go before the checks that write their own copy' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|read checked with no copy|'
 
 # --- the hook, with a large input -------------------------------------------
 # The real hook: an input past the field cache is written once, and written
