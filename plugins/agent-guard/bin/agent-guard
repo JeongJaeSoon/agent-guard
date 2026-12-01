@@ -26621,7 +26621,8 @@ lib_unusable() {
   HOOK_EVENT=$lu_event
   HOOK_INPUT=
   if [ "$lu_event" = SessionStart ]; then
-    [ "$(infrastructure_failure_mode)" != closed ] || begin_infrastructure_failure '' "$lu_detail"
+    infrastructure_failure_mode
+    [ "$ifm_mode" != closed ] || begin_infrastructure_failure '' "$lu_detail"
     audit_note degraded
     lu_notice="$lu_detail continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default for this check)."
     [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" != open ] \
@@ -26638,7 +26639,8 @@ lib_unusable() {
   HOOK_INPUT=$lu_input
   # A Stop the host retries after this block would block again for the same
   # installation, so the retry continues, as hook_stop's own guard does.
-  if [ "$lu_event" = Stop ] && [ "$(infrastructure_failure_mode)" = closed ] \
+  infrastructure_failure_mode
+  if [ "$lu_event" = Stop ] && [ "$ifm_mode" = closed ] \
      && command -v jq >/dev/null 2>&1 \
      && [ "$(json_value '.stop_hook_active // false' "$lu_input" 2>/dev/null)" = true ]; then
     audit_note degraded
