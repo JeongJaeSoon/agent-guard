@@ -836,8 +836,9 @@ refused until the problem is fixed if:
 - a pack fails the checks of its layer, cannot be read, or is a link that
   points nowhere; a policy directory cannot be listed, or the nearest
   directory above it that exists cannot be searched;
-- jq is missing, the hook input is empty, or evaluating the packs takes more
-  than 5 seconds (a regular expression that backtracks without end);
+- jq is missing, the hook input is empty or not one JSON object, or
+  evaluating the packs takes more than 5 seconds (a regular expression that
+  backtracks without end);
 - a `PreToolUse` call reaches no check of the packs: the hook launcher finds
   no installed binary, the binary does not start or ends without an answer,
   it cannot load its own files, or it cannot create its private temporary
@@ -854,7 +855,9 @@ someone turned on, so the call is refused instead, whatever
 `AGENT_GUARD_INFRA_FAILURE_MODE` says. Remove or fix the file to recover.
 Under `AGENT_GUARD_INFRA_FAILURE_MODE=open`, a plugin installation with no
 hook launcher at all still lets the call through: the host's hook entry
-answers without reading the policy directories.
+answers without reading the policy directories. Packs apply only when a
+binary of the release that added them, or a later one, answers the call: an
+older binary, after a downgrade or a rollback, ignores them.
 
 ### Audit records
 

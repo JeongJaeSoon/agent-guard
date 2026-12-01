@@ -23914,7 +23914,7 @@ policy_pack_jq() (
   pj_pid=$!
   (
     pj_sleep=
-    trap '[ -z "$pj_sleep" ] || kill -TERM "$pj_sleep" 2>/dev/null; exit 0' TERM
+    trap '[ -z "$pj_sleep" ] || { kill -TERM "$pj_sleep" 2>/dev/null; wait "$pj_sleep" 2>/dev/null; }; exit 0' TERM
     sleep "$AG_POLICY_TIMEOUT_SECONDS" &
     pj_sleep=$!
     wait "$pj_sleep" 2>/dev/null || exit 0
@@ -24233,10 +24233,14 @@ def pk_validate:
       (.rules[] | pk_rule($kinds; $params)),
       (if ([.rules[].id] | unique | length) != (.rules | length) then pk_fail("two rules share an id") else empty end)
   end;
-def pk_and: reduce .[] as $x (true;
-  if . == false or $x == false then false elif . == null or $x == null then null else true end);
-def pk_or: reduce .[] as $x (false;
-  if . == true or $x == true then true elif . == null or $x == null then null else false end);
+# Three-valued and/or over the results of g, stopping at the first result
+# that decides, so a clause after it never runs.
+def pk_and(g): label $o | foreach (g, "end") as $x (true;
+  if $x == false then false elif $x == null then null else . end;
+  if $x == "end" or . == false then ., break $o else empty end);
+def pk_or(g): label $o | foreach (g, "end") as $x (false;
+  if $x == true then true elif $x == null then null else . end;
+  if $x == "end" or . == true then ., break $o else empty end);
 def pk_not: if . == null then null else not end;
 def pk_fact($f):
   $evs[0] as $ev
@@ -24256,8 +24260,8 @@ def pk_fact($f):
       else [] end
     else [] end;
 def pk_eval($c; $km; $params):
-  if ($c | has("all")) then [$c.all[] as $s | pk_eval($s; $km; $params)] | pk_and
-  elif ($c | has("any")) then [$c.any[] as $s | pk_eval($s; $km; $params)] | pk_or
+  if ($c | has("all")) then pk_and($c.all[] as $s | pk_eval($s; $km; $params))
+  elif ($c | has("any")) then pk_or($c.any[] as $s | pk_eval($s; $km; $params))
   elif ($c | has("not")) then pk_eval($c.not; $km; $params) | pk_not
   elif ($c | has("tool_name")) then pk_eval({fact: "tool.name", matches: $c.tool_name}; $km; $params)
   elif ($c | has("tool_input_matches")) then pk_eval({fact: "tool.input", matches: $c.tool_input_matches}; $km; $params)
@@ -24265,11 +24269,11 @@ def pk_eval($c; $km; $params):
     $c.fact as $f | ($c | keys - ["fact"])[0] as $op | $c[$op] as $arg
     | if $f == "tool.kind" then
         # A kind is worked out only when a rule that applies tests it.
-        def pk_kind($n): [$km[$n][] as $s | pk_eval($s; {}; $params)] | pk_or;
+        def pk_kind($n): pk_or($km[$n][] as $s | pk_eval($s; {}; $params));
         if $op == "eq" then pk_kind($arg)
         elif $op == "ne" then pk_kind($arg) | pk_not
-        elif $op == "in" then [$arg[] as $n | pk_kind($n)] | pk_or
-        else [$arg[] as $n | pk_kind($n)] | pk_or | pk_not end
+        elif $op == "in" then pk_or($arg[] as $n | pk_kind($n))
+        else pk_or($arg[] as $n | pk_kind($n)) | pk_not end
       else
         pk_fact($f) as $fv
         | if $fv == [] then null
@@ -24298,7 +24302,8 @@ def pk_suffix: (if .message then ": " + .message else "" end)
     | "\(.layer) pack \(.label) is not a valid policy pack: \(.error)"]
    + [$loaded | group_by(.layer)[] | select(([.[].pack.id] | unique | length) != length)
       | "two \(.[0].layer) packs share an id"]) as $errors
-| if $errors != [] then "E " + $errors[0]
+| if ($evs | length) != 1 then "E the hook input is not one JSON object"
+  elif $errors != [] then "E " + $errors[0]
   else
     [$loaded[] as $l | $l.pack as $p | ($p.params // {}) as $params
      | (($p.classifiers // {}) | with_entries(select(.key | startswith("tool.kind="))

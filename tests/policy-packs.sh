@@ -430,6 +430,26 @@ BIN=$BIN hook claude "$SLOW_INPUT"
 check 'control: the same classifier under a rule that applies is run' \
   '[ "$status" -eq 2 ] && err_has "policy packs could not be used"'
 rm -f "$ORG/later.json"
+# Two objects on stdin: the packs do not judge only the first.
+org_pack noread2.json '{"id":"noread2","version":1,"rules":[{"id":"no-read","events":["PreToolUse"],"when":{"tool_name":"^Read$"},"effect":"deny"}]}'
+BIN=$BIN hook claude "$(call Glob '{"pattern":"*"}')$(call Read '{"file_path":"/x/notes"}')"
+check 'two hook objects on stdin stop the call' \
+  '[ "$status" -eq 2 ] && err_has "policy packs could not be used: the hook input is not one JSON object"'
+rm -f "$ORG/noread2.json"
+# all stops at its first false and any at its first true, so a slow clause
+# after the one that decides never runs.
+org_pack short.json '{"id":"short","version":1,"rules":[
+  {"id":"a","events":["PreToolUse"],"when":{"all":[{"tool_name":"^Never$"},{"fact":"tool.input","matches":"(a+)+$"}]},"effect":"deny"},
+  {"id":"b","events":["PreToolUse"],"when":{"any":[{"tool_name":"^mcp__example__read$"},{"fact":"tool.input","matches":"(a+)+$"}]},"effect":"warn","message":"decided-early"}]}'
+BIN=$BIN hook claude "$SLOW_INPUT"
+check 'a condition stops at the clause that decides it' \
+  '[ "$status" -eq 0 ] && ! err_has "could not be used" && out_has "decided-early"'
+org_pack short.json '{"id":"short","version":1,"rules":[
+  {"id":"a","events":["PreToolUse"],"when":{"all":[{"fact":"tool.input","matches":"(a+)+$"},{"tool_name":"^Never$"}]},"effect":"deny"}]}'
+BIN=$BIN hook claude "$SLOW_INPUT"
+check 'control: the slow clause first still stops the call' \
+  '[ "$status" -eq 2 ] && err_has "policy packs could not be used"'
+rm -f "$ORG/short.json"
 # The path as named is checked too: a link in a directory others can write
 # could be removed to drop the packs.
 OPEN="$CASE/open"

@@ -5024,8 +5024,8 @@
   {
     "id": "policy-pack-unknown-and-true",
     "rule": "policy packs: all() of a true and an unknown fact is unknown",
-    "old": "  if . == false or $x == false then false elif . == null or $x == null then null else true end);",
-    "new": "  if . == false or $x == false then false else true end);",
+    "old": "  if $x == false then false elif $x == null then null else . end;",
+    "new": "  if $x == false then false else . end;",
     "tests": [
       "tests/policy-packs.sh"
     ]
@@ -5170,6 +5170,33 @@
     "rule": "policy packs: a log that cannot move takes no batch that would pass twice the limit",
     "old": "    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0\n",
     "new": "    [ \"$ag_pa_size\" -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-multi-object",
+    "rule": "policy packs: hook input that is not one JSON object stops the call",
+    "old": "| if ($evs | length) != 1 then \"E the hook input is not one JSON object\"\n",
+    "new": "| if false then \"E the hook input is not one JSON object\"\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-all-no-short-circuit",
+    "rule": "policy packs: all stops at its first false",
+    "old": "  if $x == \"end\" or . == false then ., break $o else empty end);\n",
+    "new": "  if $x == \"end\" then ., break $o else empty end);\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-any-no-short-circuit",
+    "rule": "policy packs: any stops at its first true",
+    "old": "  if $x == \"end\" or . == true then ., break $o else empty end);\n",
+    "new": "  if $x == \"end\" then ., break $o else empty end);\n",
     "tests": [
       "tests/policy-packs.sh"
     ]
