@@ -505,6 +505,18 @@ fn decision(status: i32, stdout: &[u8]) -> String {
     }
 }
 
+/// A side's plugin root as a placeholder, its physical spelling first when it
+/// differs; every < already there is doubled, so no text reads as one.
+fn own_root(bytes: &[u8], root: &str, physical: &str) -> Vec<u8> {
+    let bytes = replace(bytes, b"<", b"<<");
+    let bytes = if physical.is_empty() || physical == root {
+        bytes
+    } else {
+        replace(&bytes, physical.as_bytes(), b"<cli-root-p>")
+    };
+    replace(&bytes, root.as_bytes(), b"<cli-root>")
+}
+
 fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -711,7 +723,17 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     ] {
         use std::os::unix::fs::PermissionsExt;
         let path = bin.join(name);
-        std::fs::write(&path, HELPER_STUB.replace("{FILE}", file))?;
+        let calls = sandbox.base.join(HELPER_CALLS).display().to_string();
+        ensure(
+            !calls.contains(['\'', '\\']),
+            "the sandbox path cannot be written into the helper stand-in",
+        )?;
+        std::fs::write(
+            &path,
+            HELPER_STUB
+                .replace("{FILE}", file)
+                .replace("{CALLS}", &calls),
+        )?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
         stubs.push(path.display().to_string());
     }
@@ -887,10 +909,14 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             let mut before = snapshot(&sandbox)?;
             let (_, out) = invoke_isolated(&command, &input, &env, Some(repo), timeout)?;
             let mut after = snapshot(&sandbox)?;
-            // The record of calls is compared call by call, not as state.
+            // The record of calls is compared call by call; as state, only
+            // its mode and whether it is there.
             let calls = appended(&before, &after);
-            before.remove(HELPER_CALLS);
-            after.remove(HELPER_CALLS);
+            for entries in [&mut before, &mut after] {
+                if let Some(entry) = entries.get_mut(HELPER_CALLS) {
+                    entry.1.clear();
+                }
+            }
             let state = transition(&before, &after, false);
             let state_helper_excused = transition(&before, &after, true);
             // The scanner is shared by both sides and every case.
@@ -898,19 +924,10 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 scanner_directory(&bin)? == installed,
                 "a build changed the scanner directory, which no hook writes to",
             )?;
-            // The side's plugin root, its physical spelling first when it
-            // differs, each as a placeholder.
             let physical = std::fs::canonicalize(&side.root)
                 .map(|path| path.display().to_string())
                 .unwrap_or_default();
-            let own = |bytes: &[u8]| {
-                let bytes = if physical.is_empty() || physical == side.root {
-                    bytes.to_vec()
-                } else {
-                    replace(bytes, physical.as_bytes(), b"<cli-root-p>")
-                };
-                replace(&bytes, side.root.as_bytes(), b"<cli-root>")
-            };
+            let own = |bytes: &[u8]| own_root(bytes, &side.root, &physical);
             let native = match &trace {
                 Some(trace) => std::fs::read_to_string(trace)
                     .unwrap_or_default()
@@ -1000,7 +1017,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             // After the candidate's core called the helper, the CLI did too:
             // its record is the baseline's twice, the core's call the CLI's.
             let calls_equal = if helper_ran {
-                b.calls == [a.calls.as_slice(), &a.calls].concat()
+                !a.calls.is_empty() && b.calls == [a.calls.as_slice(), &a.calls].concat()
             } else {
                 a.calls == b.calls
             };
@@ -1236,9 +1253,9 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The helper client stand-in: a line in {FILE} of the helper's directory for
-/// each call, the call itself in the record of calls (HELPER_CALLS), then the
-/// given gitleaks scans. Perl, not a shell: a shell would change the
+/// The helper client stand-in: each call in the record of calls ({CALLS},
+/// HELPER_CALLS in the sandbox), then a line in {FILE} of the helper's
+/// directory, then the given gitleaks scans. Perl, not a shell: a shell would change the
 /// environment it records before reading it.
 const HELPER_STUB: &str = r#"#!/usr/bin/perl
 # A call is each argument, each environment variable with its value (PWD's,
@@ -1248,17 +1265,6 @@ const HELPER_STUB: &str = r#"#!/usr/bin/perl
 # scanner are at the same paths on both sides.
 use strict;
 use warnings;
-my @given = @ARGV;
-my ($bin, $state);
-while (@ARGV) {
-    my $arg = shift @ARGV;
-    if ($arg eq '--gitleaks') { $bin = shift @ARGV }
-    elsif ($arg eq '--gitleaks-version') { shift @ARGV }
-    elsif ($arg eq '--state-dir') { $state = shift @ARGV }
-    elsif ($arg eq '--') { last }
-    else { exit 2 }
-}
-exit 2 unless defined $bin && defined $state;
 sub line {
     my ($tag, $text) = @_;
     $text =~ s/\\/\\\\/g;
@@ -1273,16 +1279,27 @@ sub append {
     print $out @lines or exit 2;
     close $out or exit 2;
 }
-# In the shape the helper leaves its own entries.
-my $dir = "$state/gitleaks-helper";
-if (!-d $dir) { mkdir $dir or exit 2; chmod 0700, $dir or exit 2 }
-append("$dir/{FILE}", "call\n");
+# Every call is recorded first, one the stand-in then refuses too.
 binmode STDIN;
 my $text = do { local $/; <STDIN> } // '';
 # But the two variables the harness sets for the candidate alone.
 my @names = sort grep { !/^AGENT_GUARD_NATIVE_(?:HOOKS|TRACE)\z/ } keys %ENV;
-append("$state/helper-calls", "call\n", map(line('arg', $_), @given),
+append('{CALLS}', "call\n", map(line('arg', $_), @ARGV),
     map(line('env', $_ eq 'PWD' ? $_ : "$_=$ENV{$_}"), @names), line('stdin', $text));
+my ($bin, $state);
+while (@ARGV) {
+    my $arg = shift @ARGV;
+    if ($arg eq '--gitleaks') { $bin = shift @ARGV }
+    elsif ($arg eq '--gitleaks-version') { shift @ARGV }
+    elsif ($arg eq '--state-dir') { $state = shift @ARGV }
+    elsif ($arg eq '--') { last }
+    else { exit 2 }
+}
+exit 2 unless defined $bin && defined $state;
+# In the shape the helper leaves its own entries.
+my $dir = "$state/gitleaks-helper";
+if (!-d $dir) { mkdir $dir or exit 2; chmod 0700, $dir or exit 2 }
+append("$dir/{FILE}", "call\n");
 open(my $scan, '|-', $bin, @ARGV) or exit 2;
 binmode $scan;
 print $scan $text;
@@ -1425,6 +1442,15 @@ mod tests {
         assert!(!helper_ran(&lines(&["helper", "allow"])));
         assert!(!helper_ran(&lines(&["helper"])));
         assert!(!helper_ran(&[]));
+    }
+    #[test]
+    fn only_the_plugin_root_reads_as_a_placeholder() {
+        let root = "/r/plugin";
+        let own = |text: &str| own_root(text.as_bytes(), root, "/p/plugin");
+        assert_eq!(own("/r/plugin/config"), b"<cli-root>/config");
+        assert_eq!(own("/p/plugin/config"), b"<cli-root-p>/config");
+        assert_ne!(own("<cli-root>/config"), own("/r/plugin/config"));
+        assert_ne!(own("<</r/plugin"), own("<<cli-root>"));
     }
     #[test]
     fn a_step_adds_calls_to_the_record() {

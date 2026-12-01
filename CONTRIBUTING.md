@@ -232,14 +232,16 @@ file) both before and after the step; any other entry, type or mode is.
 stand-in that marks its calls outside that list, which must make the run
 fail with that mark as the only state difference. The helper stand-ins,
 Perl scripts so that no shell changes the environment before it is read,
-also keep a record of each call outside the helper's directory: each
-argument, each environment variable with its value (only PWD's, the run
-directory, by name) and the standard input, one escaped line each. The
-record is compared call by call, so the core must hand over what the CLI
-does: on a step where the core started the client and then left the call to
-the CLI, the candidate's record must hold the baseline's calls twice. Each
-side's plugin root, in output and in that record, is read as a placeholder,
-its physical spelling apart from the one the CLI was named by.
+also keep a record of each call, one they refuse included, outside the
+helper's directory: each argument, each environment variable with its value
+(only PWD's, the run directory, by name) and the standard input, one escaped
+line each. The record is compared call by call (and as state by its mode
+and presence), so the core must hand over what the CLI does: on a step
+where the core started the client and then left the call to the CLI, the
+candidate's record must hold the baseline's calls twice, and they cannot be
+none. Each side's plugin root, in output and in that record, is read as a
+placeholder (every `<` already there doubled), its physical spelling apart
+from the one the CLI was named by.
 Both corpora are written by `native/hook-core/corpus.py`.
 
 Before trusting a result, qualify the comparison on the machine at hand: a
