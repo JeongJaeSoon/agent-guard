@@ -26,6 +26,26 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 // list it reads. A different bin/agent-guard or deny list defers every call.
 const CLI_BIN: &[u8] = include_bytes!("../../../plugins/agent-guard/bin/agent-guard");
 const CLI_VERSION: &str = "3.16.7";
+// The files of bin/lib the CLI sources (its AG_LIB_FILES, in order): they
+// decide its checks as much as bin/agent-guard does.
+const CLI_LIB: &[(&str, &[u8])] = &[
+    (
+        "data-lockfiles.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/data-lockfiles.sh"),
+    ),
+    (
+        "data-doctor-settings.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/data-doctor-settings.sh"),
+    ),
+    (
+        "data-inert-commands.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/data-inert-commands.sh"),
+    ),
+    (
+        "data-shell-names.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/data-shell-names.sh"),
+    ),
+];
 const GITLEAKS_MIN_VERSION: &str = "8.30.0";
 const DENY_READ_PATHS: &[u8] =
     include_bytes!("../../../plugins/agent-guard/config/deny-read-paths.txt");
@@ -327,6 +347,22 @@ fn plugin_root(arg: &OsStr) -> Step<PathBuf> {
         .to_path_buf();
     if fs::read(&bin).map_err(|_| "root-bin")? != CLI_BIN {
         return Err("root-bin");
+    }
+    // The CLI reads bin/lib beside its resolved path, refusing a linked
+    // directory or file; the core answers only beside the exact files.
+    let lib = bin.with_file_name("lib");
+    if !fs::symlink_metadata(&lib).map_err(|_| "root-lib")?.is_dir() {
+        return Err("root-lib");
+    }
+    for (name, bytes) in CLI_LIB {
+        let file = lib.join(name);
+        if !fs::symlink_metadata(&file)
+            .map_err(|_| "root-lib")?
+            .is_file()
+            || fs::read(&file).map_err(|_| "root-lib")? != *bytes
+        {
+            return Err("root-lib");
+        }
     }
     for policy in ["config/gitleaks.toml", "config/deny-bash-patterns.txt"] {
         policy_usable(&root.join(policy))?;
@@ -990,6 +1026,31 @@ mod tests {
             fs::copy(repo.join(policy), root.join(policy)).unwrap();
         }
         fs::write(root.join("bin/agent-guard"), CLI_BIN).unwrap();
+        assert_eq!(plugin_root(root.as_os_str()), Err("root-lib"));
+        let lib = root.join("bin/lib");
+        fs::create_dir(&lib).unwrap();
+        for (name, bytes) in CLI_LIB {
+            fs::write(lib.join(name), bytes).unwrap();
+        }
+        assert!(plugin_root(root.as_os_str()).is_ok());
+        let (name, bytes) = CLI_LIB[0];
+        // A changed, missing or linked lib file, or a linked bin/lib.
+        let mut changed = b"# next release\n".to_vec();
+        changed.extend_from_slice(bytes);
+        fs::write(lib.join(name), changed).unwrap();
+        assert_eq!(plugin_root(root.as_os_str()), Err("root-lib"));
+        fs::remove_file(lib.join(name)).unwrap();
+        assert_eq!(plugin_root(root.as_os_str()), Err("root-lib"));
+        fs::write(root.join(name), bytes).unwrap();
+        std::os::unix::fs::symlink(root.join(name), lib.join(name)).unwrap();
+        assert_eq!(plugin_root(root.as_os_str()), Err("root-lib"));
+        fs::remove_file(lib.join(name)).unwrap();
+        fs::write(lib.join(name), bytes).unwrap();
+        fs::rename(&lib, root.join("lib-real")).unwrap();
+        std::os::unix::fs::symlink(root.join("lib-real"), &lib).unwrap();
+        assert_eq!(plugin_root(root.as_os_str()), Err("root-lib"));
+        fs::remove_file(&lib).unwrap();
+        fs::rename(root.join("lib-real"), &lib).unwrap();
         assert!(plugin_root(root.as_os_str()).is_ok());
         // A later release whose pin was not updated: the core defers.
         let mut next = CLI_BIN.to_vec();
@@ -997,6 +1058,17 @@ mod tests {
         fs::write(root.join("bin/agent-guard"), next).unwrap();
         assert_eq!(plugin_root(root.as_os_str()), Err("root-bin"));
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_embedded_lib_is_the_list_the_cli_sources() {
+        let listed = CLI_BIN
+            .split(|b| *b == b'\n')
+            .find_map(|line| line.strip_prefix(b"AG_LIB_FILES='"))
+            .and_then(|rest| rest.strip_suffix(b"'"))
+            .map(|names| String::from_utf8_lossy(names).into_owned());
+        let embedded: Vec<&str> = CLI_LIB.iter().map(|(name, _)| *name).collect();
+        assert_eq!(listed, Some(embedded.join(" ")));
     }
 
     #[test]

@@ -148,6 +148,30 @@ main() {
     && [ -x "$stage/install.sh" ] || die "expected regular installer not found in archive"
   sh -n "$stage/bin/agent-guard" && sh -n "$stage/install.sh" \
     || die "archive contains invalid shell scripts"
+  for lib_file in "$stage"/bin/lib/*.sh; do
+    [ -e "$lib_file" ] || continue
+    sh -n "$lib_file" || die "archive contains invalid shell scripts"
+  done
+  # The bin/lib files the CLI names on the line after VERSION must come from
+  # this archive, whole and of its release: the merge below would otherwise
+  # keep a same-named file of the installation it replaces.
+  stage_version=$(awk '/^VERSION=/ { sub(/^VERSION=/, ""); print; exit }' "$stage/bin/agent-guard")
+  stage_lib=$(awk '/^VERSION=/ { if ((getline line) > 0) print line; exit }' "$stage/bin/agent-guard")
+  case "$stage_lib" in
+    AG_LIB_FILES=*)
+      stage_lib=${stage_lib#AG_LIB_FILES=}
+      stage_lib=${stage_lib#\'}
+      stage_lib=${stage_lib%\'}
+      case "$stage_lib" in *[!a-z0-9.\ -]*) die "archive names unusable bin/lib files" ;; esac
+      [ -d "$stage/bin/lib" ] && [ ! -L "$stage/bin/lib" ] || die "archive has no bin/lib directory"
+      for lib_name in $stage_lib; do
+        lib_file="$stage/bin/lib/$lib_name"
+        [ -f "$lib_file" ] && [ ! -L "$lib_file" ] \
+          && [ "$(tail -n 1 "$lib_file")" = "AG_LIB_VERSION=$stage_version" ] \
+          || die "archive has no complete bin/lib/$lib_name"
+      done
+      ;;
+  esac
   for policy in gitleaks.toml deny-read-paths.txt deny-bash-patterns.txt; do
     [ -f "$stage/config/$policy" ] && [ ! -L "$stage/config/$policy" ] \
       && [ -r "$stage/config/$policy" ] || die "archive has no regular policy file: $policy"

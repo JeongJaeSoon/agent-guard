@@ -10,13 +10,14 @@ case "$(uname -s):$(uname -m):$target" in
     export MACOSX_DEPLOYMENT_TARGET=14.0 ;;
   *) echo 'build target must match the native runner; the core answers only on macOS arm64' >&2; exit 2 ;;
 esac
-# The core embeds bin/agent-guard and answers only beside that exact file. Its
-# checks were reviewed against the CLI this pin names: after a CLI change,
-# compare the change with native/hook-core/src/main.rs, then update the pin.
-reviewed=$(sed -n '1s/ .*//p' "$ROOT/native/hook-core/reviewed-cli.sha256")
-current=$(shasum -a 256 "$ROOT/plugins/agent-guard/bin/agent-guard" | sed 's/ .*//')
+# The core embeds bin/agent-guard and bin/lib and answers only beside those
+# exact files. Its checks were reviewed against the CLI this pin names: after a
+# CLI change, compare the change with native/hook-core/src/main.rs, then
+# update the pin with the command below.
+reviewed=$(cat "$ROOT/native/hook-core/reviewed-cli.sha256") || exit 2
+current=$(cd "$ROOT" && shasum -a 256 plugins/agent-guard/bin/agent-guard plugins/agent-guard/bin/lib/*) || exit 2
 if [ -z "$reviewed" ] || [ "$reviewed" != "$current" ]; then
-  echo 'bin/agent-guard changed since the native core was reviewed against it; review native/hook-core/src/main.rs against the change, then update native/hook-core/reviewed-cli.sha256' >&2
+  echo 'bin/agent-guard or bin/lib changed since the native core was reviewed against it; review native/hook-core/src/main.rs against the change, then update native/hook-core/reviewed-cli.sha256 (shasum -a 256 plugins/agent-guard/bin/agent-guard plugins/agent-guard/bin/lib/*)' >&2
   exit 3
 fi
 mkdir -p "$out"

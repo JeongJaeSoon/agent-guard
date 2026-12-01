@@ -243,6 +243,8 @@ for file in \
   "$ROOT/tests/gitleaks-probe-cache.sh" \
   "$ROOT/tests/gitleaks-clean-cache.sh" \
   "$ROOT/tests/scan-input-signal.sh" \
+  "$ROOT/tests/producer-signal-unit.sh" \
+  "$ROOT/tests/gate-producer-signal.sh" \
   "$ROOT/tests/log-off-state-cache.sh" \
   "$ROOT/tests/deny-path-regex-cache.sh" \
   "$ROOT/tests/hook-spawn-reduction.sh" \
@@ -251,6 +253,8 @@ for file in \
   "$ROOT/tests/gitleaksignore-scope.sh" \
   "$ROOT/scripts/build-gitleaks-helper.sh" \
   "$ROOT/tests/post-tool-failure.sh" \
+  "$ROOT/tests/lib-files.sh" \
+  "$PLUGIN_ROOT"/bin/lib/*.sh \
   "$ROOT/tests/run.sh"; do
   run_expect 0 "shell syntax: $file" sh -n "$file"
 done
@@ -277,6 +281,8 @@ run_expect 0 "failed tool output is reported, not masked, on PostToolUseFailure"
   sh "$ROOT/tests/post-tool-failure.sh"
 run_expect 0 "plugin hook launcher selects a complete root and applies the infrastructure policy" \
   sh "$ROOT/tests/hook-launcher.sh"
+run_expect 0 "bin/lib is read only from the CLI's own directory, and an unusable lib file stops every command by the infrastructure policy" \
+  sh "$ROOT/tests/lib-files.sh"
 run_expect 0 "portable audit retention contract" sh "$ROOT/tests/unit-audit-retention.sh"
 run_expect 0 "NUL redaction preserves clean leaves" sh "$ROOT/tests/unit-nul-redaction.sh"
 run_expect 0 "quote gate skips only texts the quote pass leaves unchanged" sh "$ROOT/tests/unit-quoted-words.sh"
@@ -881,7 +887,7 @@ done
 rm -rf "$render_check_tree"
 
 # gitleaks dir skips the allowlisted lockfiles; the CLI rescans LOCKFILE_TABLE.
-lockfile_table=$(sed -n "/^LOCKFILE_TABLE='/,/'\$/p" "$PLUGIN_ROOT/bin/agent-guard" \
+lockfile_table=$(sed -n "/^LOCKFILE_TABLE='/,/'\$/p" "$PLUGIN_ROOT/bin/lib/data-lockfiles.sh" \
   | sed -e "s/^LOCKFILE_TABLE='//" -e 's/ .*//' | sort)
 lockfile_allowlist=$(awk -F'[()]' '/\(\^\|\/\)\(/ {print $4}' "$PLUGIN_ROOT/config/gitleaks.toml" \
   | tr '|' '\n' | sed 's/\\//g' | sort)
@@ -5829,6 +5835,11 @@ if in_shard 8; then
 # the v3.15.1 release. tests/partition-membership.sh keeps it here.
 run_expect 0 "a deny-read rule matches whole characters in every shell and locale" \
   sh "$ROOT/tests/deny-rule-characters.sh"
+# About 4 minutes on Linux, so it runs here rather than in the core partition.
+run_expect 0 "a Bash check process that dies by a signal is run again, never read as nothing to block" \
+  sh "$ROOT/tests/gate-producer-signal.sh"
+run_expect 0 "the failed-process record belongs to one hook call and keeps a marked run out of the caches" \
+  sh "$ROOT/tests/producer-signal-unit.sh"
 fi # end of shard 8
 
 if in_shard 5; then
@@ -17067,6 +17078,7 @@ else
   ss_gone_bin="$ss_home_gone/.claude/plugins/cache/agent-guard/agent-guard/3.0.1/bin"
   mkdir -p "$ss_gone_bin"
   cp "$PLUGIN_ROOT/bin/agent-guard" "$ss_gone_bin/agent-guard"
+  cp -R "$PLUGIN_ROOT/bin/lib" "$ss_gone_bin/lib"
   chmod +x "$ss_gone_bin/agent-guard"
   HOME="$ss_home_gone" SHELL=/bin/zsh "$ss_gone_bin/agent-guard" setup-shell >/dev/null 2>&1
   rm -rf "$ss_home_gone/.claude"
@@ -17401,6 +17413,10 @@ install_cache_payload() {
   sed "s/^VERSION=.*/VERSION=$cache_version/" \
     "$PLUGIN_ROOT/bin/agent-guard" >"$cache_root/bin/agent-guard"
   chmod +x "$cache_root/bin/agent-guard"
+  mkdir -p "$cache_root/bin/lib"
+  for cache_lib in "$PLUGIN_ROOT"/bin/lib/*.sh; do
+    sed "s/^AG_LIB_VERSION=.*/AG_LIB_VERSION=$cache_version/"       "$cache_lib" >"$cache_root/bin/lib/${cache_lib##*/}"
+  done
   cp -R "$PLUGIN_ROOT/config" "$cache_root/config"
 }
 
@@ -17453,6 +17469,7 @@ install_cache_payload "$CLEAN_CACHE" 3.0.0
 install_cache_payload "$CLEAN_CACHE" 3.0.2
 mkdir -p "$CLEAN_CACHE/9.9.9beta/bin"
 cp "$PLUGIN_ROOT/bin/agent-guard" "$CLEAN_CACHE/9.9.9beta/bin/agent-guard"
+cp -R "$PLUGIN_ROOT/bin/lib" "$CLEAN_CACHE/9.9.9beta/bin/lib"
 chmod +x "$CLEAN_CACHE/9.9.9beta/bin/agent-guard"
 HOME="$CLEAN_HOME" "$CLEAN_CACHE/3.0.0/bin/agent-guard" version >/dev/null 2>&1
 if [ "$(readlink "$CLEAN_CACHE/current" 2>/dev/null)" = 3.0.1 ]; then

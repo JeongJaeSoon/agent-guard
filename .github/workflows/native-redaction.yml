@@ -9,6 +9,7 @@ on:
       - 'scripts/build-hook-core.sh'
       - 'plugins/agent-guard/bin/agent-guard'
       - 'plugins/agent-guard/hooks/launch.sh'
+      - 'plugins/agent-guard/bin/lib/**'
       - 'tests/**'
       - 'plugins/agent-guard/config/**'
       - '.github/workflows/ci.yml'
@@ -21,6 +22,7 @@ on:
       - 'scripts/build-hook-core.sh'
       - 'plugins/agent-guard/bin/agent-guard'
       - 'plugins/agent-guard/hooks/launch.sh'
+      - 'plugins/agent-guard/bin/lib/**'
       - 'tests/**'
       - 'plugins/agent-guard/config/**'
       - '.github/workflows/ci.yml'
@@ -198,7 +200,7 @@ jobs:
           status=0
           sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
           if [ "$status" -eq 3 ]; then
-            echo '::warning::bin/agent-guard changed since the native hook core was reviewed; no core built, differential skipped'
+            echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built, differential skipped'
             exit 0
           fi
           [ "$status" -eq 0 ]
