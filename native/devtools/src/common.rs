@@ -229,6 +229,64 @@ pub fn cli() -> Result<String> {
         .display()
         .to_string())
 }
+// The CLI and the code modules it sources: the files its AG_LIB_FILES names,
+// in that order, from lib/ beside the file a link to the CLI names, as the CLI
+// finds them. A CLI that declares no modules is one file.
+pub fn cli_sources(cli: &Path) -> Result<Vec<PathBuf>> {
+    // A FIFO or a device would block the read; the CLI refuses those too.
+    let regular = |path: &Path| -> Result<()> {
+        ensure(
+            std::fs::metadata(path)?.is_file(),
+            format!("not a regular file: {}", path.display()),
+        )
+    };
+    let cli = std::fs::canonicalize(cli)?;
+    regular(&cli)?;
+    let text = std::fs::read(&cli)?;
+    let lib = cli.parent().ok_or("CLI directory missing")?.join("lib");
+    let mut declared = text.split(|byte| *byte == b'\n').filter_map(|line| {
+        line.strip_prefix(b"AG_LIB_FILES='")
+            .and_then(|rest| rest.strip_suffix(b"'"))
+    });
+    let names = declared
+        .next()
+        .map(|names| String::from_utf8_lossy(names).into_owned());
+    ensure(declared.next().is_none(), "AG_LIB_FILES is declared twice")?;
+    let mut sources = vec![cli];
+    for name in names.iter().flat_map(|names| names.split_whitespace()) {
+        let module = lib.join(name);
+        regular(&module)?;
+        sources.push(module);
+    }
+    Ok(sources)
+}
+// One digest for the CLI and its modules: the sha256 of each file, then its
+// path from the CLI's directory, one line per file. The CLI refuses a linked
+// bin/lib or module, so a link is part of the digest even to the same bytes.
+pub fn cli_digest(cli: &Path) -> Result<String> {
+    let sources = cli_sources(cli)?;
+    let dir = sources[0]
+        .parent()
+        .ok_or("CLI directory missing")?
+        .to_path_buf();
+    let linked = |path: &Path| {
+        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+    };
+    let mut lines = String::new();
+    if linked(&dir.join("lib")) {
+        lines.push_str("link  lib\n");
+    }
+    for path in &sources {
+        let name = path
+            .strip_prefix(&dir)
+            .unwrap_or(path)
+            .display()
+            .to_string();
+        let link = if linked(path) { " (link)" } else { "" };
+        lines.push_str(&format!("{}  {name}{link}\n", hash(path)?));
+    }
+    Ok(format!("{:x}", Sha256::digest(lines.as_bytes())))
+}
 pub fn absolute(path: impl AsRef<Path>) -> Result<String> {
     Ok(std::fs::canonicalize(path)?.display().to_string())
 }

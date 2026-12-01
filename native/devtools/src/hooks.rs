@@ -1067,7 +1067,7 @@ pub fn latency(args: &Args) -> Result<()> {
         "logical_cpu_count": unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) },
         "load_average": {"start": load_start, "end": load_end},
         "entry": entry,
-        "binary_sha256": hash(&binary)?,
+        "binary_sha256": cli_digest(Path::new(&binary))?,
         "scanner_version": sandbox.version(&[&staged_scanner, "version"])?,
         "scanner_sha256": hash(&staged_scanner)?,
         "helper_sha256": helper_sums,

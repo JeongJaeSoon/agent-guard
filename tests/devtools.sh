@@ -20,6 +20,9 @@ test "$status" = 7
 jq -e '.wall_seconds >= 0 and .user_cpu_seconds >= 0 and .system_cpu_seconds >= 0 and .max_child_peak_rss_kib > 0' "$CASE/resources.json" >/dev/null
 "$TOOLS" measure-selected-bash >"$CASE/locations.json"
 jq -e '.denominator > 0 and .observed > 0 and .definition_only_observed == 0' "$CASE/locations.json" >/dev/null
+# Each selected function's lines are counted in the file that defines it.
+jq -e '[.functions[] | select(.function == "sh_squote" or .function == "frame_json_string_leaves") | .source]
+  == ["plugins/agent-guard/bin/agent-guard", "plugins/agent-guard/bin/lib/masking.sh"]' "$CASE/locations.json" >/dev/null
 # Refresh only a disposable repository, never the checked-in pin during tests.
 mkdir -p "$CASE/pins/plugins/agent-guard/bin" "$CASE/pins/tests/helpers"
 cp tests/helpers/extract-functions.sh "$CASE/pins/tests/helpers/"
@@ -59,6 +62,27 @@ fi
 jq -e '.stable and .results[0].status == 7 and .results[1].status == 0' "$CASE/failed-partitions/verification.json" >/dev/null
 grep -q 'failed: 1' "$CASE/failed-partitions/shell-1.log"
 grep -q 'passed: 1' "$CASE/failed-partitions/native-4.log"
+# A code module that changes during the run makes the run unstable.
+mkdir -p "$CASE/module/plugins/agent-guard/bin/lib" "$CASE/module/tests"
+printf '%s\n' "AG_LIB_FILES='module.sh'" >"$CASE/module/plugins/agent-guard/bin/agent-guard"
+printf 'f() {\n  :\n}\n' >"$CASE/module/plugins/agent-guard/bin/lib/module.sh"
+printf 'echo "# changed" >>plugins/agent-guard/bin/lib/module.sh; printf "passed: 1\\nfailed: 0\\n"\n' >"$CASE/module/tests/run.sh"
+printf 'printf "passed: 1\\nfailed: 0\\n"\n' >"$CASE/module/tests/native-suite.sh"
+if (cd "$CASE/module" && "$TOOLS" verify --out "$CASE/module-out" --native-core /bin/sh --shards 1) >/dev/null 2>&1; then
+  echo 'verification accepted a module that changed during the run' >&2; exit 1
+fi
+jq -e '(.stable | not) and .results[0].status == 0 and .results[1].status == 0' "$CASE/module-out/verification.json" >/dev/null
+# A module removed during the run still replaces the report, as unstable.
+printf 'rm plugins/agent-guard/bin/lib/module.sh; printf "passed: 1\\nfailed: 0\\n"\n' >"$CASE/module/tests/run.sh"
+if (cd "$CASE/module" && "$TOOLS" verify --out "$CASE/module-out" --native-core /bin/sh --shards 1) >/dev/null 2>&1; then
+  echo 'verification accepted a module removed during the run' >&2; exit 1
+fi
+jq -e '(.stable | not) and (.after_sha256 | startswith("unreadable"))' "$CASE/module-out/verification.json" >/dev/null
+# A module missing at the start fails the run and replaces the earlier report.
+if (cd "$CASE/module" && "$TOOLS" verify --out "$CASE/module-out" --native-core /bin/sh --shards 1) >/dev/null 2>&1; then
+  echo 'verification ran without a module' >&2; exit 1
+fi
+jq -e '(.stable | not) and (.before_sha256 | startswith("unreadable")) and .results == []' "$CASE/module-out/verification.json" >/dev/null
 # Hook latency: every arm that needs no helper runs with the mock scanner, each
 # run is stored as a sample, and the summary on standard output holds none.
 "$TOOLS" hook-latency --unverified --scanner "$ROOT/tests/fixtures/mock-gitleaks" --runs 2 --out "$CASE/latency.json" >"$CASE/latency-summary.json"
@@ -374,6 +398,21 @@ if "$TOOLS" cli-differential --baseline "$GUARD" --candidate "$GUARD" --scanner 
   echo 'cli-differential wrote its report over its corpus' >&2; exit 1
 fi
 cmp -s tests/fixtures/cli-differential.json "$CASE/aliased.json"
+# Nor a code module either CLI sources.
+mkdir "$CASE/module-copy"
+cp -R plugins/agent-guard "$CASE/module-copy/agent-guard"
+if "$TOOLS" cli-differential --baseline "$GUARD" --candidate "$CASE/module-copy/agent-guard/bin/agent-guard" --scanner "$MOCK" \
+    --case pre-read-clean --out "$CASE/module-copy/agent-guard/bin/lib/masking.sh" >/dev/null 2>&1; then
+  echo 'cli-differential wrote its report over a CLI module' >&2; exit 1
+fi
+cmp -s plugins/agent-guard/bin/lib/masking.sh "$CASE/module-copy/agent-guard/bin/lib/masking.sh"
+# A side whose module cannot be read is still compared and reported.
+rm "$CASE/module-copy/agent-guard/bin/lib/masking.sh"
+if "$TOOLS" cli-differential --baseline "$GUARD" --candidate "$CASE/module-copy/agent-guard/bin/agent-guard" --scanner "$MOCK" \
+    --case pre-read-clean --out "$CASE/parity-missing-module.json" >/dev/null 2>&1; then
+  echo 'cli-differential passed a candidate without its module' >&2; exit 1
+fi
+jq -e '(.candidate.sha256 | startswith("unreadable")) and (.baseline.sha256 | startswith("unreadable") | not) and (.cases | length) == 1' "$CASE/parity-missing-module.json" >/dev/null
 # Whatever a step leaves in the sandbox counts, beside the four directories too.
 mutant beside ': >"$HOME/../left-behind"'
 differs plain beside
