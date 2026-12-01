@@ -143,7 +143,10 @@ pub fn selected_bash(_args: &Args) -> Result<()> {
             .ok_or("function not found")?;
         defined_in.insert(
             name.clone(),
-            path.strip_prefix(&root).unwrap_or(path).display().to_string(),
+            path.strip_prefix(&root)
+                .unwrap_or(path)
+                .display()
+                .to_string(),
         );
         let lines: Vec<_> = entry["relative_lines"]
             .as_array()
