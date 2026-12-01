@@ -95,6 +95,10 @@ named = {c["name"]: c for c in cases}
 assert deny_cases <= named.keys(), deny_cases - named.keys()
 for name in deny_cases:
     named[name]["steps"][-1]["deny"] = True
+# Non-ASCII or control bytes in a path: the core defers before its
+# protected-path check.
+for name in ("warm-unicode-pre-read-protected-path", "read-newline-path"):
+    named[name]["steps"][-1]["deny"] = "leaf-bytes"
 print("rules", len(rules))
 json.dump(cases, open(out, "w"), indent=1, ensure_ascii=True)
 open(out, "a").write("\n")

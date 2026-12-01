@@ -407,8 +407,22 @@ native_run() {
   esac
   # A file that cannot be created leaves stdin unread for the binary; once cat
   # has read from it, only the saved copy can replay it, so a failure blocks.
-  (umask 077; set -C; { command : >"$nd/input"; } 2>/dev/null || exit 125; exec cat >>"$nd/input") <&3 2>/dev/null
+  # In the background, as child, so a stop before the host closes stdin ends
+  # the copy instead of waiting for it.
+  (umask 077; set -C; { command : >"$nd/input"; } 2>/dev/null || exit 125; exec cat >>"$nd/input") <&3 2>/dev/null &
+  child=$!
+  [ -z "$got" ] || kill -TERM "$child" 2>/dev/null
+  wait "$child" 2>/dev/null
   ns=$?
+  [ -z "$got" ] || { wait "$child" 2>/dev/null; ns=143; }
+  child=
+  if [ -n "$got" ]; then
+    rm -f "$nd/input" 2>/dev/null
+    rmdir "$nd" 2>/dev/null
+    echo "agent-guard: the hook was stopped before it finished its check$unchecked; blocking because $because" >&2
+    timing_log native 2
+    exit 2
+  fi
   if [ "$ns" -eq 125 ]; then
     rm -f "$nd/input" 2>/dev/null
     rmdir "$nd" 2>/dev/null

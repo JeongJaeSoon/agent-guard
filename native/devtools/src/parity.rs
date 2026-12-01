@@ -633,8 +633,13 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 invalid("a step needs args and either input or stdin"),
             )?;
             ensure(
-                step.get("deny").is_none_or(Value::is_boolean),
-                invalid("deny is true or false"),
+                step.get("deny").is_none_or(|deny| {
+                    deny.is_boolean()
+                        || deny.as_str().is_some_and(|reason| {
+                            !reason.is_empty() && reason.bytes().all(|b| b.is_ascii_graphic())
+                        })
+                }),
+                invalid("deny is true, false or the reason the native core defers"),
             )?;
         }
         for (field, key_ok) in [("env", true), ("files", false)] {
@@ -819,19 +824,22 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 && a.state == b.state;
             equal &= same;
             let matched = a.status == 2 && DENY_MATCH.iter().any(|mark| contains(&a.stderr, mark));
-            if case["steps"][index]["deny"] == true {
+            // true: the native core reaches its protected-path check and
+            // defers there (read-deny); a string names an earlier reason.
+            let expected = match &case["steps"][index]["deny"] {
+                Value::Bool(true) => Some("read-deny"),
+                Value::String(reason) => Some(reason.as_str()),
+                _ => None,
+            };
+            if let Some(reason) = expected {
                 expected_deny += 1;
                 deny_missed += usize::from(!matched);
-                // One deferral; its reason shows whether the core got as far
-                // as its protected-path check (read-deny) or stopped earlier.
-                match (native, b.native.as_slice()) {
-                    (false, _) => {}
-                    (true, [line]) if line.starts_with("defer ") => {
-                        *deny_reasons
-                            .entry(line["defer ".len()..].to_owned())
-                            .or_insert(0) += 1
+                if native {
+                    if b.native == [format!("defer {reason}")] {
+                        *deny_reasons.entry(reason.to_owned()).or_insert(0) += 1;
+                    } else {
+                        deny_unchecked += 1;
                     }
-                    (true, _) => deny_unchecked += 1,
                 }
             }
             if matched {
@@ -936,7 +944,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         "different_cases": different,
         "native": {"allow": native_allow, "defer": native_defer},
         "native_on_deny_matches": {"steps": deny_steps, "deferred": deny_deferred, "decided": deny_decided, "untraced": deny_untraced},
-        "expected_deny": {"steps": expected_deny, "missed": deny_missed, "not_deferred_by_native": deny_unchecked, "native_reasons": deny_reasons},
+        "expected_deny": {"steps": expected_deny, "missed": deny_missed, "not_deferred_as_expected": deny_unchecked, "native_reasons": deny_reasons},
     });
     // The report is stored first: a closed standard output must not lose it.
     let mut full = report.clone();
@@ -963,7 +971,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     if native {
         ensure(
             deny_unchecked == 0,
-            "the native core did not defer a step the corpus marks deny",
+            "the native core did not defer a step the corpus marks deny for the reason it names",
         )?;
         ensure(
             deny_decided == 0,
