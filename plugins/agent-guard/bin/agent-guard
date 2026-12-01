@@ -3231,6 +3231,8 @@ handle_hook_infrastructure_failure() {
   if [ -n "$POLICY_PACK_NOTICE" ] && [ "$hif_event" = PreToolUse ]; then
     hif_notice="$hif_notice $POLICY_PACK_NOTICE"
     POLICY_PACK_NOTICE=
+    audit_note warned
+    info "$POLICY_PACK_WARN"
   fi
   case "$(hook_host):$hif_event" in
     codex:PreToolUse|codex:PostToolUse|codex:PostToolUseFailure|codex:UserPromptSubmit)
@@ -18239,7 +18241,7 @@ hook_pre_tool() {
       || ! hook_policy_dependencies_ready; then
       # The closed policy blocks below with its own reason; only the open one
       # would let the call through without the packs.
-      [ "$(infrastructure_failure_mode scan)" = closed ] || ! policy_packs_present \
+      [ "$ifm_mode" = closed ] || ! policy_packs_present \
         || policy_pack_refuse 'the checks the hook needs could not start'
       emit_degraded_hook_warning PreToolUse "$input"
       return 0
@@ -23749,8 +23751,10 @@ AG_POLICY_ORG_OWNER=0
 AG_POLICY_MAX_FILES=32
 AG_POLICY_TIMEOUT_SECONDS=5
 AG_POLICY_AUDIT_MAX_BYTES=1048576
-# A warning the packs gave, JSON-escaped, until the hook publishes it.
+# A warning the packs gave, JSON-escaped and as text, until the hook publishes
+# it; a check that blocks first answers alone.
 POLICY_PACK_NOTICE=
+POLICY_PACK_WARN=
 
 # Succeeds when a pack may be installed: a *.json name in a policy directory,
 # or a policy path that exists but cannot be listed. Builtins only, so a hook
@@ -23758,11 +23762,23 @@ POLICY_PACK_NOTICE=
 policy_packs_present() {
   for ag_pp_dir in "$AG_POLICY_ORG_DIR_DARWIN" "$AG_POLICY_ORG_DIR" \
       ${HOME:+"$HOME/.config/agent-guard/policies"}; do
-    [ -e "$ag_pp_dir" ] || [ -L "$ag_pp_dir" ] || continue
-    { [ -d "$ag_pp_dir" ] && [ -r "$ag_pp_dir" ] && [ -x "$ag_pp_dir" ]; } || return 0
-    for ag_pp_file in "$ag_pp_dir"/*.json; do
-      if [ -e "$ag_pp_file" ] || [ -L "$ag_pp_file" ]; then return 0; fi
-    done
+    if [ -e "$ag_pp_dir" ] || [ -L "$ag_pp_dir" ]; then
+      { [ -d "$ag_pp_dir" ] && [ -r "$ag_pp_dir" ] && [ -x "$ag_pp_dir" ]; } || return 0
+      for ag_pp_file in "$ag_pp_dir"/*.json; do
+        if [ -e "$ag_pp_file" ] || [ -L "$ag_pp_file" ]; then return 0; fi
+      done
+    else
+      # The nearest directory above that exists must be searchable, or it
+      # hides whether the policy directory is there.
+      ag_pp_up=${ag_pp_dir%/*}
+      while [ -n "$ag_pp_up" ]; do
+        if [ -d "$ag_pp_up" ]; then
+          [ -x "$ag_pp_up" ] || return 0
+          break
+        fi
+        ag_pp_up=${ag_pp_up%/*}
+      done
+    fi
   done
   return 1
 }
@@ -23791,6 +23807,46 @@ policy_pack_label() {
 # the reason and returns 1.
 policy_org_source() (
   po_label="organization pack $(policy_pack_label "$1")"
+  # po_check NODE strict|above: the file and its directory (strict) belong to
+  # AG_POLICY_ORG_OWNER and no one else can write them; a directory above
+  # belongs to that owner or root and only a sticky one may be writable by
+  # others. No access control list may let anyone in.
+  po_check() {
+    mask_allow_acl "$1"
+    case $? in
+      0) ;;
+      1) printf 'an access control list on %s or a directory above it lets others in' "$po_label"; return 1 ;;
+      *) printf '%s could not be checked' "$po_label"; return 1 ;;
+    esac
+    po_stat=$(file_stat access -P "$1")
+    case $po_stat in
+      :*|*:|*[!0-9:]*|*:*:*) printf '%s could not be checked' "$po_label"; return 1 ;;
+    esac
+    po_owner=${po_stat%%:*}
+    po_mode=${po_stat#*:}
+    if [ "$2" = strict ]; then
+      [ "$po_owner" = "$AG_POLICY_ORG_OWNER" ] || {
+        printf '%s or its directory is not owned by root' "$po_label"
+        return 1
+      }
+      case $po_mode in
+        *[2367]|*[2367]?) printf '%s or its directory is writable by group or others' "$po_label"; return 1 ;;
+      esac
+    else
+      [ "$po_owner" = "$AG_POLICY_ORG_OWNER" ] || [ "$po_owner" = 0 ] || {
+        printf 'a directory above %s belongs to another user' "$po_label"
+        return 1
+      }
+      case $po_mode in
+        *[2367]|*[2367]?)
+          [ -k "$1" ] || {
+            printf 'a directory above %s is writable by group or others' "$po_label"
+            return 1
+          }
+          ;;
+      esac
+    fi
+  }
   po_dir=$(CDPATH= cd -P -- "${1%/*}" 2>/dev/null && pwd -P) \
     || { printf '%s could not be checked' "$po_label"; exit 1; }
   po_node="${po_dir%/}/${1##*/}"
@@ -23801,44 +23857,21 @@ policy_org_source() (
   po_file=$po_node
   po_depth=0
   while :; do
-    mask_allow_acl "$po_node"
-    case $? in
-      0) ;;
-      1) printf 'an access control list on %s or a directory above it lets others in' "$po_label"; exit 1 ;;
-      *) printf '%s could not be checked' "$po_label"; exit 1 ;;
-    esac
-    po_stat=$(file_stat access -P "$po_node")
-    case $po_stat in
-      :*|*:|*[!0-9:]*|*:*:*) printf '%s could not be checked' "$po_label"; exit 1 ;;
-    esac
-    po_owner=${po_stat%%:*}
-    po_mode=${po_stat#*:}
-    if [ "$po_depth" -lt 2 ]; then
-      [ "$po_owner" = "$AG_POLICY_ORG_OWNER" ] || {
-        printf '%s or its directory is not owned by root' "$po_label"
-        exit 1
-      }
-      case $po_mode in
-        *[2367]|*[2367]?) printf '%s or its directory is writable by group or others' "$po_label"; exit 1 ;;
-      esac
-    else
-      [ "$po_owner" = "$AG_POLICY_ORG_OWNER" ] || [ "$po_owner" = 0 ] || {
-        printf 'a directory above %s belongs to another user' "$po_label"
-        exit 1
-      }
-      case $po_mode in
-        *[2367]|*[2367]?)
-          [ -k "$po_node" ] || {
-            printf 'a directory above %s is writable by group or others' "$po_label"
-            exit 1
-          }
-          ;;
-      esac
+    if [ "$po_depth" -lt 2 ]; then po_check "$po_node" strict || exit 1
+    else po_check "$po_node" above || exit 1
     fi
     [ "$po_node" != / ] || break
     po_node=${po_node%/*}
     po_node=${po_node:-/}
     po_depth=$((po_depth + 1))
+  done
+  # The path as named may pass through a symlink that whoever can write the
+  # directory holding it could remove, so every directory named on the way is
+  # checked as a directory above; a symlink is covered by the one holding it.
+  po_node=${1%/*}
+  while [ -n "$po_node" ]; do
+    [ -L "$po_node" ] || po_check "$po_node" above || exit 1
+    po_node=${po_node%/*}
   done
   printf '%s' "$po_file"
 )
@@ -23882,9 +23915,31 @@ policy_pack_audit() {
     case $ag_pa_size in
       ''|*[!0-9]*) return 0 ;;
     esac
-    if [ "$ag_pa_size" -gt "$AG_POLICY_AUDIT_MAX_BYTES" ]; then
-      mv -f "$ag_pa_file" "$ag_pa_file.1" 2>/dev/null || return 0
+    # Past the limit the file moves to .1, one hook at a time: a hook that
+    # finds the lock taken leaves the move to its holder and still appends.
+    # A lock older than a minute was left by a killed hook; breaking it takes
+    # a second lock, so two hooks that saw it stale cannot both remove a new
+    # one. A file that cannot move stops taking records at twice the limit.
+    if [ "$ag_pa_size" -gt "$AG_POLICY_AUDIT_MAX_BYTES" ] \
+        && { [ ! -e "$ag_pa_file.1" ] || [ -f "$ag_pa_file.1" ]; }; then
+      ag_pa_lock="$AG_STATE_DIR/policy-audit.lock"
+      if [ -n "$(find "$ag_pa_lock" -prune -mmin +1 2>/dev/null)" ] \
+          && mkdir "$ag_pa_lock.break" 2>/dev/null; then
+        [ -z "$(find "$ag_pa_lock" -prune -mmin +1 2>/dev/null)" ] || rmdir "$ag_pa_lock" 2>/dev/null
+        rmdir "$ag_pa_lock.break" 2>/dev/null
+      fi
+      if mkdir "$ag_pa_lock" 2>/dev/null; then
+        # Another hook may have moved it since the size above was read.
+        ag_pa_size=$(wc -c <"$ag_pa_file" 2>/dev/null | tr -d ' ')
+        case $ag_pa_size in ''|*[!0-9]*) ag_pa_size=0 ;; esac
+        if [ "$ag_pa_size" -gt "$AG_POLICY_AUDIT_MAX_BYTES" ] \
+            && mv -f "$ag_pa_file" "$ag_pa_file.1" 2>/dev/null; then
+          ag_pa_size=0
+        fi
+        rmdir "$ag_pa_lock" 2>/dev/null
+      fi
     fi
+    [ "$ag_pa_size" -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0
   fi
   (umask 077; printf '%s\n' "$1" >>"$ag_pa_file") 2>/dev/null || :
   return 0
@@ -23903,11 +23958,21 @@ policy_pack_check() {
   pc_count=0
   for pc_dir in "$AG_POLICY_ORG_DIR_DARWIN" "$AG_POLICY_ORG_DIR" \
       ${HOME:+"$HOME/.config/agent-guard/policies"}; do
-    [ -e "$pc_dir" ] || [ -L "$pc_dir" ] || continue
     case $pc_dir in
       "$AG_POLICY_ORG_DIR_DARWIN"|"$AG_POLICY_ORG_DIR") pc_layer=organization ;;
       *) pc_layer=personal ;;
     esac
+    if [ ! -e "$pc_dir" ] && [ ! -L "$pc_dir" ]; then
+      pc_up=${pc_dir%/*}
+      while [ -n "$pc_up" ]; do
+        if [ -d "$pc_up" ]; then
+          [ -x "$pc_up" ] || policy_pack_refuse "the $pc_layer policy directory cannot be read"
+          break
+        fi
+        pc_up=${pc_up%/*}
+      done
+      continue
+    fi
     { [ -d "$pc_dir" ] && [ -r "$pc_dir" ] && [ -x "$pc_dir" ]; } \
       || policy_pack_refuse "the $pc_layer policy directory cannot be read"
     pc_layer_count=0
@@ -23985,10 +24050,7 @@ policy_pack_check() {
     info "$pc_deny"
     exit 2
   fi
-  if [ -n "$pc_warn" ]; then
-    audit_note warned
-    info "$pc_warn"
-  fi
+  POLICY_PACK_WARN=$pc_warn
   return 0
 }
 
@@ -24005,6 +24067,8 @@ policy_pack_emit_notice() {
         "$POLICY_PACK_NOTICE" "$POLICY_PACK_NOTICE" ;;
   esac
   POLICY_PACK_NOTICE=
+  audit_note warned
+  info "$POLICY_PACK_WARN"
 }
 
 # The pack engine, one jq program. Input: the pack files; $evs the hook input;
@@ -24150,10 +24214,12 @@ def pk_eval($c; $km; $params):
   else
     $c.fact as $f | ($c | keys - ["fact"])[0] as $op | $c[$op] as $arg
     | if $f == "tool.kind" then
-        if $op == "eq" then $km[$arg]
-        elif $op == "ne" then $km[$arg] | pk_not
-        elif $op == "in" then [$arg[] | $km[.]] | pk_or
-        else [$arg[] | $km[.]] | pk_or | pk_not end
+        # A kind is worked out only when a rule that applies tests it.
+        def pk_kind($n): [$km[$n][] as $s | pk_eval($s; {}; $params)] | pk_or;
+        if $op == "eq" then pk_kind($arg)
+        elif $op == "ne" then pk_kind($arg) | pk_not
+        elif $op == "in" then [$arg[] as $n | pk_kind($n)] | pk_or
+        else [$arg[] as $n | pk_kind($n)] | pk_or | pk_not end
       else
         pk_fact($f) as $fv
         | if $fv == [] then null
@@ -24185,9 +24251,8 @@ def pk_suffix: (if .message then ": " + .message else "" end)
 | if $errors != [] then "E " + $errors[0]
   else
     [$loaded[] as $l | $l.pack as $p | ($p.params // {}) as $params
-     | (($p.classifiers // {}) | to_entries | map(select(.key | startswith("tool.kind="))
-         | {key: (.key | ltrimstr("tool.kind=")),
-            value: ([.value[] as $c | pk_eval($c; {}; $params)] | pk_or)}) | from_entries) as $km
+     | (($p.classifiers // {}) | with_entries(select(.key | startswith("tool.kind="))
+         | .key |= ltrimstr("tool.kind="))) as $km
      | $p.rules[]
      | select(any(.events[]; . == $event))
      | select(.effect == "deny" or .effect == "warn" or .effect == "audit")

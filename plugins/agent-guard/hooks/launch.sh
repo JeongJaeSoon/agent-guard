@@ -488,8 +488,37 @@ native_run() {
   case "$s" in 0|2) timing_log native "$s"; exit "$s" ;; esac
   exec 3<&5 5<&-
 }
+# Policy packs (#744) are read only by the binary: with one installed, or a
+# policy directory that cannot be listed, the native core is not offered the
+# call. These two directories and this function are the binary's own, line for
+# line (tests/policy-packs.sh compares them), and run shell tests only.
+AG_POLICY_ORG_DIR_DARWIN='/Library/Application Support/agent-guard/policies'
+AG_POLICY_ORG_DIR=/etc/agent-guard/policies
+policy_packs_present() {
+  for ag_pp_dir in "$AG_POLICY_ORG_DIR_DARWIN" "$AG_POLICY_ORG_DIR" \
+      ${HOME:+"$HOME/.config/agent-guard/policies"}; do
+    if [ -e "$ag_pp_dir" ] || [ -L "$ag_pp_dir" ]; then
+      { [ -d "$ag_pp_dir" ] && [ -r "$ag_pp_dir" ] && [ -x "$ag_pp_dir" ]; } || return 0
+      for ag_pp_file in "$ag_pp_dir"/*.json; do
+        if [ -e "$ag_pp_file" ] || [ -L "$ag_pp_file" ]; then return 0; fi
+      done
+    else
+      # The nearest directory above that exists must be searchable, or it
+      # hides whether the policy directory is there.
+      ag_pp_up=${ag_pp_dir%/*}
+      while [ -n "$ag_pp_up" ]; do
+        if [ -d "$ag_pp_up" ]; then
+          [ -x "$ag_pp_up" ] || return 0
+          break
+        fi
+        ag_pp_up=${ag_pp_up%/*}
+      done
+    fi
+  done
+  return 1
+}
 case "${AGENT_GUARD_NATIVE_HOOKS:-}:$host:$sub" in
-  on:claude:hook-pre-tool) native_run ;;
+  on:claude:hook-pre-tool) policy_packs_present || native_run ;;
 esac
 "$x" "$sub" <&3 3<&- &
 child=$!

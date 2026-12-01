@@ -5058,6 +5058,60 @@
     ]
   },
   {
+    "id": "policy-pack-ancestor-unsearchable",
+    "rule": "policy packs: a directory above a policy directory that cannot be searched counts as installed",
+    "old": "          [ -x \"$ag_pp_up\" ] || return 0\n",
+    "new": "          :\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-check-ancestor-unsearchable",
+    "rule": "policy packs: the evaluation refuses a policy directory hidden by an unsearchable directory above",
+    "old": "          [ -x \"$pc_up\" ] || policy_pack_refuse \"the $pc_layer policy directory cannot be read\"\n",
+    "new": "          :\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-org-named-path",
+    "rule": "policy packs: every directory on the organization path as named is checked, not only the resolved one",
+    "old": "    [ -L \"$po_node\" ] || po_check \"$po_node\" above || exit 1\n",
+    "new": "    :\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-audit-rotation-unlocked",
+    "rule": "policy packs: the audit log moves to .1 only under the rotation lock",
+    "old": "      if mkdir \"$ag_pa_lock\" 2>/dev/null; then\n",
+    "new": "      if :; then\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-warn-before-checks",
+    "rule": "policy packs: a pack warning waits until no other check has blocked",
+    "old": "  POLICY_PACK_WARN=$pc_warn\n",
+    "new": "  POLICY_PACK_WARN=$pc_warn\n  [ -z \"$pc_warn\" ] || info \"$pc_warn\"\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-closed-reason",
+    "rule": "policy packs: under the closed policy an unready hook keeps its own block reason",
+    "old": "      [ \"$ifm_mode\" = closed ] || ! policy_packs_present \\\n",
+    "new": "      ! policy_packs_present \\\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
     "id": "scan-input-no-retry",
     "rule": "scan_input_status: a scanner killed by a signal is run once more on the same bytes",
     "old": "  [ \"$ag_sis_status\" -gt 128 ] || return \"$ag_sis_status\"\n",

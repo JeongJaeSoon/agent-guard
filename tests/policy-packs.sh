@@ -86,6 +86,10 @@ hook claude "$PUBLISH"
 check 'a policy directory without *.json: the call passes with no output' '[ "$status" -eq 0 ] && quiet'
 check 'no pack: no policy audit file is created' '[ ! -e "$AUDIT" ]'
 rm -f "$PERSONAL/README.md"
+pack .hidden.json '{"id":"hidden","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"."},"effect":"deny"}]}'
+hook claude "$PUBLISH"
+check 'a pack name that starts with a dot is not read' '[ "$status" -eq 0 ] && quiet'
+rm -f "$PERSONAL/.hidden.json"
 
 # --- Personal layer: deny, warn, audit ----------------------------------------
 pack demo.json "$DEMO"
@@ -159,6 +163,24 @@ rm -f "$AUDIT"
 hook claude "$PUBLISH" "$AI" AGENT_GUARD_LOG_MODE=off
 check 'audit: nothing is written with AGENT_GUARD_LOG_MODE=off, and the warning still shows' \
   '[ ! -e "$AUDIT" ] && [ "$status" -eq 0 ] && out_has "warns: this publishes a document"'
+# Past 1 MiB the log moves to .1, one hook at a time. Lines of filler, written
+# by a bounded loop (a runner can ignore SIGPIPE, so no endless producer).
+filler() {
+  rm -f "$AUDIT" "$AUDIT.1"
+  (umask 077; awk 'BEGIN { for (i = 0; i < 12000; i++) print "{\"filler\":\"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"}" }' >"$AUDIT")
+  chmod 600 "$AUDIT"
+}
+filler
+mkdir "$STATE/policy-audit.lock"
+hook claude "$PUBLISH" "$AI"
+check 'audit: with the rotation lock taken the log does not move and the record is still written' \
+  '[ ! -e "$AUDIT.1" ] && [ -d "$STATE/policy-audit.lock" ] && tail -n 1 "$AUDIT" | jq -e ".rule == \"publish-audit\"" >/dev/null'
+touch -t 202001010000 "$STATE/policy-audit.lock"
+filler
+hook claude "$PUBLISH" "$AI"
+check 'audit: a lock left by a killed hook is broken and the log moves' \
+  '[ -f "$AUDIT.1" ] && [ ! -e "$STATE/policy-audit.lock" ] && [ "$(wc -l <"$AUDIT" | tr -d " ")" = 2 ] && [ "$(wc -c <"$AUDIT.1" | tr -d " ")" -gt 1048576 ]'
+rm -f "$AUDIT" "$AUDIT.1"
 
 # --- Facts and operators ---------------------------------------------------------
 clear_packs
@@ -245,6 +267,11 @@ hook claude "$BASH_LS"
 check 'personal: a policy directory that cannot be listed stops the call' \
   '[ "$status" -eq 2 ] && err_has "the personal policy directory cannot be read"'
 chmod 700 "$PERSONAL"
+chmod 000 "$HOME/.config/agent-guard"
+hook claude "$BASH_LS"
+check 'personal: a directory above the policy directory that cannot be searched stops the call' \
+  '[ "$status" -eq 2 ] && err_has "the personal policy directory cannot be read"'
+chmod 700 "$HOME/.config/agent-guard"
 RUN_DIR=$HOME hook claude "$(jq -nc --arg d "$HOME" '{tool_name:"mcp__example__publish",tool_input:{doc:"x"},cwd:$d,session_id:"policy-packs"}')" "$AI"
 check 'personal: a session working in HOME (not a work tree) still uses the pack' \
   '[ "$status" -eq 0 ] && out_has "warns: this publishes a document"'
@@ -306,6 +333,10 @@ for host in claude codex; do
   hook "$host" "$(call Bash "{\"command\":\"echo AGENT_GUARD_TEST_SECRET\"}")"
   check "$host: an existing secret block wins over a pack warning, with no warning response" \
     '[ "$status" -eq 2 ] && ! out_has "warns: shell call" && err_has "secret"'
+  # With AI_AGENT, Claude's block reply carries the whole of stderr.
+  hook "$host" "$(call Bash "{\"command\":\"echo AGENT_GUARD_TEST_SECRET\"}")" "$AI"
+  check "$host with AI_AGENT: the block reason carries no pack warning" \
+    '[ "$status" -eq 2 ] && ! out_has "warns: shell call" && ! err_has "warns: shell call"'
 done
 clear_packs
 
@@ -355,10 +386,124 @@ BIN=$BIN hook claude "$(call mcp__example__read "$(jq -nc '{q: ("a" * 5000 + "!"
 check 'a pattern that cannot finish in time stops the call' \
   '[ "$status" -eq 2 ] && err_has "policy packs could not be used"'
 rm -f "$ORG/slow.json"
+# A classifier runs only when a rule that applies to this event tests it.
+LATER='{"id":"later","version":1,"classifiers":{"tool.kind=slow":[{"tool_input_matches":"(a+)+$"}]},
+  "rules":[{"id":"by-ref","events":["PostToolUse"],"when":{"fact":"tool.kind","eq":"slow"},"effect":"pass-by-ref"}]}'
+SLOW_INPUT=$(call mcp__example__read "$(jq -nc '{q: ("a" * 5000 + "!")}')")
+org_pack later.json "$LATER"
+BIN=$BIN hook claude "$SLOW_INPUT"
+check 'a classifier only a later-phase rule tests is not run' '[ "$status" -eq 0 ] && quiet'
+org_pack later.json "$(printf '%s' "$LATER" | jq -c '.rules += [{"id":"now","events":["PreToolUse"],"when":{"fact":"tool.kind","eq":"slow"},"effect":"audit"}]')"
+BIN=$BIN hook claude "$SLOW_INPUT"
+check 'control: the same classifier under a rule that applies is run' \
+  '[ "$status" -eq 2 ] && err_has "policy packs could not be used"'
+rm -f "$ORG/later.json"
+# The path as named is checked too: a link in a directory others can write
+# could be removed to drop the packs.
+OPEN="$CASE/open"
+mkdir -p "$OPEN"
+ln -s "$CASE/org" "$OPEN/link"
+ORG_REAL=$ORG
+ORG="$OPEN/link/policies"
+if copy_plugin link "$(id -u)"; then ok 'the linked copy has its constants rewritten'; else bad 'the linked copy has its constants rewritten'; fi
+ORG=$ORG_REAL
+chmod 777 "$OPEN"
+BIN="$CASE/plugin-link/bin/agent-guard" hook claude "$PUBLISH_SUB"
+check 'organization: a link on the named path in a directory others can write stops the call' \
+  '[ "$status" -eq 2 ] && err_has "a directory above organization pack org.json is writable by group or others"'
+chmod 755 "$OPEN"
+BIN="$CASE/plugin-link/bin/agent-guard" hook claude "$PUBLISH_SUB"
+check 'control: the same link in a directory only its owner can write is followed' \
+  '[ "$status" -eq 2 ] && err_has "policy pack org-base rule org-deny-sub (organization layer)"'
 if copy_plugin root 0; then ok 'the root-owner copy has its constants rewritten'; else bad 'the root-owner copy has its constants rewritten'; fi
 BIN="$CASE/plugin-root/bin/agent-guard" hook claude "$READ_TOOL"
 check 'organization: a directory the user owns is refused when root must own it' \
   '[ "$status" -eq 2 ] && err_has "organization pack org.json or its directory is not owned by root"'
+
+# --- The hook launcher hands a call to the native core only with no pack ------------
+# A stand-in core that answers every call with an allow, as a pinned core may.
+LAUNCHER="$ROOT/plugins/agent-guard/hooks/launch.sh"
+LP="$CASE/plugin-launch"
+cp -R "$ROOT/plugins/agent-guard" "$LP"
+[ -z "${AGENT_GUARD_TEST_BIN:-}" ] || cp "$GUARD" "$LP/bin/agent-guard"
+mkdir -p "$LP/libexec"
+printf '%s\n' '#!/bin/sh' 'cat >/dev/null' 'echo called >>"$CORE_LOG"' 'exit 0' >"$LP/libexec/agent-guard-hook"
+chmod 755 "$LP/libexec/agent-guard-hook"
+if (cd "$LP/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } >agent-guard-hook.sha256) 2>/dev/null; then
+  printf 'plain\n' >"$W/notes.txt"
+  READ_NOTES=$(call Read "{\"file_path\":\"$W/notes.txt\"}")
+  # launch SCRIPT: one Claude PreToolUse Read through launcher SCRIPT.
+  launch() {
+    rm -f "$CASE/core.log"
+    (cd "$W" && printf '%s' "$READ_NOTES" | env CORE_LOG="$CASE/core.log" AGENT_GUARD_NATIVE_HOOKS=on \
+      AGENT_GUARD_WARNING_DIR="$CASE/warn-launch" sh "$1" claude hook-pre-tool "$LP") >"$CASE/out" 2>"$CASE/err"
+    status=$?
+  }
+  clear_packs
+  launch "$LAUNCHER"
+  check 'launcher, no pack: the native core answers the call' '[ "$status" -eq 0 ] && [ -s "$CASE/core.log" ]'
+  pack noread.json '{"id":"noread","version":1,"rules":[{"id":"no-read","events":["PreToolUse"],"when":{"tool_name":"^Read$"},"effect":"deny"}]}'
+  launch "$LAUNCHER"
+  check 'launcher, a pack installed: the binary answers and the pack deny applies' \
+    '[ "$status" -eq 2 ] && [ ! -e "$CASE/core.log" ] && err_has "policy pack noread rule no-read (personal layer)"'
+  sed 's/policy_packs_present || native_run/native_run/' "$LAUNCHER" >"$CASE/launch-nocheck.sh"
+  launch "$CASE/launch-nocheck.sh"
+  check 'control: a launcher without the pack check lets the core answer past the pack' \
+    '! cmp -s "$LAUNCHER" "$CASE/launch-nocheck.sh" && [ "$status" -eq 0 ] && [ -s "$CASE/core.log" ]'
+  clear_packs
+else
+  ok 'launcher native cases # SKIP no sha256sum or shasum'
+fi
+
+# --- The launcher's pack check is the binary's, line for line ----------------------
+fn_of() { awk '/^policy_packs_present\(\) \{$/ { p = 1 } p { print } p && /^\}$/ { exit }' "$1"; }
+dirs_of() { grep -E '^AG_POLICY_ORG_DIR(_DARWIN)?=' "$1"; }
+fn_of "$GUARD" >"$CASE/fn-bin"
+fn_of "$LAUNCHER" >"$CASE/fn-launch"
+check 'the launcher and the binary define the same pack check' \
+  '[ -s "$CASE/fn-bin" ] && cmp -s "$CASE/fn-bin" "$CASE/fn-launch"'
+check 'the launcher and the binary name the same organization directories' \
+  '[ "$(dirs_of "$GUARD" | wc -l | tr -d " ")" = 2 ] && [ "$(dirs_of "$GUARD")" = "$(dirs_of "$LAUNCHER")" ]'
+# Control: the check without its look at the directory above.
+sed 's/\[ -x "\$ag_pp_up" \] || return 0/:/' "$CASE/fn-bin" >"$CASE/fn-flat"
+E="$CASE/eq"
+# present FILE: the answer of the check in FILE for the fixture under E.
+present() {
+  (
+    AG_POLICY_ORG_DIR_DARWIN="$E/org-a/policies" AG_POLICY_ORG_DIR="$E/org-b/policies" HOME=$EQ_HOME
+    . "$1"
+    if policy_packs_present; then echo yes; else echo no; fi
+  )
+}
+flat_misses=0
+# eq_case NAME WANT SETUP: SETUP runs in a fresh fixture, then both checks answer.
+eq_case() {
+  chmod -R u+rwx "$E" 2>/dev/null
+  rm -rf "$E"
+  mkdir -p "$E/home" "$E/org-a" "$E/org-b"
+  EQ_HOME="$E/home"
+  EQ_P="$E/home/.config/agent-guard/policies"
+  eval "$3"
+  eq_want=$2
+  eq_bin=$(present "$CASE/fn-bin")
+  eq_launch=$(present "$CASE/fn-launch")
+  [ "$(present "$CASE/fn-flat")" = "$2" ] || flat_misses=$((flat_misses + 1))
+  chmod -R u+rwx "$E" 2>/dev/null
+  check "same answer ($2): $1" '[ "$eq_bin" = "$eq_want" ] && [ "$eq_launch" = "$eq_want" ]'
+}
+eq_case 'nothing installed' no ':'
+eq_case 'a personal *.json' yes 'mkdir -p "$EQ_P" && : >"$EQ_P/x.json"'
+eq_case 'an organization *.json' yes 'mkdir -p "$E/org-b/policies" && : >"$E/org-b/policies/x.json"'
+eq_case 'only other names' no 'mkdir -p "$EQ_P" && : >"$EQ_P/README.md"'
+eq_case 'a name that starts with a dot' no 'mkdir -p "$EQ_P" && : >"$EQ_P/.x.json"'
+eq_case 'a dangling *.json link' yes 'mkdir -p "$EQ_P" && ln -s "$E/nowhere" "$EQ_P/x.json"'
+eq_case 'a policy path that is a file' yes 'mkdir -p "${EQ_P%/*}" && : >"$EQ_P"'
+eq_case 'a policy directory that cannot be listed' yes 'mkdir -p "$EQ_P" && chmod 000 "$EQ_P"'
+eq_case 'a personal directory above that cannot be searched' yes 'mkdir -p "$EQ_P" && chmod 000 "${EQ_P%/*}"'
+eq_case 'an organization directory above that cannot be searched' yes 'mkdir -p "$E/org-a/policies" && chmod 000 "$E/org-a"'
+eq_case 'an empty HOME is not read' no 'mkdir -p "$EQ_P" && : >"$EQ_P/x.json" && EQ_HOME='
+eq_case 'a HOME that does not exist' no 'EQ_HOME="$E/gone"'
+check 'control: a check that does not look above the directory misses both unsearchable cases' '[ "$flat_misses" -eq 2 ]'
 
 printf '# passed: %s, failed: %s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
