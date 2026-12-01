@@ -50,7 +50,9 @@ pub fn verify(args: &Args) -> Result<()> {
         })?;
         rows.extend(result);
     }
-    let after = cli_digest(Path::new(&cli()?))?;
+    // A module that cannot be read any more is a change: the report says so.
+    let after =
+        cli_digest(Path::new(&cli()?)).unwrap_or_else(|error| format!("unreadable: {error}"));
     let report = json!({"before_sha256":before,"after_sha256":after,"stable":before==after,"requested_shell_shards":shards,"results":rows});
     write_json(out.join("verification.json"), &report)?;
     emit(&report)?;

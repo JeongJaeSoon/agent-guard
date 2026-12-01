@@ -72,6 +72,12 @@ if (cd "$CASE/module" && "$TOOLS" verify --out "$CASE/module-out" --native-core 
   echo 'verification accepted a module that changed during the run' >&2; exit 1
 fi
 jq -e '(.stable | not) and .results[0].status == 0 and .results[1].status == 0' "$CASE/module-out/verification.json" >/dev/null
+# A module removed during the run still replaces the report, as unstable.
+printf 'rm plugins/agent-guard/bin/lib/module.sh; printf "passed: 1\\nfailed: 0\\n"\n' >"$CASE/module/tests/run.sh"
+if (cd "$CASE/module" && "$TOOLS" verify --out "$CASE/module-out" --native-core /bin/sh --shards 1) >/dev/null 2>&1; then
+  echo 'verification accepted a module removed during the run' >&2; exit 1
+fi
+jq -e '(.stable | not) and (.after_sha256 | startswith("unreadable"))' "$CASE/module-out/verification.json" >/dev/null
 # Hook latency: every arm that needs no helper runs with the mock scanner, each
 # run is stored as a sample, and the summary on standard output holds none.
 "$TOOLS" hook-latency --unverified --scanner "$ROOT/tests/fixtures/mock-gitleaks" --runs 2 --out "$CASE/latency.json" >"$CASE/latency-summary.json"

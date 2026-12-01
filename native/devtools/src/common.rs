@@ -233,7 +233,15 @@ pub fn cli() -> Result<String> {
 // in that order, from lib/ beside the file a link to the CLI names, as the CLI
 // finds them. A CLI that declares no modules is one file.
 pub fn cli_sources(cli: &Path) -> Result<Vec<PathBuf>> {
+    // A FIFO or a device would block the read; the CLI refuses those too.
+    let regular = |path: &Path| -> Result<()> {
+        ensure(
+            std::fs::metadata(path)?.is_file(),
+            format!("not a regular file: {}", path.display()),
+        )
+    };
     let cli = std::fs::canonicalize(cli)?;
+    regular(&cli)?;
     let text = std::fs::read(&cli)?;
     let lib = cli.parent().ok_or("CLI directory missing")?.join("lib");
     let mut declared = text.split(|byte| *byte == b'\n').filter_map(|line| {
@@ -246,7 +254,9 @@ pub fn cli_sources(cli: &Path) -> Result<Vec<PathBuf>> {
     ensure(declared.next().is_none(), "AG_LIB_FILES is declared twice")?;
     let mut sources = vec![cli];
     for name in names.iter().flat_map(|names| names.split_whitespace()) {
-        sources.push(lib.join(name));
+        let module = lib.join(name);
+        regular(&module)?;
+        sources.push(module);
     }
     Ok(sources)
 }
