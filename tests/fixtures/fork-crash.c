@@ -19,9 +19,13 @@ static long next_index(void) {
   if (!ctr) return -1;
   int fd = open(ctr, O_WRONLY | O_APPEND | O_CREAT, 0600);
   if (fd < 0) return -1;
-  struct stat st;
   long idx = -1;
-  if (write(fd, "x", 1) == 1 && fstat(fd, &st) == 0) idx = (long)st.st_size;
+  /* The offset this descriptor reached after its own append, not the file
+     size, which another process may have grown since. */
+  if (write(fd, "x", 1) == 1) {
+    off_t end = lseek(fd, 0, SEEK_CUR);
+    if (end > 0) idx = (long)end;
+  }
   close(fd);
   return idx;
 }

@@ -3068,10 +3068,11 @@ producer_signal_reset() {
     else
       { printf 1 >"$ag_psr"; } 2>/dev/null && PRODUCER_SIGNAL_FILE=$ag_psr
     fi
-    trap - XFSZ
     private_writes_end
     # In this shell, not a command substitution: no fork to die here.
-    [ -n "$GREP_TEXT_FILE" ] || { rundir_temp_file >/dev/null && GREP_TEXT_FILE=$rt_file; }
+    [ -z "$PRODUCER_SIGNAL_FILE$PRODUCER_SIGNAL_STUCK" ] || [ -n "$GREP_TEXT_FILE" ] \
+      || { rundir_temp_file >/dev/null && GREP_TEXT_FILE=$rt_file; }
+    trap - XFSZ
     [ -n "$GREP_TEXT_FILE" ] || PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK=
   fi
   [ -z "$PRODUCER_SIGNAL_FILE$PRODUCER_SIGNAL_STUCK" ] || return 0
@@ -3117,6 +3118,7 @@ text_pipe() {
   tp_text=$1
   shift
   printf '%s\n' "$tp_text" | "$@"
+  producer_signal_mark "$?"
 }
 
 handle_hook_infrastructure_failure() {
@@ -13759,24 +13761,22 @@ shell_words_append() {
 # Print a result of shell_words_append with its newlines restored.
 shell_words_print() {
   case "$1" in *"$SHELL_WORD_NL"*) ;; *) printf '%s' "$1"; return ;; esac
-  # Each \034 becomes a newline here, not by tr reading a pipe whose writer
-  # could die unseen. An empty marker is a printf that died, marked already.
+  # Each \034 becomes a newline by field splitting, not by tr reading a pipe
+  # whose writer could die unseen. An empty marker is a printf that died,
+  # marked already. Both callers read this through $(), which drops the
+  # newline after the last field.
   swp_fs=$SHELL_WORD_NL
   [ "$swp_fs" != '
 ' ] || swp_fs=$(printf '\034') || producer_signal_mark "$?"
   [ -n "$swp_fs" ] || { printf '%s' "$1"; return; }
-  swp_rest=$1 swp_out=
-  while :; do
-    case $swp_rest in
-      *"$swp_fs"*)
-        swp_out=$swp_out${swp_rest%%"$swp_fs"*}'
-'
-        swp_rest=${swp_rest#*"$swp_fs"}
-        ;;
-      *) break ;;
-    esac
-  done
-  printf '%s' "$swp_out$swp_rest"
+  swp_had_ifs=${IFS+1} swp_ifs=${IFS-} swp_glob=
+  case $- in *f*) ;; *) swp_glob=1; set -f ;; esac
+  IFS=$swp_fs
+  # shellcheck disable=SC2086
+  set -- $1
+  if [ -n "$swp_had_ifs" ]; then IFS=$swp_ifs; else unset IFS; fi
+  [ -z "$swp_glob" ] || set +f
+  printf '%s\n' "$@"
 }
 
 # Tokenize only enough POSIX shell syntax to locate git and its cwd-changing
@@ -18136,25 +18136,20 @@ check_broad_grep_content() {
 
 hook_pre_tool() {
   input=$(read_stdin)
-  ag_hpt_status=$?
-  # A reader killed by a signal before it ran left the input unread, so it is
-  # read once more; what that second read gives must then be a whole event.
-  ag_hpt_reread=
-  if [ "$ag_hpt_status" -gt 128 ]; then
-    ag_hpt_reread=1
+  # A reader killed by a signal before it gave anything may have left the
+  # input unread, so it is read once more. A part it gave is checked as it is
+  # (an incomplete event is refused), and nothing at all follows the policy.
+  if [ "$?" -gt 128 ] && [ -z "$input" ]; then
     input=$(read_stdin)
-    ag_hpt_status=$?
-  fi
-  HOOK_EVENT=PreToolUse
-  HOOK_INPUT=$input
-  if [ -n "$ag_hpt_reread" ]; then
-    if [ "$ag_hpt_status" -gt 128 ] || [ -z "$input" ] || ! command -v jq >/dev/null 2>&1 \
-        || ! printf '%s' "$input" | jq -e 'type == "object"' >/dev/null 2>&1; then
+    if [ -z "$input" ]; then
+      HOOK_EVENT=PreToolUse HOOK_INPUT=
       handle_hook_infrastructure_failure PreToolUse '' \
         "$PROGRAM: the process reading the hook input died by a signal, and the input could not be read again;"
       return 0
     fi
   fi
+  HOOK_EVENT=PreToolUse
+  HOOK_INPUT=$input
   if command -v jq >/dev/null 2>&1 && [ -n "$input" ]; then
     # Refuse an over-limit input before the call copies it ('' resets alike).
     # Inline, not a helper: in dash each function definition costs every hook.

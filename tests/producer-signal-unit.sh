@@ -76,6 +76,15 @@ check 'no run directory names the missing record' infra_said 'no private file to
 check 'no run directory leaves nothing that reads as a record' test -z "$PRODUCER_SIGNAL_FILE$PRODUCER_SIGNAL_STUCK"
 
 new_call
+# Under the limit the stub reports on standard output, which is a pipe;
+# bash 3.2 puts the text of its failed write in front of the next output.
+got=$( (ulimit -f 0) 2>/dev/null && ulimit -f 0 2>/dev/null
+  handle_hook_infrastructure_failure() { echo policy; }
+  producer_signal_reset; echo "alive:$?")
+check 'a file size limit of 0 fails the record, not the shell, and follows the policy' \
+  sh -c 'case $1 in *policy:alive:1) exit 0 ;; esac; exit 1' _ "$(printf '%s' "$got" | tr '\n' :)"
+
+new_call
 producer_signal_reset
 rm -f "$CASE/run/producer-ok"
 mkdir "$CASE/run/producer-ok"
