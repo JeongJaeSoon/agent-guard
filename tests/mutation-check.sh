@@ -2,8 +2,9 @@
 # Hand-written mutation check for the core detection rules (#590 item 5).
 #
 # Each entry of tests/mutations.json is one literal edit that loosens a rule in
-# plugins/agent-guard/bin/agent-guard, or in the policy file an optional "file"
-# names under plugins/agent-guard/config: "old" must occur exactly once in that
+# plugins/agent-guard/bin/agent-guard, or in the file an optional "file" names
+# (a policy file under plugins/agent-guard/config or a code module under
+# plugins/agent-guard/bin/lib): "old" must occur exactly once in that
 # file and is replaced by "new". The edit goes to a temporary copy of the tree,
 # never to the checkout, and at least one of the entry's "tests" must then
 # fail. Before any edit, the same tests must pass on an unmutated copy, so a
@@ -91,14 +92,19 @@ jq -e '
     and (.old | type == "string" and length > 0)
     and (.new | type == "string")
     and .old != .new
-    and (.file == null or (.file | type == "string" and test("^plugins/agent-guard/config/[A-Za-z0-9_-]+[.]txt$")))
+    and (.file == null or (.file | type == "string" and test("^plugins/agent-guard/(config/[A-Za-z0-9_-]+[.]txt|bin/lib/[A-Za-z0-9_-]+[.]sh)$")))
     and (.tests | type == "array" and length > 0
          and all(.[]; type == "string" and test("^tests/[A-Za-z0-9_.-]+[.]sh$"))))
   and ((map(.id) | unique | length) == length)
 ' "$LIST" >/dev/null || die "invalid mutation list: $LIST"
 
 for mutated_rel in $(jq -r '[.[].file // empty] | unique | .[]' "$LIST"); do
-  grep -qxF "      - $mutated_rel" "$WORKFLOW" || die "$mutated_rel is missing from the paths of $WORKFLOW"
+  # The workflow names the code modules by one glob.
+  case $mutated_rel in
+    plugins/agent-guard/bin/lib/*) path_line="      - 'plugins/agent-guard/bin/lib/**'" ;;
+    *) path_line="      - $mutated_rel" ;;
+  esac
+  grep -qxF "$path_line" "$WORKFLOW" || die "$mutated_rel is missing from the paths of $WORKFLOW"
 done
 for test_path in $(jq -r '[.[].tests[]] | unique | .[]' "$LIST"); do
   [ -f "$ROOT/$test_path" ] || die "listed test does not exist: $test_path"

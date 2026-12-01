@@ -68,8 +68,10 @@ those bodies. A change to a function's layout may require updating the
 extractor. Expected bytes are explicit fixtures, independent of the producer
 under test. To repeat a negative control, copy the CLI to a temporary file,
 break one behavior and run, for example,
-`AGENT_GUARD_UNIT_SOURCE=/absolute/path/to/copy sh tests/unit-core.sh`. This
-override affects the test harness only; do not point it at untrusted code.
+`AGENT_GUARD_UNIT_SOURCE=/absolute/path/to/copy sh tests/unit-core.sh`.
+`tests/hook-input-unit.sh` also reads `lib/prompt.sh` beside the copy, as the
+CLI does. This override affects the test harness only; do not point it at
+untrusted code.
 
 Direct contracts do not replace the integration suites: private producer
 contracts do not prove path policy, OS behavior or that an enclosing pipeline
@@ -223,7 +225,8 @@ both found.
 
 `tests/mutations.json` lists hand-written mutants of the core detection rules:
 each entry is one literal edit (`old` occurs exactly once in
-`plugins/agent-guard/bin/agent-guard` and becomes `new`) that loosens one
+`plugins/agent-guard/bin/agent-guard`, or in the policy file or `bin/lib`
+module its optional `file` names, and becomes `new`) that loosens one
 rule, and the test files that must catch it. Run:
 
 ```sh

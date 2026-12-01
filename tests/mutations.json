@@ -5340,6 +5340,7 @@
   {
     "id": "prompt-pii-failure-ignored",
     "rule": "hook_user_prompt: a PII check that could not run follows the scan policy",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
     "old": "  if [ \"$pii_status\" -ne 0 ]; then\n    begin_infrastructure_failure",
     "new": "  if false; then\n    begin_infrastructure_failure",
     "tests": [

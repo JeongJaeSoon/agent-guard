@@ -49,6 +49,10 @@ const CLI_LIB: &[(&str, &[u8])] = &[
         "setup.sh",
         include_bytes!("../../../plugins/agent-guard/bin/lib/setup.sh"),
     ),
+    (
+        "prompt.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/prompt.sh"),
+    ),
 ];
 const GITLEAKS_MIN_VERSION: &str = "8.30.0";
 const DENY_READ_PATHS: &[u8] =
