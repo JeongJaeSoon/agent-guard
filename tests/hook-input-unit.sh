@@ -14,7 +14,8 @@ trap 'rm -rf "$CASE"' 0 HUP INT TERM
 mkdir "$CASE/fn"
 sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" hook_read_input \
   hook_pre_tool hook_post_tool hook_post_tool_failure hook_stop hook_user_prompt \
-  inside_git_repo require_git_repo pii_text_has_match block_on_pii_text pii_hook_mode || exit 1
+  inside_git_repo require_git_repo pii_text_has_match block_on_pii_text pii_hook_mode \
+  tool_proposed_text || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -154,6 +155,17 @@ check 'block mode passes no match' test "$(block_case 0)" = "returned 0
 exit 0"
 check 'block mode returns 2 for a PII check killed by a signal' test "$(block_case 139)" = "returned 2
 exit 0"
+
+# The apply_patch body: a reader killed by a signal gives its status to the
+# caller, which judges it, instead of an empty patch to scan.
+extract_patch_added_lines() { cat; }
+tool_patch_text() { printf '%s' "$patch_text"; return "$patch_status"; }
+patch_text='+line' patch_status=0
+content=$(tool_proposed_text '{}' apply_patch)
+check 'a patch read cleanly is extracted' test "$?|$content" = '0|+line'
+patch_text= patch_status=139
+content=$(tool_proposed_text '{}' apply_patch)
+check 'a patch reader killed by a signal returns its status' test "$?|$content" = '139|'
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

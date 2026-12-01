@@ -34,7 +34,8 @@ export HOME="$CASE/home" AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 unset AGENT_GUARD_TRACKED_FILE_EXCEPTION AGENT_GUARD_DENY_READ_MODE AGENT_GUARD_INFRA_FAILURE_MODE \
-  AGENT_GUARD_PII_HOOK_MODE AGENT_GUARD_OUTPUT_REDACT AGENT_GUARD_PROMPT_GUARD_MODE GREP_OPTIONS AI_AGENT
+  AGENT_GUARD_PII_HOOK_MODE AGENT_GUARD_PII_PROVIDER AGENT_GUARD_OUTPUT_REDACT AGENT_GUARD_PROMPT_GUARD_MODE \
+  GREP_OPTIONS AI_AGENT
 marker="AGENT_GUARD_TEST_""SECRET"
 ssn="123-45-""6789"
 REPO=$CASE/repo NR=$CASE/elsewhere
@@ -58,6 +59,8 @@ jq -nc --arg d "$REPO" --arg m "$marker" '{hook_event_name:"PreToolUse",tool_nam
 jq -nc --arg d "$REPO" '{hook_event_name:"Stop",stop_hook_active:false,cwd:$d}' >"$CASE/stop"
 jq -nc --arg d "$REPO" --arg m "$marker" '{hook_event_name:"PreToolUse",tool_name:"MultiEdit",
   tool_input:{file_path:($d + "/notes.txt"),edits:[{old_string:"a",new_string:"x"},{old_string:"b",new_string:("token " + $m)}]},cwd:$d}' >"$CASE/pre-multiedit"
+jq -nc --arg d "$REPO" --arg m "$marker" '{hook_event_name:"PreToolUse",tool_name:"apply_patch",
+  tool_input:{command:("*** Begin Patch\n*** Add File: notes.txt\n+token " + $m + "\n*** End Patch\n")},cwd:$d}' >"$CASE/pre-applypatch"
 jq -nc --arg d "$REPO" --arg s "$ssn" '{hook_event_name:"UserPromptSubmit",prompt:("my ssn " + $s),cwd:$d}' >"$CASE/prompt-pii"
 jq -nc --arg d "$REPO" --arg s "$ssn" '{hook_event_name:"PreToolUse",tool_name:"Write",
   tool_input:{file_path:($d + "/notes.txt"),content:("ssn " + $s)},cwd:$d}' >"$CASE/pre-pii-write"
@@ -167,28 +170,31 @@ for host in claude codex; do
     if [ "$status" = 2 ]; then ok "$host stop: closed policy blocks a killed repository check"; else bad "$host stop: closed policy, killed repository check (status $status)"; fi
   fi
 
-  # The process that reads the proposed MultiEdit content dies. jq may be a
+  # The process that reads the content a tool proposes dies. jq may be a
   # static program the wrapper cannot trace, so every fork is tried.
-  run_hook "$host" hook-pre-tool "$CASE/pre-multiedit" 0 "$REPO" AGENT_GUARD_PII_HOOK_MODE=off
-  total=$(forks)
-  if [ "$status" != 2 ]; then
-    bad "$host multiedit: control: blocks with no crash (status $status)"
-  else
+  for tool in MultiEdit:pre-multiedit apply_patch:pre-applypatch; do
+    label=${tool%%:*} name=${tool#*:}
+    run_hook "$host" hook-pre-tool "$CASE/$name" 0 "$REPO" AGENT_GUARD_PII_HOOK_MODE=off
+    total=$(forks)
+    if [ "$status" != 2 ]; then
+      bad "$host $label: control: blocks with no crash (status $status)"
+      continue
+    fi
     reader= odd= n=1
     while [ "$n" -le "$total" ]; do
-      run_hook "$host" hook-pre-tool "$CASE/pre-multiedit" "$n" "$REPO" AGENT_GUARD_PII_HOOK_MODE=off
-      if said 'proposed MultiEdit content died by a signal'; then
+      run_hook "$host" hook-pre-tool "$CASE/$name" "$n" "$REPO" AGENT_GUARD_PII_HOOK_MODE=off
+      if said "proposed $label content died by a signal"; then
         [ "$status" = 2 ] || odd="$odd $n:$status"
         reader=$n
       fi
       n=$((n + 1))
     done
     if [ -n "$reader" ] && [ -z "$odd" ]; then
-      ok "$host multiedit: a killed reader of the proposed content follows the scan policy"
+      ok "$host $label: a killed reader of the proposed content follows the scan policy"
     else
-      bad "$host multiedit: a killed reader of the proposed content (fork:status)$odd; reader fork ${reader:-none}"
+      bad "$host $label: a killed reader of the proposed content (fork:status)$odd; reader fork ${reader:-none}"
     fi
-  fi
+  done
 
   # The PII check: whichever forked process dies, the hook never ends with a
   # signal status, which the host would not read as a block.

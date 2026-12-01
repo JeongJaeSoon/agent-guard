@@ -5345,5 +5345,14 @@
     "tests": [
       "tests/hook-input-signal.sh"
     ]
+  },
+  {
+    "id": "tool-proposed-text-patch-status",
+    "rule": "tool_proposed_text: a failed read of the apply_patch body returns its status",
+    "old": "      tool_patch=$(tool_patch_text \"$1\") || return\n",
+    "new": "      tool_patch=$(tool_patch_text \"$1\")\n",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
   }
 ]

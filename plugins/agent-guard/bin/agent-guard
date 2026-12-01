@@ -4859,7 +4859,8 @@ tool_proposed_text() {
       printf '%s' "$1" | jq -r '[.tool_input.edits[]?.new_string // empty] | join("\n")' ;;
     NotebookEdit) json_value '.tool_input.new_source // empty' "$1" ;;
     apply_patch)
-      tool_patch=$(tool_patch_text "$1")
+      # A patch that could not be read is the caller's to judge, not an empty one.
+      tool_patch=$(tool_patch_text "$1") || return
       printf '%s\n' "$tool_patch" | extract_patch_added_lines
       ;;
   esac
