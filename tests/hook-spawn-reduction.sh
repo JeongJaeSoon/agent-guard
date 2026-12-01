@@ -658,12 +658,13 @@ check "the same shape naming a protected path is still denied" [ "$?" -eq 2 ]
 # same status, on a miss, on a hit, and after another text took the memo.
 sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE/fn" \
   git_command_records git_command_records_to shell_command_words \
-  shell_command_words_to || exit 1
+  shell_command_words_to producer_signal_mark || exit 1
 memo_ok=$(
-  for f in git_command_records git_command_records_to shell_command_words shell_command_words_to; do
+  for f in git_command_records git_command_records_to shell_command_words shell_command_words_to producer_signal_mark; do
     # shellcheck disable=SC1090
     . "$CASE/fn/$f.sh"
   done
+  PRODUCER_SIGNAL_FILE=
   fs=$(printf '\034')
   nl='
 '

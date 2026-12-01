@@ -240,6 +240,8 @@ for file in \
   "$ROOT/tests/gitleaks-probe-cache.sh" \
   "$ROOT/tests/gitleaks-clean-cache.sh" \
   "$ROOT/tests/scan-input-signal.sh" \
+  "$ROOT/tests/producer-signal-unit.sh" \
+  "$ROOT/tests/gate-producer-signal.sh" \
   "$ROOT/tests/log-off-state-cache.sh" \
   "$ROOT/tests/deny-path-regex-cache.sh" \
   "$ROOT/tests/hook-spawn-reduction.sh" \
@@ -5826,6 +5828,11 @@ if in_shard 8; then
 # the v3.15.1 release. tests/partition-membership.sh keeps it here.
 run_expect 0 "a deny-read rule matches whole characters in every shell and locale" \
   sh "$ROOT/tests/deny-rule-characters.sh"
+# About 4 minutes on Linux, so it runs here rather than in the core partition.
+run_expect 0 "a Bash check process that dies by a signal is run again, never read as nothing to block" \
+  sh "$ROOT/tests/gate-producer-signal.sh"
+run_expect 0 "the failed-process record belongs to one hook call and keeps a marked run out of the caches" \
+  sh "$ROOT/tests/producer-signal-unit.sh"
 fi # end of shard 8
 
 if in_shard 5; then

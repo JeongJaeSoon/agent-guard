@@ -134,12 +134,15 @@ check 'another locale does not reuse the C locale files' test "$(cache_files)" -
 # file would lack an entry and rule that entry's commands out. The store
 # function runs alone with a printf that fails on the second regex.
 rm -rf "$STATE"
-sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE" deny_path_cache_store deny_path_cache_complete
+sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE" deny_path_cache_store deny_path_cache_complete \
+  producer_signal_seen
 printf 'alpha\nbeta\n# end\n' >"$CASE/partial-list"
 mkdir -p "$CASE/store"
 partial_status=$(
   . "$CASE/deny_path_cache_store.sh"
   . "$CASE/deny_path_cache_complete.sh"
+  . "$CASE/producer_signal_seen.sh"
+  PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK=
   DENY_READ_PATHS="$CASE/partial-list" AG_STATE_DIR="$CASE/store"
   dpc_file="$CASE/store/published"
   deny_path_command_regex_set() { dcr_regex=$1; }
@@ -154,6 +157,8 @@ check 'a cache write that fails part way publishes no file' \
 gen_status=$(
   . "$CASE/deny_path_cache_store.sh"
   . "$CASE/deny_path_cache_complete.sh"
+  . "$CASE/producer_signal_seen.sh"
+  PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK=
   DENY_READ_PATHS="$CASE/partial-list" AG_STATE_DIR="$CASE/store"
   dpc_file="$CASE/store/published"
   deny_path_command_regex_set() { [ "$1" != beta ] || return 1; dcr_regex=$1; }
@@ -185,6 +190,8 @@ check 'a list read that stops early publishes no file' \
 ok_status=$(
   . "$CASE/deny_path_cache_store.sh"
   . "$CASE/deny_path_cache_complete.sh"
+  . "$CASE/producer_signal_seen.sh"
+  PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK=
   DENY_READ_PATHS="$CASE/partial-list" AG_STATE_DIR="$CASE/store"
   dpc_file="$CASE/store/published"
   deny_path_command_regex_set() { dcr_regex=$1; }
@@ -314,7 +321,7 @@ check 'the hook leaves nothing in its temp directory' test -z "$(ls -A "$CASE/tm
 # Function level: a run directory the cache cannot trust leaves the per-entry
 # loop in charge (deny_path_cache_rules_out returns 1) and writes nothing.
 sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE" \
-  deny_path_cache_file deny_path_cache_rules_out || exit 1
+  deny_path_cache_file deny_path_cache_rules_out producer_signal_mark text_pipe || exit 1
 printf 'alpha\nbeta\n' >"$CASE/two-list"
 mkdir "$CASE/real-run"
 ln -s "$CASE/real-run" "$CASE/link-run"
@@ -329,6 +336,10 @@ rules_out() {
     . "$CASE/deny_path_cache_rules_out.sh"
     . "$CASE/deny_path_cache_store.sh"
     . "$CASE/deny_path_cache_complete.sh"
+    . "$CASE/producer_signal_seen.sh"
+    . "$CASE/producer_signal_mark.sh"
+    . "$CASE/text_pipe.sh"
+    PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK= GREP_TEXT_FILE=
     AG_STATE_DIR= DENY_READ_PATHS="$CASE/two-list" AGENT_GUARD_RUNDIR=$1
     DENY_PATH_RUNDIR_CACHE=on
     deny_path_command_regex_set() { [ -z "${FAIL_ENTRY:-}" ] || [ "$1" != "$FAIL_ENTRY" ] || return 1; dcr_regex=$1; }

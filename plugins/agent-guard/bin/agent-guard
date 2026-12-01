@@ -1945,7 +1945,7 @@ read_stdin() {
   # remains only for a degraded PATH with no cat at all.
   if command -v cat >/dev/null 2>&1; then
     cat
-    return 0
+    return
   fi
   stdin_value=
   while IFS= read -r stdin_line || [ -n "$stdin_line" ]; do
@@ -2492,20 +2492,20 @@ gitleaks_clean_cache_key() {
   gitleaks_hook_scan_dir || return 1
   [ -f "$GITLEAKS_CONFIG" ] || return 1
   gitleaks_clean_cache_hasher || return 1
-  ag_glc_text=$1
-  # Length-prefixed fields; the scanned bytes come last, exactly as fed.
-  ag_glc_sums=$(
-    {
-      printf 'agent-guard gitleaks clean %s\n' "$GITLEAKS_CLEAN_CACHE_FORMAT"
-      for ag_glc_field in "$VERSION" "$GITLEAKS_STDIN_SCAN_FLAGS" \
-          "$GITLEAKS_PROBE_CACHE_KEY" "$GITLEAKS_PROBE_VERSION" \
-          "${GITLEAKS_CONFIG+set}:${GITLEAKS_CONFIG:-}" \
-          "${GITLEAKS_CONFIG_TOML+set}:${GITLEAKS_CONFIG_TOML:-}"; do
-        printf '%s:%s\n' "${#ag_glc_field}" "$ag_glc_field"
-      done
-      printf '%s\n' "$ag_glc_text"
-    } | gitleaks_clean_cache_hash - "$GITLEAKS_CONFIG" /dev/null 2>/dev/null
-  ) || return 1
+  # Length-prefixed fields; the scanned bytes come last, exactly as fed. The
+  # shell builds the key text itself: a forked writer that died would leave a
+  # key with no scanned bytes in it, the same for every command.
+  ag_glc_text="agent-guard gitleaks clean $GITLEAKS_CLEAN_CACHE_FORMAT
+"
+  for ag_glc_field in "$VERSION" "$GITLEAKS_STDIN_SCAN_FLAGS" \
+      "$GITLEAKS_PROBE_CACHE_KEY" "$GITLEAKS_PROBE_VERSION" \
+      "${GITLEAKS_CONFIG+set}:${GITLEAKS_CONFIG:-}" \
+      "${GITLEAKS_CONFIG_TOML+set}:${GITLEAKS_CONFIG_TOML:-}"; do
+    ag_glc_text="$ag_glc_text${#ag_glc_field}:$ag_glc_field
+"
+  done
+  ag_glc_sums=$(text_pipe "$ag_glc_text$1" gitleaks_clean_cache_hash - "$GITLEAKS_CONFIG" /dev/null 2>/dev/null) \
+    || return 1
   ag_glc_text=
   gitleaks_clean_cache_sums "$ag_glc_sums" 3 || return 1
   GITLEAKS_CLEAN_CACHE_FILE="$AG_STATE_DIR/gitleaks-clean/$ag_glc_sum1"
@@ -2683,6 +2683,8 @@ gitleaks_clean_cache_hit() {
 # written by the shell under noclobber and umask 077 (an mv only to replace).
 gitleaks_clean_cache_store() {
   [ -n "$GITLEAKS_CLEAN_CACHE_FILE" ] || return 0
+  # A check whose process died by a signal stores nothing.
+  ! producer_signal_seen || return 0
   # An ignore file that appeared there during the scan may have been read by it.
   gitleaks_hook_scan_dir || return 0
   [ -n "$GITLEAKS_CLEAN_CACHE_HASHER" ] || return 0
@@ -2883,10 +2885,12 @@ HOOK_SCANNER_UNAVAILABLE=0
 # cap, and a Bash read operand only known at run time. Withholding output does nothing for files on disk, and an over-cap diff
 # would block every call until it is split. open or closed, once set, applies
 # to both.
+# Sets ifm_mode in this shell: a command substitution that died would read as
+# no policy, which is not closed.
 infrastructure_failure_mode() {
   case "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" in
-    open|closed) printf '%s\n' "$AGENT_GUARD_INFRA_FAILURE_MODE" ;;
-    *) if [ "${1:-}" = scan ]; then printf '%s\n' closed; else printf '%s\n' open; fi ;;
+    open|closed) ifm_mode=$AGENT_GUARD_INFRA_FAILURE_MODE ;;
+    *) if [ "${1:-}" = scan ]; then ifm_mode=closed; else ifm_mode=open; fi ;;
   esac
 }
 
@@ -2998,7 +3002,7 @@ begin_infrastructure_failure() {
   # The repeat interval applies only to the open warning. Each closed
   # block carries its own reason: a bare exit 2 reaches the host as a denial
   # with no verdict or explanation.
-  if [ "$(infrastructure_failure_mode "${3:-}")" = closed ]; then
+  if infrastructure_failure_mode "${3:-}"; [ "$ifm_mode" = closed ]; then
     audit_reason infra-failure-closed
     # The default block names what did not run, never the setting that would
     # let it pass: the model reads this message.
@@ -3033,6 +3037,87 @@ begin_infrastructure_failure() {
 # output). Codex keeps the model-facing channel only: whether it shows a
 # systemMessage from these events has not been verified.
 INFRA_FAILURE_NOTICE_EMITTED=0
+
+# A forked process of the Bash command check that dies by a signal before it
+# runs anything (on macOS a forked shell has been seen to die by SIGSEGV that
+# way) leaves its caller no output, which reads as nothing to block. A site
+# that sees such a status calls producer_signal_mark, and hook_pre_tool runs
+# the check once more when one did; a second signal follows the
+# infrastructure-failure policy. The mark is a file in this call's private run
+# directory, so a site inside a subshell reaches the check: one byte written
+# (O_EXCL) before the check runs, which a mark empties, needing no free space.
+# A file that is missing, a link or empty reads as marked, and so does one
+# that was there before this call wrote it.
+PRODUCER_SIGNAL_FILE=
+PRODUCER_SIGNAL_STUCK=
+GREP_TEXT_FILE=
+
+producer_signal_reset() {
+  PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK=
+  if [ -n "${AGENT_GUARD_RUNDIR:-}" ] && [ -d "$AGENT_GUARD_RUNDIR" ] && [ ! -L "$AGENT_GUARD_RUNDIR" ] \
+      && private_writes_begin; then
+    # A file size limit fails the write rather than ending the hook.
+    trap '' XFSZ
+    ag_psr=$AGENT_GUARD_RUNDIR/producer-ok
+    if [ "${1:-}" = again ]; then
+      if [ -f "$ag_psr" ] && [ ! -L "$ag_psr" ]; then
+        { printf 1 >|"$ag_psr"; } 2>/dev/null && PRODUCER_SIGNAL_FILE=$ag_psr
+      fi
+    elif [ -e "$ag_psr" ] || [ -L "$ag_psr" ]; then
+      PRODUCER_SIGNAL_STUCK=1
+    else
+      { printf 1 >"$ag_psr"; } 2>/dev/null && PRODUCER_SIGNAL_FILE=$ag_psr
+    fi
+    trap - XFSZ
+    private_writes_end
+    # In this shell, not a command substitution: no fork to die here.
+    [ -n "$GREP_TEXT_FILE" ] || { rundir_temp_file >/dev/null && GREP_TEXT_FILE=$rt_file; }
+    [ -n "$GREP_TEXT_FILE" ] || PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK=
+  fi
+  [ -z "$PRODUCER_SIGNAL_FILE$PRODUCER_SIGNAL_STUCK" ] || return 0
+  handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
+    "$PROGRAM: there is no private file to record a failed process of the Bash command check in;"
+  return 1
+}
+
+# Passes on status $1; one above 128 is recorded for the check in progress.
+producer_signal_mark() {
+  [ "$1" -gt 128 ] && [ -n "$PRODUCER_SIGNAL_FILE" ] || return "$1"
+  { true >|"$PRODUCER_SIGNAL_FILE"; } 2>/dev/null && return "$1"
+  handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
+    "$PROGRAM: a process of the Bash command check died by a signal, and the check could not record it;"
+  return "$1"
+}
+
+producer_signal_seen() {
+  [ -z "$PRODUCER_SIGNAL_STUCK" ] || return 0
+  [ -n "$PRODUCER_SIGNAL_FILE" ] || return 1
+  ! { [ -f "$PRODUCER_SIGNAL_FILE" ] && [ ! -L "$PRODUCER_SIGNAL_FILE" ] && [ -s "$PRODUCER_SIGNAL_FILE" ]; }
+}
+
+# Runs command $2... on $1 and a newline, as a printf piped to it reads them.
+# The shell writes the text to this check's private file itself, with no
+# forked writer whose death a pipe's reader would see as no input. A text that
+# could not be written is marked like a signal and gives status 2.
+text_pipe() {
+  if [ -n "$GREP_TEXT_FILE" ]; then
+    # A file size limit below the text would end this shell, not fail the
+    # write; a text that cannot be written goes through the pipe below.
+    trap '' XFSZ
+    { printf '%s\n' "$1" >|"$GREP_TEXT_FILE"; } 2>/dev/null
+    tp_status=$?
+    trap - XFSZ
+    if [ "$tp_status" -eq 0 ]; then
+      shift
+      "$@" <"$GREP_TEXT_FILE"
+      producer_signal_mark "$?"
+      return
+    fi
+  fi
+  tp_text=$1
+  shift
+  printf '%s\n' "$tp_text" | "$@"
+}
 
 handle_hook_infrastructure_failure() {
   hif_event=$1
@@ -5891,12 +5976,29 @@ block_on_scan_status() {
 # Extract only added diff lines, dropping exact checksum fields only when the
 # diff header identifies one of the supported lockfiles.
 extract_added_lines() {
+  # Through this run's private file where there is one: a pipe's reader takes
+  # an awk that died for a diff with no added line.
+  if rundir_temp_file >/dev/null; then
+    eal_file=$rt_file
+    extract_added_records >|"$eal_file"
+    eal_status=$?
+    if [ "$eal_status" -eq 0 ]; then
+      filter_lockfile_records '' "$eal_file"
+      eal_status=$?
+    fi
+    { : >|"$eal_file"; } 2>/dev/null
+    producer_signal_mark "$eal_status"
+    return
+  fi
+  extract_added_records | filter_lockfile_records
+}
+extract_added_records() {
   LC_ALL=C awk "$AWK_LOCKFILE_KIND"'
     /^diff --git / { in_hunk = 0; path = ""; next }
     !in_hunk && /^\+\+\+ b\// { path = substr($0, 7); next }
     /^@@/ { in_hunk = 1; next }
     in_hunk && /^\+/ { print lockfile_kind(path) "\t" substr($0, 2) }
-  ' | filter_lockfile_records
+  '
 }
 # Extract lines introduced by Codex apply_patch envelopes or unified diffs.
 extract_patch_added_lines() {
@@ -5944,7 +6046,7 @@ extract_patch_added_lines() {
 AG_INSIDE_GIT_PWD=
 inside_git_repo() {
   [ -n "${AG_INSIDE_GIT_PWD:-}" ] && [ "$AG_INSIDE_GIT_PWD" = "$PWD" ] && return 0
-  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { producer_signal_mark "$?"; return 1; }
   AG_INSIDE_GIT_PWD=$PWD
 }
 
@@ -5962,7 +6064,7 @@ require_git_repo() {
 # shell instead of piping through tr (#407). Anything else that is not a plain
 # number (wc failed, the file is unreadable) returns 1 so the caller fails closed.
 scan_file_bytes() {
-  scan_byte_count=$(LC_ALL=C wc -c <"$1" 2>/dev/null)
+  scan_byte_count=$(LC_ALL=C wc -c <"$1" 2>/dev/null) || producer_signal_mark "$?"
   while :; do
     case "$scan_byte_count" in
       [[:space:]]*) scan_byte_count=${scan_byte_count#?} ;;
@@ -5975,15 +6077,15 @@ scan_file_bytes() {
 }
 
 extract_git_diff_added() {
-  diff_file=$(mktemp_file) || return "$SCAN_STATUS_UNAVAILABLE"
-  diff_status_file=$(mktemp_file) || { rm -f "$diff_file"; return "$SCAN_STATUS_UNAVAILABLE"; }
+  diff_file=$(mktemp_file) || { producer_signal_mark "$?"; return "$SCAN_STATUS_UNAVAILABLE"; }
+  diff_status_file=$(mktemp_file) || { producer_signal_mark "$?"; rm -f "$diff_file"; return "$SCAN_STATUS_UNAVAILABLE"; }
   # Unlike the untracked producer, git's stderr is bounded rather than
   # discarded: `fatal: bad revision` is the one detail an operator needs, so the
   # failure path relays its first line after sanitizing and truncating it. The
   # capture itself is bounded at the source (512 bytes, enough for that line):
   # a git wrapper spewing stderr must neither fill TMPDIR nor stall the hook,
   # and the trailing drain keeps a noisy-but-successful git from seeing SIGPIPE.
-  diff_err_file=$(mktemp_file) || { rm -f "$diff_file" "$diff_status_file"; return "$SCAN_STATUS_UNAVAILABLE"; }
+  diff_err_file=$(mktemp_file) || { producer_signal_mark "$?"; rm -f "$diff_file" "$diff_status_file"; return "$SCAN_STATUS_UNAVAILABLE"; }
   # autoRefreshIndex=false: a work-tree diff otherwise rewrites the index to
   # refresh stale stat data, and a scan must leave the repository as it was.
   #
@@ -6015,6 +6117,13 @@ extract_git_diff_added() {
     info "$PROGRAM: git diff exceeded the scan input limit of $SCAN_COMPONENT_MAX_BYTES bytes; reduce the pending change, split it into smaller commits, or raise AGENT_GUARD_SCAN_INPUT_MAX_BYTES"
     return "$SCAN_STATUS_UNAVAILABLE"
   fi
+  # Within the budget no reader closes early, so a status above 128, or none
+  # written at all, is a process of these pipes that died.
+  producer_signal_mark "$pipe_status"
+  case "$diff_status" in
+    ''|*[!0-9]*) producer_signal_mark 255 ;;
+    *) producer_signal_mark "$diff_status" ;;
+  esac
   if [ "$pipe_status" -ne 0 ] || [ "$diff_status" != 0 ]; then
     git_line=$(head -c 200 "$diff_err_file" 2>/dev/null | sed -n '1p' | tr -d '[:cntrl:]')
     rm -f "$diff_file" "$diff_err_file"
@@ -6042,7 +6151,7 @@ git_scan_prepare() {
   need_gitleaks "$SCAN_STATUS_UNAVAILABLE"
   require_git_repo || return $?
   repo_root=$(git rev-parse --show-toplevel 2>/dev/null) \
-    || return "$SCAN_STATUS_UNAVAILABLE"
+    || { producer_signal_mark "$?"; return "$SCAN_STATUS_UNAVAILABLE"; }
 }
 
 # The added lines of a root-relative `git diff "$@" -- .`. It changes directory
@@ -7556,7 +7665,7 @@ deny_path_cache_store() {
       done
     ) <"$DENY_READ_PATHS" >"$dpc_tmp" \
       && [ -s "$dpc_tmp" ] \
-      && deny_path_cache_complete "$dpc_tmp" && mv -f "$dpc_tmp" "$dpc_file"
+      && deny_path_cache_complete "$dpc_tmp" && ! producer_signal_seen && mv -f "$dpc_tmp" "$dpc_file"
   } 2>/dev/null; then
     rm -f "$dpc_tmp" 2>/dev/null || :
     return 1
@@ -7587,7 +7696,7 @@ deny_path_cache_rules_out() {
       return 1
     }
   fi
-  printf '%s\n' "$1" | grep -Eq -f "$dpc_file"
+  text_pipe "$1" grep -Eq -f "$dpc_file"
   [ "$?" -eq 1 ]
 }
 
@@ -7639,11 +7748,12 @@ bash_matches_deny_path_mode() {
       ''|\#*) continue ;;
     esac
     regex=$(deny_path_command_regex "$entry" "$mode") || {
-      [ "$?" -eq 2 ] || continue
+      dpm_status=$?
+      [ "$dpm_status" -eq 2 ] || { producer_signal_mark "$dpm_status"; continue; }
       info "$PROGRAM: deny-read-paths Bash scan failed; refusing to allow command"
       exit 2
     }
-    printf '%s\n' "$mode_cmd" | grep -Eq "$regex"
+    text_pipe "$mode_cmd" grep -Eq "$regex"
     grep_status=$?
     if [ "$grep_status" -eq 0 ] && [ "$mode" = shell-expanded ]; then
       bash_shell_expanded_match_is_pinned "$mode_cmd" "$entry" "$regex"
@@ -9331,7 +9441,7 @@ bash_strip_literal_message_values() (
     printf '%s' "$mv_cmd"
     exit 0
   fi
-  mv_records=$(git_command_records "$mv_cmd")
+  mv_records=$(git_command_records "$mv_cmd") || producer_signal_mark "$?"
   mv_targets=$(message_value_records "$mv_records")
   if [ -n "$mv_targets" ] && message_command_has_glob "$mv_cmd"; then
     printf '%s' "$mv_cmd"
@@ -10353,6 +10463,8 @@ O'*)
   done
   IFS=$sn_ifs
   printf '%s\n' "$sn_cmd" | LC_ALL=C awk -v spans="$sn_keep" '
+    # printf writes a line even for an empty value: no line means it died.
+    END { if (!NR) exit 200 }
     {
       m = split(spans, p, " "); out = ""; at = 1
       for (k = 1; k < m; k += 2) {
@@ -10660,15 +10772,15 @@ bash_neutralize_jq_field_names() (
   # same way, with gh in place of jq (#662).
   case "$nj_cmd" in
     *jq*|*gh*' -q'*|*gh*' -t'*|*gh*--template*) ;;
-    *) bash_neutralize_first_pipeline "$nj_cmd"; exit 0 ;;
+    *) bash_neutralize_first_pipeline "$nj_cmd" || producer_signal_mark "$?"; exit 0 ;;
   esac
   case "$nj_cmd" in
     *';'*|*'&&'*|*'||'*|*'
-'*|*do*|*then*|*else*) nj_vars=$(bash_jq_any_segment_vars "$nj_cmd") || nj_vars=- ;;
+'*|*do*|*then*|*else*) nj_vars=$(bash_jq_any_segment_vars "$nj_cmd") || { producer_signal_mark "$?"; nj_vars=-; } ;;
     *) nj_vars=- ;;
   esac
   if [ "$nj_vars" != - ]; then
-    nj_all=$(bash_neutralize_first_pipeline "$nj_cmd" all "$nj_vars")
+    nj_all=$(bash_neutralize_first_pipeline "$nj_cmd" all "$nj_vars") || producer_signal_mark "$?"
     if [ "$nj_all" != "$nj_cmd" ]; then
       printf '%s' "$nj_all"
       exit 0
@@ -10696,7 +10808,10 @@ bash_jq_any_segment_vars() {
   # A here-document body is data, yet its records read like commands: a jq
   # line there is no jq, and its do and done lines close no loop.
   case $1 in *'<<'*) return 1 ;; esac
-  git_command_records "$1" | JQ_RAW=$1 LC_ALL=C awk '
+  git_command_records_to "$1" || return 1
+  printf '%s\n' "$GCR_OUT" | JQ_RAW=$1 LC_ALL=C awk '
+    # printf writes a line even for an empty value: no line means it died.
+    END { if (!NR) exit 200 }
     # How often "$n" or "${n}" stands as a whole word in the raw text. A
     # record drops quoting, so it cannot tell "$fn" from "$f"n or "$f""n".
     function standalone(n,   r, t, m, from, p, at, a, b, cnt) {
@@ -10807,7 +10922,8 @@ bash_neutralize_first_pipeline() (
   # the pipe feeds is shown to only print what it reads (jq_sink).
   jq_ghpend= jq_sink= jq_sinkwant=0 jq_sinkcmd= jq_closer=0
   jq_cmd=$jq_orig
-  jq_records=$(git_command_records "$jq_orig")
+  git_command_records_to "$jq_orig"
+  jq_records=$GCR_OUT
   jq_sed=0
   case "
 $jq_records
@@ -11220,7 +11336,9 @@ $jq_records
     IFS=' '
     for jq_g in $jq_ghq; do
       jq_filter_at=${jq_g%=}
-      jq_filter=$(printf '%s\n' "$jq_records" | sed -n "${jq_filter_at}p")
+      # printf writes a line even for empty records: no line means it died.
+      jq_filter=$(printf '%s\n' "$jq_records" | LC_ALL=C awk -v n="$jq_filter_at" 'NR == n; END { if (!NR) exit 200 }') \
+        || producer_signal_mark "$?"
       jq_filter=${jq_filter#0} jq_pre=
       case "$jq_g" in *=) jq_pre=${jq_filter%%=*}= jq_filter=${jq_filter#*=} ;; esac
       jq_tool=gh
@@ -12541,8 +12659,10 @@ bash_neutralize_search_words() {
 # the backslash of an escaped `"`, `$`, backquote or backslash.
 bash_shell_program_texts() {
   shell_words_marker "$1"
-  pt_words=$(shell_command_words "$1") || return 1
+  pt_words=$(shell_command_words "$1") || { producer_signal_mark "$?"; return 1; }
   printf '%s\n' "$pt_words" | LC_ALL=C awk '
+    # printf writes a line even for an empty value: no line means it died.
+    END { if (!NR) exit 200 }
     function unescape(v,   r, i, c) {
       r = ""
       for (i = 1; i <= length(v); i++) {
@@ -13415,8 +13535,8 @@ bash_deny_path_scan() {
   deny_pre_jq=
   # Every step in this branch leaves out text it reads as data.
   if ! bash_uses_last_argument "$deny_cmd"; then
-    deny_cmd=$(bash_strip_heredoc_bodies "$deny_cmd")
-    deny_cmd=$(bash_strip_echo_literal_text "$deny_cmd")
+    deny_cmd=$(bash_strip_heredoc_bodies "$deny_cmd") || producer_signal_mark "$?"
+    deny_cmd=$(bash_strip_echo_literal_text "$deny_cmd") || producer_signal_mark "$?"
     # A plain cp, mv or mkdir before a search or message command stands aside
     # as `true` while the two exemptions below decide what is data, and comes
     # back right after them, so its own operands are scanned as written.
@@ -13434,26 +13554,26 @@ bash_deny_path_scan() {
     if [ "${mv_strip_in+set}" = set ] && [ "$deny_cmd" = "$mv_strip_in" ]; then
       deny_cmd=$mv_strip_out
     else
-      deny_stripped=$(bash_strip_message_values "$deny_cmd") && deny_cmd=$deny_stripped
+      deny_stripped=$(bash_strip_message_values "$deny_cmd") && deny_cmd=$deny_stripped || producer_signal_mark "$?"
     fi
-    deny_stripped=$(bash_strip_non_read_operands "$deny_cmd") && deny_cmd=$deny_stripped
+    deny_stripped=$(bash_strip_non_read_operands "$deny_cmd") && deny_cmd=$deny_stripped || producer_signal_mark "$?"
     if [ -n "$deny_movers" ]; then
       deny_cmd=$(bash_file_mover_swap "$deny_cmd" "$deny_movers" in) || deny_cmd=$deny_with_movers
     fi
     deny_pre_jq=$deny_cmd
-    deny_cmd=$(bash_neutralize_jq_field_names "$deny_cmd")
+    deny_cmd=$(bash_neutralize_jq_field_names "$deny_cmd") || producer_signal_mark "$?"
     # Kept only when field names were dropped (see the dot-command test there).
     [ "$deny_cmd" != "$deny_pre_jq" ] || deny_pre_jq=
-    deny_cmd=$(bash_neutralize_runtime_globals "$deny_cmd")
+    deny_cmd=$(bash_neutralize_runtime_globals "$deny_cmd") || producer_signal_mark "$?"
     # The next two steps and bash_strip_allowed_tokens tokenize this text in
     # sibling subshells, so its records and words are computed here, once,
     # under the same conditions those steps compute them.
     [ "$DENY_READ_PATHS_CUSTOM" -eq 1 ] || git_command_records_to "$deny_cmd"
-    deny_cmd=$(bash_strip_source_module_prose "$deny_cmd")
+    deny_cmd=$(bash_strip_source_module_prose "$deny_cmd") || producer_signal_mark "$?"
     shell_command_words_to "$deny_cmd"
-    deny_cmd=$(bash_strip_exclusion_operands "$deny_cmd")
+    deny_cmd=$(bash_strip_exclusion_operands "$deny_cmd") || producer_signal_mark "$?"
   fi
-  deny_cmd=$(bash_strip_allowed_tokens "$deny_cmd")
+  deny_cmd=$(bash_strip_allowed_tokens "$deny_cmd") || producer_signal_mark "$?"
   bash_matches_deny_path_mode "$deny_cmd" "literal" && return 0
   # Brackets that bash keeps literal are not globs, so both shell-expanded
   # passes read a copy in which they no longer look like bracket expressions.
@@ -13506,7 +13626,7 @@ is_shell_command_separator() {
 shell_words_marker() {
   SHELL_WORD_NL='
 '
-  case "$1" in *"$SHELL_WORD_NL"*) SHELL_WORD_NL=$(printf '\034') ;; esac
+  case "$1" in *"$SHELL_WORD_NL"*) SHELL_WORD_NL=$(printf '\034') || producer_signal_mark "$?" ;; esac
 }
 
 # git_command_records and shell_command_words read nothing but their
@@ -13523,7 +13643,7 @@ git_command_records_to() {
   GCR_OUT=$(git_command_records "$1" "${2:-}")
   gcr_status=$?
   # Only a successful run is kept: the next caller runs a failed one again.
-  [ "$gcr_status" -eq 0 ] || return "$gcr_status"
+  [ "$gcr_status" -eq 0 ] || { producer_signal_mark "$gcr_status"; return; }
   gcr_memo_text=$1
   gcr_memo_gate=${2:-}
   gcr_memo_out=$GCR_OUT
@@ -13538,7 +13658,7 @@ shell_command_words_to() {
   fi
   SCW_OUT=$(shell_command_words "$1")
   scw_status=$?
-  [ "$scw_status" -eq 0 ] || return "$scw_status"
+  [ "$scw_status" -eq 0 ] || { producer_signal_mark "$scw_status"; return; }
   scw_memo_text=$1
   scw_memo_out=$SCW_OUT
   scw_memo_set=1
@@ -13561,6 +13681,8 @@ unset gcr_memo_set gcr_memo_text gcr_memo_gate gcr_memo_out gcr_status GCR_OUT \
 # shell_words_marker first.
 shell_command_words() {
   printf '%s\n' "$1" | LC_ALL=C awk '
+    # printf writes a line even for an empty value: no line means it died.
+    END { if (!NR) exit 200 }
     function flush() { if (w != "") print w; w = "" }
     function push(k) { st = st k }
     { t = (NR == 1) ? $0 : t "\n" $0 }
@@ -13636,10 +13758,25 @@ shell_words_append() {
 
 # Print a result of shell_words_append with its newlines restored.
 shell_words_print() {
-  case "$1" in
-    *"$SHELL_WORD_NL"*) printf '%s' "$1" | tr '\034' '\n' ;;
-    *) printf '%s' "$1" ;;
-  esac
+  case "$1" in *"$SHELL_WORD_NL"*) ;; *) printf '%s' "$1"; return ;; esac
+  # Each \034 becomes a newline here, not by tr reading a pipe whose writer
+  # could die unseen. An empty marker is a printf that died, marked already.
+  swp_fs=$SHELL_WORD_NL
+  [ "$swp_fs" != '
+' ] || swp_fs=$(printf '\034') || producer_signal_mark "$?"
+  [ -n "$swp_fs" ] || { printf '%s' "$1"; return; }
+  swp_rest=$1 swp_out=
+  while :; do
+    case $swp_rest in
+      *"$swp_fs"*)
+        swp_out=$swp_out${swp_rest%%"$swp_fs"*}'
+'
+        swp_rest=${swp_rest#*"$swp_fs"}
+        ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "$swp_out$swp_rest"
 }
 
 # Tokenize only enough POSIX shell syntax to locate git and its cwd-changing
@@ -13676,6 +13813,8 @@ shell_words_print() {
 # `python3 script.py` are. git_gate_records decides what such a body is.
 git_command_records() {
   printf '%s\n' "$1" | LC_ALL=C awk -v gate="${2:-}" '
+    # printf writes a line even for an empty value: no line means it died.
+    END { if (!NR) exit 200 }
     BEGIN { heredoc_next = 1 }
     # A pipe, a subshell or a background job on the line may hand a
     # here-document to a shell after all.
@@ -13921,7 +14060,7 @@ git_command_records() {
 # run time knows.
 git_gate_records() (
   set -f
-  gate_records=$(git_gate_code_records "$1")
+  gate_records=$(git_gate_code_records "$1") || producer_signal_mark "$?"
   case "$gate_records" in
     *'
 3['*) ;;
@@ -13939,6 +14078,8 @@ git_gate_records() (
   # a git alias runs (gate_child_code) may follow a script the outer line
   # wrote.
   printf '%s\n' "$gate_records" | LC_ALL=C awk -v runner="${gate_child_code:-0}" "$AWK_RECORD_SEPARATOR"'
+    # printf writes a line even for empty records: no line means it died.
+    END { if (!NR) exit 200 }
     { rec[++n] = $0 }
     END {
       # File names the line gives as words other than a command name.
@@ -13992,7 +14133,7 @@ git_gate_records() (
 # line.
 git_gate_code_records() (
   set -f
-  gate_records=$(git_command_records "$1" gate)
+  gate_records=$(git_command_records "$1" gate) || producer_signal_mark "$?"
   case "$gate_records" in
     7*|*'
 7'*) ;;
@@ -14389,11 +14530,14 @@ git_alias_lookup() (
   set -- $5 git $4 config -z --list
   # Each entry is `key<LF>value<NUL>`, or `key<NUL>` for a bare boolean: one
   # line per entry, with \001 after the key and for a newline in the value.
+  # The configuration can be empty, so an end line after it tells a list read
+  # whole from a pipe whose writer died.
   alias_value=$(
-    { env "$@" 2>/dev/null || printf '\001failed\0'; } \
+    { env "$@" 2>/dev/null || { producer_signal_mark "$?"; printf '\001failed\0'; }; printf '\001end\0'; } \
       | tr '\0\n' '\n\001' \
       | LC_ALL=C awk -v name="$alias_name" '
         BEGIN { FS = "\001"; name = tolower(name) }
+        $0 == "\001end" { ended = 1; next }
         $0 == "\001failed" { failed = 1; next }
         {
           key = tolower($1)
@@ -14409,6 +14553,7 @@ git_alias_lookup() (
           }
         }
         END {
+          if (!ended) exit 200
           if (failed || (found && bare)) exit 2
           if (found) { print value; exit 0 }
           if (autocorrect == "" || autocorrect ~ /^(0|false|off|no|show|never)$/) exit 1
@@ -15911,13 +16056,31 @@ git_word_file_name() {
   return 0
 }
 
+# Prints each line of $2 with $1 before it, as a printf piped to sed 's/^/X/'
+# does, with no forked writer whose death would drop the lines.
+lines_prefixed() {
+  lp_rest=$2
+  while :; do
+    case $lp_rest in
+      *'
+'*)
+        printf '%s%s\n' "$1" "${lp_rest%%'
+'*}"
+        lp_rest=${lp_rest#*'
+'}
+        ;;
+      *) printf '%s%s\n' "$1" "$lp_rest"; return ;;
+    esac
+  done
+}
+
 is_git_commit_or_push() {
   cmd=$1
   git_alias_workdir=${2:-}
-  [ -n "$git_alias_workdir" ] || git_alias_workdir=$(pwd)
+  [ -n "$git_alias_workdir" ] || git_alias_workdir=$(pwd) || producer_signal_mark "$?"
   (
     set -f
-    words=$(git_gate_records "$cmd")
+    words=$(git_gate_records "$cmd") || producer_signal_mark "$?"
     # Every later git_gate_records call reads code a shell or a git alias runs.
     gate_child_code=1
     old_ifs=$IFS
@@ -15932,7 +16095,7 @@ is_git_commit_or_push() {
     case "$cmd" in
       *'$'*)
         git_command_vars=$(git_gate_command_vars "$cmd" "$words") \
-          || { git_command_vars=; git_vars_failed=1; }
+          || { producer_signal_mark "$?"; git_command_vars=; git_vars_failed=1; }
         ;;
     esac
     # The resolvable variables whose assignment the scan has passed.
@@ -15976,9 +16139,9 @@ is_git_commit_or_push() {
     # Only a redirection to a descriptor or /dev/null writes no file.
     case "$cmd" in
       *'>'*)
-        printf '%s\n' "$cmd" \
-          | sed -E 's/[0-9]*>&([0-9]+|-)([[:space:];&|)]|$)/\2/g; s/(&|[0-9]*)>>?[|]? *\/dev\/null([[:space:];&|)]|$)/\2/g' \
-          | grep -q '>' && git_config_mutable=1
+        git_redirects=$(text_pipe "$cmd" sed -E 's/[0-9]*>&([0-9]+|-)([[:space:];&|)]|$)/\2/g; s/(&|[0-9]*)>>?[|]? *\/dev\/null([[:space:];&|)]|$)/\2/g') \
+          || git_config_mutable=1
+        case "$git_redirects" in *'>'*) git_config_mutable=1 ;; esac
         ;;
     esac
     # PATH decides which external git-<name> programs exist.
@@ -16119,7 +16282,7 @@ is_git_commit_or_push() {
             if [ "$shell_cd_count" -eq 0 ]; then
               shell_cd_dirs=
             else
-              shell_cd_dirs=$(printf '%s\n' "$shell_cd_dirs" | sed -n "1,${shell_cd_count}p")
+              shell_cd_dirs=$(text_pipe "$shell_cd_dirs" sed -n "1,${shell_cd_count}p") || producer_signal_mark "$?"
             fi
           fi
           ;;
@@ -16190,7 +16353,7 @@ ${2#?}
       esac
       case "$git_args_set" in
         *" ${git_arg#??} "*)
-          git_arg=0$(printf '%s\n' "$git_command_vars" | sed -n "s/^A	${git_arg#??}	//p")
+          git_arg=0$(text_pipe "$git_command_vars" sed -n "s/^A	${git_arg#??}	//p") || producer_signal_mark "$?"
           ;;
       esac
     }
@@ -16293,14 +16456,14 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
           git_var_value=
           case "$git_vars_set" in
             *" $git_var "*)
-              git_var_value=$(printf '%s\n' "$git_command_vars" | sed -n "s/^R	$git_var	//p")
+              git_var_value=$(text_pipe "$git_command_vars" sed -n "s/^R	$git_var	//p") || producer_signal_mark "$?"
               ;;
           esac
           if [ -n "$git_var_value" ]; then
             shift "$git_var_skip"
             if [ "$record_kind" = 1 ]; then
               # shellcheck disable=SC2086
-              git_var_records=$(printf '0%s\n' $git_var_value)
+              git_var_records=$(printf '0%s\n' $git_var_value) || producer_signal_mark "$?"
             else
               git_var_records=0$git_var_value
             fi
@@ -16361,7 +16524,7 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
               && [ "$shell_cd_cond" -ne 2 ] \
               && [ "$shell_cd_mutable" -eq 0 ] \
               && [ "$shell_cd_braces" -eq 0 ] \
-              && shell_cd_dir=$(shell_cd_target "$@"); then
+              && { shell_cd_dir=$(shell_cd_target "$@") || producer_signal_mark "$?"; }; then
               shell_cd_dirs="${shell_cd_dirs:+$shell_cd_dirs
 }$shell_cd_dir"
               shell_cd_count=$((shell_cd_count + 1))
@@ -16426,22 +16589,26 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
             shift
             shell_code=$(shell_command_code "${token##*/}" "$@")
             shell_code_status=$?
+            producer_signal_mark "$shell_code_status"
             # xargs may append -c and a script, or replace text in one.
             [ "$xargs_wrapped" -eq 0 ] || shell_code_status=1
             case "$shell_code_status" in
               0)
                 shift "${shell_code%%:*}"
-                shell_code_records=$(git_gate_records "${shell_code#*:}")
+                shell_code_records=$(git_gate_records "${shell_code#*:}") || producer_signal_mark "$?"
                 # An unbalanced ( or ) would restore the cd state of a
-                # subshell around this command.
+                # subshell around this command. printf writes a line even for
+                # empty records: no line means it died.
                 printf '%s\n' "$shell_code_records" \
-                  | LC_ALL=C awk '$0 == "3(" { d++ } $0 == "3)" && --d < 0 { exit 1 } END { if (d) exit 1 }' \
-                  || shell_cd_untrusted=1
+                  | LC_ALL=C awk 'END { if (!NR) exit 200 } $0 == "3(" { d++ } $0 == "3)" && --d < 0 { exit 1 } END { if (d) exit 1 }' \
+                  || { producer_signal_mark "$?"; shell_cd_untrusted=1; }
                 # env -C and --chdir start the shell in their directory.
                 shell_code_chdir=
                 if [ -n "$effective_c_dirs" ]; then
+                  # printf writes a line even for an empty value: no line means it died.
                   shell_code_chdir=$(printf '%s\n' "$effective_c_dirs" \
-                    | LC_ALL=C awk '{ print "0cd"; print "0--"; print "0" $0; print "0;" }')
+                    | LC_ALL=C awk '{ print "0cd"; print "0--"; print "0" $0; print "0;" } END { if (!NR) exit 200 }') \
+                    || producer_signal_mark "$?"
                 fi
                 [ "$effective_c_dynamic$git_wrapper_dynamic" = 00 ] || shell_code_chdir="$shell_code_chdir
 0cd
@@ -16565,8 +16732,9 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                   git_child_code=1
                   IFS='
 '
+                  git_set_records=$(git_gate_records "${env_split#?}") || producer_signal_mark "$?"
                   # shellcheck disable=SC2086
-                  set -- $(git_gate_records "${env_split#?}") "$@"
+                  set -- $git_set_records "$@"
                   IFS=$old_ifs
                   continue
                 fi
@@ -16748,10 +16916,10 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                 [ -z "$git_option_unlisted" ] || git_unresolved "git is given $(git_reason_word "$git_option_unlisted"), an option the scan does not know: the word after it may be its value or the subcommand"
                 [ "$effective_c_dynamic" -eq 1 ] && git_unresolved "a git option or argument is only known at run time; an unquoted variable may split into more words, so quote it"
                 [ "$shell_cd_unknown$shell_cd_lost" = 00 ] || git_unresolved "${shell_cd_why:-an earlier cd could not be followed}"
-                [ -n "$shell_cd_dirs" ] && printf '%s\n' "$shell_cd_dirs" | sed 's/^/D/'
-                [ -n "$effective_c_dirs" ] && printf '%s\n' "$effective_c_dirs" | sed 's/^/D/'
+                [ -n "$shell_cd_dirs" ] && lines_prefixed D "$shell_cd_dirs"
+                [ -n "$effective_c_dirs" ] && lines_prefixed D "$effective_c_dirs"
                 [ "$git_target_changed$git_target_dynamic" = 00 ] || git_unresolved "GIT_DIR or GIT_WORK_TREE changes in a way the scan cannot follow"
-                [ -n "$git_target_args" ] && printf '%s' "$git_target_args" | sed 's/^/E/'
+                [ -n "$git_target_args" ] && lines_prefixed E "${git_target_args%?}"
                 # N: a flag that disables hooks or signing, also from code
                 # that is_git_hook_bypass cannot see in the command line.
                 git_skip_state=
@@ -16767,7 +16935,7 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                   [ "$xargs_wrapped" -eq 1 ] && printf 'I\n'
                   [ "$git_index_changed" -eq 1 ] && printf 'I\n'
                   [ "$git_index_forced" -eq 1 ] && printf 'X\n'
-                  stage_records=$(git_commit_stage_records "$@")
+                  stage_records=$(git_commit_stage_records "$@") || producer_signal_mark "$?"
                   [ -n "$stage_records" ] && printf '%s\n' "$stage_records"
                 fi
                 matched=0
@@ -16792,7 +16960,7 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                 git_is_builtin "$token" && break
                 # Expand an alias in place, so that the checks above see the
                 # git command it runs. Git refuses an alias loop.
-                git_alias=$(git_subcommand_alias "$token")
+                git_alias=$(git_subcommand_alias "$token") || producer_signal_mark "$?"
                 case "$?" in
                   0)
                     if [ "$git_alias_depth" -lt 10 ]; then
@@ -16800,8 +16968,9 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                       git_child_code=1
                       IFS='
 '
+                      git_set_records=$(git_gate_records "$git_alias") || producer_signal_mark "$?"
                       # shellcheck disable=SC2086
-                      set -- $(git_gate_records "$git_alias") "$@"
+                      set -- $git_set_records "$@"
                       IFS=$old_ifs
                       continue
                     fi
@@ -16973,13 +17142,14 @@ check_git_command() {
   # A default-value command word reads as its name where the gate can tell
   # what it runs (default_words_as_names); anywhere else it stays a name only
   # run time knows.
-  cmd=$(default_words_as_names "$1")
-  [ "$cmd" != "$1" ] || cmd=$(default_words_as_names "$1" heredoc)
+  cmd=$(default_words_as_names "$1") || producer_signal_mark "$?"
+  [ "$cmd" != "$1" ] || cmd=$(default_words_as_names "$1" heredoc) || producer_signal_mark "$?"
   workdir=${2:-}
   git_c_records=$(is_git_commit_or_push "$cmd" "$workdir")
   git_command_status=$?
+  producer_signal_mark "$git_command_status"
   if [ "$git_command_status" -eq 0 ]; then
-    if is_git_hook_bypass "$cmd" || printf '%s\n' "$git_c_records" | grep -qx N; then
+    if is_git_hook_bypass "$cmd" || text_pipe "$git_c_records" grep -qx N; then
       info "$PROGRAM: blocked git command that disables hooks/signing"
       exit 2
     fi
@@ -16990,10 +17160,10 @@ check_git_command() {
     fi
     # A group with U cannot be scanned. The closed policy blocks the whole
     # command; the open policy still scans every other group.
-    if printf '%s\n' "$git_c_records" | grep -qx F; then
+    if text_pipe "$git_c_records" grep -qx F; then
       handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
         "$PROGRAM: awk failed while reading the command variables of this command, so a git commit or push it may run could not be resolved;"
-    elif printf '%s\n' "$git_c_records" | grep -qx U; then
+    elif text_pipe "$git_c_records" grep -qx U; then
       git_c_reason=$(printf '%s\n' "$git_c_records" | sed -n 's/^Y//p' | head -n 1)
       handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
         "$PROGRAM: a git commit or push may run in a working directory, or with arguments, a git alias or shell code, that could not be resolved safely (${git_c_reason:-unresolved}); run that git command as its own Bash call, as git -C <absolute path> with literal arguments;"
@@ -17022,7 +17192,7 @@ U
         esac
         if [ "$git_in_group" -eq 1 ]; then
           IFS=$git_ifs
-          scan_git_command_group "${workdir:-$(pwd)}" "$git_group"
+          scan_git_command_group "${workdir:-$PWD}" "$git_group"
           git_group_status=$?
           # A finding outranks every other status. A scanner that failed
           # outranks a scan that could not run, whose default is open.
@@ -17076,9 +17246,10 @@ scan_git_command_group() (
         # A shell cd resolves `..` logically unless `set -P` is on; git -C and
         # env -C resolve it physically. Refuse to guess when they disagree.
         group_physical=$(CDPATH= cd -P -- "${group_record#D}" 2>/dev/null && pwd -P) \
-          || exit "$GIT_SCAN_STATUS_NO_REPOSITORY"
+          || { producer_signal_mark "$?"; exit "$GIT_SCAN_STATUS_NO_REPOSITORY"; }
         CDPATH= cd -- "${group_record#D}" 2>/dev/null || exit "$GIT_SCAN_STATUS_NO_REPOSITORY"
-        [ "$(pwd -P)" = "$group_physical" ] || exit "$SCAN_STATUS_UNAVAILABLE"
+        group_here=$(pwd -P) || { producer_signal_mark "$?"; exit "$SCAN_STATUS_UNAVAILABLE"; }
+        [ "$group_here" = "$group_physical" ] || exit "$SCAN_STATUS_UNAVAILABLE"
         ;;
       E*) group_env="$group_env${group_record#E}
 " ;;
@@ -17096,7 +17267,7 @@ scan_git_command_group() (
     group_value=${group_assignment#*=}
     case "$group_value" in
       /*) ;;
-      *) group_value=$(pwd -P)/$group_value ;;
+      *) group_value=$(pwd -P)/$group_value || producer_signal_mark "$?" ;;
     esac
     export "${group_assignment%%=*}=$group_value"
   done
@@ -17108,7 +17279,7 @@ $group_env" in
 GIT_DIR='*|'
 ') ;;
     *)
-      GIT_DIR=$(git rev-parse --absolute-git-dir 2>/dev/null) || exit "$GIT_SCAN_STATUS_NO_REPOSITORY"
+      GIT_DIR=$(git rev-parse --absolute-git-dir 2>/dev/null) || { producer_signal_mark "$?"; exit "$GIT_SCAN_STATUS_NO_REPOSITORY"; }
       export GIT_DIR
       ;;
   esac
@@ -17520,6 +17691,7 @@ check_bash_command() {
   [ -f "$DENY_BASH_PATTERNS" ] || die "deny bash policy not found: $DENY_BASH_PATTERNS"
   patterns=$(mktemp_file) || die "failed to create temp file"
   grep -Ev '^[[:space:]]*(#|$)' "$DENY_BASH_PATTERNS" >"$patterns"
+  producer_signal_mark "$?"
   if [ -s "$patterns" ]; then
     # A message body that quotes a risky command (a report that `printenv` was
     # blocked) only sends that text; the gitleaks scan below still sees it.
@@ -17583,7 +17755,7 @@ $joined_cmd"
         fi
         ;;
     esac
-    printf '%s\n' "$pattern_cmd" | grep -E -q -f "$patterns"
+    text_pipe "$pattern_cmd" grep -E -q -f "$patterns"
     grep_status=$?
     # Where a block is reported: the command as written, unless an exemption
     # above already changed its words.
@@ -17601,7 +17773,7 @@ $joined_cmd"
         pattern_cmd="$dp_view
 $joined_cmd"
       fi
-      printf '%s\n' "$pattern_cmd" | grep -E -q -f "$patterns"
+      text_pipe "$pattern_cmd" grep -E -q -f "$patterns"
       grep_status=$?
       [ "$dp_base" != "$cmd" ] || dp_where_text=$dp_view
     fi
@@ -17612,8 +17784,9 @@ $joined_cmd"
         *[\'\"]*)
           case "$dp_base" in
             *sh[[:space:]]*|*eval[[:space:]]*|*trap[[:space:]]*|*watch[[:space:]]*|*su[[:space:]]*)
-              if dp_program=$(bash_shell_program_texts "$dp_base") && [ -n "$dp_program" ]; then
-                printf '%s\n' "$dp_program" | grep -E -q -f "$patterns"
+              dp_program=$(bash_shell_program_texts "$dp_base") || producer_signal_mark "$?"
+              if [ "$?" -eq 0 ] && [ -n "$dp_program" ]; then
+                text_pipe "$dp_program" grep -E -q -f "$patterns"
                 grep_status=$?
                 if [ "$grep_status" -eq 0 ]; then
                   pattern_cmd=$dp_program
@@ -17963,8 +18136,25 @@ check_broad_grep_content() {
 
 hook_pre_tool() {
   input=$(read_stdin)
+  ag_hpt_status=$?
+  # A reader killed by a signal before it ran left the input unread, so it is
+  # read once more; what that second read gives must then be a whole event.
+  ag_hpt_reread=
+  if [ "$ag_hpt_status" -gt 128 ]; then
+    ag_hpt_reread=1
+    input=$(read_stdin)
+    ag_hpt_status=$?
+  fi
   HOOK_EVENT=PreToolUse
   HOOK_INPUT=$input
+  if [ -n "$ag_hpt_reread" ]; then
+    if [ "$ag_hpt_status" -gt 128 ] || [ -z "$input" ] || ! command -v jq >/dev/null 2>&1 \
+        || ! printf '%s' "$input" | jq -e 'type == "object"' >/dev/null 2>&1; then
+      handle_hook_infrastructure_failure PreToolUse '' \
+        "$PROGRAM: the process reading the hook input died by a signal, and the input could not be read again;"
+      return 0
+    fi
+  fi
   if command -v jq >/dev/null 2>&1 && [ -n "$input" ]; then
     # Refuse an over-limit input before the call copies it ('' resets alike).
     # Inline, not a helper: in dash each function definition costs every hook.
@@ -17976,7 +18166,7 @@ hook_pre_tool() {
   if ! hook_dependencies_ready; then
     # A scan that cannot run is not clean, but it does not stop the checks
     # that need no scanner. The closed policy still blocks every call here.
-    if [ "$(infrastructure_failure_mode scan)" = closed ] \
+    if infrastructure_failure_mode scan; [ "$ifm_mode" = closed ] \
       || ! hook_policy_dependencies_ready; then
       emit_degraded_hook_warning PreToolUse "$input"
       return 0
@@ -18024,7 +18214,18 @@ hook_pre_tool() {
       fi
       ;;
     Bash)
-      check_bash_command "$input"
+      # The check assigns plain global names, input among them; the run again
+      # checks this copy, never what they hold after the first run.
+      ag_hpt_bash=$input
+      producer_signal_reset
+      check_bash_command "$ag_hpt_bash"
+      if producer_signal_seen && producer_signal_reset again; then
+        check_bash_command "$ag_hpt_bash"
+        if producer_signal_seen; then
+          handle_hook_infrastructure_failure PreToolUse "$ag_hpt_bash" \
+            "$PROGRAM: a process of the Bash command check died by a signal twice, so the command could not be checked;"
+        fi
+      fi
       ;;
     WebFetch|WebSearch)
       scan_network_input "$input"
@@ -24252,7 +24453,7 @@ post_tool_failure_context() {
 # reports every unverified failure to the model instead of only the first one
 # per session, which is what the open policy does.
 post_tool_failure_unverified() {
-  if [ "$(infrastructure_failure_mode scan)" = closed ]; then
+  if infrastructure_failure_mode scan; [ "$ifm_mode" = closed ]; then
     audit_note degraded
     unverified_message="$2 the failed tool output was NOT checked for secret-like values and was not masked. A failed tool result cannot be blocked or replaced, so this is reported each time (AGENT_GUARD_INFRA_FAILURE_MODE is unset or closed)."
     info "$unverified_message"
@@ -24539,7 +24740,7 @@ hook_user_prompt() {
     # The assignment check below needs only jq and awk, so a scanner that
     # could not start must not skip it too (#617). As in hook_pre_tool, the
     # gitleaks scan then reports "could not run" and the open policy says so.
-    if [ "$(infrastructure_failure_mode scan)" = closed ] || [ -z "$input" ] \
+    if infrastructure_failure_mode scan; [ "$ifm_mode" = closed ] || [ -z "$input" ] \
       || ! command -v jq >/dev/null 2>&1 || ! command -v awk >/dev/null 2>&1; then
       emit_degraded_hook_warning UserPromptSubmit "$input"
       return 0

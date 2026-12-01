@@ -5101,5 +5101,105 @@
     "tests": [
       "tests/scan-input-signal.sh"
     ]
+  },
+  {
+    "id": "producer-signal-reset-no-policy",
+    "rule": "producer_signal_reset: no private record file follows the infrastructure policy at once",
+    "old": "  [ -z \"$PRODUCER_SIGNAL_FILE$PRODUCER_SIGNAL_STUCK\" ] || return 0\n  handle_hook_infrastructure_failure PreToolUse \"${HOOK_INPUT:-}\" \\\n",
+    "new": "  [ -z \"$PRODUCER_SIGNAL_FILE$PRODUCER_SIGNAL_STUCK\" ] || return 0\n  : handle_hook_infrastructure_failure PreToolUse \"${HOOK_INPUT:-}\" \\\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-mark-no-policy",
+    "rule": "producer_signal_mark: a mark that cannot be written follows the infrastructure policy",
+    "old": "  { true >|\"$PRODUCER_SIGNAL_FILE\"; } 2>/dev/null && return \"$1\"\n  handle_hook_infrastructure_failure PreToolUse \"${HOOK_INPUT:-}\" \\\n",
+    "new": "  { true >|\"$PRODUCER_SIGNAL_FILE\"; } 2>/dev/null && return \"$1\"\n  : handle_hook_infrastructure_failure PreToolUse \"${HOOK_INPUT:-}\" \\\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-stuck-unset",
+    "rule": "producer_signal_reset: a record this call did not write reads as marked",
+    "old": "    elif [ -e \"$ag_psr\" ] || [ -L \"$ag_psr\" ]; then\n      PRODUCER_SIGNAL_STUCK=1\n",
+    "new": "    elif [ -e \"$ag_psr\" ] || [ -L \"$ag_psr\" ]; then\n      :\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-seen-ignores-stuck",
+    "rule": "producer_signal_seen: a record this call did not write reads as marked",
+    "old": "  [ -z \"$PRODUCER_SIGNAL_STUCK\" ] || return 0\n  [ -n \"$PRODUCER_SIGNAL_FILE\" ] || return 1\n",
+    "new": "  [ -n \"$PRODUCER_SIGNAL_FILE\" ] || return 1\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-again-through-link",
+    "rule": "producer_signal_reset again: a linked record is refused, never written through",
+    "old": "      if [ -f \"$ag_psr\" ] && [ ! -L \"$ag_psr\" ]; then\n        { printf 1 >|\"$ag_psr\"; }",
+    "new": "      if :; then\n        { printf 1 >|\"$ag_psr\"; }",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-text-write-no-pipe",
+    "rule": "text_pipe: a text it could not write reaches the command through a pipe",
+    "old": "    if [ \"$tp_status\" -eq 0 ]; then\n      shift\n",
+    "new": "    if :; then\n      shift\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-text-limit-ends-shell",
+    "rule": "text_pipe: a file size limit fails the write instead of ending the hook",
+    "old": "    trap '' XFSZ\n    { printf '%s\\n' \"$1\" >|\"$GREP_TEXT_FILE\"; } 2>/dev/null\n",
+    "new": "    { printf '%s\\n' \"$1\" >|\"$GREP_TEXT_FILE\"; } 2>/dev/null\n",
+    "tests": [
+      "tests/producer-signal-unit.sh",
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-clean-cache-stores-marked",
+    "rule": "gitleaks_clean_cache_store: a marked check stores no clean verdict",
+    "old": "  ! producer_signal_seen || return 0\n  # An ignore file",
+    "new": "  :\n  # An ignore file",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-deny-cache-stores-marked",
+    "rule": "deny_path_cache_store: a marked check publishes no regex file",
+    "old": "&& ! producer_signal_seen && mv -f \"$dpc_tmp\" \"$dpc_file\"",
+    "new": "&& mv -f \"$dpc_tmp\" \"$dpc_file\"",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-no-run-again",
+    "rule": "hook_pre_tool Bash: a check with a failed process runs once more",
+    "old": "      if producer_signal_seen && producer_signal_reset again; then\n",
+    "new": "      if false; then\n",
+    "tests": [
+      "tests/gate-producer-signal.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-words-empty-input",
+    "rule": "shell_command_words: no input line from printf means its writer died",
+    "old": "    # printf writes a line even for an empty value: no line means it died.\n    END { if (!NR) exit 200 }\n    function flush() { if (w != \"\") print w; w = \"\" }\n",
+    "new": "    function flush() { if (w != \"\") print w; w = \"\" }\n",
+    "tests": [
+      "tests/gate-producer-signal.sh"
+    ]
   }
 ]
