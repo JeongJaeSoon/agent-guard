@@ -422,7 +422,13 @@ AGENT_GUARD_HOOK_HOST=$host
 export AGENT_GUARD_HOOK_HOST
 # A hook handed over with exec is not timed, so timing never changes how a
 # hook ends.
-[ "$mode" = closed ] && [ "$text" -eq 1 ] || exec "$x" "$sub"
+# With a policy pack installed, an open PreToolUse call is watched too: a
+# binary that does not start or ends without an answer must not let it pass.
+if [ "$mode" = open ] && [ "$sub" = hook-pre-tool ] && policy_packs_present; then
+  because='a policy pack is installed'
+else
+  [ "$mode" = closed ] && [ "$text" -eq 1 ] || exec "$x" "$sub"
+fi
 
 # This shell stays to see how the binary ends. A background command reads
 # /dev/null unless its input is another descriptor, hence 3.

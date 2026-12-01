@@ -754,7 +754,9 @@ A directory may hold at most 32 packs; more stops the call.
   that kind when any of them holds. A classifier cannot test `tool.kind`.
 - `rules` lists 1 to 128 rules. A rule has `id`, `events`, `when` and
   `effect`, and may have `message` (up to 200 characters, no control
-  characters), `on_unknown` and `description`.
+  characters), `on_unknown` and `description`. `events` lists `PreToolUse`
+  or `PostToolUse`; a `deny`, `warn` or `audit` rule lists only
+  `PreToolUse`.
 - `params` holds values a pack shares between rules, such as an
   organization's own ids, so the rest of the pack can be shared as it is.
 
@@ -837,7 +839,9 @@ refused until the problem is fixed if:
 - jq is missing, the hook input is empty, or evaluating the packs takes more
   than 5 seconds (a regular expression that backtracks without end);
 - a `PreToolUse` call reaches no check of the packs: the hook launcher finds
-  no installed binary, or the binary cannot load its own files.
+  no installed binary, the binary does not start or ends without an answer,
+  it cannot load its own files, or it cannot create its private temporary
+  directory.
 
 The reason names the layer, the file and the problem, never pack text:
 
@@ -848,6 +852,9 @@ agent-guard: policy packs could not be used: personal pack publish.json is not a
 Dropping a pack that cannot be used would silently remove a protection that
 someone turned on, so the call is refused instead, whatever
 `AGENT_GUARD_INFRA_FAILURE_MODE` says. Remove or fix the file to recover.
+Under `AGENT_GUARD_INFRA_FAILURE_MODE=open`, a plugin installation with no
+hook launcher at all still lets the call through: the host's hook entry
+answers without reading the policy directories.
 
 ### Audit records
 

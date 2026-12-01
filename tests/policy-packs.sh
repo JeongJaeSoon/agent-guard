@@ -186,6 +186,19 @@ filler
 hook claude "$PUBLISH" "$AI"
 check 'audit: a breaking lock left by a killed hook is reclaimed too' \
   '[ -f "$AUDIT.1" ] && [ ! -e "$STATE/policy-audit.lock" ] && [ ! -e "$STATE/policy-audit.lock.break" ]'
+# A log that cannot move (here .1 is a directory) stops at 2 MiB, batch and all.
+filler
+rm -f "$AUDIT.1"
+mkdir "$AUDIT.1"
+hook claude "$PUBLISH" "$AI"
+check 'audit: a log that cannot move still takes records below 2 MiB' \
+  '[ -d "$AUDIT.1" ] && tail -n 1 "$AUDIT" | jq -e ".rule == \"publish-audit\"" >/dev/null'
+(umask 077; awk 'BEGIN { for (i = 0; i < 22549; i++) print "{\"filler\":\"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"}" }' >"$AUDIT")
+chmod 600 "$AUDIT"
+hook claude "$PUBLISH" "$AI"
+check 'audit: a batch that would pass 2 MiB is not written' \
+  '[ "$status" -eq 0 ] && [ "$(wc -c <"$AUDIT" | tr -d " ")" -le 2097152 ] && ! grep -q publish-audit "$AUDIT"'
+rmdir "$AUDIT.1"
 rm -f "$AUDIT" "$AUDIT.1"
 
 # --- Facts and operators ---------------------------------------------------------
@@ -246,6 +259,8 @@ invalid 'a missing param list' '{"id":"a","version":1,"rules":[{"id":"r","events
 invalid 'two rules with one id' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"x"},"effect":"deny"},{"id":"r","events":["PreToolUse"],"when":{"tool_name":"y"},"effect":"warn"}]}' 'two rules share an id'
 invalid 'a control character in a message' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"x"},"effect":"deny","message":"a\u0007b"}]}' 'rule r: message must be text of up to 200 characters'
 invalid 'an unknown event' '{"id":"a","version":1,"rules":[{"id":"r","events":["Stop"],"when":{"tool_name":"x"},"effect":"deny"}]}' 'rule r: events must list PreToolUse or PostToolUse'
+invalid 'deny on PostToolUse' '{"id":"a","version":1,"rules":[{"id":"r","events":["PostToolUse"],"when":{"tool_name":"x"},"effect":"deny"}]}' 'rule r: deny, warn and audit apply only to PreToolUse'
+invalid 'warn on both events' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse","PostToolUse"],"when":{"tool_name":"x"},"effect":"warn"}]}' 'rule r: deny, warn and audit apply only to PreToolUse'
 invalid 'a classifier testing tool.kind' '{"id":"a","version":1,"classifiers":{"tool.kind=k":[{"fact":"tool.kind","eq":"k"}]},"rules":[{"id":"r","events":["PreToolUse"],"when":{"fact":"tool.kind","eq":"k"},"effect":"deny"}]}' 'a classifier cannot test tool.kind'
 clear_packs
 pack one.json '{"id":"same","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"x"},"effect":"deny"}]}'
@@ -495,7 +510,7 @@ mkdir -p "$LG/hooks"
 cp "$LAUNCHER" "$LG/hooks/launch.sh"
 gone() {
   (cd "$W" && printf '%s' "$READ_NOTES" | env AGENT_GUARD_INFRA_FAILURE_MODE=open \
-    AGENT_GUARD_WARNING_DIR="$CASE/warn-gone-$1" sh "$LG/hooks/launch.sh" claude hook-pre-tool "$LG") >"$CASE/out" 2>"$CASE/err"
+    AGENT_GUARD_WARNING_DIR="$CASE/warn-gone-$1" sh "$LG/hooks/launch.sh" "${2:-claude}" hook-pre-tool "$LG") >"$CASE/out" 2>"$CASE/err"
   status=$?
 }
 gone 1
@@ -513,6 +528,37 @@ nolib() {
 nolib 1
 check 'binary, bin/lib unusable, open policy, a pack installed: the call stops' \
   '[ "$status" -eq 2 ] && err_has "policy packs could not be used: the checks the hook needs could not start"'
+gone 3 codex
+check 'codex launcher, no binary, open policy, a pack installed: the call stops' \
+  '[ "$status" -eq 2 ] && err_has "blocking because a policy pack is installed"'
+LB="$CASE/plugin-broken"
+cp -R "$ROOT/plugins/agent-guard" "$LB"
+cp "$LAUNCHER" "$LB/hooks/launch.sh"
+printf '#!/nonexistent/agent-guard-sh\nVERSION=0.0.0\n' >"$LB/bin/agent-guard"
+chmod 755 "$LB/bin/agent-guard"
+sed 's/^if \[ "\$mode" = open \] && \[ "\$sub" = hook-pre-tool \] && policy_packs_present; then$/if false; then/' \
+  "$LAUNCHER" >"$LB/hooks/launch-nowatch.sh"
+# broken N HOST [LAUNCHER]: a binary that looks installed but cannot start.
+broken() {
+  (cd "$W" && printf '%s' "$READ_NOTES" | env AGENT_GUARD_INFRA_FAILURE_MODE=open \
+    AGENT_GUARD_WARNING_DIR="$CASE/warn-broken-$1-$2" sh "$LB/hooks/${3:-launch.sh}" "$2" hook-pre-tool "$LB") >"$CASE/out" 2>"$CASE/err"
+  status=$?
+}
+for h in claude codex; do
+  broken 1 "$h"
+  check "$h launcher, a binary that cannot start, open policy, a pack installed: the call stops" \
+    '[ "$status" -eq 2 ] && err_has "before it finished its check; blocking because a policy pack is installed"'
+done
+broken 2 claude launch-nowatch.sh
+check 'control: a launcher that hands the call over lets a binary that cannot start pass it' \
+  '! cmp -s "$LAUNCHER" "$LB/hooks/launch-nowatch.sh" && [ "$status" -ne 2 ]'
+# No private run directory: the hook input is not written anywhere else.
+mkdir -p "$CASE/fakebin" "$CASE/tmp-norun"
+printf '#!/bin/sh\ncase "$1" in -d) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v mktemp)" >"$CASE/fakebin/mktemp"
+chmod 755 "$CASE/fakebin/mktemp"
+hook claude "$(call Read '{"file_path":"/x/no-run-dir-marker"}')" PATH="$CASE/fakebin:$PATH" TMPDIR="$CASE/tmp-norun"
+check 'no private run directory: the call stops and leaves no copy of the hook input' \
+  '[ "$status" -eq 2 ] && err_has "a private temporary directory could not be created" && ! grep -rq no-run-dir-marker "$CASE/tmp-norun"'
 clear_packs
 gone 2
 check 'control: launcher, no binary, open policy, no pack: the call goes on' \
@@ -520,6 +566,9 @@ check 'control: launcher, no binary, open policy, no pack: the call goes on' \
 nolib 2
 check 'control: binary, bin/lib unusable, open policy, no pack: the call goes on' \
   '[ "$status" -eq 0 ] && ! err_has "policy pack" && err_has "protection is DEGRADED"'
+broken 3 codex
+check 'control: codex launcher, a binary that cannot start, open policy, no pack: the call is not blocked' \
+  '[ "$status" -ne 2 ] && ! err_has "policy pack"'
 
 # --- The launcher's pack check is the binary's, line for line ----------------------
 fn_of() { awk '/^policy_packs_present\(\) \{$/ { p = 1 } p { print } p && /^\}$/ { exit }' "$1"; }

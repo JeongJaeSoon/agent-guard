@@ -23970,7 +23970,8 @@ policy_pack_audit() {
         rmdir "$ag_pa_lock" 2>/dev/null
       fi
     fi
-    [ "$ag_pa_size" -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0
+    # The whole batch must fit; the records are ASCII.
+    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0
   fi
   (umask 077; printf '%s\n' "$1" >>"$ag_pa_file") 2>/dev/null || :
   return 0
@@ -24036,6 +24037,15 @@ policy_pack_check() {
   shift 2
   pc_tmp=$(mktemp_file) && pc_out=$(mktemp_file) \
     || policy_pack_refuse 'a temporary file could not be created'
+  # The hook input is written only where the exit trap removes it.
+  pc_run=${AGENT_GUARD_RUNDIR:-}
+  case $pc_tmp:$pc_out in
+    "$pc_run"/?*:"$pc_run"/?*) [ -n "$pc_run" ] ;;
+    *) false ;;
+  esac || {
+    rm -f "$pc_tmp" "$pc_out"
+    policy_pack_refuse 'a private temporary directory could not be created'
+  }
   printf '%s' "$pc_event" >"$pc_tmp" || policy_pack_refuse 'a temporary file could not be written'
   pc_os=${AG_OS:-$(uname -s 2>/dev/null)}
   # Claude Code sends agent_id inside a subagent since 2.1.69; a hook learns
@@ -24181,6 +24191,8 @@ def pk_rule($kinds; $params):
       then pk_fail("rule \($id): events must list PreToolUse or PostToolUse")
       elif (.effect as $e | any("deny", "warn", "audit", "mask", "show", "pass-by-ref"; . == $e) | not)
       then pk_fail("rule \($id): unknown effect")
+      elif (.effect as $e | any("deny", "warn", "audit"; . == $e)) and any(.events[]; . != "PreToolUse")
+      then pk_fail("rule \($id): deny, warn and audit apply only to PreToolUse")
       elif has("message") and (.message | pk_text(200) | not) then
         pk_fail("rule \($id): message must be text of up to 200 characters")
       elif has("on_unknown") and (.on_unknown as $u | any("deny", "warn", "audit", "skip"; . == $u) | not)

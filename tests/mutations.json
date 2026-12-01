@@ -5148,6 +5148,33 @@
     ]
   },
   {
+    "id": "policy-pack-postuse-active-effect",
+    "rule": "policy packs: deny, warn and audit rules apply only to PreToolUse and are refused elsewhere",
+    "old": "      elif (.effect as $e | any(\"deny\", \"warn\", \"audit\"; . == $e)) and any(.events[]; . != \"PreToolUse\")\n",
+    "new": "      elif false\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-input-outside-rundir",
+    "rule": "policy packs: the hook input is written only inside the private run directory",
+    "old": "    \"$pc_run\"/?*:\"$pc_run\"/?*) [ -n \"$pc_run\" ] ;;\n",
+    "new": "    \"$pc_run\"/?*:\"$pc_run\"/?*) : ;;\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-audit-batch-cap",
+    "rule": "policy packs: a log that cannot move takes no batch that would pass twice the limit",
+    "old": "    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0\n",
+    "new": "    [ \"$ag_pa_size\" -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
     "id": "scan-input-no-retry",
     "rule": "scan_input_status: a scanner killed by a signal is run once more on the same bytes",
     "old": "  [ \"$ag_sis_status\" -gt 128 ] || return \"$ag_sis_status\"\n",
