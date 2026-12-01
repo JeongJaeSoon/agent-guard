@@ -165,15 +165,37 @@ code_form() {
   ' "$1"
 }
 
+# The form check reads lines, so a function that closes with an indented brace
+# hides the top-level lines after it. Sourcing the module with no command on
+# PATH and the trace on then shows what runs: each traced line must be one of
+# its assignments, besides the source command and set +x of the trace itself.
+code_runs_nothing() {
+  for cr_sh in sh dash; do
+    command -v "$cr_sh" >/dev/null 2>&1 || continue
+    rm -rf "$CASE/code-run"
+    mkdir -p "$CASE/code-run/empty" || return 1
+    env -i HOME="$CASE/code-run" PATH="$CASE/code-run/empty" "$(command -v "$cr_sh")" \
+      -c 'set -x; . "$1"; set +x' sh "$1" >"$CASE/code-run/trace" 2>&1
+    awk -v src="+ . $1" '
+      $0 == src && !seen_src { seen_src = 1; next }
+      $0 == "+ set +x" && !seen_end { seen_end = 1; next }
+      /^\++ [A-Z_][A-Z0-9_]*=/ { next }
+      { print "runs when sourced: " $0; bad = 1 }
+      END { exit bad || !seen_src || !seen_end }
+    ' "$CASE/code-run/trace" || return 1
+  done
+}
+code_module() { code_form "$1" && code_runs_nothing "$1"; }
+
 for name in $LIST; do
   case "$name" in data-*) continue ;; esac
-  if code_form "$LIB/$name" >"$OUT" 2>"$ERR"; then
+  if code_module "$LIB/$name" >"$OUT" 2>"$ERR"; then
     ok "$name defines functions and plain initial values only"
   else
     bad "$name defines functions and plain initial values only"
   fi
 done
-# Controls for the module check: one accepted shape, six refused ones.
+# Controls for the module check: one accepted shape, seven refused ones.
 printf '%s\n' '# c' 'A=0' "B='x y'" 'f() {  # f' '  touch inside' '}' 'g() (' '  : ' ')' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-good"
 printf '%s\n' 'f() {' '}' 'touch planted' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-command"
 printf '%s\n' 'A=$(touch planted)' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-subst"
@@ -181,13 +203,14 @@ printf '%s\n' 'A=$HOME' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-unquoted"
 printf '%s\n' 'f() { :; }; touch planted' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-oneline"
 printf '%s\n' 'f() {' '  :' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-open"
 printf '%s\n' 'A=0' 'AG_LIB_VERSION=1.2.3' 'B=1' >"$CASE/code-late-version"
-if code_form "$CASE/code-good" >"$OUT" 2>"$ERR"; then
+printf '%s\n' 'f() {' '  :' '  }' 'echo planted' 'g() {' '  :' '}' 'AG_LIB_VERSION=1.2.3' >"$CASE/code-indented-close"
+if code_module "$CASE/code-good" >"$OUT" 2>"$ERR"; then
   ok "the module check accepts functions, plain assignments and comments"
 else
   bad "the module check accepts functions, plain assignments and comments"
 fi
-for shape in command subst unquoted oneline open late-version; do
-  if code_form "$CASE/code-$shape" >"$OUT" 2>"$ERR"; then
+for shape in command subst unquoted oneline open late-version indented-close; do
+  if code_module "$CASE/code-$shape" >"$OUT" 2>"$ERR"; then
     bad "the module check refuses a code module with $shape"
   else
     ok "the module check refuses a code module with $shape"
