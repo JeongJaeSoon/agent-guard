@@ -5149,7 +5149,7 @@
   },
   {
     "id": "producer-signal-text-write-no-pipe",
-    "rule": "text_pipe: a text it could not write reaches the command through a pipe",
+    "rule": "text_pipe: a text it could not write is never read from its file",
     "old": "    if [ \"$tp_status\" -eq 0 ]; then\n      shift\n",
     "new": "    if :; then\n      shift\n",
     "tests": [
@@ -5303,11 +5303,11 @@
   },
   {
     "id": "scan-proposed-write-signal-ignored",
-    "rule": "scan_proposed_write: a killed reader of the proposed content follows the scan policy",
-    "old": "  if [ \"$?\" -gt 128 ]; then\n    handle_hook_infrastructure_failure \"${HOOK_EVENT:-PreToolUse}\" \"${HOOK_INPUT:-}\" \\\n      \"$PROGRAM: a process reading the proposed",
-    "new": "  if false; then\n    handle_hook_infrastructure_failure \"${HOOK_EVENT:-PreToolUse}\" \"${HOOK_INPUT:-}\" \\\n      \"$PROGRAM: a process reading the proposed",
+    "rule": "scan_proposed_write: content that could not be read follows the scan policy",
+    "old": "    *:0|apply_patch:2) ;;\n    *)\n      handle_hook_infrastructure_failure",
+    "new": "    *) ;;\n    *)\n      handle_hook_infrastructure_failure",
     "tests": [
-      "tests/hook-input-signal.sh"
+      "tests/hook-extract-unit.sh"
     ]
   },
   {
@@ -5348,11 +5348,342 @@
   },
   {
     "id": "tool-proposed-text-patch-status",
-    "rule": "tool_proposed_text: a failed read of the apply_patch body returns its status",
-    "old": "      tool_patch=$(tool_patch_text \"$1\") || return\n",
+    "rule": "tool_proposed_text: a failed read of the apply_patch body returns 255",
+    "old": "      tool_patch=$(tool_patch_text \"$1\") || return 255\n",
     "new": "      tool_patch=$(tool_patch_text \"$1\")\n",
     "tests": [
       "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "private-input-reads-pipe",
+    "rule": "private_input: the text reaches the command from a private file, not through a forked writer",
+    "old": "  if rundir_temp_file >/dev/null; then\n    pi_file=$rt_file\n",
+    "new": "  if false; then\n    pi_file=$rt_file\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "private-input-fallback-status",
+    "rule": "private_input: a text it could not write gives 255, not the command status",
+    "old": "  printf '%s' \"$pi_text\" | \"$@\"\n  return 255\n}",
+    "new": "  printf '%s' \"$pi_text\" | \"$@\"\n}",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-text-write-pipe",
+    "rule": "text_pipe: a text it could not write is marked and gives 2, not sent through a pipe",
+    "old": "    # Through a pipe, a writer that died would read as no input.\n    producer_signal_mark 255\n    return 2\n  fi\n",
+    "new": "  fi\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "json-value-uncached-pipe",
+    "rule": "json_value: an uncached field is read from a private file",
+    "old": "  private_input \"$input\" jq -r \"$expr\"\n}",
+    "new": "  printf '%s' \"$input\" | jq -r \"$expr\"\n}",
+    "tests": [
+      "tests/hook-extract-unit.sh",
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "json-value-to-uncached-pipe",
+    "rule": "json_value_to: an uncached field is read from a private file",
+    "old": "  jv_out=$(private_input \"$2\" jq -r \"$1\")\n}",
+    "new": "  jv_out=$(printf '%s' \"$2\" | jq -r \"$1\")\n}",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "extract-patch-records-unchecked",
+    "rule": "extract_patch_added_lines: records an extractor did not finish never reach the filter",
+    "old": "  if [ \"$epal_status\" -eq 0 ]; then\n    filter_lockfile_records '' \"$epal_out\"",
+    "new": "  if :; then\n    filter_lockfile_records '' \"$epal_out\"",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "scan-proposed-write-filter-status",
+    "rule": "scan_proposed_write: only the apply_patch lockfile filter gives a 2 of its own",
+    "old": "    *:0|apply_patch:2) ;;\n",
+    "new": "    *:0|*:2) ;;\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "check-pii-content-unread",
+    "rule": "check_pii_hook_input: proposed content that could not be read was not checked",
+    "old": "      content=$(tool_proposed_text \"$input\" \"$tool\") || return 2\n",
+    "new": "      content=$(tool_proposed_text \"$input\" \"$tool\")\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "check-pii-patch-unread",
+    "rule": "check_pii_hook_input: apply_patch lines that could not be read were not checked",
+    "old": "      case $? in 0|2) ;; *) return 2 ;; esac\n",
+    "new": "",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "check-pii-bash-unread",
+    "rule": "check_pii_hook_input: a Bash command that could not be read was not checked",
+    "old": "      content=$(json_value \"$JV_COMMAND\" \"$input\") || return 2\n",
+    "new": "      content=$(json_value \"$JV_COMMAND\" \"$input\")\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "check-pii-tool-input-unread",
+    "rule": "check_pii_hook_input: an MCP, network or delegation input that could not be read was not checked",
+    "old": "      content=$(private_input \"$input\" jq -r '.tool_input // {} | .. | strings') || return 2\n",
+    "new": "      content=$(private_input \"$input\" jq -r '.tool_input // {} | .. | strings')\n",
+    "tests": [
+      "tests/hook-extract-unit.sh",
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-tool-input-unread",
+    "rule": "scan_tool_input: a network tool input that could not be read follows the scan policy",
+    "old": "  if ! text=$(private_input \"$input\" jq -c '.tool_input // {}'); then\n",
+    "new": "  if ! text=$(private_input \"$input\" jq -c '.tool_input // {}') && false; then\n",
+    "tests": [
+      "tests/hook-extract-unit.sh",
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-mcp-input-unread",
+    "rule": "scan_mcp_input: an MCP tool input that could not be read follows the scan policy",
+    "old": "  if ! text=$(private_input \"$1\" jq -c '.tool_input // {}'); then\n",
+    "new": "  if ! text=$(private_input \"$1\" jq -c '.tool_input // {}') && false; then\n",
+    "tests": [
+      "tests/hook-extract-unit.sh",
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "deny-read-candidates-unread",
+    "rule": "check_sensitive_reads: deny-read candidates that could not be read refuse the read",
+    "old": "    | .. | strings'); then\n    info \"$PROGRAM: deny-read-paths scan failed; refusing to allow the read\"\n    exit 2\n  fi\n",
+    "new": "    | .. | strings'); then\n    :\n  fi\n",
+    "tests": [
+      "tests/hook-extract-unit.sh",
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "deny-path-normalize-unread",
+    "rule": "matches_deny_path: a path that could not be normalized is a match that did not run",
+    "old": "  normalized=$(normalize_path \"$raw\") || { DENY_SCAN_FAILED=1; return 0; }\n",
+    "new": "  normalized=$(normalize_path \"$raw\")\n",
+    "tests": [
+      "tests/hook-extract-unit.sh",
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "deny-path-resolve-unread",
+    "rule": "matches_deny_path: a path that could not be resolved is a match that did not run",
+    "old": "  resolved=$(resolve_path \"$normalized\") || { DENY_SCAN_FAILED=1; return 0; }\n",
+    "new": "  resolved=$(resolve_path \"$normalized\")\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "pii-tier2-pipe",
+    "rule": "pii_tier2_present: the text reaches the Tier-2 check from a private file",
+    "old": "  private_input \"$text\" pii_awk '\n",
+    "new": "  printf '%s' \"$text\" | pii_awk '\n",
+    "tests": [
+      "tests/hook-extract-unit.sh",
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "pre-tool-input-type-unread",
+    "rule": "hook_pre_tool: an input type that could not be read follows the scan policy",
+    "old": "  json_value_to \"$JV_INPUT_TYPE\" \"$input\" || {\n    handle_hook_infrastructure_failure PreToolUse \"$input\" \"$HOOK_FIELD_UNREAD\" scan\n    return 0\n  }\n",
+    "new": "  json_value_to \"$JV_INPUT_TYPE\" \"$input\"\n",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "pre-tool-decode-unread",
+    "rule": "hook_pre_tool: a string tool_input that could not be decoded follows the scan policy",
+    "old": "      handle_hook_infrastructure_failure PreToolUse \"$input\" \"$HOOK_FIELD_UNREAD\" scan\n      return 0\n    fi\n    input=$hpt_decoded\n",
+    "new": "      :\n    fi\n    input=$hpt_decoded\n",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "pre-tool-name-unread",
+    "rule": "hook_pre_tool: a tool name that could not be read follows the scan policy",
+    "old": "  json_value_to \"$JV_TOOL\" \"$input\" || {\n    handle_hook_infrastructure_failure PreToolUse \"$input\" \"$HOOK_FIELD_UNREAD\" scan\n    return 0\n  }\n",
+    "new": "  json_value_to \"$JV_TOOL\" \"$input\"\n",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "post-tool-decode-unread",
+    "rule": "hook_post_tool: a string tool_input that could not be decoded follows the scan policy",
+    "old": "      handle_hook_infrastructure_failure PostToolUse \"$input\" \"$HOOK_FIELD_UNREAD\" scan\n      return 0\n    fi\n    input=$hpo_decoded\n",
+    "new": "      :\n    fi\n    input=$hpo_decoded\n",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "post-tool-name-unread",
+    "rule": "hook_post_tool: a tool name that could not be read follows the scan policy",
+    "old": "  json_value_to \"$JV_TOOL\" \"$input\" || {\n    handle_hook_infrastructure_failure PostToolUse \"$input\" \"$HOOK_FIELD_UNREAD\" scan\n    return 0\n  }\n",
+    "new": "  json_value_to \"$JV_TOOL\" \"$input\"\n",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "stop-workdir-unread",
+    "rule": "hook_stop: a session directory that could not be read is not the hook directory",
+    "old": "  if ! workdir=$(json_value \"$JV_WORKDIR\" \"$input\"); then\n    handle_hook_infrastructure_failure Stop \"$input\" \\\n      \"$PROGRAM: the session directory could not be read from the hook input, so changed files could not be scanned before stop;\"\n    return 0\n  fi\n",
+    "new": "  workdir=$(json_value \"$JV_WORKDIR\" \"$input\")\n",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "post-tool-failure-object-check-signal",
+    "rule": "hook_post_tool_failure: an object check that died by a signal is not a malformed event",
+    "old": "  if [ \"$hptf_object\" -gt 128 ]; then\n    post_tool_failure_unverified \"$input\" \\\n      \"$PROGRAM: a process checking the hook input died by a signal;\"\n    return 0\n  fi\n",
+    "new": "",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "post-tool-failure-output-pipe",
+    "rule": "hook_post_tool_failure: the failed tool output is read from a private file",
+    "old": "  if ! failure_output=$(private_input \"$input\" jq -c '",
+    "new": "  if ! failure_output=$(printf '%s' \"$input\" | jq -c '",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "codex-envelope-pipe",
+    "rule": "emit_post_tool_replacement: the Codex envelope is built from a private file",
+    "old": "      if codex_envelope=$(private_input \"$replacement\" jq -c '",
+    "new": "      if codex_envelope=$(printf '%s' \"$replacement\" | jq -c '",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "tool-patch-text-pipe",
+    "rule": "tool_patch_text: the apply_patch body is read from a private file",
+    "old": "tool_patch_text() {\n  private_input \"$1\" jq -r '",
+    "new": "tool_patch_text() {\n  printf '%s' \"$1\" | jq -r '",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "multiedit-text-pipe",
+    "rule": "tool_proposed_text: MultiEdit text is read from a private file",
+    "old": "      private_input \"$1\" jq -r '[.tool_input.edits[]?.new_string // empty] | join(\"\\n\")' ;;",
+    "new": "      printf '%s' \"$1\" | jq -r '[.tool_input.edits[]?.new_string // empty] | join(\"\\n\")' ;;",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "prompt-assign-frame-pipe",
+    "rule": "prompt_has_secretish_assignment: the prompt is framed from a private file, never through a pipe whose writer could die unseen",
+    "old": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null) || continue\n",
+    "new": "    prompt_assignment_framed=$(printf '%s' \"$1\" | frame_plaintext_leaf 2>/dev/null) || continue\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "prompt-assign-probe-pipe",
+    "rule": "prompt_has_secretish_assignment: the framed prompt is probed from a private file, never through a pipe whose writer could die unseen",
+    "old": "    prompt_assignment_result=$(private_input \"$prompt_assignment_framed\" secretish_env_values probe) || continue\n",
+    "new": "    prompt_assignment_result=$(printf '%s' \"$prompt_assignment_framed\" | secretish_env_values probe) || continue\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "prompt-assign-frame-unchecked",
+    "rule": "prompt_has_secretish_assignment: a framing that could not run is never probed as an empty prompt",
+    "old": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null) || continue\n",
+    "new": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null)\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "prompt-assign-probe-unchecked",
+    "rule": "prompt_has_secretish_assignment: a probe that could not run is never no assignment",
+    "old": "    prompt_assignment_result=$(private_input \"$prompt_assignment_framed\" secretish_env_values probe) || continue\n",
+    "new": "    prompt_assignment_result=$(private_input \"$prompt_assignment_framed\" secretish_env_values probe)\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "check-bash-command-unread",
+    "rule": "check_bash_command: a command its reader could not read, killed by a signal, is checked again, never an empty command",
+    "old": "  # A reader killed by a signal is recorded, and the command is checked again.\n  producer_signal_mark \"$?\" || return 0\n",
+    "new": "",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "redact-tool-output-response-pipe",
+    "rule": "redact_tool_output: the tool response is read from a private file",
+    "old": "  if ! resp=$(private_input \"$input\" jq -c '.tool_response // empty' 2>/dev/null); then",
+    "new": "  if ! resp=$(printf '%s' \"$input\" | jq -c '.tool_response // empty' 2>/dev/null); then",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "gitleaks-clean-key-pipe",
+    "rule": "gitleaks_clean_cache_key: the key text is hashed from a private file, never through a pipe whose writer could die part way",
+    "old": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null) \\\n    || return 1\n",
+    "new": "  ag_glc_sums=$(text_pipe \"$ag_glc_text$1\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null) \\\n    || return 1\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "gitleaks-clean-key-unchecked",
+    "rule": "gitleaks_clean_cache_key: a key text that could not be hashed in full gives no key",
+    "old": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null) \\\n    || return 1\n",
+    "new": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null)\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
     ]
   }
 ]

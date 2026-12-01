@@ -1,0 +1,244 @@
+#!/bin/sh
+# A reader of hook text gets it from a private file the shell writes itself
+# (private_input), so no forked writer can die and leave it nothing to read;
+# with no such file the status says the read did not run. And each place that
+# reads a field of the event follows the policy for a check that could not run
+# when its reader failed, instead of checking an empty value. Only these
+# function bodies are sourced; everything they call is a stub.
+set -u
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+SOURCE=${AGENT_GUARD_UNIT_SOURCE:-"$ROOT/plugins/agent-guard/bin/agent-guard"}
+CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-hook-extract.XXXXXX") || exit 1
+CASE=$(CDPATH= cd -- "$CASE" && pwd -P)
+trap 'rm -rf "$CASE"' 0 HUP INT TERM
+mkdir "$CASE/fn" "$CASE/run"
+chmod 700 "$CASE/run"
+sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" private_input rundir_temp_file \
+  private_writes_begin private_writes_end json_value extract_patch_added_lines extract_patch_added_records \
+  tool_proposed_text scan_proposed_write check_pii_hook_input scan_tool_input scan_mcp_input \
+  check_sensitive_reads matches_deny_path pii_tier2_present prompt_has_secretish_assignment \
+  gitleaks_clean_cache_key gitleaks_clean_cache_hasher gitleaks_clean_cache_hash \
+  gitleaks_clean_cache_sums text_pipe producer_signal_mark || exit 1
+for f in "$CASE"/fn/*.sh; do . "$f"; done
+pass=0 fail=0
+ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
+bad() { fail=$((fail + 1)); printf 'not ok - %s\n' "$*"; }
+check() { label=$1; shift; if "$@"; then ok "$label"; else bad "$label"; fi; }
+
+PROGRAM=agent-guard AG_UMASK=$(umask) AGENT_GUARD_RUNDIR=$CASE/run JV_CACHE_INPUT= JV_COMMAND=.command
+info() { printf '%s\n' "$*" >>"$CASE/info"; }
+need_cmd() { :; }
+handle_hook_infrastructure_failure() { printf 'policy %s|%s\n' "$3" "${4:-}" >>"$CASE/info"; }
+said() { grep -Fq -- "$1" "$CASE/info" 2>/dev/null; }
+quiet() { [ ! -s "$CASE/info" ]; }
+fresh() { : >"$CASE/info"; }
+# No file of the run directory keeps a copy of the text.
+emptied() { [ -z "$(find "$CASE/run" -type f -name 'agent-guard.*' -size +0 2>/dev/null)" ]; }
+
+# --- private_input ------------------------------------------------------------
+out=$(private_input 'two words' cat)
+check 'the command reads the text as it is' test "$?|$out" = '0|two words'
+check 'the text is read from a private file, emptied after' emptied
+out=$(private_input 'x' wc -c | tr -d ' ')
+check 'no newline is added' test "$out" = 1
+private_input 'x' sh -c 'exit 3'
+check "the command's own status stands" test "$?" = 3
+{ private_input 'x' sh -c 'kill -s SEGV $$'; } 2>/dev/null
+check 'a command killed by a signal gives its status' test "$?" = 139
+out=$(AGENT_GUARD_RUNDIR=$CASE/missing private_input 'two words' cat)
+check 'with no private file the text goes through a pipe, and the status says so (255)' \
+  test "$?|$out" = '255|two words'
+long=$(awk 'BEGIN { for (i = 0; i < 600; i++) printf "word%d ", i }')
+got=$( (ulimit -f 1) 2>/dev/null && ulimit -f 1 2>/dev/null; private_input "$long" wc -w; echo "alive:$?")
+check 'a text over the file size limit fails the write, not the shell, and gives 255' \
+  sh -c 'case $1 in *600:alive:255) exit 0 ;; esac; exit 1' _ "$(printf '%s' "$got" | tr -d ' ' | tr '\n' :)"
+emptied
+check 'a text that could not be written leaves no copy' test "$?" = 0
+
+# --- json_value, past the field cache ----------------------------------------
+out=$(json_value '.a' '{"a":"x"}')
+check 'an uncached field is read from the private file' test "$?|$out" = '0|x'
+out=$(AGENT_GUARD_RUNDIR=$CASE/missing json_value '.a' '{"a":"x"}')
+check 'an uncached field with no private file keeps its value and says it was not read (255)' \
+  test "$?|$out" = '255|x'
+
+# --- extract_patch_added_lines -----------------------------------------------
+AWK_LOCKFILE_KIND='function lockfile_kind(p) { return "n" }'
+filter_lockfile_records() { cut -f2- "$2"; return "${filter_status:-0}"; }
+patch='*** Begin Patch
+*** Add File: a.txt
++one
+*** End Patch'
+out=$(extract_patch_added_lines "$patch")
+check 'a patch gives the lines it adds' test "$?|$out" = '0|one'
+out=$(filter_status=2 extract_patch_added_lines "$patch")
+check "the lockfile filter's own 2 stands" test "$?|$out" = '2|one'
+out=$(AGENT_GUARD_RUNDIR=$CASE/missing extract_patch_added_lines "$patch")
+check 'with no private file the added lines were not read (255)' test "$?|$out" = '255|'
+out=$(extract_patch_added_records() { return 139; }; extract_patch_added_lines "$patch")
+check 'an extractor killed by a signal gives 255, never the filter' test "$?|$out" = '255|'
+check 'the extraction leaves no copy' emptied
+
+# --- scan_proposed_write -------------------------------------------------------
+tool_proposed_text() { printf 'text'; return "$tpt_status"; }
+tool_write_path() { echo p; }
+scan_text_direct() { echo scanned >>"$CASE/info"; }
+scan_file_text_direct() { echo scanned >>"$CASE/info"; }
+scan_file_fragment_direct() { echo scanned >>"$CASE/info"; }
+block_on_scan_status() { :; }
+for c in Write:0:scan MultiEdit:0:scan apply_patch:0:scan apply_patch:2:scan Write:5:policy \
+    NotebookEdit:255:policy MultiEdit:2:policy apply_patch:255:policy apply_patch:139:policy; do
+  tool=${c%%:*} rest=${c#*:}
+  tpt_status=${rest%%:*} want=${rest#*:}
+  fresh
+  scan_proposed_write '{}' "$tool"
+  if [ "$want" = scan ]; then
+    check "$tool content read with status $tpt_status is scanned" sh -c '! grep -q policy "$1" && grep -q scanned "$1"' _ "$CASE/info"
+  else
+    check "$tool content read with status $tpt_status follows the scan policy" \
+      sh -c 'grep -Fq "policy agent-guard: the proposed $2 content could not be read;|scan" "$1" && ! grep -q scanned "$1"' _ "$CASE/info" "$tool"
+  fi
+done
+
+# --- check_pii_hook_input ------------------------------------------------------
+pii_hook_mode() { PII_HOOK_MODE=block; }
+pii_skip_set() { :; }
+block_on_pii_text() { echo "pii $1" >>"$CASE/info"; }
+private_input() { printf 'text'; return "$pi_status"; }
+json_value() { printf 'text'; return "$jv_status"; }
+pi_status=0 jv_status=0
+for c in Write:0:check Write:5:2 apply_patch:2:check apply_patch:255:2 apply_patch:139:2; do
+  tool=${c%%:*} rest=${c#*:}
+  tpt_status=${rest%%:*} want=${rest#*:}
+  fresh
+  check_pii_hook_input '{}' "$tool"
+  got=$?
+  if [ "$want" = check ]; then
+    check "PII: $tool text read with status $tpt_status is checked" sh -c '[ "$1" = 0 ] && grep -q "^pii " "$2"' _ "$got" "$CASE/info"
+  else
+    check "PII: $tool text read with status $tpt_status was not checked (2)" sh -c '[ "$1" = 2 ] && [ ! -s "$2" ]' _ "$got" "$CASE/info"
+  fi
+done
+fresh; jv_status=139 check_pii_hook_input '{}' Bash
+check 'PII: a Bash command that could not be read was not checked (2)' sh -c '[ "$1" = 2 ] && [ ! -s "$2" ]' _ "$?" "$CASE/info"
+fresh; pi_status=139 check_pii_hook_input '{}' mcp__srv__tool
+check 'PII: an MCP input that could not be read was not checked (2)' sh -c '[ "$1" = 2 ] && [ ! -s "$2" ]' _ "$?" "$CASE/info"
+fresh; pi_status=0 check_pii_hook_input '{}' WebFetch
+check 'PII: control: a WebFetch input read cleanly is checked' sh -c '[ "$1" = 0 ] && grep -q "^pii WebFetch input" "$2"' _ "$?" "$CASE/info"
+
+# --- MCP and network tool input ------------------------------------------------
+is_figma_mcp_tool() { return 1; }
+for fn in scan_mcp_input:MCP scan_tool_input:network; do
+  name=${fn%%:*} what=${fn#*:}
+  fresh; pi_status=0 "$name" '{}' 'network tool input'
+  check "$what tool input read cleanly is scanned" sh -c '! grep -q policy "$1" && grep -q scanned "$1"' _ "$CASE/info"
+  fresh; pi_status=139 "$name" '{}' 'network tool input'
+  check "$what tool input that could not be read follows the scan policy" \
+    sh -c 'grep -q "could not be read;|scan" "$1" && ! grep -q scanned "$1"' _ "$CASE/info"
+done
+
+# --- deny-read candidates ---------------------------------------------------------
+DENY_READ_PATHS=$CASE/deny
+printf '.env\n' >"$DENY_READ_PATHS"
+fresh
+got=$(pi_status=139; check_sensitive_reads '{}' Read; echo "returned $?")
+check 'deny-read candidates that could not be read refuse the read' \
+  sh -c '[ "$1" = "" ] && grep -q "deny-read-paths scan failed" "$2"' _ "$got" "$CASE/info"
+candidate_matches_deny() { return 1; }
+resolve_path() { printf '%s' "$1"; }
+normalize_path() { printf '%s' "$1"; }
+DENY_SCAN_FAILED=0; matches_deny_path a.txt
+check 'control: a path the list does not name is no match' test "$?:$DENY_SCAN_FAILED" = 1:0
+normalize_path() { return 139; }
+DENY_SCAN_FAILED=0; matches_deny_path .env
+check 'a path that could not be normalized is a match that did not run' test "$?:$DENY_SCAN_FAILED" = 0:1
+normalize_path() { printf '%s' "$1"; }
+resolve_path() { return 139; }
+DENY_SCAN_FAILED=0; matches_deny_path .env
+check 'a path that could not be resolved is a match that did not run' test "$?:$DENY_SCAN_FAILED" = 0:1
+
+# --- Tier-2 PII in mask mode reads from the private file -------------------------
+unset -f private_input
+. "$CASE/fn/private_input.sh"
+pii_awk() { awk '/123-45-/ { found = 1 } END { exit (found ? 0 : 1) }'; }
+pii_tier2_present 'ssn 123-45-0000'
+check 'Tier-2 PII is found' test "$?" = 0
+pii_tier2_present 'plain'
+check 'control: no Tier-2 PII' test "$?" = 1
+AGENT_GUARD_RUNDIR=$CASE/missing pii_tier2_present 'plain'
+check 'with no private file the Tier-2 check is not a clean "none" (255)' test "$?" = 255
+
+# --- The prompt assignment check: a writer that died is not "no assignment" ---------
+# printf writing exactly PRINTF_DIES_ON stands for a forked writer killed by a
+# signal before it wrote: no output, status 139. The framing marks its output,
+# so each stage writes a different text.
+printf() {
+  if [ "$#" -eq 2 ] && [ "$1" = '%s' ] && [ -n "${PRINTF_DIES_ON:-}" ] \
+    && [ "$2" = "$PRINTF_DIES_ON" ]; then
+    return 139
+  fi
+  command printf "$@"
+}
+frame_plaintext_leaf() { sed 's/^/F:/'; }
+secretish_env_values() { grep -F ASSIGNED || :; }
+# bash as sh keeps an assignment made for one function call, as above.
+AGENT_GUARD_RUNDIR=$CASE/run PRINTF_DIES_ON=
+prompt_has_secretish_assignment 'x ASSIGNED'
+check 'control: the assignment check finds a stub assignment' test "$?" = 0
+prompt_has_secretish_assignment 'plain'
+check 'control: a prompt with no assignment' test "$?" = 1
+PRINTF_DIES_ON='x ASSIGNED'
+prompt_has_secretish_assignment 'x ASSIGNED'
+check 'a prompt whose writer died is a check that did not run (2), not "no assignment"' test "$?" = 2
+PRINTF_DIES_ON='F:x ASSIGNED'
+prompt_has_secretish_assignment 'x ASSIGNED'
+check 'a framed prompt whose writer died is a check that did not run (2)' test "$?" = 2
+PRINTF_DIES_ON=
+unset -f printf
+
+# --- The clean-verdict cache key: a writer killed part way gives no key ----------
+state_cache_ready() { :; }
+gitleaks_hook_scan_dir() { :; }
+VERSION=t GITLEAKS_CLEAN_CACHE_FORMAT=1 GITLEAKS_STDIN_SCAN_FLAGS=x
+# Outside the Bash command check: no text file and no failed-process record.
+GREP_TEXT_FILE= PRODUCER_SIGNAL_FILE=
+GITLEAKS_PROBE_CACHE_KEY='k /bin/gl' GITLEAKS_PROBE_STATE=ready GITLEAKS_READY_BIN=/bin/gl
+GITLEAKS_PROBE_VERSION=8.0 GITLEAKS_CONFIG=$CASE/gl.toml AG_STATE_DIR=$CASE/state
+GITLEAKS_CLEAN_CACHE_EMPTY_SUM=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+unset GITLEAKS_CONFIG_TOML
+# Not empty: its digest must differ from the known empty one.
+printf 'title = "t"\n' >"$GITLEAKS_CONFIG"
+AGENT_GUARD_RUNDIR=$CASE/run
+if ! gitleaks_clean_cache_hasher; then
+  ok 'skipped: no system SHA-256 tool for the clean-verdict cache'
+  ok 'skipped: no system SHA-256 tool for the clean-verdict cache'
+  ok 'skipped: no system SHA-256 tool for the clean-verdict cache'
+else
+  gitleaks_clean_cache_key 'first'
+  short_key=$GITLEAKS_CLEAN_CACHE_FILE
+  check 'control: a content has a clean-verdict key' test -n "$short_key"
+  gitleaks_clean_cache_key 'first
+second'
+  check 'control: a longer content has a key of its own' \
+    test -n "$GITLEAKS_CLEAN_CACHE_FILE" -a "$GITLEAKS_CLEAN_CACHE_FILE" != "$short_key"
+  # A writer killed after it wrote the first line, as through a pipe: what was
+  # read is exactly the text of the shorter content.
+  printf() {
+    case "$1:$#:${PRINTF_CUT:-}" in
+      '%s:2:'?*|'%s\n:2:'?*)
+        case "$2" in *"$PRINTF_CUT"*) command printf '%s' "${2%%"$PRINTF_CUT"*}"; return 139 ;; esac ;;
+    esac
+    command printf "$@"
+  }
+  PRINTF_CUT=second
+  gitleaks_clean_cache_key 'first
+second'
+  gk_status=$?
+  PRINTF_CUT=
+  unset -f printf
+  check 'a key text whose writer died part way gives no key (not the shorter content key)' \
+    test "$gk_status:$GITLEAKS_CLEAN_CACHE_FILE" = 1:
+fi
+
+printf '%s passed, %s failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

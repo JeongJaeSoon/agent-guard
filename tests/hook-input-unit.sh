@@ -156,16 +156,16 @@ exit 0"
 check 'block mode returns 2 for a PII check killed by a signal' test "$(block_case 139)" = "returned 2
 exit 0"
 
-# The apply_patch body: a reader killed by a signal gives its status to the
-# caller, which judges it, instead of an empty patch to scan.
-extract_patch_added_lines() { cat; }
+# The apply_patch body: a reader that failed gives 255 to the caller, which
+# tells it from the lockfile filter's own 2, instead of an empty patch to scan.
+extract_patch_added_lines() { printf '%s' "$1"; }
 tool_patch_text() { printf '%s' "$patch_text"; return "$patch_status"; }
 patch_text='+line' patch_status=0
 content=$(tool_proposed_text '{}' apply_patch)
 check 'a patch read cleanly is extracted' test "$?|$content" = '0|+line'
 patch_text= patch_status=139
 content=$(tool_proposed_text '{}' apply_patch)
-check 'a patch reader killed by a signal returns its status' test "$?|$content" = '139|'
+check 'a patch reader killed by a signal returns 255' test "$?|$content" = '255|'
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

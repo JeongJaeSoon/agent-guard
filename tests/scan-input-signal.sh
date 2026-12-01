@@ -226,8 +226,8 @@ jq -nc --arg c "$long" --arg d "$CASE/w" --arg s scan-signal-long \
 long_status=$?
 check 'a command longer than the file size limit is a scan that did not run, under the policy' \
   test "$long_status" = 2
-check 'the hook says the scan did not run' \
-  err_has 'scanner infrastructure failed before it could verify the command'
+check 'the hook says the command was not checked and refuses it' \
+  err_has 'deny-bash-patterns scan failed; refusing to allow command'
 
 # No private file (mktemp -d fails, so there is no run directory): the
 # repository's staged text is not scanned through a pipe instead.

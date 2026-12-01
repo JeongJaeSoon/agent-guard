@@ -183,7 +183,7 @@ for host in claude codex; do
     reader= odd= n=1
     while [ "$n" -le "$total" ]; do
       run_hook "$host" hook-pre-tool "$CASE/$name" "$n" "$REPO" AGENT_GUARD_PII_HOOK_MODE=off
-      if said "proposed $label content died by a signal"; then
+      if said "proposed $label content could not be read"; then
         [ "$status" = 2 ] || odd="$odd $n:$status"
         reader=$n
       fi
@@ -210,7 +210,7 @@ for host in claude codex; do
     while [ "$n" -le "$total" ]; do
       run_hook "$host" "$sub" "$CASE/$name" "$n" "$REPO" AGENT_GUARD_PII_HOOK_MODE=block
       case "$status" in 0|2) ;; *) odd="$odd $n:$status" ;; esac
-      if said 'PII check died by a signal'; then
+      if said 'was not checked for PII'; then
         [ "$status" = 2 ] || odd="$odd $n:$status"
         [ -n "$pii_fork" ] || pii_fork=$n
       fi
@@ -223,7 +223,7 @@ for host in claude codex; do
       continue
     fi
     run_hook "$host" "$sub" "$CASE/$name" "$pii_fork" "$REPO" AGENT_GUARD_PII_HOOK_MODE=block AGENT_GUARD_INFRA_FAILURE_MODE=open
-    if [ "$status" = 0 ] && [ "$(jq -s length "$CASE/out" 2>/dev/null)" = 1 ] && grep -Fq 'PII check died' "$CASE/out"; then
+    if [ "$status" = 0 ] && [ "$(jq -s length "$CASE/out" 2>/dev/null)" = 1 ] && grep -Fq 'was not checked for PII' "$CASE/out"; then
       ok "$host $name: open policy gives one response that says the PII check did not run"
     else
       bad "$host $name: open policy, killed PII check (status $status)"

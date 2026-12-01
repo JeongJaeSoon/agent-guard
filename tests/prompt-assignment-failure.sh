@@ -38,10 +38,16 @@ exec "$REAL_AWK" "$@"
 SHIM
 chmod +x "$CASE/bin/awk"
 sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE/functions" \
-  frame_plaintext_leaf secretish_env_values prompt_has_secretish_assignment
+  frame_plaintext_leaf secretish_env_values prompt_has_secretish_assignment \
+  private_input rundir_temp_file private_writes_begin private_writes_end
 cat "$CASE/functions/frame_plaintext_leaf.sh" "$CASE/functions/secretish_env_values.sh" \
-  "$CASE/functions/prompt_has_secretish_assignment.sh" >"$CASE/probe.sh"
-printf '\nprompt_has_secretish_assignment "$1"\n' >>"$CASE/probe.sh"
+  "$CASE/functions/prompt_has_secretish_assignment.sh" "$CASE/functions/private_input.sh" \
+  "$CASE/functions/rundir_temp_file.sh" "$CASE/functions/private_writes_begin.sh" \
+  "$CASE/functions/private_writes_end.sh" >"$CASE/probe.sh"
+# The check reads its text from a private file of the hook's run directory.
+mkdir -m 700 "$CASE/run"
+printf '\nAGENT_GUARD_RUNDIR=%s AG_UMASK=$(umask)\nprompt_has_secretish_assignment "$1"\n' \
+  "$CASE/run" >>"$CASE/probe.sh"
 PATH="$CASE/bin:$PATH"
 export PATH
 pass=0 fail=0
