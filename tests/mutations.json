@@ -5166,6 +5166,15 @@
     ]
   },
   {
+    "id": "producer-signal-extract-failure-reads-finding",
+    "rule": "extract_added_lines: a failed extractor is a scan that could not run, not a finding",
+    "old": "    [ \"$eal_status\" -eq 0 ] || return 2\n    return 0\n",
+    "new": "    return \"$eal_status\"\n",
+    "tests": [
+      "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
     "id": "producer-signal-text-limit-ends-shell",
     "rule": "text_pipe: a file size limit fails the write instead of ending the hook",
     "old": "    trap '' XFSZ\n    { printf '%s\\n' \"$1\" >|\"$GREP_TEXT_FILE\"; } 2>/dev/null\n",

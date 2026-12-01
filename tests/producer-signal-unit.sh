@@ -14,7 +14,8 @@ trap 'rm -rf "$CASE"' 0 HUP INT TERM
 mkdir "$CASE/fn"
 sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" producer_signal_reset \
   producer_signal_mark producer_signal_seen text_pipe private_writes_begin private_writes_end \
-  rundir_temp_file gitleaks_clean_cache_store deny_path_cache_store deny_path_cache_complete || exit 1
+  rundir_temp_file gitleaks_clean_cache_store deny_path_cache_store deny_path_cache_complete \
+  extract_added_lines || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -122,6 +123,23 @@ long=$(awk 'BEGIN { for (i = 0; i < 600; i++) printf "word%d ", i }')
 got=$( (ulimit -f 1) 2>/dev/null && ulimit -f 1 2>/dev/null; text_pipe "$long" wc -l; echo alive)
 check 'a text over the file size limit fails the write, not the shell, and reaches the command' \
   test "$(printf '%s' "$got" | tr -d ' ' | tr '\n' :)" = '1:alive'
+
+# Added-line extraction through the private file: a failed extractor is a
+# scan that could not run (2), which the scan protocol never reads as a
+# finding (1).
+filter_lockfile_records() { cat "$2"; }
+new_call
+producer_signal_reset
+extract_added_records() { echo added; }
+check 'control: extracted lines reach the scan' test "$(extract_added_lines):$?" = added:0
+extract_added_records() { return 1; }
+extract_added_lines >/dev/null
+check 'an extractor that fails gives 2, not the finding status' test "$?" = 2
+check 'an extractor that fails without a signal leaves the check unmarked' unmarked
+extract_added_records() { sh -c 'kill -s SEGV $$'; }
+{ extract_added_lines >/dev/null; } 2>/dev/null
+check 'an extractor that dies by a signal gives 2' test "$?" = 2
+check 'an extractor that dies by a signal marks the check' marked
 
 # The clean-verdict cache: a marked check returns before any store step.
 gitleaks_hook_scan_dir() { : >"$CASE/store-reached"; return 1; }

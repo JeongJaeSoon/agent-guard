@@ -5995,7 +5995,9 @@ extract_added_lines() {
     fi
     { : >|"$eal_file"; } 2>/dev/null
     producer_signal_mark "$eal_status"
-    return
+    # A failure here is a scan that could not run (2), never a finding (1).
+    [ "$eal_status" -eq 0 ] || return 2
+    return 0
   fi
   extract_added_records | filter_lockfile_records
 }
