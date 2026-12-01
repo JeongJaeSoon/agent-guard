@@ -658,12 +658,13 @@ check "the same shape naming a protected path is still denied" [ "$?" -eq 2 ]
 # same status, on a miss, on a hit, and after another text took the memo.
 sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE/fn" \
   git_command_records git_command_records_to shell_command_words \
-  shell_command_words_to || exit 1
+  shell_command_words_to producer_signal_mark || exit 1
 memo_ok=$(
-  for f in git_command_records git_command_records_to shell_command_words shell_command_words_to; do
+  for f in git_command_records git_command_records_to shell_command_words shell_command_words_to producer_signal_mark; do
     # shellcheck disable=SC1090
     . "$CASE/fn/$f.sh"
   done
+  PRODUCER_SIGNAL_FILE=
   fs=$(printf '\034')
   nl='
 '
@@ -704,10 +705,11 @@ check "memoized tokenizers match the command substitution they replace" [ "$memo
 # A failed tokenizer run is not memoized: the next call runs it again, as the
 # separate command substitutions did.
 memo_retry=$(
-  for f in git_command_records git_command_records_to shell_command_words shell_command_words_to; do
+  for f in git_command_records git_command_records_to shell_command_words shell_command_words_to producer_signal_mark; do
     # shellcheck disable=SC1090
     . "$CASE/fn/$f.sh"
   done
+  PRODUCER_SIGNAL_FILE=
   awk() {
     if [ ! -e "$CASE/awk-failed-once" ]; then : >"$CASE/awk-failed-once"; return 2; fi
     command awk "$@"
@@ -715,12 +717,12 @@ memo_retry=$(
   rm -f "$CASE/awk-failed-once"
   git_command_records_to 'echo fresh-a'; first=$?
   git_command_records_to 'echo fresh-a'; second=$?
-  { [ "$first" -ne 0 ] && [ "$second" -eq 0 ] && [ "$GCR_OUT" = "$(printf '0echo\n0fresh-a')" ]; } \
+  { [ "$first" -eq 2 ] && [ "$second" -eq 0 ] && [ "$GCR_OUT" = "$(printf '0echo\n0fresh-a')" ]; } \
     || printf 'gcr failure memoized\n'
   rm -f "$CASE/awk-failed-once"
   shell_command_words_to 'echo fresh-b'; first=$?
   shell_command_words_to 'echo fresh-b'; second=$?
-  { [ "$first" -ne 0 ] && [ "$second" -eq 0 ] && [ "$SCW_OUT" = "$(printf 'echo\nfresh-b')" ]; } \
+  { [ "$first" -eq 2 ] && [ "$second" -eq 0 ] && [ "$SCW_OUT" = "$(printf 'echo\nfresh-b')" ]; } \
     || printf 'scw failure memoized\n'
   # A failure on another text leaves the kept answer's status alone.
   git_command_records_to 'echo kept-a'
