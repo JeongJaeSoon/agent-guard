@@ -93,6 +93,8 @@ const COMMANDS: &[Subcommand] = &[
             "--candidate",
             "--baseline-shell",
             "--candidate-shell",
+            "--baseline-env",
+            "--candidate-env",
             "--scanner",
             "--corpus",
             "--entry",

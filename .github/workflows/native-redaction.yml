@@ -91,6 +91,9 @@ jobs:
           cargo +1.85.1 clippy --manifest-path native/devtools/Cargo.toml --locked --all-targets -- -D warnings
           cargo +1.85.1 test --manifest-path native/devtools/Cargo.toml --locked
           cargo +1.85.1 build --release --locked --manifest-path native/devtools/Cargo.toml
+          cargo +1.85.1 fmt --manifest-path native/hook-core/Cargo.toml --check
+          cargo +1.85.1 clippy --manifest-path native/hook-core/Cargo.toml --locked --all-targets -- -D warnings
+          cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
       - name: Pin reference jq
         run: |
           curl -fL https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64 -o "$RUNNER_TEMP/jq"
