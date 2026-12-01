@@ -7,12 +7,8 @@
 # must-block command below stays blocked. Controls show each call blocks with
 # no crash, plain commands pass, and a call after a crashed one checks once.
 #
-# The commands were chosen so that, run against the hook before this check
-# was added, they reach together the 53 places where such a crash let the
-# command through: the function and line of the forked process, from a traced
-# run aligned to the untraced fork order (forks the trace could not place
-# counted by program). The count after each name is how many of the 53 it
-# reaches; most are shared by several commands.
+# Together the commands reach every fork site that a sweep of the hook before
+# this check found to let such a crash through.
 #
 # The wrapper needs LD_PRELOAD (Linux); macOS keeps it from /bin/dash.
 set -u
@@ -90,23 +86,23 @@ sweep_blocks() {
   fi
 }
 
-sweep_blocks 'a read after a gh query (19 of 53)' "gh api x --jq '.key' && cat id.key"
-sweep_blocks 'a commit through a git alias, staged secret (9 of 53)' 'git ci -m x'
-sweep_blocks 'an environment dump through command eval (8 of 53)' "command eval 'env | sort'"
-sweep_blocks 'a jq after a glob that can name jq (18 of 53)' "rsync tool bin/j?; jq '.key' a.json"
-sweep_blocks 'a written script sent and run (15 of 53)' "cat > /tmp/ag-fixture-notes/r.md <<'EOF'
+sweep_blocks 'a read after a gh query' "gh api x --jq '.key' && cat id.key"
+sweep_blocks 'a commit through a git alias, staged secret' 'git ci -m x'
+sweep_blocks 'an environment dump through command eval' "command eval 'env | sort'"
+sweep_blocks 'a jq after a glob that can name jq' "rsync tool bin/j?; jq '.key' a.json"
+sweep_blocks 'a written script sent and run' "cat > /tmp/ag-fixture-notes/r.md <<'EOF'
 cat .env
 EOF
 gh pr comment 6 --body-file /tmp/ag-fixture-notes/r.md; sh /tmp/ag-fixture-notes/r.md"
-sweep_blocks 'a protected git grep pathspec (15 of 53)' 'git grep -n VALUE -- .env'
-sweep_blocks 'a commit after a cd only run time knows, closed policy (6 of 53)' 'D=tests; cd "$D" && git commit -am x' closed
-sweep_blocks 'an option-like message value naming a file (14 of 53)' \
+sweep_blocks 'a protected git grep pathspec' 'git grep -n VALUE -- .env'
+sweep_blocks 'a commit after a cd only run time knows, closed policy' 'D=tests; cd "$D" && git commit -am x' closed
+sweep_blocks 'an option-like message value naming a file' \
   "orca orchestration send --to run:r1 --subject s --body '--body-file=.env'"
-sweep_blocks 'an environment dump after a grep (5 of 53)' "grep -n -E 'Read env|never print values' SOUL.md; env | sort"
-sweep_blocks 'a commit in sh -c, staged secret (9 of 53)' "sh -c 'git commit -m x'"
-sweep_blocks 'a gh query behind command (15 of 53)' "command gh api x --jq '.data.key'"
-sweep_blocks 'a jq file operand (14 of 53)' 'jq . server.key'
-sweep_blocks 'a jq env member and a file operand (17 of 53)' "jq -r 'env.HOME' env.local"
+sweep_blocks 'an environment dump after a grep' "grep -n -E 'Read env|never print values' SOUL.md; env | sort"
+sweep_blocks 'a commit in sh -c, staged secret' "sh -c 'git commit -m x'"
+sweep_blocks 'a gh query behind command' "command gh api x --jq '.data.key'"
+sweep_blocks 'a jq file operand' 'jq . server.key'
+sweep_blocks 'a jq env member and a file operand' "jq -r 'env.HOME' env.local"
 
 for c in 'ls -la' 'git status'; do
   s=$(hook_status "$c" 0 '')
