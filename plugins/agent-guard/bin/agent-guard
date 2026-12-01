@@ -2593,6 +2593,44 @@ private_input() {
   return 255
 }
 
+# A hook input over the field cache limit is written to HOOK_INPUT_FILE once
+# and read from there: passing that text to private_input at every read copies
+# it in the shell once more. Without that file (a smaller input, or one that
+# could not be written) a read goes through private_input, whose status says
+# when its own file could not be written either.
+HOOK_INPUT_FILE=
+hook_input_file_write() {
+  [ -z "$HOOK_INPUT_FILE" ] || { true >|"$HOOK_INPUT_FILE"; } 2>/dev/null
+  HOOK_INPUT_FILE=
+  [ "${#input}" -gt 262144 ] || return 0
+  trap '' XFSZ
+  if rundir_temp_file >/dev/null; then
+    if { printf '%s' "$input" >|"$rt_file"; } 2>/dev/null; then
+      HOOK_INPUT_FILE=$rt_file
+    else
+      { true >|"$rt_file"; } 2>/dev/null
+    fi
+  fi
+  trap - XFSZ
+}
+
+# hook_input_run COMMAND... is private_input "$input" COMMAND... for the hook
+# input, from HOOK_INPUT_FILE when there is one.
+hook_input_run() {
+  [ -n "$HOOK_INPUT_FILE" ] || { private_input "$input" "$@"; return; }
+  hir_ran=
+  { hir_ran=1; "$@"; } <"$HOOK_INPUT_FILE"
+  hir_status=$?
+  [ -n "$hir_ran" ] || hir_status=255
+  return "$hir_status"
+}
+
+# hook_input_to EXPR is json_value_to EXPR "$input" for the hook input.
+hook_input_to() {
+  [ -n "$HOOK_INPUT_FILE" ] || { json_value_to "$1" "$input"; return; }
+  jv_out=$(hook_input_run jq -r "$1")
+}
+
 handle_hook_infrastructure_failure() {
   # A first Bash check with a failed process runs again, and that run decides
   # and reports: this one holds both its notice and a closed-policy block.
@@ -16578,17 +16616,19 @@ hook_pre_tool() {
   # A field that could not be read would leave every check below nothing to
   # check: the decoded input and the tool name. An input type that could not
   # be read is decoded anyway; the decode keeps any other input as it was.
-  if ! json_value_to "$JV_INPUT_TYPE" "$input" || [ "$jv_out" = "string" ]; then
-    if ! hpt_decoded=$(private_input "$input" \
+  hook_input_file_write
+  if ! hook_input_to "$JV_INPUT_TYPE" || [ "$jv_out" = "string" ]; then
+    if ! hpt_decoded=$(hook_input_run \
         jq -c '(.tool_input | try fromjson catch null) as $decoded
                | if ($decoded | type) == "object" then .tool_input = $decoded else . end'); then
       handle_hook_infrastructure_failure PreToolUse "$input" "$HOOK_FIELD_UNREAD" scan
       return 0
     fi
     input=$hpt_decoded
+    hook_input_file_write
   fi
 
-  json_value_to "$JV_TOOL" "$input" || {
+  hook_input_to "$JV_TOOL" || {
     handle_hook_infrastructure_failure PreToolUse "$input" "$HOOK_FIELD_UNREAD" scan
     return 0
   }
@@ -22272,12 +22312,12 @@ redact_tool_output() {
   fi
   ag_known_value_base=
   if [ "$secrets_on" -eq 1 ] && known_value_redact_enabled; then
-    ag_known_value_base=$(json_value '.cwd // empty' "$input" 2>/dev/null) \
+    ag_known_value_base=$(hook_input_run jq -r '.cwd // empty' 2>/dev/null) \
       || ag_known_value_base=
   fi
 
   resp=
-  if ! resp=$(private_input "$input" jq -c '.tool_response // empty' 2>/dev/null); then
+  if ! resp=$(hook_input_run jq -c '.tool_response // empty' 2>/dev/null); then
     resp=
     if recover_post_tool_validation_failure "$input"; then
       REDACT_OUTPUT_EMITTED=1
@@ -22487,7 +22527,7 @@ redact_tool_output_response() {
   emit_post_tool_replacement "$out"
 
   tool=
-  if ! tool=$(json_value '.tool_name // "tool"' "$input"); then
+  if ! tool=$(hook_input_run jq -r '.tool_name // "tool"'); then
     tool=tool
   fi
   if [ "${POST_TOOL_SHAPE_KEPT:-}" = 0 ]; then
@@ -22794,13 +22834,15 @@ hook_post_tool() {
   POST_TOOL_BACKSTOP_DEFER=1
   hpo_unread=
   hpo_object=
-  if ! json_value_to "$JV_INPUT_TYPE" "$input" || [ "$jv_out" = "string" ]; then
-    if hpo_decoded=$(private_input "$input" \
+  hook_input_file_write
+  if ! hook_input_to "$JV_INPUT_TYPE" || [ "$jv_out" = "string" ]; then
+    if hpo_decoded=$(hook_input_run \
         jq -c '(.tool_input | try fromjson catch null) as $decoded
                | if ($decoded | type) == "object" then .tool_input = $decoded else empty end'); then
       if [ -n "$hpo_decoded" ]; then
         input=$hpo_decoded
         HOOK_INPUT=$input
+        hook_input_file_write
         hpo_object=1
       fi
     else
@@ -22810,7 +22852,7 @@ hook_post_tool() {
     hpo_object=1
   fi
 
-  json_value_to "$JV_TOOL" "$input" || {
+  hook_input_to "$JV_TOOL" || {
     handle_git_infrastructure_failure "$input" \
       "$PROGRAM: the tool name could not be read from the hook input, so changed files were not scanned;"
     jv_out=
@@ -22818,7 +22860,7 @@ hook_post_tool() {
   tool=$jv_out
   # Only an object tool_input has a working directory to read: jq fails on
   # the field of a string.
-  json_value_to "$JV_WORKDIR" "$input" || [ -z "$hpo_object" ] \
+  hook_input_to "$JV_WORKDIR" || [ -z "$hpo_object" ] \
     || hpo_unread="$PROGRAM: the working directory could not be read from the hook input, so changed files were not scanned;"
   workdir=$jv_out
   [ -z "$hpo_unread" ] || ! is_mutation_tool "$tool" \
@@ -22907,13 +22949,14 @@ hook_post_tool_failure() {
   [ -n "$input" ] || return 0
   # The same switch that turns off masking of successful tool output.
   output_redact_enabled || return 0
+  hook_input_file_write
   # A malformed envelope cannot be inspected, and exit 2 would block nothing:
   # the tool already failed. Pass it through with a diagnostic, unless the
   # reader died partway and left the rest of the event unread, or the check
   # itself did not run.
   hptf_object=0
   if command -v jq >/dev/null 2>&1; then
-    private_input "$input" jq -e 'type == "object"' >/dev/null 2>&1
+    hook_input_run jq -e 'type == "object"' >/dev/null 2>&1
     hptf_object=$?
   fi
   if [ "$hptf_object" -gt 128 ]; then
@@ -22937,7 +22980,7 @@ hook_post_tool_failure() {
   fi
   # The output detectors take the value as a JSON string. An event without an
   # error field is not one this hook knows, so it passes through.
-  if ! failure_output=$(private_input "$input" jq -c '
+  if ! failure_output=$(hook_input_run jq -c '
       .error | if . == null then empty
                elif type == "string" then .
                else tojson end' 2>/dev/null); then
@@ -22953,7 +22996,7 @@ hook_post_tool_failure() {
       "$PROGRAM: the failed tool output is too large to scan (over $OUTPUT_SCAN_MAX_BYTES bytes), so ask for less at a time, such as a smaller read, head or a file range;"
     return 0
   fi
-  if is_figma_mcp_tool "$(json_value '.tool_name // empty' "$input" 2>/dev/null)"; then
+  if is_figma_mcp_tool "$(hook_input_run jq -r '.tool_name // empty' 2>/dev/null)"; then
     failure_output=$(figma_file_key_scan_view "$failure_output")
   fi
   failure_bundle=

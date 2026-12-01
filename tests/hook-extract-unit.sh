@@ -23,7 +23,8 @@ sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" private_input
   gitleaks_clean_cache_key gitleaks_clean_cache_hasher gitleaks_clean_cache_hash \
   gitleaks_clean_cache_sums text_pipe producer_signal_mark hook_post_tool hook_pre_tool \
   handle_git_infrastructure_failure block_failed_output_rewrite finish_post_tool_output \
-  rewrite_current_response_conservatively || exit 1
+  rewrite_current_response_conservatively json_value_to hook_input_file_write hook_input_run \
+  hook_input_to || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -73,6 +74,36 @@ check 'a file size limit of 0 fails the private file, not the shell (255)' test 
 out=$(AGENT_GUARD_RUNDIR=$CASE/missing json_value '.a' '{"a":"x"}')
 check 'an uncached field with no private file keeps its value and says it was not read (255)' \
   test "$?|$out" = '255|x'
+
+# --- hook_input_file_write: a hook input past the field cache ----------------
+JV_TOOL=.tool_name
+big=$(awk 'BEGIN { printf "{\"tool_name\":\"Bash\",\"tool_response\":\""; for (i = 0; i < 70000; i++) printf "abcd"; printf "\"}" }')
+input=$big HOOK_INPUT_FILE=
+hook_input_file_write
+check 'a hook input over the field cache limit is written to one private file' \
+  sh -c '[ -n "$1" ] && [ "$(wc -c <"$1" | tr -d " ")" = "$2" ]' _ "$HOOK_INPUT_FILE" "${#big}"
+out=$(AGENT_GUARD_RUNDIR=$CASE/missing; hook_input_run jq -r .tool_name)
+check 'its fields are read from that file, with no private file per read' test "$?|$out" = '0|Bash'
+out=$(AGENT_GUARD_RUNDIR=$CASE/missing; hook_input_to "$JV_TOOL"; printf '%s|%s' "$?" "$jv_out")
+check 'a field read into jv_out comes from that file too' test "$out" = '0|Bash'
+out=$(mv "$HOOK_INPUT_FILE" "$CASE/moved"; hook_input_run jq -r .tool_name 2>/dev/null; echo ":$?")
+mv "$CASE/moved" "$HOOK_INPUT_FILE"
+check 'a hook input file that cannot be opened again says the read did not run (255)' test "$out" = ':255'
+old=$HOOK_INPUT_FILE
+input='{"tool_name":"Read"}'
+hook_input_file_write
+check 'a smaller input empties the old file and is read through private_input' \
+  sh -c '[ -z "$1" ] && [ ! -s "$2" ]' _ "$HOOK_INPUT_FILE" "$old"
+out=$(input=$big AGENT_GUARD_RUNDIR=$CASE/missing; hook_input_file_write; hook_input_to "$JV_TOOL"
+  printf '%s|%s|%s' "$?" "$jv_out" "$HOOK_INPUT_FILE")
+check 'a large input that could not be written is read through private_input, which says so (255)' \
+  test "$out" = '255|Bash|'
+got=$( (ulimit -f 1) 2>/dev/null && ulimit -f 1 2>/dev/null; input=$big; hook_input_file_write
+  printf '%s:' "$HOOK_INPUT_FILE"; hook_input_run jq -r .tool_name; echo ":alive:$?")
+check 'a hook input over the file size limit fails the write, not the shell, and is not read from a file' \
+  test "$(printf '%s' "$got" | tr -d '\n')" = ':Bash:alive:255'
+check 'a hook input that could not be written leaves no copy' emptied
+input= HOOK_INPUT_FILE=
 
 # --- extract_patch_added_lines -----------------------------------------------
 AWK_LOCKFILE_KIND='function lockfile_kind(p) { return "n" }'
@@ -331,6 +362,29 @@ fresh
 (hook_pre_tool)
 check 'an input type that could not be read is decoded anyway and the tool is still checked' \
   test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|decoded|read checked|'
+
+# --- the hook, with a large input -------------------------------------------
+# The real hook: an input past the field cache is written once, and written
+# again once its string tool_input is decoded, so the working directory is
+# read from the decoded input. A file size limit leaves no file to write: the
+# changed files were not scanned, and the closed policy holds the call.
+R=$CASE/repo
+mkdir "$R" "$CASE/home" && git -C "$R" init -q . && printf 'plain\n' >"$R/w.txt"
+jq -nc --arg d "$R" '{hook_event_name:"PostToolUse",tool_name:"Write",
+    tool_input:({file_path:($d + "/w.txt"),content:"plain",cwd:$d} | tojson),
+    tool_response:{content:([range(300000)] | map("a") | add)},cwd:$d}' >"$CASE/big-write.json"
+real_hook() {
+  (cd "$R" && unset AGENT_GUARD_INFRA_FAILURE_MODE && env "$@" HOME="$CASE/home" AGENT_GUARD_LOG_MODE=off \
+    AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_HOOK_HOST=claude \
+    AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks" \
+    sh "$SOURCE" hook-post-tool <"$CASE/big-write.json" >"$CASE/o" 2>"$CASE/e")
+}
+real_hook
+check 'a large Write whose string tool_input decodes reads its working directory from the decoded input' \
+  sh -c '[ "$1" = 0 ] && ! grep -q "could not be" "$2"' _ "$?" "$CASE/e"
+(ulimit -f 1) 2>/dev/null && (ulimit -f 100; real_hook AGENT_GUARD_INFRA_FAILURE_MODE=closed)
+check 'a large input that cannot be written to a private file follows the closed policy' \
+  sh -c '[ "$1" = 2 ] && grep -q "changed files were not scanned" "$2" && ! grep -q aaaa "$3"' _ "$?" "$CASE/e" "$CASE/o"
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
