@@ -3224,9 +3224,11 @@ text_pipe() {
 # that could not run. A command's own 2 (jq's for text that is not JSON) stays
 # apart from it.
 private_input() {
+  # A file size limit would end this shell, not fail a write: the allocator
+  # writes too.
+  trap '' XFSZ
   if rundir_temp_file >/dev/null; then
     pi_file=$rt_file
-    trap '' XFSZ
     { printf '%s' "$1" >|"$pi_file"; } 2>/dev/null
     pi_status=$?
     trap - XFSZ
@@ -3243,6 +3245,7 @@ private_input() {
     fi
     { : >|"$pi_file"; } 2>/dev/null
   fi
+  trap - XFSZ
   pi_text=$1
   shift
   printf '%s' "$pi_text" | "$@"
@@ -4270,15 +4273,13 @@ check_pii_hook_input() {
   need_cmd jq
 
   case "$tool" in
-    # Text that could not be read was not checked (2); apply_patch's lockfile
-    # filter gives 2 as its own result.
+    # Text that could not be read was not checked (2).
     Write|Edit|MultiEdit|NotebookEdit)
       content=$(tool_proposed_text "$input" "$tool") || return 2
       block_on_pii_text "proposed $tool content" "$content"
       ;;
     apply_patch)
-      content=$(tool_proposed_text "$input" "$tool")
-      case $? in 0|2) ;; *) return 2 ;; esac
+      content=$(tool_proposed_text "$input" "$tool") || return 2
       block_on_pii_text "proposed apply_patch added lines" "$content"
       ;;
     Bash)
@@ -5492,8 +5493,9 @@ extract_added_records() {
 }
 # Extract the lines the Codex apply_patch envelope or unified diff $1 adds.
 # The patch and awk's records go through this run's private files: a pipe's
-# reader takes a writer that died for a patch that adds nothing. A failure
-# before the lockfile filter gives 255, apart from the filter's own 2.
+# reader takes a writer that died for a patch that adds nothing. Any failure
+# gives 255: patch records carry fragment kinds, which the lockfile filter
+# never finds incomplete, so a 2 from it too is a read that did not run.
 extract_patch_added_lines() {
   rundir_temp_file >/dev/null || return 255
   epal_in=$rt_file
@@ -5506,8 +5508,7 @@ extract_patch_added_lines() {
   trap - XFSZ
   { : >|"$epal_in"; } 2>/dev/null
   if [ "$epal_status" -eq 0 ]; then
-    filter_lockfile_records '' "$epal_out"
-    epal_status=$?
+    filter_lockfile_records '' "$epal_out" || epal_status=255
   else
     epal_status=255
   fi
@@ -17599,17 +17600,12 @@ scan_proposed_write() {
     Write|Edit|MultiEdit|NotebookEdit|apply_patch) ;;
     *) return 0 ;;
   esac
-  content=$(tool_proposed_text "$input" "$tool")
-  # Content that could not be read would scan clean. The only status that is
-  # the extractor's own result is apply_patch's lockfile filter's 2.
-  case "$tool:$?" in
-    *:0|apply_patch:2) ;;
-    *)
-      handle_hook_infrastructure_failure "${HOOK_EVENT:-PreToolUse}" "${HOOK_INPUT:-}" \
-        "$PROGRAM: the proposed $tool content could not be read;" scan
-      return 0
-      ;;
-  esac
+  # Content that could not be read would scan clean.
+  if ! content=$(tool_proposed_text "$input" "$tool"); then
+    handle_hook_infrastructure_failure "${HOOK_EVENT:-PreToolUse}" "${HOOK_INPUT:-}" \
+      "$PROGRAM: the proposed $tool content could not be read;" scan
+    return 0
+  fi
   case "$tool" in
     apply_patch)
       scan_text_direct "proposed apply_patch added lines" "$content" ;;
@@ -23730,7 +23726,9 @@ scan_write_target_path() {
   [ -n "$target" ] || return 0
   # Resolve first: a symlink parked in an ignored directory must not launder
   # its target, and a link to a device or fifo must not become a blocking read.
-  target=$(resolve_path "$(normalize_path "$target")")
+  # A path that could not be worked out would read as no file to scan.
+  target=$(normalize_path "$target") || return "$SCAN_STATUS_UNAVAILABLE"
+  target=$(resolve_path "$target") || return "$SCAN_STATUS_UNAVAILABLE"
   [ -f "$target" ] || return 0
   git_backstop_covers_path "$target" "$scanned_root" && return 0
 
@@ -23932,21 +23930,22 @@ hook_post_tool() {
   # git backstop nor the direct scan. Only an object is substituted, matching
   # PreToolUse: a string that decodes to an array/scalar, or to nothing, is left
   # alone so the generic string-leaf scanners still see it.
+  # An input type or a decode that could not be read leaves the input as it
+  # was: the checks below read its fields and say so when they cannot. The
+  # changed-file backstops need the tool name, which follows their policy; the
+  # output is still checked below.
   json_value_to "$JV_INPUT_TYPE" "$input"
-  if [ "$jv_out" = "string" ]; then
-    if ! hpo_decoded=$(private_input "$input" \
-        jq -c '(.tool_input | try fromjson catch null) as $decoded
-               | if ($decoded | type) == "object" then .tool_input = $decoded else . end'); then
-      handle_hook_infrastructure_failure PostToolUse "$input" "$HOOK_FIELD_UNREAD" scan
-      return 0
-    fi
+  if [ "$jv_out" = "string" ] && hpo_decoded=$(private_input "$input" \
+      jq -c '(.tool_input | try fromjson catch null) as $decoded
+             | if ($decoded | type) == "object" then .tool_input = $decoded else . end'); then
     input=$hpo_decoded
     HOOK_INPUT=$input
   fi
 
+  hpo_unread="$PROGRAM: the tool name could not be read from the hook input, so changed files were not scanned;"
   json_value_to "$JV_TOOL" "$input" || {
-    handle_hook_infrastructure_failure PostToolUse "$input" "$HOOK_FIELD_UNREAD" scan
-    return 0
+    handle_git_infrastructure_failure "$input" "$hpo_unread"
+    jv_out=
   }
   tool=$jv_out
   json_value_to "$JV_WORKDIR" "$input"

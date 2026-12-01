@@ -5304,8 +5304,8 @@
   {
     "id": "scan-proposed-write-signal-ignored",
     "rule": "scan_proposed_write: content that could not be read follows the scan policy",
-    "old": "    *:0|apply_patch:2) ;;\n    *)\n      handle_hook_infrastructure_failure",
-    "new": "    *) ;;\n    *)\n      handle_hook_infrastructure_failure",
+    "old": "  if ! content=$(tool_proposed_text \"$input\" \"$tool\"); then\n",
+    "new": "  content=$(tool_proposed_text \"$input\" \"$tool\"); if false; then\n",
     "tests": [
       "tests/hook-extract-unit.sh"
     ]
@@ -5412,19 +5412,10 @@
     ]
   },
   {
-    "id": "scan-proposed-write-filter-status",
-    "rule": "scan_proposed_write: only the apply_patch lockfile filter gives a 2 of its own",
-    "old": "    *:0|apply_patch:2) ;;\n",
-    "new": "    *:0|*:2) ;;\n",
-    "tests": [
-      "tests/hook-extract-unit.sh"
-    ]
-  },
-  {
     "id": "check-pii-content-unread",
     "rule": "check_pii_hook_input: proposed content that could not be read was not checked",
-    "old": "      content=$(tool_proposed_text \"$input\" \"$tool\") || return 2\n",
-    "new": "      content=$(tool_proposed_text \"$input\" \"$tool\")\n",
+    "old": "      content=$(tool_proposed_text \"$input\" \"$tool\") || return 2\n      block_on_pii_text \"proposed $tool content\"",
+    "new": "      content=$(tool_proposed_text \"$input\" \"$tool\")\n      block_on_pii_text \"proposed $tool content\"",
     "tests": [
       "tests/hook-extract-unit.sh"
     ]
@@ -5432,8 +5423,8 @@
   {
     "id": "check-pii-patch-unread",
     "rule": "check_pii_hook_input: apply_patch lines that could not be read were not checked",
-    "old": "      case $? in 0|2) ;; *) return 2 ;; esac\n",
-    "new": "",
+    "old": "      content=$(tool_proposed_text \"$input\" \"$tool\") || return 2\n      block_on_pii_text \"proposed apply_patch added lines\"",
+    "new": "      content=$(tool_proposed_text \"$input\" \"$tool\")\n      block_on_pii_text \"proposed apply_patch added lines\"",
     "tests": [
       "tests/hook-extract-unit.sh"
     ]
@@ -5544,19 +5535,10 @@
     ]
   },
   {
-    "id": "post-tool-decode-unread",
-    "rule": "hook_post_tool: a string tool_input that could not be decoded follows the scan policy",
-    "old": "      handle_hook_infrastructure_failure PostToolUse \"$input\" \"$HOOK_FIELD_UNREAD\" scan\n      return 0\n    fi\n    input=$hpo_decoded\n",
-    "new": "      :\n    fi\n    input=$hpo_decoded\n",
-    "tests": [
-      "tests/hook-extract-signal.sh"
-    ]
-  },
-  {
     "id": "post-tool-name-unread",
-    "rule": "hook_post_tool: a tool name that could not be read follows the scan policy",
-    "old": "  json_value_to \"$JV_TOOL\" \"$input\" || {\n    handle_hook_infrastructure_failure PostToolUse \"$input\" \"$HOOK_FIELD_UNREAD\" scan\n    return 0\n  }\n",
-    "new": "  json_value_to \"$JV_TOOL\" \"$input\"\n",
+    "rule": "hook_post_tool: a tool name that could not be read follows the policy for the changed-file backstops, and the output is still masked",
+    "old": "  json_value_to \"$JV_TOOL\" \"$input\" || {\n    handle_git_infrastructure_failure \"$input\" \"$hpo_unread\"\n",
+    "new": "  json_value_to \"$JV_TOOL\" \"$input\" || {\n    : \"$input\" \"$hpo_unread\"\n",
     "tests": [
       "tests/hook-extract-signal.sh"
     ]
@@ -5685,6 +5667,42 @@
     "new": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null)\n",
     "tests": [
       "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "extract-patch-filter-status",
+    "rule": "extract_patch_added_lines: a lockfile filter that failed on patch records is a read that did not run",
+    "old": "    filter_lockfile_records '' \"$epal_out\" || epal_status=255\n",
+    "new": "    filter_lockfile_records '' \"$epal_out\"; epal_status=$?\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "private-input-xfsz-alloc",
+    "rule": "private_input: a file size limit fails the private file and its allocation, never the shell",
+    "old": "  # A file size limit would end this shell, not fail a write: the allocator\n  # writes too.\n  trap '' XFSZ\n",
+    "new": "",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "write-target-normalize-unread",
+    "rule": "scan_write_target_path: a written path that could not be normalized is a scan that did not run, never no file",
+    "old": "  target=$(normalize_path \"$target\") || return \"$SCAN_STATUS_UNAVAILABLE\"\n",
+    "new": "  target=$(normalize_path \"$target\")\n",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "write-target-resolve-unread",
+    "rule": "scan_write_target_path: a written path that could not be resolved is a scan that did not run, never no file",
+    "old": "  target=$(resolve_path \"$target\") || return \"$SCAN_STATUS_UNAVAILABLE\"\n",
+    "new": "  target=$(resolve_path \"$target\")\n",
+    "tests": [
+      "tests/hook-extract-signal.sh"
     ]
   }
 ]

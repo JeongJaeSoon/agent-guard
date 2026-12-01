@@ -58,6 +58,9 @@ check 'a text that could not be written leaves no copy' test "$?" = 0
 # --- json_value, past the field cache ----------------------------------------
 out=$(json_value '.a' '{"a":"x"}')
 check 'an uncached field is read from the private file' test "$?|$out" = '0|x'
+got=$( (ulimit -f 0) 2>/dev/null && ulimit -f 0 2>/dev/null; private_input x cat; echo ":alive:$?")
+# bash as sh may print a failed write later; the status is what callers read.
+check 'a file size limit of 0 fails the private file, not the shell (255)' test "${got##*:alive:}" = 255
 out=$(AGENT_GUARD_RUNDIR=$CASE/missing json_value '.a' '{"a":"x"}')
 check 'an uncached field with no private file keeps its value and says it was not read (255)' \
   test "$?|$out" = '255|x'
@@ -72,7 +75,8 @@ patch='*** Begin Patch
 out=$(extract_patch_added_lines "$patch")
 check 'a patch gives the lines it adds' test "$?|$out" = '0|one'
 out=$(filter_status=2 extract_patch_added_lines "$patch")
-check "the lockfile filter's own 2 stands" test "$?|$out" = '2|one'
+check 'a lockfile filter that failed (2) gives 255: patch records are never incomplete' \
+  test "$?" = 255
 out=$(AGENT_GUARD_RUNDIR=$CASE/missing extract_patch_added_lines "$patch")
 check 'with no private file the added lines were not read (255)' test "$?|$out" = '255|'
 out=$(extract_patch_added_records() { return 139; }; extract_patch_added_lines "$patch")
@@ -86,7 +90,7 @@ scan_text_direct() { echo scanned >>"$CASE/info"; }
 scan_file_text_direct() { echo scanned >>"$CASE/info"; }
 scan_file_fragment_direct() { echo scanned >>"$CASE/info"; }
 block_on_scan_status() { :; }
-for c in Write:0:scan MultiEdit:0:scan apply_patch:0:scan apply_patch:2:scan Write:5:policy \
+for c in Write:0:scan MultiEdit:0:scan apply_patch:0:scan apply_patch:2:policy Write:5:policy \
     NotebookEdit:255:policy MultiEdit:2:policy apply_patch:255:policy apply_patch:139:policy; do
   tool=${c%%:*} rest=${c#*:}
   tpt_status=${rest%%:*} want=${rest#*:}
@@ -107,7 +111,7 @@ block_on_pii_text() { echo "pii $1" >>"$CASE/info"; }
 private_input() { printf 'text'; return "$pi_status"; }
 json_value() { printf 'text'; return "$jv_status"; }
 pi_status=0 jv_status=0
-for c in Write:0:check Write:5:2 apply_patch:2:check apply_patch:255:2 apply_patch:139:2; do
+for c in Write:0:check Write:5:2 apply_patch:2:2 apply_patch:255:2 apply_patch:139:2; do
   tool=${c%%:*} rest=${c#*:}
   tpt_status=${rest%%:*} want=${rest#*:}
   fresh

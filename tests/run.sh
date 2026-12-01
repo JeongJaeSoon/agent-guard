@@ -6522,7 +6522,7 @@ if in_shard 4; then
 run_expect 0 "scanner report validation stays fail-closed" sh "$ROOT/tests/scanner-report.sh"
 run_expect 0 "a hook field reader reads from a private file, and one that did not finish follows the policy" \
   sh "$ROOT/tests/hook-extract-unit.sh"
-# Linux only, and about 2 minutes there: every forked process of 30 hook calls
+# Linux only, and about 2 minutes there: every forked process of 34 hook calls
 # is killed in turn. This partition runs alone on Linux and has room.
 run_expect 0 "no killed process of a hook call lets it through unchecked, for Claude and Codex" \
   sh "$ROOT/tests/hook-extract-signal.sh"

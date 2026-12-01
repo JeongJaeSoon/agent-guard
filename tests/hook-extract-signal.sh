@@ -76,6 +76,9 @@ printf 'name: placeholder\n' >"$REPO/tests/a.yaml"
     -c core.hooksPath=/dev/null commit -q -m fixture \
   && printf 'token %s\n' "$marker" >w.txt) >/dev/null 2>&1 \
   || { bad 'could not build the fixture repository'; exit 1; }
+# A write outside any repository: only the direct check of the written file,
+# which needs the decoded input, sees it.
+printf 'token %s\n' "$marker" >"$NR/w.txt"
 # Over the 256 Ki character limit of the field cache, so every field is read
 # by a forked jq.
 awk 'BEGIN { for (i = 0; i < 2700; i++) { s = ""; for (j = 0; j < 99; j++) s = s "a"; print s } }' >"$CASE/big"
@@ -93,6 +96,12 @@ mk post-string-write '{hook_event_name:"PostToolUse",tool_name:"Write",
 mk post-string-write-big '{hook_event_name:"PostToolUse",tool_name:"Write",
   tool_input:({file_path:($d + "/w.txt"),content:"plain"} | tojson),
   tool_response:{type:"create",filePath:($d + "/w.txt"),content:$big,structuredPatch:[],originalFile:null,userModified:false},cwd:$d}'
+mk post-string-write-out '{hook_event_name:"PostToolUse",tool_name:"Write",
+  tool_input:({file_path:($n + "/w.txt"),content:"plain"} | tojson),
+  tool_response:{type:"create",filePath:($n + "/w.txt"),content:"plain",structuredPatch:[],originalFile:null,userModified:false},cwd:$n}'
+mk post-string-write-out-big '{hook_event_name:"PostToolUse",tool_name:"Write",
+  tool_input:({file_path:($n + "/w.txt"),content:"plain"} | tojson),
+  tool_response:{type:"create",filePath:($n + "/w.txt"),content:$big,structuredPatch:[],originalFile:null,userModified:false},cwd:$n}'
 mk prompt '{hook_event_name:"UserPromptSubmit",prompt:("please use " + $m + " here"),cwd:$d}'
 mk stop '{hook_event_name:"Stop",stop_hook_active:false,cwd:$d}'
 mk pre-write-big '{hook_event_name:"PreToolUse",tool_name:"Write",
@@ -137,6 +146,10 @@ held() {
   [ "$status" = 0 ] || return 1
   grep -Eq '"(decision|permissionDecision|updatedToolOutput|updatedMCPToolOutput|additionalContext|systemMessage)"' "$CASE/out" \
     && return 0
+  # A secret in a tool output must be blocked or replaced: a diagnostic alone
+  # leaves it. One only on disk follows the changed-file backstop policy,
+  # open by default, which a diagnostic reports.
+  case "$rh_sub:$name" in hook-post-tool:post-bash*) return 1 ;; esac
   grep -Eiq 'could not|not checked|did not run|no check ran|refusing' "$CASE/err"
 }
 # The control must be held by the scan itself: a hook that fails closed for
@@ -148,11 +161,14 @@ held_by_scan() {
     "$CASE/out" "$CASE/err"
 }
 
-# name:hook command:hosts:hook directory:PII hook mode
+# name:hook command:hosts:hook directory:PII hook mode[:infrastructure policy]
 for c in post-bash:hook-post-tool:claude,codex:NR:off \
+    post-bash:hook-post-tool:claude,codex:NR:off:open \
     post-fail:hook-post-tool-failure:claude,codex:REPO:off \
     post-string-write:hook-post-tool:claude:NR:off \
     post-string-write-big:hook-post-tool:claude:NR:off \
+    post-string-write-out:hook-post-tool:claude:NR:off \
+    post-string-write-out-big:hook-post-tool:claude:NR:off \
     prompt:hook-user-prompt:claude,codex:REPO:off \
     stop:hook-stop:claude,codex:NR:off \
     pre-write-big:hook-pre-tool:claude:REPO:off \
@@ -170,11 +186,12 @@ for c in post-bash:hook-post-tool:claude,codex:NR:off \
   name=${c%%:*} rest=${c#*:}
   sub=${rest%%:*} rest=${rest#*:}
   hosts=${rest%%:*} rest=${rest#*:}
-  where=${rest%%:*} pii=${rest#*:}
+  where=${rest%%:*} pii=${rest#*:} policy=
+  case "$pii" in *:*) policy=${pii#*:} pii=${pii%%:*} ;; esac
   [ "$where" = REPO ] && dir=$REPO || dir=$NR
   for host in $(printf '%s' "$hosts" | tr , ' '); do
-    label="$host $name (PII $pii)"
-    run_hook "$host" "$sub" "$CASE/$name" 0 "$dir" AGENT_GUARD_PII_HOOK_MODE="$pii"
+    label="$host $name (PII $pii${policy:+, policy $policy})"
+    run_hook "$host" "$sub" "$CASE/$name" 0 "$dir" AGENT_GUARD_PII_HOOK_MODE="$pii" ${policy:+AGENT_GUARD_INFRA_FAILURE_MODE="$policy"}
     total=$(forks)
     if ! held_by_scan || [ "$total" -lt 1 ]; then
       bad "$label: control: with no crash the scan holds the call (status $status, $total forks)"
@@ -182,7 +199,7 @@ for c in post-bash:hook-post-tool:claude,codex:NR:off \
     fi
     odd= n=1
     while [ "$n" -le "$total" ]; do
-      run_hook "$host" "$sub" "$CASE/$name" "$n" "$dir" AGENT_GUARD_PII_HOOK_MODE="$pii"
+      run_hook "$host" "$sub" "$CASE/$name" "$n" "$dir" AGENT_GUARD_PII_HOOK_MODE="$pii" ${policy:+AGENT_GUARD_INFRA_FAILURE_MODE="$policy"}
       held || odd="$odd $n:$status"
       n=$((n + 1))
     done
