@@ -26,8 +26,8 @@ Code.
 | CLI and shell wrappers | Only stdin, paths, or command output explicitly passed by the user | On-demand scan or masking | None |
 | Local support log | Random local `run_id`, version, command/event category, host, start/finish time, exit status, and coarse outcome | Diagnose a local installation without retaining inspected data | Local metadata only; no content, paths, environment variables, host session IDs, or arbitrary tool names |
 
-Temporary scan reports and provider responses are created under a single
-per-invocation directory inside the operating system temporary directory and
+Temporary scan input, scan reports and provider responses are created under a
+single per-invocation directory inside the operating system temporary directory and
 removed by a cleanup trap when the operation exits — including on the
 interrupting signals a host sends: SIGTERM when it ends a hook at its timeout,
 SIGINT on Ctrl-C, and SIGHUP when the terminal closes. An un-trappable SIGKILL
@@ -105,6 +105,23 @@ invocation then runs the gitleaks readiness check, and a repeated Bash
 command is scanned again: usually one or two more gitleaks runs per hook. To
 keep the caches without the log, set `AGENT_GUARD_SCAN_CACHE=on` explicitly
 as well; the caches above are then written, and no event record is.
+
+With `AGENT_GUARD_HOOK_TIMING=on` (off by default), the hook launcher also
+appends one tab-separated line to `hook-timing.log` in the same directory for
+each call of a hook that blocks when its check cannot run, whatever
+`AGENT_GUARD_LOG_MODE` says: a format number, the end time, the host
+(`claude` or `codex`), the hook subcommand, which path ran,
+the exit status, and the wall time in milliseconds. It holds no command text,
+tool input, prompt, file path, or session identifier. At 1 MiB the file is
+renamed to `hook-timing.log.1`, replacing the previous one, so the two stay
+near 2 MiB. It is written with mode 0600 only under the directory checks above
+(an ACL on the directory or file counts as not private), and an existing file
+is used only when it is a regular file with mode 0600, one link, and the
+current user as owner. A background writer appends the record after the hook
+has ended. Writers take turns through a `hook-timing.lock` directory: one that
+cannot take it within about three seconds drops its record, and a lock older
+than a minute is removed, as is a second lock used to remove it safely. Nothing removes these files; delete them when the
+measurement is done.
 
 ## Optional warm gitleaks helper
 

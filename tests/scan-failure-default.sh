@@ -199,7 +199,7 @@ check 'explicit open passes a prompt over the scan cap' test "$s" -eq 0
 unresolved='{"tool_name":"Bash","tool_input":{"command":"$TOOL commit -m x"}}'
 hook hook-pre-tool unset "$GOOD" "$unresolved"
 check 'an unresolved git command still continues by default' \
-  sh -c 'test "$1" -eq 0 && grep -Fq "could not be resolved safely" "$2" && grep -Fq "continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default)." "$2"' \
+  sh -c 'test "$1" -eq 0 && grep -Fq "could not be resolved safely" "$2" && grep -Fq "continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default for this check)." "$2"' \
   _ "$s" "$CASE/err"
 hook hook-pre-tool closed "$GOOD" "$unresolved"
 check 'explicit closed blocks an unresolved git command' \
@@ -262,7 +262,7 @@ printf '%s' "$norepo" | jq -c --arg s "scan-default-$seq_n" '. + {session_id: $s
       >"$CASE/out" 2>"$CASE/err")
 s=$?
 check 'a commit in a directory that is no repository still continues by default' \
-  sh -c 'test "$1" -eq 0 && grep -Fq "is not a git repository" "$2" && grep -Fq "continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default)." "$2"' \
+  sh -c 'test "$1" -eq 0 && grep -Fq "is not a git repository" "$2" && grep -Fq "continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default for this check)." "$2"' \
   _ "$s" "$CASE/err"
 
 # The disk backstops after a tool call keep the open default: withholding the
@@ -275,7 +275,7 @@ printf '%s\n' '*.bin' >"$CASE/w/.gitignore"
 dd if=/dev/zero of="$big" bs=1048576 count=11 2>/dev/null || exit 1
 hook hook-post-tool unset "$GOOD" "$post_write"
 check 'a written file the backstop cannot scan still continues by default' \
-  sh -c 'test "$1" -eq 0 && grep -Fq "could not be scanned" "$2" && grep -Fq "continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default)." "$2" && ! grep -Fq REDACTED "$3"' \
+  sh -c 'test "$1" -eq 0 && grep -Fq "could not be scanned" "$2" && grep -Fq "continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default for this check)." "$2" && ! grep -Fq REDACTED "$3"' \
   _ "$s" "$CASE/err" "$CASE/out"
 hook hook-post-tool closed "$GOOD" "$post_write"
 check 'explicit closed blocks a written file the backstop cannot scan' test "$s" -eq 2

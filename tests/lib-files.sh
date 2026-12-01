@@ -322,7 +322,7 @@ for kind in missing unreadable symlink version truncated directory; do
         open:*) want=0; how='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open.' ;;
         closed:*) want=2; how='Blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed.' ;;
         unset:1) want=2; how='Blocking because the secret scan did not run' ;;
-        unset:0) want=0; how='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default).' ;;
+        unset:0) want=0; how='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default for this check).' ;;
       esac
       # A failed tool result cannot be blocked: the model is told instead,
       # on every call unless the policy is open.

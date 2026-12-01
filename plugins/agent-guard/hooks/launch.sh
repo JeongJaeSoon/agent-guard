@@ -44,6 +44,174 @@
 # before running any of it: a truncated or half-replaced launcher fails as a
 # syntax error instead of running a prefix of the policy.
 {
+# AGENT_GUARD_HOOK_TIMING=on appends one tab-separated record to
+# hook-timing.log in the agent-guard state directory for each call of a hook
+# that blocks when its check cannot run (this shell stays to see it end); a
+# hook handed over with exec is not timed. The record is format 1, end time
+# in Unix seconds, host, hook subcommand, the path that ran (shell, or none
+# when no binary ran), the exit status the host sees, and wall milliseconds
+# from the policy decision below.
+# Nothing from the payload, the command line or the plugin root is written.
+# The file rotates to hook-timing.log.1 at 1 MiB. A background writer appends
+# the record, so the exit never waits for it; writing is best effort and never
+# changes the exit status. Any other value turns it off.
+now_ms() {
+  n=$(date +%s%N 2>/dev/null) || n=
+  case "$n" in
+    ""|*[!0-9]*) ;;
+    *) [ "${#n}" -lt 16 ] || { printf '%s\n' "${n%??????}"; return 0; } ;;
+  esac
+  perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' 2>/dev/null
+}
+timing=0
+t0=
+case "${AGENT_GUARD_HOOK_TIMING:-}" in
+  on) timing=1 ;;
+esac
+# timing_log PATH STATUS. The directory checks are the ones the CLI applies to
+# its caches: absolute, no control character, reached without a symlink, and
+# a 0700 directory the current user owns.
+timing_log() {
+  [ "$timing" -eq 1 ] || return 0
+  # Nothing here runs a command: a slow clock or a stalled state directory
+  # cannot hold up a verdict already made. The writer takes the end sample as
+  # its first step, so the duration includes its own start (about a fork).
+  timing_write "$1" "$2" </dev/null >/dev/null 2>&1 &
+}
+timing_write() {
+  t1=$(now_ms)
+  tp=$1
+  ts=$2
+  # Both samples come from the real-time clock (sh has no monotonic one); a
+  # clock stepped back during the call leaves the duration unknown.
+  tw=-
+  case "$t0:$t1" in
+    :*|*:|*[!0-9:]*) ;;
+    *) [ "$t1" -lt "$t0" ] || tw=$((t1 - t0)) ;;
+  esac
+  case "$t1" in
+    ""|*[!0-9]*) te=$(date +%s 2>/dev/null) ;;
+    *) te=${t1%???} ;;
+  esac
+  case "$te" in
+    ""|*[!0-9]*) return 0 ;;
+  esac
+  # The CLI's plain_absolute_path, before anything is created: absolute, no
+  # control character, no empty, . or .. component, and no symlink on the way.
+  tg=${XDG_STATE_HOME:-${HOME:-}/.local/state}/agent-guard
+  case "$tg" in
+    /*) ;;
+    *) return 0 ;;
+  esac
+  case "$tg" in *[[:cntrl:]]*) return 0 ;; esac
+  ta=
+  tr=${tg#/}
+  while [ -n "$tr" ]; do
+    tc=${tr%%/*}
+    case "$tc" in ''|.|..) return 0 ;; esac
+    ta=$ta/$tc
+    [ ! -L "$ta" ] || return 0
+    case "$tr" in
+      */*) tr=${tr#*/} ;;
+      *) tr= ;;
+    esac
+  done
+  [ -d "$tg" ] || (umask 077; mkdir -p "$tg") 2>/dev/null || return 0
+  # Check and write from inside the directory, so the writes stay in the
+  # directory that passed the checks even if an ancestor is renamed after.
+  (
+    cd -P "$tg" 2>/dev/null || exit 0
+    # test -O is in dash, bash, ksh and busybox; a shell without it writes
+    # nothing.
+    # shellcheck disable=SC3067
+    [ "$(pwd -P)" = "$tg" ] && [ -O . ] || exit 0
+    timing_ls . || exit 0
+    case "$tm" in
+      drwx------|drwx------[@.]) ;;
+      *) exit 0 ;;
+    esac
+    # One writer at a time: the lock covers the file checks, the rotation and
+    # the append. A writer waits about three seconds for it, then drops its
+    # record. A lock older than a minute was left by a killed writer.
+    tn=0
+    until mkdir hook-timing.lock 2>/dev/null; do
+      tn=$((tn + 1))
+      if [ "$tn" -ge 60 ]; then
+        # Breaking takes a second lock and looks at the age again inside it,
+        # so two writers that both saw a stale lock cannot remove a new one.
+        # A breaker killed while it held the second lock left it behind.
+        if [ -n "$(find hook-timing.break -prune -mmin +1 2>/dev/null)" ]; then
+          rmdir hook-timing.break
+        fi
+        mkdir hook-timing.break 2>/dev/null || exit 0
+        if [ -n "$(find hook-timing.lock -prune -mmin +1 2>/dev/null)" ]; then
+          rmdir hook-timing.lock
+        fi
+        rmdir hook-timing.break
+        mkdir hook-timing.lock 2>/dev/null && break
+        exit 0
+      fi
+      sleep 0.05 || sleep 1
+    done
+    trap 'rmdir hook-timing.lock' EXIT
+    umask 077
+    timing_ready || exit 0
+    # At 1 MiB the file moves to .1, which is replaced only when it is a
+    # regular file. A file that cannot move (a directory or an immutable .1)
+    # stops taking records at 2 MiB.
+    if [ "$tz" -ge 1048576 ] && { [ ! -e hook-timing.log.1 ] || [ -f hook-timing.log.1 ]; }; then
+      if mv -f hook-timing.log hook-timing.log.1; then
+        timing_ready || exit 0
+      fi
+    fi
+    [ "$tz" -lt 2097152 ] || exit 0
+    printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$host" "$sub" "$tp" "$ts" "$tw" >>hook-timing.log
+  ) 2>/dev/null || :
+}
+# timing_ready (inside the state directory, under the lock): hook-timing.log
+# is a private file; sets tz to its size. A missing one is created with an
+# explicit 0600, since a default ACL on the directory can widen a new file past
+# the umask (chmod also closes the ACL mask).
+timing_ready() {
+  if [ ! -e hook-timing.log ] && [ ! -L hook-timing.log ]; then
+    (set -C; : >hook-timing.log) || return 1
+    chmod 600 hook-timing.log || return 1
+  fi
+  timing_file_ok hook-timing.log
+}
+# timing_file_ok FILE: a regular 0600 file with one link that the current
+# user owns; sets tz to its size in bytes (wc, since GNU ls scales its size
+# column by LS_BLOCK_SIZE).
+timing_file_ok() {
+  timing_ls "$1" || return 1
+  case "$tm:$tn" in
+    -rw-------:1|-rw-------[@.]:1) ;;
+    *) return 1 ;;
+  esac
+  # shellcheck disable=SC3067
+  [ -O "$1" ] || return 1
+  # shellcheck disable=SC2046 # BSD wc pads the count with blanks
+  set -- $(wc -c <"$1" 2>/dev/null)
+  case "${1:-}" in
+    ""|*[!0-9]*) return 1 ;;
+  esac
+  tz=$1
+}
+# timing_ls PATH: sets tm (mode) and tn (links), and fails on an ACL, which
+# can open a private mode to others. BSD ls -e lists ACL entries on extra
+# lines (and shows @ over +); GNU and busybox ls have no -e, and GNU marks an
+# ACL with +, which no accepted mode has.
+timing_ls() {
+  tv=$(ls -lnde "$1" 2>/dev/null) || tv=$(ls -lnd "$1" 2>/dev/null) || return 1
+  case "$tv" in
+    *"
+"*) return 1 ;;
+  esac
+  # shellcheck disable=SC2086 # split the line into its fields
+  set -- $tv
+  tm=${1:-}
+  tn=${2:-}
+}
 host=${1-}
 sub=${2-}
 r=${3-}
@@ -96,6 +264,14 @@ case "$mode" in
     ;;
   *) action=continuing ;;
 esac
+# Only a call this shell stays to see end is timed: a hook that blocks when
+# its check cannot run. Every other call reads no clock and runs as without
+# timing.
+if [ "$timing" -eq 1 ] && [ "$mode" = closed ] && [ "$text" -eq 1 ]; then
+  t0=$(now_ms)
+else
+  timing=0
+fi
 
 semver() {
   case ${1:-} in ""|*[!0-9.]*) return 1 ;; esac
@@ -169,7 +345,8 @@ if [ ! -x "$x" ]; then
   if [ "$args_ok" -ne 1 ]; then
     # No trustworthy host to key a marker on: say why on every call.
     echo "agent-guard: hook launcher was called with an unsupported host or hook subcommand; $action because $because" >&2
-    [ "$mode" = closed ] && exit 2
+    [ "$mode" = closed ] && { timing_log none 2; exit 2; }
+    timing_log none 0
     exit 0
   fi
   # Same default as the CLI's warning_root: sh has no UID variable.
@@ -201,12 +378,15 @@ if [ ! -x "$x" ]; then
     (set -C; : >"$k") 2>/dev/null || { [ -e "$k" ] && warn=0; }
   fi
   [ "$warn" -eq 0 ] || echo "agent-guard: $root_var env not set, selected root was incomplete, or no installed binary was found$unchecked; $action because $because; reinstall or update the agent-guard plugin, then restart the host" >&2
-  [ "$mode" = closed ] && exit 2
+  [ "$mode" = closed ] && { timing_log none 2; exit 2; }
+  timing_log none 0
   exit 0
 fi
 
 AGENT_GUARD_HOOK_HOST=$host
 export AGENT_GUARD_HOOK_HOST
+# A hook handed over with exec is not timed, so timing never changes how a
+# hook ends.
 [ "$mode" = closed ] && [ "$text" -eq 1 ] || exec "$x" "$sub"
 
 # This shell stays to see how the binary ends. A background command reads
@@ -223,7 +403,8 @@ wait "$child"
 s=$?
 # A trapped signal ends that wait early; this one collects the binary.
 [ -z "$got" ] || { wait "$child" 2>/dev/null; s=143; }
-case "$s" in 0|2) exit "$s" ;; esac
+case "$s" in 0|2) timing_log shell "$s"; exit "$s" ;; esac
 echo "agent-guard: the hook ended with status $s before it finished its check$unchecked; blocking because $because; retry the call, and reinstall or update the agent-guard plugin if it keeps failing" >&2
+timing_log shell 2
 exit 2
 }
