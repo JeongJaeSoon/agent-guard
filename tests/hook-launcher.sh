@@ -638,6 +638,53 @@ for host in claude codex; do
   done
 done
 
+# 16b. bin/lib: a fallback root whose binary names lib files on the line after
+# VERSION is complete only when each of them is a readable regular file in a
+# plain bin/lib directory whose last line names the binary's release; a release
+# from before bin/lib names none (3.0.9 above). The host-selected root runs its
+# binary, which checks its own lib.
+fake_lib() { # VERSION-DIR STATE
+  fl_bin="$1/bin/agent-guard"
+  { sed -n '1,2p' "$fl_bin"; printf '%s\n' "AG_LIB_FILES='data-a.sh core.sh'"; sed '1,2d' "$fl_bin"; } >"$fl_bin.new" \
+    && mv "$fl_bin.new" "$fl_bin" && chmod +x "$fl_bin"
+  mkdir -p "$1/bin/lib"
+  printf 'AG_LIB_VERSION=%s\n' "${1##*/}" >"$1/bin/lib/data-a.sh"
+  printf 'x=1\nAG_LIB_VERSION=%s\n' "${1##*/}" >"$1/bin/lib/core.sh"
+  case "$2" in
+    release) printf 'x=1\nAG_LIB_VERSION=0.0.1\n' >"$1/bin/lib/core.sh" ;;
+    first-release) printf 'AG_LIB_VERSION=0.0.1\n' >"$1/bin/lib/data-a.sh" ;;
+    empty) : >"$1/bin/lib/core.sh" ;;
+    missing) rm "$1/bin/lib/core.sh" ;;
+    symlink) rm "$1/bin/lib/core.sh" && ln -s data-a.sh "$1/bin/lib/core.sh" ;;
+    directory) mv "$1/bin/lib" "$1/bin/lib-real" && ln -s lib-real "$1/bin/lib" ;;
+    glob) sed "s/^AG_LIB_FILES=.*/AG_LIB_FILES='data-a.sh *'/" "$fl_bin" >"$fl_bin.new" \
+      && mv "$fl_bin.new" "$fl_bin" && chmod +x "$fl_bin" && : >"$1/bin/lib/x" ;;
+  esac
+}
+for state in complete missing symlink directory glob release first-release empty; do
+  LC="$CASE/lib-cache-$state"
+  mkdir -p "$LC"
+  fake_version "$LC" 6.0.0
+  fake_lib "$LC/6.0.0" complete
+  fake_version "$LC" 7.0.0
+  fake_lib "$LC/7.0.0" "$state"
+  printf '{}' | sh "$LC/6.0.0/hooks/launch.sh" claude hook-stop "$LC/0.0.1" >"$OUT" 2>"$ERR"
+  status=$?
+  case "$state" in complete) want=selected-7.0.0 ;; *) want=selected-6.0.0 ;; esac
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "$want host=claude argc=1 args=hook-stop" ]; then
+    ok "bin/lib $state: a deleted root recovers $want"
+  else
+    bad "bin/lib $state: a deleted root recovers $want (status $status)"
+  fi
+  printf '{}' | AGENT_GUARD_INFRA_FAILURE_MODE=closed sh "$LC/7.0.0/hooks/launch.sh" claude hook-pre-tool "$LC/7.0.0" >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "selected-7.0.0 host=claude argc=1 args=hook-pre-tool" ]; then
+    ok "bin/lib $state: the host-selected root runs its own binary"
+  else
+    bad "bin/lib $state: the host-selected root runs its own binary (status $status)"
+  fi
+done
+
 # 18. AGENT_GUARD_HOOK_TIMING=on: one metadata record per call in the state
 # directory; off (unset or any other value) writes nothing and changes nothing.
 # shellcheck disable=SC2016 # expanded by the fake binary, not here
