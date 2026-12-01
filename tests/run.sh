@@ -245,6 +245,8 @@ for file in \
   "$ROOT/tests/scan-input-signal.sh" \
   "$ROOT/tests/producer-signal-unit.sh" \
   "$ROOT/tests/gate-producer-signal.sh" \
+  "$ROOT/tests/hook-input-unit.sh" \
+  "$ROOT/tests/hook-input-signal.sh" \
   "$ROOT/tests/log-off-state-cache.sh" \
   "$ROOT/tests/deny-path-regex-cache.sh" \
   "$ROOT/tests/hook-spawn-reduction.sh" \
@@ -5849,6 +5851,10 @@ run_expect 0 "a Bash check process that dies by a signal is run again, never rea
   sh "$ROOT/tests/gate-producer-signal.sh"
 run_expect 0 "the failed-process record belongs to one hook call and keeps a marked run out of the caches" \
   sh "$ROOT/tests/producer-signal-unit.sh"
+run_expect 0 "a hook input lost to a killed reader, a killed git repository check and a killed PII check follow the policy" \
+  sh "$ROOT/tests/hook-input-unit.sh"
+run_expect 0 "a hook process that dies by a signal reads the event again or follows the policy, for Claude and Codex" \
+  sh "$ROOT/tests/hook-input-signal.sh"
 fi # end of shard 8
 
 if in_shard 5; then
