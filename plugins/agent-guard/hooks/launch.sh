@@ -395,6 +395,102 @@ got=
 child=
 trap 'got=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
 exec 3<&0
+# AGENT_GUARD_NATIVE_HOOKS=on (experimental) first offers the call to the
+# native core packaged beside the binary, when its shipped checksum matches.
+# The core answers only an allow it can prove the binary would give; for
+# anything else it exits 3 without output or state change, and the binary
+# runs as usual. The input is saved once in a private run directory (mktemp
+# -d, mode 700, a 600 file created with noclobber), opened twice, and removed
+# before the core starts, so the binary reads its own unread copy; a leftover
+# is removed by the CLI's run-directory reaping, and one that cannot be
+# removed at once is reported and the binary answers. Input that cannot be saved
+# before any of it is read leaves the call to the binary; a save that fails
+# partway blocks, since the input is gone. A core that crashes, or has not
+# ended within 3 seconds, is stopped and the binary runs. Any other value
+# runs no extra command.
+native_run() {
+  # Only a macOS arm64 release packages a core; one that cannot start on
+  # this machine is a failed core, and the binary runs.
+  nr=${x%/bin/agent-guard}
+  nb="$nr/libexec/agent-guard-hook"
+  [ -f "$nb" ] && [ ! -L "$nb" ] && [ -x "$nb" ] \
+    && [ -f "$nb.sha256" ] && [ ! -L "$nb.sha256" ] || return 0
+  ne=
+  IFS= read -r ne <"$nb.sha256" || return 0
+  na=$(cd "$nr/libexec" 2>/dev/null && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } 2>/dev/null) || return 0
+  [ -n "$ne" ] && [ "$na" = "$ne" ] || return 0
+  # The binary reads its input without cat; without one, stdin stays unread.
+  command -v cat >/dev/null 2>&1 || return 0
+  nd=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/agent-guard-run.$$.XXXXXX" 2>/dev/null) || return 0
+  case "$nd" in
+    /*) [ -d "$nd" ] && [ ! -L "$nd" ] || return 0 ;;
+    *) rmdir "$nd" 2>/dev/null; return 0 ;;
+  esac
+  # A file that cannot be created leaves stdin unread for the binary; once cat
+  # has read from it, only the saved copy can replay it, so a failure blocks.
+  # In the background, as child, so a stop before the host closes stdin ends
+  # the copy instead of waiting for it.
+  (umask 077; set -C; { command : >"$nd/input"; } 2>/dev/null || exit 125; exec cat >>"$nd/input") <&3 2>/dev/null &
+  child=$!
+  [ -z "$got" ] || kill -TERM "$child" 2>/dev/null
+  wait "$child" 2>/dev/null
+  ns=$?
+  [ -z "$got" ] || { wait "$child" 2>/dev/null; ns=143; }
+  child=
+  if [ -n "$got" ]; then
+    rm -f "$nd/input" 2>/dev/null
+    rmdir "$nd" 2>/dev/null
+    [ ! -e "$nd/input" ] || echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and unset AGENT_GUARD_NATIVE_HOOKS if this repeats" >&2
+    echo "agent-guard: the hook was stopped before it finished its check$unchecked; blocking because $because" >&2
+    timing_log native 2
+    exit 2
+  fi
+  if [ "$ns" -eq 125 ]; then
+    rm -f "$nd/input" 2>/dev/null
+    rmdir "$nd" 2>/dev/null
+    return 0
+  fi
+  if [ "$ns" -ne 0 ] || [ ! -f "$nd/input" ] || [ -L "$nd/input" ] \
+      || ! { command exec 4<"$nd/input" 5<"$nd/input"; } 2>/dev/null; then
+    rm -f "$nd/input" 2>/dev/null
+    rmdir "$nd" 2>/dev/null
+    [ ! -e "$nd/input" ] || echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and unset AGENT_GUARD_NATIVE_HOOKS if this repeats" >&2
+    echo "agent-guard: the hook input could not be saved for the native check$unchecked; blocking because $because; retry the call, or unset AGENT_GUARD_NATIVE_HOOKS if it keeps failing" >&2
+    timing_log native 2
+    exit 2
+  fi
+  rm -f -d "$nd/input" "$nd" 2>/dev/null
+  if [ -e "$nd/input" ] || [ -L "$nd/input" ]; then
+    # The input stays on disk: no native answer, and the user is told.
+    exec 4<&- 3<&5 5<&-
+    echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and unset AGENT_GUARD_NATIVE_HOOKS if this repeats" >&2
+    return 0
+  fi
+  "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- &
+  child=$!
+  # KILL: a core that inherited an ignored TERM still stops at the deadline.
+  (sleep 3 && kill -KILL "$child") >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- &
+  nw=$!
+  [ -z "$got" ] || kill -KILL "$child" 2>/dev/null
+  # The shell's report of a core that died by a signal is not for the host.
+  wait "$child" 2>/dev/null
+  s=$?
+  [ -z "$got" ] || { wait "$child" 2>/dev/null; s=143; }
+  kill "$nw" 2>/dev/null
+  child=
+  exec 4<&-
+  if [ -n "$got" ]; then
+    exec 5<&-
+    echo "agent-guard: the hook was stopped before it finished its check$unchecked; blocking because $because" >&2
+    timing_log native 2
+    exit 2
+  fi
+  case "$s" in 0|2) timing_log native "$s"; exit "$s" ;; esac
+  exec 3<&5 5<&-
+}
+case "${AGENT_GUARD_NATIVE_HOOKS:-}:$host:$sub" in
+  on:claude:hook-pre-tool) native_run ;;
+esac
 "$x" "$sub" <&3 3<&- &
 child=$!
 exec 3<&-

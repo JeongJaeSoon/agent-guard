@@ -6,7 +6,9 @@ on:
       - 'native/**'
       - 'bench/native/**'
       - 'scripts/devtools.sh'
+      - 'scripts/build-hook-core.sh'
       - 'plugins/agent-guard/bin/agent-guard'
+      - 'plugins/agent-guard/hooks/launch.sh'
       - 'plugins/agent-guard/bin/lib/**'
       - 'tests/**'
       - 'plugins/agent-guard/config/**'
@@ -17,7 +19,9 @@ on:
       - 'native/**'
       - 'bench/native/**'
       - 'scripts/devtools.sh'
+      - 'scripts/build-hook-core.sh'
       - 'plugins/agent-guard/bin/agent-guard'
+      - 'plugins/agent-guard/hooks/launch.sh'
       - 'plugins/agent-guard/bin/lib/**'
       - 'tests/**'
       - 'plugins/agent-guard/config/**'
@@ -93,6 +97,9 @@ jobs:
           cargo +1.85.1 clippy --manifest-path native/devtools/Cargo.toml --locked --all-targets -- -D warnings
           cargo +1.85.1 test --manifest-path native/devtools/Cargo.toml --locked
           cargo +1.85.1 build --release --locked --manifest-path native/devtools/Cargo.toml
+          cargo +1.85.1 fmt --manifest-path native/hook-core/Cargo.toml --check
+          cargo +1.85.1 clippy --manifest-path native/hook-core/Cargo.toml --locked --all-targets -- -D warnings
+          cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
       - name: Pin reference jq
         run: |
           curl -fL https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64 -o "$RUNNER_TEMP/jq"
@@ -136,7 +143,7 @@ jobs:
     # macOS runners queue for hours: release PRs, main pushes and manual runs.
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -185,3 +192,20 @@ jobs:
           native/devtools/target/release/agent-guard-devtools native-redaction --core "$AGENT_GUARD_RUST_CORE_BIN"
           native/devtools/target/release/agent-guard-devtools native-integration --core "$AGENT_GUARD_RUST_CORE_BIN" --scanner "$RUNNER_TEMP/native-bin/gitleaks"
           sh tests/native-suite.sh audit
+      - name: macOS native hook core differential (AGENT_GUARD_NATIVE_HOOKS)
+        if: runner.os == 'macOS'
+        run: |
+          # A CLI change not yet reviewed for the core (exit 3) builds no core,
+          # so there is nothing to compare; any other failure fails the job.
+          status=0
+          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
+          if [ "$status" -eq 3 ]; then
+            echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built, differential skipped'
+            exit 0
+          fi
+          [ "$status" -eq 0 ]
+          native/devtools/target/release/agent-guard-devtools cli-differential \
+            --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
+            --scanner "$RUNNER_TEMP/native-bin/gitleaks" --entry manifest --candidate-native \
+            --corpus tests/fixtures/native-hook-differential.json --out "$RUNNER_TEMP/native-hook-differential.json"
+          sh tests/native-hook-pin.sh "$PWD/plugins/agent-guard"

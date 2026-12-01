@@ -1127,6 +1127,290 @@ for shell in $shells; do
   fi
 done
 
+# 19. AGENT_GUARD_NATIVE_HOOKS=on offers a Claude PreToolUse call to the native
+# core in libexec when its .sha256 matches; the core's 0 or 2 is the answer,
+# and anything else (3, a crash, a hang) runs the binary on an unread copy of
+# the same input. Off, nothing changes and no extra command runs.
+# shellcheck disable=SC2016 # expanded by the fake binary, not here
+native_bin='IFS= read -r p || :; printf "got=%s\n" "$p"'
+# Leading parentheses keep each case pattern balanced inside $(...) for bash 3.2.
+native_core=$(cat <<'EOF'
+#!/bin/sh
+IFS= read -r p || :
+printf '%s|%s\n' "$*" "$p" >>"$CORE_LOG"
+case "${CORE_MODE:-defer}" in
+  (allow) exit 0 ;;
+  (block) echo '{"decision":"block"}'; exit 2 ;;
+  (crash) kill -SEGV "$$" ;;
+  (hang) exec sleep 30 ;;
+  (stubborn) trap '' TERM; exec sleep 30 ;;
+esac
+exit 3
+EOF
+)
+if ! command -v sha256sum >/dev/null 2>&1; then
+  printf 'ok - native core tests # SKIP no sha256sum\n'
+  shells=
+fi
+for shell in $shells; do
+  NC="$CASE/native-cache-$shell"
+  make_cache "$NC"
+  fake_version "$NC" 3.0.9 3.0.9 complete "$native_bin"
+  NL="$NC/3.0.9/hooks/launch.sh"
+  NX="$NC/3.0.9/libexec"
+  mkdir -p "$NX"
+  printf '%s\n' "$native_core" >"$NX/agent-guard-hook"
+  chmod 755 "$NX/agent-guard-hook"
+  (cd "$NX" && sha256sum agent-guard-hook >agent-guard-hook.sha256)
+  NT="$CASE/native-tmp-$shell"
+  mkdir -p "$NT"
+  CL="$CASE/native-core-$shell.log"
+  payload='{"session_id":"native-session-word","tool_name":"Read","tool_input":{"file_path":"/native/path/word"}}'
+  # native MODE VALUE HOST SUB [ENV...]: one launcher call.
+  native() {
+    na_mode=$1 na_value=$2 na_host=$3 na_sub=$4
+    shift 4
+    rm -f "$CL"
+    printf '%s' "$payload" | timed env TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE="$na_mode" \
+      AGENT_GUARD_NATIVE_HOOKS="$na_value" "$@" \
+      "$shell" "$NL" "$na_host" "$na_sub" "$NC/3.0.9"
+  }
+  no_leftover() { [ -z "$(ls -A "$NT")" ]; }
+
+  off_ok=yes
+  for value in '' 1 ON yes; do
+    native allow "$value" claude hook-pre-tool
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] || off_ok="no ($value)"
+  done
+  if [ "$off_ok" = yes ]; then
+    ok "$shell: native hooks off leaves the call to the binary"
+  else
+    bad "$shell: native hooks off leaves the call to the binary: $off_ok"
+  fi
+
+  # Off, the launcher runs none of the commands the native path uses; on is
+  # the control that the shims are used.
+  NS="$CASE/native-shims-$shell"
+  mkdir -p "$NS"
+  for n in sha256sum mktemp cat rm sleep; do
+    real=$(command -v "$n") || continue
+    printf '#!/bin/sh\necho %s >>"$SHIM_LOG"\nexec %s "$@"\n' "$n" "$real" >"$NS/$n"
+    chmod 755 "$NS/$n"
+  done
+  rm -f "$CASE/native-shims.log"
+  printf '%s' "$payload" | timed env -u AGENT_GUARD_NATIVE_HOOKS SHIM_LOG="$CASE/native-shims.log" \
+    PATH="$NS:$PATH" TMPDIR="$NT" "$shell" "$NL" claude hook-pre-tool "$NC/3.0.9"
+  off_status=$?
+  off_log=$(tr '\n' ' ' <"$CASE/native-shims.log" 2>/dev/null)
+  printf '%s' "$payload" | timed env AGENT_GUARD_NATIVE_HOOKS=on SHIM_LOG="$CASE/native-shims.log" \
+    CORE_LOG="$CL" PATH="$NS:$PATH" TMPDIR="$NT" "$shell" "$NL" claude hook-pre-tool "$NC/3.0.9"
+  if [ "$off_status" -eq 0 ] && [ -z "$off_log" ] \
+      && grep -qx sha256sum "$CASE/native-shims.log" \
+      && grep -qx mktemp "$CASE/native-shims.log"; then
+    ok "$shell: native hooks off runs no extra command"
+  else
+    bad "$shell: native hooks off runs no extra command (off: $off_log)"
+  fi
+
+  # The core's allow is the answer: the binary does not run, the core read
+  # the whole input with the root, host and hook, and no input file is left.
+  S="$CASE/native-state-$shell"
+  native allow on claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S"
+  status=$?
+  if [ "$status" -eq 0 ] && [ ! -s "$OUT" ] && [ ! -s "$ERR" ] \
+      && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] && no_leftover \
+      && timing_last "$S/agent-guard/hook-timing.log" claude hook-pre-tool native 0; then
+    ok "$shell: a native allow answers without the binary and leaves no input file"
+  else
+    bad "$shell: a native allow answers without the binary and leaves no input file (status $status)"
+  fi
+
+  native block on claude hook-pre-tool
+  status=$?
+  if [ "$status" -eq 2 ] && [ "$(cat "$OUT")" = '{"decision":"block"}' ] && no_leftover; then
+    ok "$shell: a native block is the answer"
+  else
+    bad "$shell: a native block is the answer (status $status)"
+  fi
+
+  # A deferral, a crash and a hang (stopped after 3 seconds) each run the
+  # binary on the same input.
+  for mode in defer crash hang stubborn; do
+    native "$mode" on claude hook-pre-tool
+    status=$?
+    if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] \
+        && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] && no_leftover; then
+      ok "$shell: a native $mode runs the binary on an unread copy of the input"
+    else
+      bad "$shell: a native $mode runs the binary on an unread copy of the input (status $status)"
+    fi
+  done
+
+  # The core is not offered the call: another host or hook, the open policy,
+  # or a core that does not match its checksum.
+  skip_ok=yes
+  for c in codex:hook-pre-tool:closed claude:hook-user-prompt:closed claude:hook-pre-tool:open; do
+    IFS=: read -r h k m <<EOF
+$c
+EOF
+    native allow on "$h" "$k" AGENT_GUARD_INFRA_FAILURE_MODE="$m"
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] || skip_ok="no ($c)"
+  done
+  cp "$NX/agent-guard-hook.sha256" "$CASE/native-pin"
+  printf '%064d  agent-guard-hook\n' 0 >"$NX/agent-guard-hook.sha256"
+  native allow on claude hook-pre-tool
+  [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] || skip_ok="no (checksum)"
+  cp "$CASE/native-pin" "$NX/agent-guard-hook.sha256"
+  if [ "$skip_ok" = yes ]; then
+    ok "$shell: the native core is offered only a matching Claude PreToolUse call that blocks"
+  else
+    bad "$shell: the native core is offered only a matching Claude PreToolUse call that blocks: $skip_ok"
+  fi
+
+  # A core that cannot start here (another architecture's file) is a failed
+  # core: the binary runs on the same input.
+  cp "$NX/agent-guard-hook" "$CASE/native-core"
+  printf 'not an executable format\n' >"$NX/agent-guard-hook"
+  (cd "$NX" && sha256sum agent-guard-hook >agent-guard-hook.sha256)
+  native allow on claude hook-pre-tool
+  status=$?
+  cp "$CASE/native-core" "$NX/agent-guard-hook"
+  cp "$CASE/native-pin" "$NX/agent-guard-hook.sha256"
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover; then
+    ok "$shell: a core that cannot start runs the binary on the same input"
+  else
+    bad "$shell: a core that cannot start runs the binary on the same input (status $status)"
+  fi
+
+  # An input file that cannot be removed is reported, and the binary answers
+  # from the same input without the core.
+  NR="$CASE/native-rm-$shell"
+  mkdir -p "$NR"
+  printf '#!/bin/sh\nexit 1\n' >"$NR/rm"
+  chmod 755 "$NR/rm"
+  native allow on claude hook-pre-tool PATH="$NR:$PATH"
+  status=$?
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] \
+      && grep -q 'could not be removed from' "$ERR"; then
+    ok "$shell: an input file that cannot be removed is reported and the binary answers"
+  else
+    bad "$shell: an input file that cannot be removed is reported and the binary answers (status $status)"
+  fi
+  for left in "$NT"/agent-guard-run.*; do
+    [ ! -e "$left/input" ] || /bin/rm -f "$left/input"
+    [ ! -d "$left" ] || rmdir "$left"
+  done
+
+  # A stop while the host still holds stdin open ends the copy: the call
+  # blocks at once with the stop message and no input file is left.
+  # With an rm that fails, the input left on disk is reported as well.
+  for ns_path in "$PATH" "$NR:$PATH"; do
+  NF="$CASE/native-fifo-$shell"
+  rm -f "$NF"
+  mkfifo "$NF"
+  ns_start=$(date +%s)
+  env TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE=allow AGENT_GUARD_NATIVE_HOOKS=on PATH="$ns_path" \
+    "$shell" "$NL" claude hook-pre-tool "$NC/3.0.9" <"$NF" >"$OUT" 2>"$ERR" &
+  ns_pid=$!
+  # The writer holds stdin open for 5 seconds; a launcher that waits for EOF
+  # takes that long.
+  { printf '%s' "$payload"; exec sleep 5; } >"$NF" &
+  ns_writer=$!
+  sleep 1
+  kill -TERM "$ns_pid"
+  wait "$ns_pid"
+  status=$?
+  ns_took=$(( $(date +%s) - ns_start ))
+  kill "$ns_writer" 2>/dev/null
+  wait "$ns_writer" 2>/dev/null
+  rm -f "$NF"
+  ns_ok=yes
+  if [ "$ns_path" = "$PATH" ]; then
+    ns_label="a stop while stdin is still open ends the copy and blocks"
+    no_leftover && ! grep -q 'could not be removed' "$ERR" || ns_ok=no
+  else
+    ns_label="a stop that leaves the input on disk reports it"
+    grep -q 'could not be removed from' "$ERR" || ns_ok=no
+    for left in "$NT"/agent-guard-run.*; do
+      [ ! -e "$left/input" ] || /bin/rm -f "$left/input"
+      [ ! -d "$left" ] || rmdir "$left"
+    done
+  fi
+  if [ "$status" -eq 2 ] && [ "$ns_took" -lt 4 ] && [ ! -e "$CL" ] && [ "$ns_ok" = yes ] \
+      && grep -q 'stopped before it finished' "$ERR"; then
+    ok "$shell: $ns_label"
+  else
+    bad "$shell: $ns_label (status $status, $ns_took s)"
+  fi
+  done
+
+  # An input file that cannot be created leaves stdin unread for the binary.
+  NM="$CASE/native-create-$shell"
+  mkdir -p "$NM"
+  printf '#!/bin/sh\nd=$(%s "$@") || exit 1\nchmod 500 "$d"\nprintf "%%s\\n" "$d"\n' "$(command -v mktemp)" >"$NM/mktemp"
+  chmod 755 "$NM/mktemp"
+  native allow on claude hook-pre-tool PATH="$NM:$PATH"
+  status=$?
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover; then
+    ok "$shell: an input file that cannot be created leaves the call to the binary"
+  else
+    bad "$shell: an input file that cannot be created leaves the call to the binary (status $status)"
+  fi
+
+  # A saved input that cannot be opened again blocks with a message and no
+  # leftover, in every shell (dash would otherwise exit on the failed exec).
+  NO="$CASE/native-open-$shell"
+  mkdir -p "$NO"
+  printf '#!/bin/sh\n%s "$@"\nchmod 000 "$TMPDIR"/agent-guard-run.*/input\n' "$(command -v cat)" >"$NO/cat"
+  chmod 755 "$NO/cat"
+  native allow on claude hook-pre-tool PATH="$NO:$PATH"
+  status=$?
+  if [ "$status" -eq 2 ] && [ ! -s "$OUT" ] && [ ! -e "$CL" ] && no_leftover \
+      && grep -q 'could not be saved for the native check' "$ERR"; then
+    ok "$shell: a saved input that cannot be reopened blocks with a message"
+  else
+    bad "$shell: a saved input that cannot be reopened blocks with a message (status $status)"
+  fi
+
+  # Without a working sha256sum, shasum checks the core.
+  if command -v shasum >/dev/null 2>&1; then
+    NH="$CASE/native-shasum-$shell"
+    mkdir -p "$NH"
+    printf '#!/bin/sh\nexit 127\n' >"$NH/sha256sum"
+    chmod 755 "$NH/sha256sum"
+    native allow on claude hook-pre-tool PATH="$NH:$PATH"
+    status=$?
+    if [ "$status" -eq 0 ] && [ ! -s "$OUT" ] && [ -s "$CL" ] && no_leftover; then
+      ok "$shell: shasum checks the core when sha256sum cannot"
+    else
+      bad "$shell: shasum checks the core when sha256sum cannot (status $status)"
+    fi
+  fi
+
+  # A PATH without cat, which the binary does not need, leaves the call to it.
+  NP="$CASE/native-nocat-$shell"
+  mkdir -p "$NP"
+  for n in sh "$shell" sha256sum shasum mktemp rm rmdir sleep; do
+    real=$(command -v "$n") && ln -sf "$real" "$NP/$n"
+  done
+  native allow on claude hook-pre-tool PATH="$NP"
+  status=$?
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover; then
+    ok "$shell: a PATH without cat leaves the call to the binary"
+  else
+    bad "$shell: a PATH without cat leaves the call to the binary (status $status)"
+  fi
+
+  # A run directory that cannot be made leaves the input unread for the binary.
+  native allow on claude hook-pre-tool TMPDIR="$CASE/native-missing-$shell"
+  status=$?
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ]; then
+    ok "$shell: no run directory leaves the call and its input to the binary"
+  else
+    bad "$shell: no run directory leaves the call and its input to the binary (status $status)"
+  fi
+done
+
 # 17. A truncated launcher (interrupted copy) fails to parse instead of
 # running a prefix of the policy or reaching a binary.
 T="$CASE/truncated"

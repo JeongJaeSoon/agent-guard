@@ -245,6 +245,8 @@ for file in \
   "$ROOT/tests/scan-input-signal.sh" \
   "$ROOT/tests/producer-signal-unit.sh" \
   "$ROOT/tests/gate-producer-signal.sh" \
+  "$ROOT/tests/hook-input-unit.sh" \
+  "$ROOT/tests/hook-input-signal.sh" \
   "$ROOT/tests/log-off-state-cache.sh" \
   "$ROOT/tests/deny-path-regex-cache.sh" \
   "$ROOT/tests/hook-spawn-reduction.sh" \
@@ -5207,16 +5209,12 @@ grep -E 'mode [0-9]|owned|owner|access control|directory above|work tree|HOME in
 fi # end of shard 2
 
 if in_shard 3; then
-# These two fixture suites run here rather than beside the other
-# protected-path suites in partition 1. On macOS each partition has a runner
-# of its own, and partition 1 alone took 20 minutes 37 seconds of the 25
-# allowed while partition 3 took under seven. The two are the slowest suites
-# of partition 1: about a quarter of its run time between them, measured in
-# a Linux container.
+# This fixture suite runs here rather than beside the other protected-path
+# suites in partition 1. On macOS each partition has a runner of its own, and
+# partition 1 alone took 20 minutes 37 seconds of the 25 allowed while
+# partition 3 took under seven.
 run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
   sh "$ROOT/tests/deny-path-regex-cache.sh"
-run_expect 0 "gh/git message values leave out no protected read" \
-  sh "$ROOT/tests/message-value-prose.sh"
 run_expect 0 "the commit/push gate reads a word that may be git, =git and a git-commit or git-push file as git" \
   sh "$ROOT/tests/gate-git-words.sh"
 
@@ -5827,6 +5825,13 @@ run_expect 0 "sed addresses, echo words and plain heredoc expansions are data; r
   sh "$ROOT/tests/bash-path-text-data.sh"
 run_expect 0 "hand-back reports that name credential settings without values pass, real values still block" \
   sh "$ROOT/tests/handback-values.sh"
+# Moved from partition 3, whose macOS job ran 23 to 25 minutes against the
+# 25-minute job limit; this suite took 457 seconds of it. Not partition 8:
+# on Linux it shares the command runner with this partition, and
+# tests/gate-producer-signal.sh already makes it the slowest one there.
+# tests/partition-membership.sh keeps it here.
+run_expect 0 "gh/git message values leave out no protected read" \
+  sh "$ROOT/tests/message-value-prose.sh"
 fi # end of shard 7
 
 if in_shard 8; then
@@ -5840,6 +5845,10 @@ run_expect 0 "a Bash check process that dies by a signal is run again, never rea
   sh "$ROOT/tests/gate-producer-signal.sh"
 run_expect 0 "the failed-process record belongs to one hook call and keeps a marked run out of the caches" \
   sh "$ROOT/tests/producer-signal-unit.sh"
+run_expect 0 "a hook input lost to a killed reader, a killed git repository check and a killed PII check follow the policy" \
+  sh "$ROOT/tests/hook-input-unit.sh"
+run_expect 0 "a hook process that dies by a signal reads the event again or follows the policy, for Claude and Codex" \
+  sh "$ROOT/tests/hook-input-signal.sh"
 fi # end of shard 8
 
 if in_shard 5; then
