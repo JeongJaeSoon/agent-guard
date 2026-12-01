@@ -231,9 +231,11 @@ pub fn cli() -> Result<String> {
 }
 // The CLI and the code modules in lib/ beside it, in the order the extractor
 // reads them: a function the CLI defines is in exactly one of these files.
+// Like the CLI, a link to it finds lib/ beside the file it names.
 pub fn cli_sources(cli: &Path) -> Result<Vec<PathBuf>> {
-    let mut sources = vec![cli.to_path_buf()];
+    let cli = std::fs::canonicalize(cli)?;
     let lib = cli.parent().ok_or("CLI directory missing")?.join("lib");
+    let mut sources = vec![cli];
     match std::fs::read_dir(lib) {
         Ok(entries) => {
             let mut modules = Vec::new();
@@ -250,6 +252,25 @@ pub fn cli_sources(cli: &Path) -> Result<Vec<PathBuf>> {
         Err(error) => return Err(error.into()),
     }
     Ok(sources)
+}
+// One digest for the CLI and its modules: the sha256 of each file, then its
+// path from the CLI's directory, one line per file.
+pub fn cli_digest(cli: &Path) -> Result<String> {
+    let sources = cli_sources(cli)?;
+    let dir = sources[0]
+        .parent()
+        .ok_or("CLI directory missing")?
+        .to_path_buf();
+    let mut lines = String::new();
+    for path in &sources {
+        let name = path
+            .strip_prefix(&dir)
+            .unwrap_or(path)
+            .display()
+            .to_string();
+        lines.push_str(&format!("{}  {name}\n", hash(path)?));
+    }
+    Ok(format!("{:x}", Sha256::digest(lines.as_bytes())))
 }
 pub fn absolute(path: impl AsRef<Path>) -> Result<String> {
     Ok(std::fs::canonicalize(path)?.display().to_string())

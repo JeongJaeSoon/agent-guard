@@ -7,7 +7,8 @@ pub fn verify(args: &Args) -> Result<()> {
     std::fs::create_dir_all(&out)?;
     let out = std::fs::canonicalize(out)?;
     let core = absolute(args.get("--native-core")?)?;
-    let before = hash(cli()?)?;
+    // The CLI and its modules: a module changed during the run is not stable.
+    let before = cli_digest(Path::new(&cli()?))?;
     let shards: Vec<usize> = if let Some(index) = args.values.iter().rposition(|s| s == "--shards")
     {
         args.values[index + 1..]
@@ -49,7 +50,7 @@ pub fn verify(args: &Args) -> Result<()> {
         })?;
         rows.extend(result);
     }
-    let after = hash(cli()?)?;
+    let after = cli_digest(Path::new(&cli()?))?;
     let report = json!({"before_sha256":before,"after_sha256":after,"stable":before==after,"requested_shell_shards":shards,"results":rows});
     write_json(out.join("verification.json"), &report)?;
     emit(&report)?;
@@ -118,6 +119,7 @@ pub fn selected_bash(_args: &Args) -> Result<()> {
     let manifest = read_json(root.join("tests/selected-bash-locations.json"))?;
     let manifest = manifest.as_object().ok_or("invalid manifest")?;
     // Source lines are counted in the file that defines the function.
+    let base = std::fs::canonicalize(&root)?;
     let mut source_texts = Vec::new();
     for path in cli_sources(&source)? {
         let text = std::fs::read_to_string(&path)?;
@@ -143,7 +145,7 @@ pub fn selected_bash(_args: &Args) -> Result<()> {
             .ok_or("function not found")?;
         defined_in.insert(
             name.clone(),
-            path.strip_prefix(&root)
+            path.strip_prefix(&base)
                 .unwrap_or(path)
                 .display()
                 .to_string(),
@@ -230,7 +232,7 @@ pub fn selected_bash(_args: &Args) -> Result<()> {
     let (_, controls) = collect(&control)?;
     let rows:Vec<_>=locations.iter().map(|(name,lines)|json!({"function":name,"source":defined_in[name],"eligible_source_lines":lines.iter().map(|(_,src)|src).collect::<Vec<_>>(),"observed_source_lines":lines.iter().filter(|(rel,_)|observed.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>(),"missing_source_lines":lines.iter().filter(|(rel,_)|!observed.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>(),"definition_only_source_lines":lines.iter().filter(|(rel,_)|controls.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>()})).collect();
     emit(
-        &json!({"source_sha256":hash(source)?,"bash":version(&["/bin/bash","--version"])?.lines().next().unwrap(),"denominator":locations.iter().map(|(_,lines)|lines.len()).sum::<usize>(),"observed":observed.len(),"definition_only_observed":controls.len(),"suites":suites,"functions":rows}),
+        &json!({"source_sha256":cli_digest(&source)?,"bash":version(&["/bin/bash","--version"])?.lines().next().unwrap(),"denominator":locations.iter().map(|(_,lines)|lines.len()).sum::<usize>(),"observed":observed.len(),"definition_only_observed":controls.len(),"suites":suites,"functions":rows}),
     )?;
     ensure(
         controls.is_empty(),

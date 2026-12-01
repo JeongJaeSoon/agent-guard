@@ -62,6 +62,16 @@ fi
 jq -e '.stable and .results[0].status == 7 and .results[1].status == 0' "$CASE/failed-partitions/verification.json" >/dev/null
 grep -q 'failed: 1' "$CASE/failed-partitions/shell-1.log"
 grep -q 'passed: 1' "$CASE/failed-partitions/native-4.log"
+# A code module that changes during the run makes the run unstable.
+mkdir -p "$CASE/module/plugins/agent-guard/bin/lib" "$CASE/module/tests"
+printf 'frozen source\n' >"$CASE/module/plugins/agent-guard/bin/agent-guard"
+printf 'f() {\n  :\n}\n' >"$CASE/module/plugins/agent-guard/bin/lib/module.sh"
+printf 'echo "# changed" >>plugins/agent-guard/bin/lib/module.sh; printf "passed: 1\\nfailed: 0\\n"\n' >"$CASE/module/tests/run.sh"
+printf 'printf "passed: 1\\nfailed: 0\\n"\n' >"$CASE/module/tests/native-suite.sh"
+if (cd "$CASE/module" && "$TOOLS" verify --out "$CASE/module-out" --native-core /bin/sh --shards 1) >/dev/null 2>&1; then
+  echo 'verification accepted a module that changed during the run' >&2; exit 1
+fi
+jq -e '(.stable | not) and .results[0].status == 0 and .results[1].status == 0' "$CASE/module-out/verification.json" >/dev/null
 # Hook latency: every arm that needs no helper runs with the mock scanner, each
 # run is stored as a sample, and the summary on standard output holds none.
 "$TOOLS" hook-latency --unverified --scanner "$ROOT/tests/fixtures/mock-gitleaks" --runs 2 --out "$CASE/latency.json" >"$CASE/latency-summary.json"
