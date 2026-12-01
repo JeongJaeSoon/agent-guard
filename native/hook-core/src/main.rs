@@ -45,6 +45,10 @@ const CLI_LIB: &[(&str, &[u8])] = &[
         "data-shell-names.sh",
         include_bytes!("../../../plugins/agent-guard/bin/lib/data-shell-names.sh"),
     ),
+    (
+        "setup.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/setup.sh"),
+    ),
 ];
 const GITLEAKS_MIN_VERSION: &str = "8.30.0";
 const DENY_READ_PATHS: &[u8] =
