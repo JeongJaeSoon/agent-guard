@@ -1253,6 +1253,36 @@ EOF
     [ ! -d "$left" ] || rmdir "$left"
   done
 
+  # A saved input that cannot be opened again blocks with a message and no
+  # leftover, in every shell (dash would otherwise exit on the failed exec).
+  NO="$CASE/native-open-$shell"
+  mkdir -p "$NO"
+  printf '#!/bin/sh\n%s "$@"\nchmod 000 "$TMPDIR"/agent-guard-run.*/input\n' "$(command -v cat)" >"$NO/cat"
+  chmod 755 "$NO/cat"
+  native allow on claude hook-pre-tool PATH="$NO:$PATH"
+  status=$?
+  if [ "$status" -eq 2 ] && [ ! -s "$OUT" ] && [ ! -e "$CL" ] && no_leftover \
+      && grep -q 'could not be saved for the native check' "$ERR"; then
+    ok "$shell: a saved input that cannot be reopened blocks with a message"
+  else
+    bad "$shell: a saved input that cannot be reopened blocks with a message (status $status)"
+  fi
+
+  # Without a working sha256sum, shasum checks the core.
+  if command -v shasum >/dev/null 2>&1; then
+    NH="$CASE/native-shasum-$shell"
+    mkdir -p "$NH"
+    printf '#!/bin/sh\nexit 127\n' >"$NH/sha256sum"
+    chmod 755 "$NH/sha256sum"
+    native allow on claude hook-pre-tool PATH="$NH:$PATH"
+    status=$?
+    if [ "$status" -eq 0 ] && [ ! -s "$OUT" ] && [ -s "$CL" ] && no_leftover; then
+      ok "$shell: shasum checks the core when sha256sum cannot"
+    else
+      bad "$shell: shasum checks the core when sha256sum cannot (status $status)"
+    fi
+  fi
+
   # A run directory that cannot be made leaves the input unread for the binary.
   native allow on claude hook-pre-tool TMPDIR="$CASE/native-missing-$shell"
   status=$?

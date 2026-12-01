@@ -270,6 +270,15 @@ fn change(path: &str, entry: &Entry) -> Change {
     (label, name, mode, bytes)
 }
 
+/// An AGENT_GUARD_* setting a case or a side may run with. No path but one
+/// that names nothing: a path could move the CLI's writes out of the sandbox
+/// both sides are rebuilt from.
+fn setting_ok(key: &str, value: &str) -> bool {
+    key.starts_with("AGENT_GUARD_")
+        && (!value.contains('/')
+            || value.starts_with("/nonexistent/") && !value.split('/').any(|part| part == ".."))
+}
+
 /// The sandbox as a step leaves it. The index is read as Git lists it: its
 /// bytes hold file times, its entries (mode, object, stage, flags) do not.
 fn snapshot(sandbox: &Sandbox) -> Result<BTreeMap<String, Entry>> {
@@ -519,8 +528,10 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         for setting in args.all(&format!("--{name}-env")) {
             let (key, value) = setting
                 .split_once('=')
-                .filter(|(key, _)| key.starts_with("AGENT_GUARD_"))
-                .ok_or("a side setting is AGENT_GUARD_NAME=VALUE")?;
+                .filter(|(key, value)| setting_ok(key, value))
+                .ok_or(
+                    "a side setting is AGENT_GUARD_NAME=VALUE, with no path but /nonexistent/",
+                )?;
             ensure(
                 key != "AGENT_GUARD_NATIVE_TRACE",
                 "the native trace is the harness's own file (--candidate-native)",
@@ -630,14 +641,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 Some(Ok(fields)) => fields.iter().all(|(key, value)| {
                     value.is_string()
                         && if key_ok {
-                            // No path but one that names nothing: a path
-                            // could move the CLI's writes out of the sandbox
-                            // both sides are rebuilt from.
-                            let text = value.as_str().unwrap_or_default();
-                            key.starts_with("AGENT_GUARD_")
-                                && (!text.contains('/')
-                                    || text.starts_with("/nonexistent/")
-                                        && !text.split('/').any(|part| part == ".."))
+                            setting_ok(key, value.as_str().unwrap_or_default())
                         } else {
                             !key.starts_with('/') && !key.split('/').any(|part| part == "..")
                         }
@@ -957,6 +961,15 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_name_no_path_outside_the_sandbox() {
+        assert!(setting_ok("AGENT_GUARD_NATIVE_HOOKS", "on"));
+        assert!(setting_ok("AGENT_GUARD_X", "/nonexistent/a"));
+        assert!(!setting_ok("AGENT_GUARD_X", "/tmp/a"));
+        assert!(!setting_ok("AGENT_GUARD_X", "/nonexistent/../tmp"));
+        assert!(!setting_ok("AGENT_GUARD_X", "rel/a"));
+        assert!(!setting_ok("HOME", "x"));
+    }
     #[test]
     fn names_lose_only_what_changes_between_runs() {
         for (path, stable) in [

@@ -22,8 +22,9 @@ use std::process::exit;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-// The CLI release this core was reviewed against, and the bundled deny list it
-// reads. A different bin/agent-guard or deny list defers every call.
+// The CLI this core was reviewed against, byte for byte, and the bundled deny
+// list it reads. A different bin/agent-guard or deny list defers every call.
+const CLI_BIN: &[u8] = include_bytes!("../../../plugins/agent-guard/bin/agent-guard");
 const CLI_VERSION: &str = "3.16.7";
 const GITLEAKS_MIN_VERSION: &str = "8.30.0";
 const DENY_READ_PATHS: &[u8] =
@@ -31,6 +32,7 @@ const DENY_READ_PATHS: &[u8] =
 
 const INPUT_LIMIT: usize = 262_144;
 const DEADLINE: Duration = Duration::from_secs(2);
+const JQ_LIMIT: Duration = Duration::from_secs(1);
 const EXIT_DEFER: i32 = 3;
 const STATE_CACHE_TTL_SECONDS: u64 = 600;
 const RUNDIR_REAP_INTERVAL_SECONDS: u64 = 3600;
@@ -52,8 +54,9 @@ static RUNDIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 fn main() {
     std::thread::spawn(|| {
         std::thread::sleep(DEADLINE);
-        let committed = COMMIT.lock().map(|c| *c).unwrap_or(false);
-        if !committed {
+        // Held through exit: a commit cannot land between the check and exit.
+        let committed = COMMIT.lock();
+        if !matches!(committed.as_deref(), Ok(true)) {
             cleanup();
             trace("defer deadline");
             exit(EXIT_DEFER);
@@ -308,13 +311,8 @@ fn plugin_root(arg: &OsStr) -> Step<PathBuf> {
         .and_then(Path::parent)
         .ok_or("root")?
         .to_path_buf();
-    let text = fs::read(&bin).map_err(|_| "root-bin")?;
-    let version = text
-        .split(|b| *b == b'\n')
-        .find_map(|line| line.strip_prefix(b"VERSION="))
-        .ok_or("root-version")?;
-    if version != CLI_VERSION.as_bytes() {
-        return Err("root-version");
+    if fs::read(&bin).map_err(|_| "root-bin")? != CLI_BIN {
+        return Err("root-bin");
     }
     for policy in ["config/gitleaks.toml", "config/deny-bash-patterns.txt"] {
         policy_usable(&root.join(policy))?;
@@ -400,14 +398,27 @@ fn jq_accepts(jq: &Path, input: &[u8]) -> Step<()> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|_| "jq")?;
-    let fed = child
-        .stdin
-        .take()
-        .ok_or("jq")
-        .and_then(|mut stdin| stdin.write_all(input).map_err(|_| "jq"));
-    let status = child.wait().map_err(|_| "jq")?;
-    fed?;
-    if status.success() {
+    // A writer thread, so a jq that never reads cannot hold this one past
+    // JQ_LIMIT; a jq still running then is killed and reaped.
+    let mut stdin = child.stdin.take().ok_or("jq")?;
+    let input = input.to_vec();
+    let feeder = std::thread::spawn(move || stdin.write_all(&input).is_ok());
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < JQ_LIMIT => {
+                std::thread::sleep(Duration::from_millis(1))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("jq-timeout");
+            }
+        }
+    };
+    let fed = feeder.join().unwrap_or(false);
+    if fed && status.success() {
         Ok(())
     } else {
         Err("jq")
@@ -913,7 +924,22 @@ mod tests {
         fs::write(&working, "#!/bin/sh\ncat >/dev/null\n").unwrap();
         fs::set_permissions(&working, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(jq_accepts(&working, b"{}"), Ok(()));
+        // Never reads an input larger than a pipe buffer, and never exits.
+        let hung = dir.join("hung");
+        fs::write(&hung, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        fs::set_permissions(&hung, fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(jq_accepts(&hung, &vec![b' '; 300_000]), Err("jq-timeout"));
+        assert!(started.elapsed() < JQ_LIMIT + Duration::from_millis(500));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_embedded_cli_is_the_release_named_in_audit_records() {
+        let version = CLI_BIN
+            .split(|b| *b == b'\n')
+            .find_map(|line| line.strip_prefix(b"VERSION="));
+        assert_eq!(version, Some(CLI_VERSION.as_bytes()));
     }
 
     #[test]

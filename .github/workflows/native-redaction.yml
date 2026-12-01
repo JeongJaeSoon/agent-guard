@@ -6,7 +6,9 @@ on:
       - 'native/**'
       - 'bench/native/**'
       - 'scripts/devtools.sh'
+      - 'scripts/build-hook-core.sh'
       - 'plugins/agent-guard/bin/agent-guard'
+      - 'plugins/agent-guard/hooks/launch.sh'
       - 'tests/**'
       - 'plugins/agent-guard/config/**'
       - '.github/workflows/ci.yml'
@@ -16,7 +18,9 @@ on:
       - 'native/**'
       - 'bench/native/**'
       - 'scripts/devtools.sh'
+      - 'scripts/build-hook-core.sh'
       - 'plugins/agent-guard/bin/agent-guard'
+      - 'plugins/agent-guard/hooks/launch.sh'
       - 'tests/**'
       - 'plugins/agent-guard/config/**'
       - '.github/workflows/ci.yml'
@@ -137,7 +141,7 @@ jobs:
     # macOS runners queue for hours: release PRs, main pushes and manual runs.
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -186,3 +190,11 @@ jobs:
           native/devtools/target/release/agent-guard-devtools native-redaction --core "$AGENT_GUARD_RUST_CORE_BIN"
           native/devtools/target/release/agent-guard-devtools native-integration --core "$AGENT_GUARD_RUST_CORE_BIN" --scanner "$RUNNER_TEMP/native-bin/gitleaks"
           sh tests/native-suite.sh audit
+      - name: macOS native hook core differential (AGENT_GUARD_NATIVE_HOOKS)
+        if: runner.os == 'macOS'
+        run: |
+          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec
+          native/devtools/target/release/agent-guard-devtools cli-differential \
+            --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
+            --scanner "$RUNNER_TEMP/native-bin/gitleaks" --entry manifest --candidate-native \
+            --corpus tests/fixtures/native-hook-differential.json --out "$RUNNER_TEMP/native-hook-differential.json"

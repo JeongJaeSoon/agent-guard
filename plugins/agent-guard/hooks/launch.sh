@@ -396,7 +396,7 @@ native_run() {
     && [ -f "$nb.sha256" ] && [ ! -L "$nb.sha256" ] || return 0
   ne=
   IFS= read -r ne <"$nb.sha256" || return 0
-  na=$(cd "$nr/libexec" 2>/dev/null && sha256sum agent-guard-hook 2>/dev/null) || return 0
+  na=$(cd "$nr/libexec" 2>/dev/null && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } 2>/dev/null) || return 0
   [ -n "$ne" ] && [ "$na" = "$ne" ] || return 0
   nd=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/agent-guard-run.$$.XXXXXX" 2>/dev/null) || return 0
   case "$nd" in
@@ -405,7 +405,7 @@ native_run() {
   esac
   if ! (umask 077; set -C; exec cat >"$nd/input") <&3 2>/dev/null \
       || [ ! -f "$nd/input" ] || [ -L "$nd/input" ] \
-      || ! { exec 4<"$nd/input" 5<"$nd/input"; } 2>/dev/null; then
+      || ! { command exec 4<"$nd/input" 5<"$nd/input"; } 2>/dev/null; then
     rm -f "$nd/input" 2>/dev/null
     rmdir "$nd" 2>/dev/null
     echo "agent-guard: the hook input could not be saved for the native check$unchecked; blocking because $because; retry the call, or unset AGENT_GUARD_NATIVE_HOOKS if it keeps failing" >&2
