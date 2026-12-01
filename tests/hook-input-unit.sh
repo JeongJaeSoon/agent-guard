@@ -12,7 +12,9 @@ CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-hook-input.XXXXXX") || exit 1
 CASE=$(CDPATH= cd -- "$CASE" && pwd -P)
 trap 'rm -rf "$CASE"' 0 HUP INT TERM
 mkdir "$CASE/fn"
-sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" hook_read_input \
+# hook_user_prompt is in the prompt module, which a SOURCE copy does not carry.
+cat "$SOURCE" "$ROOT/plugins/agent-guard/bin/lib/prompt.sh" >"$CASE/source.sh" || exit 1
+sh "$ROOT/tests/helpers/extract-functions.sh" "$CASE/source.sh" "$CASE/fn" hook_read_input \
   hook_pre_tool hook_post_tool hook_post_tool_failure hook_stop hook_user_prompt \
   inside_git_repo require_git_repo pii_text_has_match block_on_pii_text pii_hook_mode \
   tool_proposed_text || exit 1
