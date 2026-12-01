@@ -91,21 +91,6 @@ keywords = ["access", "auth", "api", "credential", "creds", "key", "passwd", "pa
     '''SRC[^=]*=\s*"[a-zA-Z0-9]+''',
   ]
 
-# Backstop for the "API request id" allowlist below. generic-api-key's match
-# stops at the closing backtick of a backticked value, so the allowlist cannot
-# see text glued to it: a backticked UUID followed by `suffix` would pass. This rule
-# finds that label and a backticked UUID when the next character continues the
-# value: anything but a blank or a line end, after at most two of `.` `,` `;`
-# `:` `)` `]` `|` (sentence and table punctuation). A CR that does not end a
-# CRLF continues it too. The 3.5 entropy floor mirrors generic-api-key, so the
-# rule finds what the allowlist would otherwise excuse.
-[[rules]]
-id = "agent-guard-request-id-concatenation"
-description = "Backticked UUID after an API request id label joined to more text"
-regex = '''(?:[Aa]pi|API)[ \t]+(?i:request)[ \t]+(?i:id)[ \t]*:[ \t]*\x60([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\x60(?:[.,;:)\]|]{0,2}(?:[^ \t\r\n.,;:)\]|]|\r[^\n])|[.,;:)\]|]{3})'''
-entropy = 3.5
-keywords = ["api"]
-
 [[allowlists]]
 description = "Obvious dummy placeholders"
 # Every entry is anchored to the WHOLE secret. A docs placeholder is exempt
@@ -279,19 +264,19 @@ regexes = [
 # A request id is a correlation id the server returns in a response header,
 # not a credential. Anchored to the whole match, which starts at the keyword:
 # `API` (as generic-api-key spells it), blanks, `request`, blanks, `id` in
-# any case, a colon, and one lowercase canonical UUID, bare or in backticks,
-# ended by a blank, LF or the line end. Text glued after a closing backtick is
-# the agent-guard-request-id-concatenation rule's finding. Any other label
+# any case, a colon, and one lowercase canonical UUID ended by a blank, LF or
+# the line end. The value is bare: generic-api-key's match ends at a closing
+# backtick or quote and cannot show what follows it. Any other label
 # (`API key`, `API request token`, `password reset request id`, a longer
-# name such as `github-api`), `=`, quotes, a value glued to more text, a value
-# on the next line, uppercase, a CRLF line and every vendor rule keep their
-# findings, and so does any other finding on the same line.
+# name such as `github-api`), `=`, quotes or backticks, a value glued to
+# more text, a value on the next line, uppercase, a CRLF line and every vendor
+# rule keep their findings, and so does any other finding on the same line.
 [[allowlists]]
 description = "UUID request ids under an API request id label"
 targetRules = ["generic-api-key"]
 regexTarget = "match"
 regexes = [
-  '''^(?:[Aa]pi|API)[ \t]+(?i:request)[ \t]+(?i:id)[ \t]*:[ \t]*(?:\x60[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\x60|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[ \t\n]?)$'''
+  '''^(?:[Aa]pi|API)[ \t]+(?i:request)[ \t]+(?i:id)[ \t]*:[ \t]*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[ \t\n]?$'''
 ]
 
 # A test description names a numbered stand-in credential (`dummy-key-12345`,

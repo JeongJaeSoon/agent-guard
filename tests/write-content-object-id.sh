@@ -9,7 +9,7 @@ set -u
 # the last word before the colon) and holds no other value-length run after a
 # separator may pass; numbered dummy/example placeholders pass too. A
 # verification report names a git tree id the same way (tree as that word),
-# and a UUID after exactly `API request id:` passes. digest is not such a
+# and a bare UUID after exactly `API request id:` passes. digest is not such a
 # word: `password digest:` names a password hash. Branch
 # names stay as they are: one with a stopword word passes, others are found,
 # because an issue-key branch name and a human passphrase share a shape.
@@ -182,7 +182,7 @@ REPORT_BODY="## Verification
 - $AU check tree: \`$SHA2\`
 - $AP release sha256: $SHA2
 - GitHub $APU request id: $RID
-- $APU Request ID: \`$RID\`"
+- $APU Request ID: $RID"
 TABLE_BODY="| 변경 | 커밋 |
 | --- | --- |
 | $P fix commit: | $SHA1 |
@@ -314,19 +314,15 @@ scan_case 1 'tree id in double quotes' "$P tree: \"$SHA1\""
 scan_case 1 'digest then a second assignment' "$K digest: $SHA2, api_$P=$OTHER"
 # A UUID after exactly "API request id:"; every other label keeps its finding.
 scan_case 0 'API request id' "$AP request id: $RID"
-scan_case 0 'API Request ID in backticks after a vendor name' "GitHub $APU Request ID: \`$RID\`"
-scan_case 0 'backticked API request id ending a sentence' "$APU request id: \`$RID\`."
-scan_case 0 'backticked API request id in parentheses' "($APU request id: \`$RID\`)."
-scan_case 0 'backticked API request id in a table cell' "| $APU request id: \`$RID\`|"
-scan_case 0 'backticked API request id then a comma and prose' "$APU request id: \`$RID\`, ok"
-scan_case 0 'backticked API request id on a CRLF line' "$(printf '%s request id: `%s`\r' "$APU" "$RID")"
+scan_case 0 'API Request ID after a vendor name' "GitHub $APU Request ID: $RID"
+scan_case 0 'API request id in a table cell' "| $APU request id: $RID |"
+scan_case 0 'API request id then prose' "$APU request id: $RID (from the response header)"
+# generic-api-key's match ends at a closing backtick, so a backticked id keeps
+# its finding; with wider spacing generic-api-key does not match at all.
+scan_case 1 'backticked API request id' "$APU request id: \`$RID\`"
+scan_case 0 'backticked API request id after wide spacing in a table' "| $APU request id:     \`$RID\`|next |"
 scan_case 1 'API request id on a CRLF line' "$(printf '%s request id: %s\r' "$APU" "$RID")"
 scan_case 1 'backticked API request id glued to more text' "$APU request id: \`$RID\`suffix"
-scan_case 1 'backticked API request id glued with a hyphen' "$APU request id: \`$RID\`-x9"
-scan_case 1 'backticked API request id, a period and more text' "$APU request id: \`$RID\`.x9"
-scan_case 1 'backticked API request id, two closers and more text' "$APU request id: \`$RID\`).x"
-scan_case 1 'backticked API request id then three closers' "$APU request id: \`$RID\`..."
-scan_case 1 'backticked API request id, a lone CR and more text' "$(printf '%s request id: `%s`\rx' "$APU" "$RID")"
 scan_case 1 'UUID under an API key label' "$APU $K: $RID"
 scan_case 1 'UUID under an API request token label' "$APU request $P: $RID"
 scan_case 1 'UUID under a password reset request id label' "pass$(printf w)ord reset request id: $RID"
@@ -336,6 +332,7 @@ scan_case 1 'API request id assigned with an equals sign' "$APU request id = $RI
 scan_case 1 'API request id in double quotes' "$APU request id: \"$RID\""
 scan_case 1 'API request id glued to more text' "$APU request id: ${RID}x9"
 scan_case 1 'API request id in uppercase hex' "$APU request id: $RID_UPPER"
+scan_case 1 'API request id then an escaped newline' "$APU request id: $RID\\nX"
 scan_case 1 'API request id then a semicolon and more' "$APU request id: $RID;$TWELVE"
 scan_case 1 'API request id on the next line' "$APU request id:
 $RID"
