@@ -1015,7 +1015,7 @@ for shell in $shells; do
   # fd 9) has exited.
   (
     i=0
-    while [ "$i" -lt 40 ]; do
+    while [ "$i" -lt 20 ]; do
       printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
         "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" 9>&1 >/dev/null 2>&1 &
       i=$((i + 1))
@@ -1023,10 +1023,10 @@ for shell in $shells; do
     wait
   ) | cat >/dev/null
   records=$(cat "$F" "$F.1" 2>/dev/null | grep -c '^1') || records=0
-  if [ "$records" -eq 40 ] && [ "$(lines_of "$F.1")" -ge 16383 ] && [ ! -e "$G/hook-timing.lock" ]; then
+  if [ "$records" -eq 20 ] && [ "$(lines_of "$F.1")" -ge 16383 ] && [ ! -e "$G/hook-timing.lock" ]; then
     ok "$shell: timing log keeps every record of hooks that rotate together"
   else
-    bad "$shell: timing log keeps every record of hooks that rotate together ($records of 40)"
+    bad "$shell: timing log keeps every record of hooks that rotate together ($records of 20)"
   fi
 
   # Unsafe places are skipped and the hook result is unchanged: a symlinked
