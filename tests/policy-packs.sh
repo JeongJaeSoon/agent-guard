@@ -13,6 +13,10 @@ CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-policy-packs.XXXXXX") || exit 1
 [ -n "$CASE" ] && [ -d "$CASE" ] || exit 1
 CASE=$(CDPATH= cd -- "$CASE" && pwd -P) || exit 1
 trap 'chmod -R u+rwx "$CASE" 2>/dev/null; rm -rf "$CASE"' 0
+# A reader that stops at the first failing row (tests/mutation-check.sh) ends
+# this script with SIGPIPE; exiting runs the cleanup, so no directory left
+# unsearchable outlives it.
+trap 'exit 1' HUP INT TERM PIPE
 unset AI_AGENT AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_LOG_MODE AGENT_GUARD_SCAN_CACHE \
   AGENT_GUARD_SESSION_ID XDG_CONFIG_HOME XDG_STATE_HOME AGENT_GUARD_GITLEAKS_HELPER
 export HOME="$CASE/home"
