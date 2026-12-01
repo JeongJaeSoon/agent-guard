@@ -241,11 +241,12 @@ jobs:
           fi
           # It fails for the reason it exists: the core started the helper, deferred,
           # and the same answer reached the host, so only the helper's record
-          # differs, one file on each side, and the rest of the state and every
-          # earlier step match.
+          # mark differs, one file on each side; the rest of the state, the core's
+          # call to the helper (the same as the CLI's) and every earlier step match.
           "$RUNNER_TEMP/native-bin/jq" -e '.complete == true and .different_cases == ["helper-unlisted-finding"]
             and (.cases[0].steps | .[:-1] | all(.equal)) and (.cases[0].steps[-1] | .native[1] == ["helper", "defer scan-finding"] and .status[0] == .status[1]
               and .stdout.equal and .stderr.equal and (.state.equal | not) and .state.helper_excused
-              and .state.differing == {"baseline": {"state-file": 1}, "candidate": {"state-file": 1}, "in_helper_directory": true})' \
+              and .state.differing == {"baseline": {"state-file": 1}, "candidate": {"state-file": 1}, "in_helper_directory": true}
+              and .calls.equal)' \
             "$RUNNER_TEMP/native-hook-helper-control.json"
           sh tests/native-hook-pin.sh "$PWD/plugins/agent-guard"

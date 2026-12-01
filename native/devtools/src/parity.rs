@@ -14,7 +14,7 @@ const UNSTABLE: &[&str] = &[
     "the gitleaks helper's own state, which a call the native core defers after a scan may change too: the directory gitleaks-helper in the state directory and the <key>.sock, <key>.lock, <key>.spawn and <key>.unsupported entries in it (key: 20 lowercase hexadecimal characters); any other entry there is compared",
     "inside the repository's .git: content of the logs and the objects (the logs hold times; an object is named by its content), and the index beyond what git ls-files --stage -v lists (file times and sizes)",
     "the warning directory: the user number in its name, and a line of digits only in a marker (the time it was written)",
-    "each side's own plugin root in output and in the helper stand-ins' records, its logical and physical spellings each read as a placeholder",
+    "each side's own plugin root in output and in the helper stand-ins' record of calls, its logical and physical spellings each read as a placeholder; on a step where the candidate's native core started the helper client and then left the call to the CLI, that record holds the baseline's calls twice",
 ];
 
 struct Side {
@@ -40,6 +40,8 @@ struct Outcome {
     state_helper_excused: Vec<Change>,
     // The lines the native hook core traced for this step (AGENT_GUARD_NATIVE_TRACE).
     native: Vec<String>,
+    // What the step added to the helper stand-ins' record of calls (appended).
+    calls: Vec<u8>,
 }
 
 /// Replace the corpus placeholders. The text of a case is never echoed.
@@ -318,6 +320,22 @@ fn clear(base: &Path) -> Result<()> {
 /// core runs may change it before the core defers, and the CLI then runs the
 /// client again. Nothing else the helper or a step leaves is excused.
 const HELPER_DIRECTORY: &str = "s/agent-guard/gitleaks-helper/";
+/// The helper stand-ins' record of each call: arguments, environment and input.
+const HELPER_CALLS: &str = "s/agent-guard/helper-calls";
+
+/// What a step added to the record of calls; a record that did not grow from
+/// what it held is marked and given whole.
+fn appended(before: &BTreeMap<String, Entry>, after: &BTreeMap<String, Entry>) -> Vec<u8> {
+    let old = before.get(HELPER_CALLS).map(|entry| entry.1.as_slice());
+    match (old, after.get(HELPER_CALLS)) {
+        (None, None) => Vec::new(),
+        (_, None) => b"removed\n".to_vec(),
+        (old, Some((_, new))) => match new.strip_prefix(old.unwrap_or_default()) {
+            Some(added) => added.to_vec(),
+            None => [b"rewritten\n".as_slice(), new].concat(),
+        },
+    }
+}
 
 fn helper_owned(path: &str) -> bool {
     match path.strip_prefix("s/agent-guard/gitleaks-helper/") {
@@ -383,13 +401,10 @@ fn transition(
             .flatten()
             .all(|entry| helper_entry(path, entry))
     };
-    // An entry in the directory, too, only while the directory has the
-    // helper's shape before and after: the helper uses none in another.
+    // And only while the directory is there after the step with the helper's
+    // shape before and after: the helper uses no other and never removes it.
     let excused = |path: &str| {
-        excuse
-            && shaped(path)
-            && (path.ends_with('/')
-                || after.contains_key(HELPER_DIRECTORY) && shaped(HELPER_DIRECTORY))
+        excuse && shaped(path) && after.contains_key(HELPER_DIRECTORY) && shaped(HELPER_DIRECTORY)
     };
     let mut out: Vec<Change> = after
         .iter()
@@ -869,9 +884,13 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 Some(text) => text.as_bytes().to_vec(),
                 None => serde_json::to_vec(&step["input"])?,
             };
-            let before = snapshot(&sandbox)?;
+            let mut before = snapshot(&sandbox)?;
             let (_, out) = invoke_isolated(&command, &input, &env, Some(repo), timeout)?;
-            let after = snapshot(&sandbox)?;
+            let mut after = snapshot(&sandbox)?;
+            // The record of calls is compared call by call, not as state.
+            let calls = appended(&before, &after);
+            before.remove(HELPER_CALLS);
+            after.remove(HELPER_CALLS);
             let state = transition(&before, &after, false);
             let state_helper_excused = transition(&before, &after, true);
             // The scanner is shared by both sides and every case.
@@ -892,20 +911,6 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 };
                 replace(&bytes, side.root.as_bytes(), b"<cli-root>")
             };
-            // In state, only where the helper stand-ins record their calls.
-            let owned = |changes: Vec<Change>| -> Vec<Change> {
-                changes
-                    .into_iter()
-                    .map(|(label, name, mode, bytes)| {
-                        let bytes = if name.starts_with(HELPER_DIRECTORY) {
-                            own(&bytes)
-                        } else {
-                            bytes
-                        };
-                        (label, name, mode, bytes)
-                    })
-                    .collect()
-            };
             let native = match &trace {
                 Some(trace) => std::fs::read_to_string(trace)
                     .unwrap_or_default()
@@ -922,9 +927,10 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                     .unwrap_or_else(|| -out.status.signal().unwrap_or(0)),
                 stdout: own(&out.stdout),
                 stderr: own(&out.stderr),
-                state: owned(state),
-                state_helper_excused: owned(state_helper_excused),
+                state,
+                state_helper_excused,
                 native,
+                calls: own(&calls),
             });
         }
         Ok(outcomes)
@@ -991,7 +997,15 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 }
                 json!(counts)
             };
-            let same = a.status == b.status
+            // After the candidate's core called the helper, the CLI did too:
+            // its record is the baseline's twice, the core's call the CLI's.
+            let calls_equal = if helper_ran {
+                b.calls == [a.calls.as_slice(), &a.calls].concat()
+            } else {
+                a.calls == b.calls
+            };
+            let same = calls_equal
+                && a.status == b.status
                 && a.stdout == b.stdout
                 && a.stderr == b.stderr
                 && compared_state(a, helper_ran) == compared_state(b, helper_ran);
@@ -1093,6 +1107,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                         }),
                     },
                 },
+                "calls": {"equal": calls_equal},
                 "native": [a.native, b.native],
             }));
         }
@@ -1221,14 +1236,16 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The helper client stand-in: a call leaves a record in {FILE} of the
-/// helper's state directory, then the given gitleaks scans. Perl, not a
-/// shell: a shell would change the environment it records before reading it.
+/// The helper client stand-in: a line in {FILE} of the helper's directory for
+/// each call, the call itself in the record of calls (HELPER_CALLS), then the
+/// given gitleaks scans. Perl, not a shell: a shell would change the
+/// environment it records before reading it.
 const HELPER_STUB: &str = r#"#!/usr/bin/perl
-# Every argument on its own line, in the order the caller gave them, the names
-# of the variables it was given, and the bytes on standard input. The harness
-# reads each side's plugin root as a placeholder; the sandbox and the scanner
-# are at the same paths on both sides.
+# A call is each argument, each environment variable with its value (PWD's,
+# the run directory, a fresh name each run, left out) and the bytes on
+# standard input, one line each with backslash and newline escaped. The
+# harness reads each side's plugin root as a placeholder; the sandbox and the
+# scanner are at the same paths on both sides.
 use strict;
 use warnings;
 my @given = @ARGV;
@@ -1242,21 +1259,30 @@ while (@ARGV) {
     else { exit 2 }
 }
 exit 2 unless defined $bin && defined $state;
+sub line {
+    my ($tag, $text) = @_;
+    $text =~ s/\\/\\\\/g;
+    $text =~ s/\n/\\n/g;
+    return "  $tag $text\n";
+}
+sub append {
+    my ($path, @lines) = @_;
+    open(my $out, '>>', $path) or exit 2;
+    chmod 0600, $path or exit 2;
+    binmode $out;
+    print $out @lines or exit 2;
+    close $out or exit 2;
+}
 # In the shape the helper leaves its own entries.
 my $dir = "$state/gitleaks-helper";
 if (!-d $dir) { mkdir $dir or exit 2; chmod 0700, $dir or exit 2 }
-my $record = "$dir/{FILE}";
-open(my $out, '>>', $record) or exit 2;
-chmod 0600, $record or exit 2;
-binmode $out;
+append("$dir/{FILE}", "call\n");
 binmode STDIN;
 my $text = do { local $/; <STDIN> } // '';
 # But the two variables the harness sets for the candidate alone.
 my @names = sort grep { !/^AGENT_GUARD_NATIVE_(?:HOOKS|TRACE)\z/ } keys %ENV;
-# Each value but that of PWD, the run directory, whose name each run draws.
-my @env = map { $_ eq 'PWD' ? "  env $_\n" : "  env $_=$ENV{$_}\n" } @names;
-print $out "call\n", map("  $_\n", @given), @env, $text or exit 2;
-close $out or exit 2;
+append("$state/helper-calls", "call\n", map(line('arg', $_), @given),
+    map(line('env', $_ eq 'PWD' ? $_ : "$_=$ENV{$_}"), @names), line('stdin', $text));
 open(my $scan, '|-', $bin, @ARGV) or exit 2;
 binmode $scan;
 print $scan $text;
@@ -1368,6 +1394,11 @@ mod tests {
             .len(),
             0
         );
+        // The directory's removal is compared.
+        assert_eq!(
+            transition(&with_dir(0o700, &BTreeMap::new()), &BTreeMap::new(), true).len(),
+            1
+        );
         // Without the directory, or with one the helper would not use, its
         // entries are compared.
         assert_eq!(transition(&kept, &rewritten, true).len(), 1);
@@ -1394,6 +1425,22 @@ mod tests {
         assert!(!helper_ran(&lines(&["helper", "allow"])));
         assert!(!helper_ran(&lines(&["helper"])));
         assert!(!helper_ran(&[]));
+    }
+    #[test]
+    fn a_step_adds_calls_to_the_record() {
+        let record = |text: &str| -> BTreeMap<String, Entry> {
+            [(
+                HELPER_CALLS.to_owned(),
+                (REGULAR | 0o600, text.as_bytes().to_vec()),
+            )]
+            .into()
+        };
+        let none = BTreeMap::new();
+        assert_eq!(appended(&none, &none), b"");
+        assert_eq!(appended(&none, &record("call\n")), b"call\n");
+        assert_eq!(appended(&record("a\n"), &record("a\nb\n")), b"b\n");
+        assert_eq!(appended(&record("a\n"), &record("b\n")), b"rewritten\nb\n");
+        assert_eq!(appended(&record("a\n"), &none), b"removed\n");
     }
     #[test]
     fn a_snapshot_keeps_each_entry_type() {
