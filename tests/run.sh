@@ -5816,10 +5816,10 @@ run_expect 0 "sed addresses, echo words and plain heredoc expansions are data; r
 run_expect 0 "hand-back reports that name credential settings without values pass, real values still block" \
   sh "$ROOT/tests/handback-values.sh"
 # Moved from partition 3, whose macOS job ran 23 to 25 minutes against the
-# 25-minute job limit; this suite took 457 seconds of it.
+# 25-minute job limit; this suite took 386 seconds of it.
 # tests/partition-membership.sh keeps it here.
-run_expect 0 "gh/git message values leave out no protected read" \
-  sh "$ROOT/tests/message-value-prose.sh"
+run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
+  sh "$ROOT/tests/deny-path-regex-cache.sh"
 fi # end of shard 7
 
 if in_shard 8; then
@@ -5828,11 +5828,11 @@ if in_shard 8; then
 # the v3.15.1 release. tests/partition-membership.sh keeps it here.
 run_expect 0 "a deny-read rule matches whole characters in every shell and locale" \
   sh "$ROOT/tests/deny-rule-characters.sh"
-# Moved from partition 3 with tests/message-value-prose.sh (see partition 7);
-# this suite took 386 seconds of partition 3's macOS job.
+# Moved from partition 3 with tests/deny-path-regex-cache.sh (see partition 7);
+# this suite took 457 seconds of partition 3's macOS job.
 # tests/partition-membership.sh keeps it here.
-run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
-  sh "$ROOT/tests/deny-path-regex-cache.sh"
+run_expect 0 "gh/git message values leave out no protected read" \
+  sh "$ROOT/tests/message-value-prose.sh"
 fi # end of shard 8
 
 if in_shard 5; then

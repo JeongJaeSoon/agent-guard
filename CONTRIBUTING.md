@@ -376,8 +376,8 @@ configuration and sessions.
 | 4 | CLI, scanner and output | Real scanner integration, output masking, PII and shell setup |
 | 5 | Shell navigation (Claude), Shell navigation (Codex) | Shell navigation, split by host |
 | 6 | Core, host adapters and Git (with 1 and 3 on Linux; `Core, host adapters and Git (partition 6)` on macOS) | The suites moved from partition 1 that each run the hook hundreds of times: the search, gh/jq program, here-document, environment-lookup, tool-coverage, plugin-management and long-input suites |
-| 7 | Command policies (with 2 and 8 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh` and `tests/handback-values.sh`, moved from partition 2, and `tests/message-value-prose.sh`, moved from partition 3 |
-| 8 | Command policies (with 2 and 7 on Linux; `Command policies (partition 8)` on macOS) | `tests/deny-rule-characters.sh` and `tests/deny-path-regex-cache.sh`, moved from partition 3 |
+| 7 | Command policies (with 2 and 8 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh` and `tests/handback-values.sh`, moved from partition 2, and `tests/deny-path-regex-cache.sh`, moved from partition 3 |
+| 8 | Command policies (with 2 and 7 on Linux; `Command policies (partition 8)` on macOS) | `tests/deny-rule-characters.sh` and `tests/message-value-prose.sh`, moved from partition 3 |
 
 Partitions are balanced by measured macOS job time, not assertion count. On
 Linux one core runner runs partitions 1, 3 and 6 side by side, and one command
@@ -393,8 +393,10 @@ partition 1 alone reached the 25-minute limit on macOS;
 `tests/deny-rule-characters.sh` went to partition 8: it took 433 seconds
 on macOS and pushed partition 3, which had taken 17 to 19 minutes, past the
 limit. Partition 3 later reached 23 to 25 minutes again, so its two slowest
-suites moved out: `tests/message-value-prose.sh` (457 seconds on macOS) to
-partition 7 and `tests/deny-path-regex-cache.sh` (386 seconds) to partition 8.
+suites moved out: `tests/deny-path-regex-cache.sh` (386 seconds on macOS) to
+partition 7 and `tests/message-value-prose.sh` (457 seconds) to partition 8,
+beside the 433-second `tests/deny-rule-characters.sh` rather than the two
+suites of partition 7, which took 433 to 597 seconds together.
 On Linux this moves them from the core runner to the command runner.
 `tests/partition-membership.sh` keeps them there. The CI log of each core job
 prints per-suite seconds and, per partition, the total beside the timed-suite
