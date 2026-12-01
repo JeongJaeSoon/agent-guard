@@ -18,7 +18,8 @@ sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" private_input
   tool_proposed_text scan_proposed_write check_pii_hook_input scan_tool_input scan_mcp_input \
   check_sensitive_reads matches_deny_path pii_tier2_present prompt_has_secretish_assignment \
   gitleaks_clean_cache_key gitleaks_clean_cache_hasher gitleaks_clean_cache_hash \
-  gitleaks_clean_cache_sums text_pipe producer_signal_mark || exit 1
+  gitleaks_clean_cache_sums text_pipe producer_signal_mark hook_post_tool hook_pre_tool \
+  handle_git_infrastructure_failure || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -243,6 +244,38 @@ second'
   check 'a key text whose writer died part way gives no key (not the shorter content key)' \
     test "$gk_status:$GITLEAKS_CLEAN_CACHE_FILE" = 1:
 fi
+
+# --- hook_post_tool: a tool name that could not be read -----------------------
+JV_INPUT_TYPE=.type JV_TOOL=.tool_name JV_WORKDIR=.cwd JV_CACHE_OBJECT=1
+POST_TOOL_BACKSTOP_DEFER=0 POST_TOOL_BACKSTOP_FAILURE=
+hook_read_input() { input='{"tool_name":"Bash"}'; }
+hook_dependencies_ready() { :; }
+json_value_prime() { :; }
+json_input_is_primed_object() { :; }
+json_value_to() { jv_out=; [ "$1" != "$JV_TOOL" ]; }
+is_mutation_tool() { [ -n "$1" ]; }
+redact_tool_output() { printf 'output checked\n' >>"$CASE/info"; REDACT_OUTPUT_EMITTED=1; }
+# The closed policy.
+begin_infrastructure_failure() { printf 'backstop policy\n' >>"$CASE/info"; exit 2; }
+fresh
+(hook_post_tool)
+check 'a tool name that could not be read checks the output before a closed backstop policy ends the hook' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '2|output checked|backstop policy|'
+
+# --- hook_pre_tool: an input type that could not be read ------------------------
+HOOK_SCANNER_UNAVAILABLE=0 HOOK_FIELD_UNREAD=unread
+hook_read_input() { input='{"tool_name":"Read","tool_input":{"file_path":"x"}}'; }
+json_value_to() {
+  jv_out=
+  case $1 in "$JV_INPUT_TYPE") return 255 ;; "$JV_TOOL") jv_out=Read ;; esac
+}
+private_input() { printf 'decoded\n' >>"$CASE/info"; printf '%s' "$1"; }
+check_sensitive_reads() { printf 'read checked\n' >>"$CASE/info"; }
+finish_pre_tool_scanner_unavailable() { :; }
+fresh
+(hook_pre_tool)
+check 'an input type that could not be read is decoded anyway and the tool is still checked' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|decoded|read checked|'
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

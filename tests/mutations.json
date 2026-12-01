@@ -5509,9 +5509,9 @@
   },
   {
     "id": "pre-tool-input-type-unread",
-    "rule": "hook_pre_tool: an input type that could not be read follows the scan policy",
-    "old": "  json_value_to \"$JV_INPUT_TYPE\" \"$input\" || {\n    handle_hook_infrastructure_failure PreToolUse \"$input\" \"$HOOK_FIELD_UNREAD\" scan\n    return 0\n  }\n",
-    "new": "  json_value_to \"$JV_INPUT_TYPE\" \"$input\"\n",
+    "rule": "hook_pre_tool: an input type that could not be read is decoded anyway, so a string tool_input is never checked as it is",
+    "old": "  if ! json_value_to \"$JV_INPUT_TYPE\" \"$input\" || [ \"$jv_out\" = \"string\" ]; then\n",
+    "new": "  if json_value_to \"$JV_INPUT_TYPE\" \"$input\" && [ \"$jv_out\" = \"string\" ]; then\n",
     "tests": [
       "tests/hook-extract-signal.sh"
     ]
@@ -5537,10 +5537,11 @@
   {
     "id": "post-tool-name-unread",
     "rule": "hook_post_tool: a tool name that could not be read follows the policy for the changed-file backstops, and the output is still masked",
-    "old": "  json_value_to \"$JV_TOOL\" \"$input\" || {\n    handle_git_infrastructure_failure \"$input\" \"$hpo_unread\"\n",
-    "new": "  json_value_to \"$JV_TOOL\" \"$input\" || {\n    : \"$input\" \"$hpo_unread\"\n",
+    "old": "    handle_git_infrastructure_failure \"$input\" \\\n      \"$PROGRAM: the tool name could not be read",
+    "new": "    : \"$input\" \\\n      \"$PROGRAM: the tool name could not be read",
     "tests": [
-      "tests/hook-extract-signal.sh"
+      "tests/hook-extract-signal.sh",
+      "tests/hook-extract-unit.sh"
     ]
   },
   {
@@ -5702,6 +5703,34 @@
     "old": "  target=$(resolve_path \"$target\") || return \"$SCAN_STATUS_UNAVAILABLE\"\n",
     "new": "  target=$(resolve_path \"$target\")\n",
     "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "pre-tool-input-type-unread-stops",
+    "rule": "hook_pre_tool: an input type that could not be read does not stop the checks that can still run",
+    "old": "  if ! json_value_to \"$JV_INPUT_TYPE\" \"$input\" || [ \"$jv_out\" = \"string\" ]; then\n",
+    "new": "  json_value_to \"$JV_INPUT_TYPE\" \"$input\" || return 0\n  if [ \"$jv_out\" = \"string\" ]; then\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "post-tool-backstop-not-deferred",
+    "rule": "hook_post_tool: a changed-file backstop that could not run follows its policy only after the output was checked",
+    "old": "  POST_TOOL_BACKSTOP_DEFER=1\n",
+    "new": "  POST_TOOL_BACKSTOP_DEFER=0\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "post-tool-backstop-not-replayed",
+    "rule": "hook_post_tool: a deferred changed-file backstop failure still follows its policy",
+    "old": "  [ -z \"$POST_TOOL_BACKSTOP_FAILURE\" ] \\\n    || handle_git_infrastructure_failure \"$input\" \"$POST_TOOL_BACKSTOP_FAILURE\"\n",
+    "new": "",
+    "tests": [
+      "tests/hook-extract-unit.sh",
       "tests/hook-extract-signal.sh"
     ]
   }

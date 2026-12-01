@@ -3476,7 +3476,16 @@ emit_degraded_hook_warning() {
 
 # PostToolUse may still emit one redaction response after an open git-backstop
 # failure. Warn on stderr only here so the hook never emits two JSON responses.
+# hook_post_tool checks the output before a changed-file backstop that could
+# not run follows its policy: a closed policy ends the hook, and on Codex
+# nothing would replace the output after that.
+POST_TOOL_BACKSTOP_DEFER=0
+POST_TOOL_BACKSTOP_FAILURE=
 handle_git_infrastructure_failure() {
+  if [ "$POST_TOOL_BACKSTOP_DEFER" = 1 ]; then
+    [ -n "$POST_TOOL_BACKSTOP_FAILURE" ] || POST_TOOL_BACKSTOP_FAILURE=$2
+    return 0
+  fi
   begin_infrastructure_failure "${1:-}" "$2" "${3:-}"
   return 0
 }
@@ -17726,12 +17735,9 @@ hook_pre_tool() {
   # regression. Recover-not-block keeps a string-encoding host from being
   # over-blocked.
   # A field that could not be read would leave every check below nothing to
-  # check: the input type, the decoded input and the tool name.
-  json_value_to "$JV_INPUT_TYPE" "$input" || {
-    handle_hook_infrastructure_failure PreToolUse "$input" "$HOOK_FIELD_UNREAD" scan
-    return 0
-  }
-  if [ "$jv_out" = "string" ]; then
+  # check: the decoded input and the tool name. An input type that could not
+  # be read is decoded anyway; the decode keeps any other input as it was.
+  if ! json_value_to "$JV_INPUT_TYPE" "$input" || [ "$jv_out" = "string" ]; then
     if ! hpt_decoded=$(private_input "$input" \
         jq -c '(.tool_input | try fromjson catch null) as $decoded
                | if ($decoded | type) == "object" then .tool_input = $decoded else . end'); then
@@ -23932,8 +23938,8 @@ hook_post_tool() {
   # alone so the generic string-leaf scanners still see it.
   # An input type or a decode that could not be read leaves the input as it
   # was: the checks below read its fields and say so when they cannot. The
-  # changed-file backstops need the tool name, which follows their policy; the
-  # output is still checked below.
+  # changed-file backstops need the tool name. A backstop that could not run
+  # follows its policy once the output has been checked below.
   json_value_to "$JV_INPUT_TYPE" "$input"
   if [ "$jv_out" = "string" ] && hpo_decoded=$(private_input "$input" \
       jq -c '(.tool_input | try fromjson catch null) as $decoded
@@ -23942,9 +23948,10 @@ hook_post_tool() {
     HOOK_INPUT=$input
   fi
 
-  hpo_unread="$PROGRAM: the tool name could not be read from the hook input, so changed files were not scanned;"
+  POST_TOOL_BACKSTOP_DEFER=1
   json_value_to "$JV_TOOL" "$input" || {
-    handle_git_infrastructure_failure "$input" "$hpo_unread"
+    handle_git_infrastructure_failure "$input" \
+      "$PROGRAM: the tool name could not be read from the hook input, so changed files were not scanned;"
     jv_out=
   }
   tool=$jv_out
@@ -23987,7 +23994,10 @@ hook_post_tool() {
 
   # All matched tools: mask secret-like values (and PII, when
   # AGENT_GUARD_PII_HOOK_MODE=mask) using the selected host's output contract.
+  POST_TOOL_BACKSTOP_DEFER=0
   redact_tool_output "$input" "$tool"
+  [ -z "$POST_TOOL_BACKSTOP_FAILURE" ] \
+    || handle_git_infrastructure_failure "$input" "$POST_TOOL_BACKSTOP_FAILURE"
   if [ "$post_tool_disk_finding" -eq 1 ] \
     && [ "$REDACT_OUTPUT_EMITTED" -eq 0 ]; then
     exit 2
