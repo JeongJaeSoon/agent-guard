@@ -22323,6 +22323,7 @@ redact_tool_output() {
 
   resp=
   if ! resp=$(hook_input_run jq -c '.tool_response // empty' 2>/dev/null); then
+    hook_input_file_release
     resp=
     if recover_post_tool_validation_failure "$input"; then
       REDACT_OUTPUT_EMITTED=1
