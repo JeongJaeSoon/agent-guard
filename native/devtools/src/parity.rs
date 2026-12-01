@@ -522,8 +522,8 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 .filter(|(key, _)| key.starts_with("AGENT_GUARD_"))
                 .ok_or("a side setting is AGENT_GUARD_NAME=VALUE")?;
             ensure(
-                key != "AGENT_GUARD_NATIVE_TRACE" || value.starts_with('/'),
-                "the native trace is an absolute path",
+                key != "AGENT_GUARD_NATIVE_TRACE",
+                "the native trace is the harness's own file (--candidate-native)",
             )?;
             env.push((key.to_owned(), value.to_owned()));
         }
@@ -534,7 +534,20 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             env,
         })
     };
-    let sides = [side("baseline")?, side("candidate")?];
+    let mut sides = [side("baseline")?, side("candidate")?];
+    // --candidate-native: the candidate runs the native hook core, which traces
+    // each call into a file only this run owns, outside the compared sandbox.
+    let native = args.flag("--candidate-native");
+    let trace_dir = tempfile::tempdir()?;
+    if native {
+        sides[1]
+            .env
+            .push(("AGENT_GUARD_NATIVE_HOOKS".into(), "on".into()));
+        sides[1].env.push((
+            "AGENT_GUARD_NATIVE_TRACE".into(),
+            trace_dir.path().join("trace").display().to_string(),
+        ));
+    }
     let scanner = absolute(args.opt(
         "--scanner",
         version(&["sh", "-c", "command -v gitleaks"]).unwrap_or_default(),
@@ -755,10 +768,6 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     let mut native_defer: BTreeMap<String, usize> = BTreeMap::new();
     // Steps the baseline blocked on a deny-read-paths match, and what the
     // candidate's native core did with each: every one must be deferred.
-    let traced = sides[1]
-        .env
-        .iter()
-        .any(|(name, _)| name == "AGENT_GUARD_NATIVE_TRACE");
     let mut deny_steps = 0;
     let mut deny_deferred = 0;
     let mut deny_decided = 0;
@@ -915,10 +924,23 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         report["differences"] == 0,
         "the two builds differ; see different_cases",
     )?;
-    ensure(
-        !traced || deny_decided == 0,
-        "the native core answered a call the baseline blocked on a deny-read-paths match",
-    )
+    if native {
+        ensure(
+            deny_decided == 0,
+            "the native core answered a call the baseline blocked on a deny-read-paths match",
+        )?;
+        // A core that never ran (missing, wrong checksum, no trace) would
+        // pass every comparison above by falling back each time.
+        ensure(
+            native_allow > 0,
+            "the native core answered no call; it may not have run",
+        )?;
+        ensure(
+            deny_untraced == 0,
+            "a call the baseline blocked on a deny match left no native trace",
+        )?;
+    }
+    Ok(())
 }
 
 /// What the CLI prints when a deny-read-paths match blocks a call; the tests

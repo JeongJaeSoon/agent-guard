@@ -381,7 +381,8 @@ exec 3<&0
 # runs as usual. The input is saved once in a private run directory (mktemp
 # -d, mode 700, a 600 file created with noclobber), opened twice, and removed
 # before the core starts, so the binary reads its own unread copy; a leftover
-# is removed by the CLI's run-directory reaping. Input that cannot be saved
+# is removed by the CLI's run-directory reaping, and one that cannot be
+# removed at once is reported and the binary answers. Input that cannot be saved
 # before any of it is read leaves the call to the binary; a save that fails
 # partway blocks, since the input is gone. A core that crashes, or has not
 # ended within 3 seconds, is stopped and the binary runs. Any other value
@@ -412,6 +413,12 @@ native_run() {
     exit 2
   fi
   rm -f -d "$nd/input" "$nd" 2>/dev/null
+  if [ -e "$nd/input" ] || [ -L "$nd/input" ]; then
+    # The input stays on disk: no native answer, and the user is told.
+    exec 4<&- 3<&5 5<&-
+    echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and unset AGENT_GUARD_NATIVE_HOOKS if this repeats" >&2
+    return 0
+  fi
   "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- &
   child=$!
   (sleep 3 && kill -TERM "$child") >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- &

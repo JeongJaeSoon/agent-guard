@@ -1,7 +1,7 @@
 """Writes tests/fixtures/native-hook-differential.json, the corpus that
 compares AGENT_GUARD_NATIVE_HOOKS=on with the shell CLI through the launcher:
 
-    python3 -I tests/native-hook-corpus.py tests/fixtures/cli-differential.json \
+    python3 -I native/hook-core/corpus.py tests/fixtures/cli-differential.json \
         tests/fixtures/native-hook-differential.json \
         plugins/agent-guard/config/deny-read-paths.txt
 

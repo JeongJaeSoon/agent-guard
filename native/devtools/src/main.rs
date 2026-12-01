@@ -103,7 +103,7 @@ const COMMANDS: &[Subcommand] = &[
             "--locale",
             "--out",
         ]),
-        flags: &["--names"],
+        flags: &["--names", "--candidate-native"],
         run: parity::differential,
     },
     Subcommand {

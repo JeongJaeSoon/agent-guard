@@ -134,9 +134,10 @@ fn run(args: &[OsString]) -> Step<()> {
 
     let root = plugin_root(&args[1])?;
     let patterns = deny_patterns(&root)?;
-    for tool in ["jq", "awk", "mktemp", "date", "id", "uname"] {
+    for tool in ["awk", "mktemp", "date", "id", "uname"] {
         path_lookup(&env.path, tool)?;
     }
+    jq_accepts(&path_lookup(&env.path, "jq")?, &input)?;
     if path_lookup(&env.path, "stat")? != Path::new("/usr/bin/stat") {
         return Err("stat-not-bsd");
     }
@@ -387,6 +388,30 @@ fn path_lookup(path: &[u8], name: &str) -> Step<PathBuf> {
         }
     }
     Err("path-missing")
+}
+
+// The CLI validates the input with jq first, and a jq that cannot run blocks
+// the call as an infrastructure failure; finding one on PATH is not enough.
+fn jq_accepts(jq: &Path, input: &[u8]) -> Step<()> {
+    let mut child = std::process::Command::new(jq)
+        .args(["-e", "type == \"object\""])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| "jq")?;
+    let fed = child
+        .stdin
+        .take()
+        .ok_or("jq")
+        .and_then(|mut stdin| stdin.write_all(input).map_err(|_| "jq"));
+    let status = child.wait().map_err(|_| "jq")?;
+    fed?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("jq")
+    }
 }
 
 fn bsd_mode_owner_ok(meta: &fs::Metadata, uid: u32, mode: u32) -> bool {
@@ -873,6 +898,22 @@ mod tests {
         assert_eq!(event_time("event-1796090452-AbC12"), None);
         assert_eq!(event_time("event-1-AbC123-x"), None);
         assert_eq!(event_time("hook-timing.log"), None);
+    }
+
+    #[test]
+    fn a_jq_that_cannot_run_defers() {
+        let dir =
+            std::env::temp_dir().join(format!("agent-guard-hook-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let broken = dir.join("jq");
+        fs::write(&broken, "#!/bin/sh\nexit 126\n").unwrap();
+        fs::set_permissions(&broken, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(jq_accepts(&broken, b"{}"), Err("jq"));
+        let working = dir.join("ok");
+        fs::write(&working, "#!/bin/sh\ncat >/dev/null\n").unwrap();
+        fs::set_permissions(&working, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(jq_accepts(&working, b"{}"), Ok(()));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

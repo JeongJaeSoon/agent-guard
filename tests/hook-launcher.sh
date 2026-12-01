@@ -1234,6 +1234,25 @@ EOF
     bad "$shell: a core that cannot start runs the binary on the same input (status $status)"
   fi
 
+  # An input file that cannot be removed is reported, and the binary answers
+  # from the same input without the core.
+  NR="$CASE/native-rm-$shell"
+  mkdir -p "$NR"
+  printf '#!/bin/sh\nexit 1\n' >"$NR/rm"
+  chmod 755 "$NR/rm"
+  native allow on claude hook-pre-tool PATH="$NR:$PATH"
+  status=$?
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] \
+      && grep -q 'could not be removed from' "$ERR"; then
+    ok "$shell: an input file that cannot be removed is reported and the binary answers"
+  else
+    bad "$shell: an input file that cannot be removed is reported and the binary answers (status $status)"
+  fi
+  for left in "$NT"/agent-guard-run.*; do
+    [ ! -e "$left/input" ] || /bin/rm -f "$left/input"
+    [ ! -d "$left" ] || rmdir "$left"
+  done
+
   # A run directory that cannot be made leaves the input unread for the binary.
   native allow on claude hook-pre-tool TMPDIR="$CASE/native-missing-$shell"
   status=$?
