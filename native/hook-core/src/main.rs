@@ -17,6 +17,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::raw::{c_char, c_int};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::sync::Mutex;
@@ -138,8 +139,10 @@ fn main() {
         // Held through exit: a commit cannot land between the check and exit.
         let committed = COMMIT.lock();
         if !matches!(committed.as_deref(), Ok(true)) {
+            // The scan's whole process group: a client that runs gitleaks as
+            // its child instead of exec'ing it leaves no process reading the text.
             if let Ok(Some(pid)) = CHILD.lock().as_deref() {
-                unsafe { kill(*pid, SIGKILL) };
+                unsafe { kill(-*pid, SIGKILL) };
             }
             cleanup();
             trace("defer deadline");
@@ -658,6 +661,9 @@ fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]
         .arg(root.join("config/gitleaks.toml"))
         .args(["--exit-code", "1"])
         .current_dir(&dir)
+        // cd -P sets PWD to the directory entered, which a client may read.
+        .env("PWD", fs::canonicalize(&dir).map_err(|_| "scan-dir")?)
+        .process_group(0)
         .stdin(input)
         .stdout(output.try_clone().map_err(|_| "scan-file")?)
         .stderr(output.try_clone().map_err(|_| "scan-file")?);
@@ -680,7 +686,7 @@ fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]
                 }
                 Ok(None) if started.elapsed() < SCAN_LIMIT => {}
                 _ => {
-                    let _ = child.kill();
+                    unsafe { kill(-(child.id() as c_int), SIGKILL) };
                     let _ = child.wait();
                     *guard = None;
                     return Err("scan-timeout");
@@ -736,7 +742,15 @@ fn helper_client(env: &Env, root: &Path) -> Step<Option<PathBuf>> {
         return Err("helper-path");
     }
     let file = fs::metadata(&client).is_ok_and(|m| m.is_file());
-    Ok((file && executable(&client)).then_some(client))
+    if !(file && executable(&client)) {
+        return Ok(None);
+    }
+    // The client appends to this file whatever the verdict, and the CLI's
+    // second call would append again.
+    if std::env::var_os("AGENT_GUARD_GITLEAKS_HELPER_TRACE").is_some() {
+        return Err("helper-trace");
+    }
+    Ok(Some(client))
 }
 
 // gitleaks_helper_installed: the client beside the private gitleaks when the
@@ -810,6 +824,14 @@ fn helper_installed(env: &Env, root: &Path) -> Step<Option<PathBuf>> {
         {
             matched = target.clone();
         }
+    }
+    if matched.is_empty() {
+        return Ok(None);
+    }
+    // gitleaks_helper_target asks uname -m of the uname on PATH, only once a
+    // pin matched; on this core's one platform the system's answers arm64.
+    if path_lookup(&env.path, "uname")? != Path::new("/usr/bin/uname") {
+        return Err("uname-not-system");
     }
     Ok((matched == b"aarch64-apple-darwin").then_some(client))
 }
@@ -1603,6 +1625,40 @@ mod tests {
             "{c}  aarch64-apple-darwin/agent-guard-scan\n{h}  aarch64-apple-darwin/agent-guard-gitleaks-helper\n"
         );
         assert_eq!(installed(&sums, &swapped), Ok(None));
+        // A matched pin asks uname -m: one on PATH other than the system's
+        // could answer another platform, so that defers.
+        let fake = bin.join("fake-uname");
+        fs::create_dir_all(&fake).unwrap();
+        fs::write(
+            fake.join("uname"),
+            b"#!/bin/sh
+echo x86_64
+",
+        )
+        .unwrap();
+        fs::set_permissions(fake.join("uname"), fs::Permissions::from_mode(0o755)).unwrap();
+        let faked = Env {
+            path: format!("{}:/usr/bin", fake.display()).into_bytes(),
+            home: env.home.clone(),
+            state_dir: env.state_dir.clone(),
+            tmpdir: env.tmpdir.clone(),
+            gitleaks_dir: env.gitleaks_dir.clone(),
+        };
+        fs::write(dir.join("SHA256SUMS"), &sums).unwrap();
+        fs::write(
+            root.join("config/gitleaks-helper.sha256"),
+            pins("aarch64-apple-darwin"),
+        )
+        .unwrap();
+        assert_eq!(helper_installed(&faked, &root), Err("uname-not-system"));
+        fs::write(
+            root.join("config/gitleaks-helper.sha256"),
+            pins("x86_64-unknown-linux-musl"),
+        )
+        .unwrap();
+        // Another platform's pin too: that uname could name its platform,
+        // where the CLI would run that helper.
+        assert_eq!(helper_installed(&faked, &root), Err("uname-not-system"));
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(&bin).unwrap();
     }
@@ -1644,6 +1700,45 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(verdict("exec sleep 5"), Err("scan-timeout"));
         assert!(started.elapsed() < Duration::from_secs(3));
+        // A client that runs the scanner as its child: the timeout ends the
+        // child too, so no process is left reading the text.
+        let pid_file = bin.join("grandchild.pid");
+        let body = format!("sleep 30 & echo $! >{}; wait", pid_file.display());
+        assert_eq!(verdict(&body), Err("scan-timeout"));
+        let pid: c_int = fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let gone = (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            unsafe { kill(pid, 0) != 0 }
+        });
+        assert!(gone, "the scanner's child outlived the timeout");
+        // PWD names the directory entered, as cd -P sets it (awk, not a
+        // shell, which would set PWD itself).
+        let pwd = fs::canonicalize(&run).unwrap();
+        fs::write(
+            &scanner,
+            format!(
+                "#!/usr/bin/awk -f
+BEGIN {{ exit (ENVIRON[\"PWD\"] == \"{}\" ? 0 : 2) }}
+",
+                pwd.display()
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            scan_clean(
+                &env,
+                &root,
+                scanner.to_str().unwrap(),
+                "8.30.1",
+                b"x
+"
+            ),
+            Ok(())
+        );
         // An ignore file in the run directory: no scan.
         fs::write(run.join(".gitleaksignore"), b"").unwrap();
         assert_eq!(verdict("exit 0"), Err("scan-dir"));

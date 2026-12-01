@@ -5121,6 +5121,45 @@
   }
  },
  {
+  "name": "helper-trace",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer helper-trace"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_LISTED}}",
+   "AGENT_GUARD_GITLEAKS_HELPER_TRACE": "/nonexistent/helper-trace"
+  }
+ },
+ {
   "name": "write-trailing-newlines-bytes",
   "steps": [
    {

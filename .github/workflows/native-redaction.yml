@@ -239,5 +239,10 @@ jobs:
             echo '::error::the helper control found no difference: helper state outside the allowlist is no longer compared'
             exit 1
           fi
-          "$RUNNER_TEMP/native-bin/jq" -e '.complete == true and .different_cases == ["helper-unlisted-finding"]' "$RUNNER_TEMP/native-hook-helper-control.json"
+          # It fails for the reason it exists: the core scanned, deferred, and the
+          # same answer reached the host, so only the helper's file differs.
+          "$RUNNER_TEMP/native-bin/jq" -e '.complete == true and .different_cases == ["helper-unlisted-finding"]
+            and (.cases[0].steps[-1] | .native[1] == ["defer scan-finding"] and .status[0] == .status[1]
+              and .stdout.equal and .stderr.equal and (.state.equal | not) and .state.helper_excused)' \
+            "$RUNNER_TEMP/native-hook-helper-control.json"
           sh tests/native-hook-pin.sh "$PWD/plugins/agent-guard"

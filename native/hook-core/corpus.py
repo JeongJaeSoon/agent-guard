@@ -159,6 +159,10 @@ write_cases = [
     ("helper-off", wr("plain"), "allow", {"AGENT_GUARD_GITLEAKS_HELPER": "off"}),
     ("helper-not-executable", wr("plain"), "allow", {"AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_NOT_EXECUTABLE}}"}),
     ("helper-missing", wr("plain"), "allow", {"AGENT_GUARD_GITLEAKS_HELPER": "/nonexistent/agent-guard-scan"}),
+    # The client's own trace file is not the helper's state: the core leaves
+    # such a call to the CLI before it scans.
+    ("helper-trace", wr("plain"), "defer helper-trace",
+     {"AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_LISTED}}", "AGENT_GUARD_GITLEAKS_HELPER_TRACE": "/nonexistent/helper-trace"}),
 ]
 # Each case the core answers runs again through a helper stand-in whose file
 # is compared: it holds the scanner's arguments and the bytes it was given,
