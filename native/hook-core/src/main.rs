@@ -141,7 +141,9 @@ fn main() {
         if !matches!(committed.as_deref(), Ok(true)) {
             // The scan's whole process group: a client that runs gitleaks as
             // its child instead of exec'ing it leaves no process reading the text.
-            if let Ok(Some(pid)) = CHILD.lock().as_deref() {
+            // Held through exit too: no scan starts once this has run.
+            let child = CHILD.lock();
+            if let Ok(Some(pid)) = child.as_deref() {
                 unsafe { kill(-*pid, SIGKILL) };
             }
             cleanup();
@@ -316,6 +318,8 @@ fn read_env() -> Step<Env> {
         match k {
             // Imported by bash acting as sh, and able to change how it parses.
             b"SHELLOPTS" | b"BASHOPTS" => return Err("env-shell"),
+            // uname answers what these say, and the CLI asks it its platform.
+            _ if k.starts_with(b"UNAME_") => return Err("env-uname"),
             b"HOME" => home = Some(v.to_vec()),
             b"PATH" => path = Some(v.to_vec()),
             b"XDG_STATE_HOME" => xdg = Some(v.to_vec()),
@@ -661,8 +665,13 @@ fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]
         .arg(root.join("config/gitleaks.toml"))
         .args(["--exit-code", "1"])
         .current_dir(&dir)
-        // cd -P sets PWD to the directory entered, which a client may read.
+        // cd -P sets PWD to the directory entered, which a client may read,
+        // and exports OLDPWD, the shell's directory before it (an inherited
+        // PWD that names the working directory, else the physical one); exec
+        // in that subshell passes no _.
         .env("PWD", fs::canonicalize(&dir).map_err(|_| "scan-dir")?)
+        .env("OLDPWD", shell_pwd()?)
+        .env_remove("_")
         .process_group(0)
         .stdin(input)
         .stdout(output.try_clone().map_err(|_| "scan-file")?)
@@ -671,6 +680,10 @@ fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]
         let mut guard = CHILD.lock().map_err(|_| "scan")?;
         let child = command.spawn().map_err(|_| "scan-start")?;
         *guard = Some(child.id() as c_int);
+        // The client ran, and the CLI's scan after a defer runs it again.
+        if helper.is_some() {
+            trace("helper");
+        }
         child
     };
     let started = std::time::Instant::now();
@@ -701,6 +714,17 @@ fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]
         Some(1) => Err("scan-finding"),
         _ => Err("scan-status"),
     }
+}
+
+// The directory sh starts in: the inherited PWD when it is absolute and names
+// the working directory, else the working directory's physical path.
+fn shell_pwd() -> Step<PathBuf> {
+    let here = std::env::current_dir().map_err(|_| "scan-dir")?;
+    let real = fs::canonicalize(&here).map_err(|_| "scan-dir")?;
+    Ok(std::env::var_os("PWD")
+        .map(PathBuf::from)
+        .filter(|pwd| pwd.is_absolute() && fs::canonicalize(pwd).is_ok_and(|p| p == real))
+        .unwrap_or(real))
 }
 
 // A new 0600 file in the run directory, unlinked at once: what it holds
@@ -1715,16 +1739,30 @@ echo x86_64
             unsafe { kill(pid, 0) != 0 }
         });
         assert!(gone, "the scanner's child outlived the timeout");
-        // PWD names the directory entered, as cd -P sets it (awk, not a
-        // shell, which would set PWD itself).
+        // PWD names the directory entered, as cd -P sets it, OLDPWD the one
+        // sh started in, and no _ is passed, as exec in a subshell passes
+        // none (awk, not a shell, which would set them itself).
         let pwd = fs::canonicalize(&run).unwrap();
+        let here = fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        let link = bin.join("here");
+        std::os::unix::fs::symlink(&here, &link).unwrap();
+        let inherited = std::env::var_os("PWD");
+        std::env::set_var("PWD", &link);
+        assert_eq!(shell_pwd(), Ok(link.clone()));
+        std::env::set_var("PWD", &bin);
+        assert_eq!(shell_pwd(), Ok(here.clone()));
+        std::env::set_var("PWD", "relative");
+        assert_eq!(shell_pwd(), Ok(here.clone()));
+        std::env::set_var("PWD", &link);
+        std::env::set_var("_", "/usr/bin/env");
         fs::write(
             &scanner,
             format!(
                 "#!/usr/bin/awk -f
-BEGIN {{ exit (ENVIRON[\"PWD\"] == \"{}\" ? 0 : 2) }}
+BEGIN {{ exit (ENVIRON[\"PWD\"] == \"{}\" && ENVIRON[\"OLDPWD\"] == \"{}\" && !(\"_\" in ENVIRON) ? 0 : 2) }}
 ",
-                pwd.display()
+                pwd.display(),
+                link.display()
             ),
         )
         .unwrap();
@@ -1739,6 +1777,10 @@ BEGIN {{ exit (ENVIRON[\"PWD\"] == \"{}\" ? 0 : 2) }}
             ),
             Ok(())
         );
+        match inherited {
+            Some(value) => std::env::set_var("PWD", value),
+            None => std::env::remove_var("PWD"),
+        }
         // An ignore file in the run directory: no scan.
         fs::write(run.join(".gitleaksignore"), b"").unwrap();
         assert_eq!(verdict("exit 0"), Err("scan-dir"));

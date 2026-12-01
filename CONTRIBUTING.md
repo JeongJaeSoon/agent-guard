@@ -220,17 +220,24 @@ that a scanner must report, so the corpus itself holds none.
 and records the line the native core traced for each step; a step's
 `native` field names the line it must trace, and each `--native-allow TOOL`
 requires the core to have answered at least one call of that tool. A core
-that allows a call the CLI does not allow cleanly fails the run. A call the
-core leaves to the CLI after a scan has run the gitleaks helper client twice,
-so for that step alone the helper's own entries in the state directory (the
-list in [docs/configuration.md](docs/configuration.md#environment-reference)),
-in the shape the helper leaves them (its directory 0700, the socket a socket,
-each mark a 0600 file), are not compared; any other entry, type or mode is.
+that allows a call the CLI does not allow cleanly fails the run, and the
+timeout must be at least 3 seconds, so the core's own deadline stops its scan
+before the run stops the call. A call the core leaves to the CLI after the
+core started the gitleaks helper client (it traces `helper` then) runs the
+client twice, so for that step alone the helper's own entries in the state
+directory (the list in
+[docs/configuration.md](docs/configuration.md#environment-reference)) are
+not compared where they have the shape the helper leaves (its directory
+0700, the socket a socket, each mark a 0600 file) both before and after the
+step; any other entry, type or mode is.
 `tests/fixtures/native-hook-helper-control.json` is the control: a helper
 stand-in that records its calls outside that list, which must make the run
-fail. The helper stand-ins also record each argument (the plugin root as a
-placeholder), the names of the environment variables and the standard input
-the scanner is given, so the core must hand over what the CLI does.
+fail with that record as the only state difference. The helper stand-ins,
+Perl scripts so that no shell changes the environment before it is read,
+record each argument, the names of the environment variables and the
+standard input the scanner is given, so the core must hand over what the CLI
+does. Each side's plugin root, in output and in state, is read as a
+placeholder, its physical spelling apart from the one the CLI was named by.
 Both corpora are written by `native/hook-core/corpus.py`.
 
 Before trusting a result, qualify the comparison on the machine at hand: a

@@ -14,7 +14,7 @@ const UNSTABLE: &[&str] = &[
     "the gitleaks helper's own state, which a call the native core defers after a scan may change too: the directory gitleaks-helper in the state directory and the <key>.sock, <key>.lock, <key>.spawn and <key>.unsupported entries in it (key: 20 lowercase hexadecimal characters); any other entry there is compared",
     "inside the repository's .git: content of the logs and the objects (the logs hold times; an object is named by its content), and the index beyond what git ls-files --stage -v lists (file times and sizes)",
     "the warning directory: the user number in its name, and a line of digits only in a marker (the time it was written)",
-    "each side's own plugin root in output, read as one placeholder",
+    "each side's own plugin root in output and state, its logical and physical spellings each read as a placeholder",
 ];
 
 struct Side {
@@ -128,7 +128,8 @@ fn tree(base: &Path) -> Result<BTreeMap<String, Entry>> {
             let Some(meta) = gone(std::fs::symlink_metadata(entry.path()))? else {
                 continue;
             };
-            let mode = meta.permissions().mode() & 0o7777;
+            // With the type bits: a socket, a FIFO and a file differ.
+            let mode = meta.permissions().mode();
             let kind = meta.file_type();
             if kind.is_dir() {
                 out.insert(format!("{name}/"), (mode, Vec::new()));
@@ -334,51 +335,61 @@ fn helper_owned(path: &str) -> bool {
 /// private, the socket a socket, each mark a private regular file. Any other
 /// type or mode there is compared.
 fn helper_entry(path: &str, entry: &Entry) -> bool {
-    const OTHER: &[u8] = b"not a regular file";
-    let (mode, bytes) = (entry.0, entry.1.as_slice());
     helper_owned(path)
-        && if path.ends_with('/') {
-            mode == 0o700
-        } else if path.ends_with(".sock") {
-            mode == 0o600 && bytes == OTHER
-        } else {
-            mode == 0o600 && bytes != OTHER
-        }
+        && entry.0
+            == if path.ends_with('/') {
+                DIRECTORY | 0o700
+            } else if path.ends_with(".sock") {
+                SOCKET | 0o600
+            } else {
+                REGULAR | 0o600
+            }
 }
 
-fn compared_state(outcome: &Outcome, scanned: bool) -> &Vec<Change> {
-    if scanned {
+// The type bits of a mode, as POSIX numbers them.
+const DIRECTORY: u32 = 0o040000;
+const REGULAR: u32 = 0o100000;
+const SOCKET: u32 = 0o140000;
+
+/// The candidate's core started the helper client and then left the call to
+/// the CLI, whose scan starts it again: only then may the helper's own
+/// entries differ.
+fn helper_ran(native: &[String]) -> bool {
+    native.iter().any(|line| line == "helper")
+        && native.last().is_some_and(|line| line.starts_with("defer "))
+}
+
+fn compared_state(outcome: &Outcome, helper_ran: bool) -> &Vec<Change> {
+    if helper_ran {
         &outcome.state_helper_excused
     } else {
         &outcome.state
     }
 }
 
-/// The reasons the native core defers after the scanner, and so the helper
-/// client, ran: only then may the CLI's second call change the helper's state.
-const SCANNED_DEFERS: [&str; 4] = [
-    "defer scan-finding",
-    "defer scan-output",
-    "defer scan-status",
-    "defer scan-timeout",
-];
-
 /// What one step changed, in a fixed order; with excuse, leaving out the
-/// helper's own entries (helper_entry).
+/// helper's own entries (helper_entry) where the entry before the step, if
+/// any, and after it, if any, both have the helper's shape.
 fn transition(
     before: &BTreeMap<String, Entry>,
     after: &BTreeMap<String, Entry>,
     excuse: bool,
 ) -> Vec<Change> {
-    let excused = |path: &str, entry: &Entry| excuse && helper_entry(path, entry);
+    let excused = |path: &str| {
+        excuse
+            && [before.get(path), after.get(path)]
+                .into_iter()
+                .flatten()
+                .all(|entry| helper_entry(path, entry))
+    };
     let mut out: Vec<Change> = after
         .iter()
-        .filter(|(path, entry)| !excused(path, entry) && before.get(*path) != Some(entry))
+        .filter(|(path, entry)| !excused(path) && before.get(*path) != Some(entry))
         .map(|(path, entry)| change(path, entry))
         .collect();
     for (path, _) in before
         .iter()
-        .filter(|(path, entry)| !excused(path, entry) && !after.contains_key(*path))
+        .filter(|(path, _)| !excused(path) && !after.contains_key(*path))
     {
         out.push(("removed", change(path, &(0, Vec::new())).1, 0, Vec::new()));
     }
@@ -612,6 +623,13 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     // --candidate-native: the candidate runs the native hook core, which traces
     // each call into a file only this run owns, outside the compared sandbox.
     let native = args.flag("--candidate-native");
+    // The launcher stops the core at 3 s, after the core's own deadline has
+    // stopped its scan; a shorter timeout would stop the invocation first and
+    // leave the scan's own process group running.
+    ensure(
+        !native || timeout >= 3.0,
+        "with --candidate-native the timeout must be at least 3 seconds",
+    )?;
     let trace_dir = tempfile::tempdir()?;
     if native {
         sides[1]
@@ -859,7 +877,25 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 scanner_directory(&bin)? == installed,
                 "a build changed the scanner directory, which no hook writes to",
             )?;
-            let own = |bytes: &[u8]| replace(bytes, side.root.as_bytes(), b"<cli-root>");
+            // The side's plugin root, its physical spelling first when it
+            // differs, each as a placeholder.
+            let physical = std::fs::canonicalize(&side.root)
+                .map(|path| path.display().to_string())
+                .unwrap_or_default();
+            let own = |bytes: &[u8]| {
+                let bytes = if physical.is_empty() || physical == side.root {
+                    bytes.to_vec()
+                } else {
+                    replace(bytes, physical.as_bytes(), b"<cli-root-p>")
+                };
+                replace(&bytes, side.root.as_bytes(), b"<cli-root>")
+            };
+            let owned = |changes: Vec<Change>| -> Vec<Change> {
+                changes
+                    .into_iter()
+                    .map(|(label, name, mode, bytes)| (label, name, mode, own(&bytes)))
+                    .collect()
+            };
             let native = match &trace {
                 Some(trace) => std::fs::read_to_string(trace)
                     .unwrap_or_default()
@@ -876,8 +912,8 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                     .unwrap_or_else(|| -out.status.signal().unwrap_or(0)),
                 stdout: own(&out.stdout),
                 stderr: own(&out.stderr),
-                state,
-                state_helper_excused,
+                state: owned(state),
+                state_helper_excused: owned(state_helper_excused),
                 native,
             });
         }
@@ -930,13 +966,17 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         let mut equal = true;
         for (index, (a, b)) in baseline.iter().zip(&candidate).enumerate() {
             let decisions = [decision(a.status, &a.stdout), decision(b.status, &b.stdout)];
-            let scanned = b
+            // The lines that decided, without the mark of a helper start.
+            let decided: Vec<String> = b
                 .native
                 .iter()
-                .any(|line| SCANNED_DEFERS.contains(&line.as_str()));
+                .filter(|line| *line != "helper")
+                .cloned()
+                .collect();
+            let helper_ran = helper_ran(&b.native);
             let labels = |o: &Outcome| {
                 let mut counts = BTreeMap::new();
-                for (label, _, _, _) in compared_state(o, scanned) {
+                for (label, _, _, _) in compared_state(o, helper_ran) {
                     *counts.entry(*label).or_insert(0) += 1;
                 }
                 json!(counts)
@@ -944,7 +984,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             let same = a.status == b.status
                 && a.stdout == b.stdout
                 && a.stderr == b.stderr
-                && compared_state(a, scanned) == compared_state(b, scanned);
+                && compared_state(a, helper_ran) == compared_state(b, helper_ran);
             equal &= same;
             let matched = a.status == 2 && DENY_MATCH.iter().any(|mark| contains(&a.stderr, mark));
             // true: the native core reaches its protected-path check and
@@ -958,7 +998,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 expected_deny += 1;
                 deny_missed += usize::from(!matched);
                 if native {
-                    if b.native == [format!("defer {reason}")] {
+                    if decided == [format!("defer {reason}")] {
                         *deny_reasons.entry(reason.to_owned()).or_insert(0) += 1;
                     } else {
                         deny_unchecked += 1;
@@ -967,9 +1007,9 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             }
             if matched {
                 deny_steps += 1;
-                if b.native.is_empty() {
+                if decided.is_empty() {
                     deny_untraced += 1;
-                } else if b.native.iter().all(|line| line.starts_with("defer ")) {
+                } else if decided.iter().all(|line| line.starts_with("defer ")) {
                     deny_deferred += 1;
                 } else {
                     deny_decided += 1;
@@ -977,9 +1017,9 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             }
             if let Some(line) = case["steps"][index]["native"].as_str() {
                 native_expected += 1;
-                native_unexpected += usize::from(b.native != [line]);
+                native_unexpected += usize::from(decided != [line]);
             }
-            if b.native.iter().any(|line| line == "allow") {
+            if decided.iter().any(|line| line == "allow") {
                 let tool = case["steps"][index]["input"]["tool_name"]
                     .as_str()
                     .unwrap_or("other");
@@ -987,25 +1027,38 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 allowed_unclean +=
                     usize::from(a.status != 0 || !a.stdout.is_empty() || !a.stderr.is_empty());
             }
-            for line in &b.native {
+            for line in &decided {
                 match line.strip_prefix("defer ") {
                     Some(reason) => *native_defer.entry(reason.to_owned()).or_insert(0) += 1,
                     None if line == "allow" => native_allow += 1,
                     None => *native_defer.entry(format!("unknown: {line}")).or_insert(0) += 1,
                 }
             }
-            if args.flag("--names") && compared_state(a, scanned) != compared_state(b, scanned) {
+            // The changes one side made and the other did not.
+            let only = |own: &Outcome, other: &Outcome| -> Vec<Change> {
+                compared_state(own, helper_ran)
+                    .iter()
+                    .filter(|c| !compared_state(other, helper_ran).contains(c))
+                    .cloned()
+                    .collect()
+            };
+            let only = [only(a, b), only(b, a)];
+            if args.flag("--names") {
                 // Names can hold a session identifier: standard error only,
                 // and only when asked, for a synthetic corpus.
-                for (side, own, other) in [("baseline", a, b), ("candidate", b, a)] {
-                    for (label, name, _, _) in compared_state(own, scanned)
-                        .iter()
-                        .filter(|c| !compared_state(other, scanned).contains(c))
-                    {
+                for (side, changes) in ["baseline", "candidate"].iter().zip(&only) {
+                    for (label, name, _, _) in changes {
                         eprintln!("  only {side}: {label} {name}");
                     }
                 }
             }
+            let count = |changes: &[Change]| {
+                let mut counts = BTreeMap::new();
+                for (label, _, _, _) in changes {
+                    *counts.entry(*label).or_insert(0) += 1;
+                }
+                json!(counts)
+            };
             steps.push(json!({
                 "command": COMMANDS
                     .iter()
@@ -1016,7 +1069,20 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 "decision": decisions,
                 "stdout": compared(&a.stdout, &b.stdout),
                 "stderr": compared(&a.stderr, &b.stderr),
-                "state": {"equal": compared_state(a, scanned) == compared_state(b, scanned), "helper_excused": scanned, "changes": {"baseline": labels(a), "candidate": labels(b)}},
+                "state": {
+                    "equal": compared_state(a, helper_ran) == compared_state(b, helper_ran),
+                    "helper_excused": helper_ran,
+                    "changes": {"baseline": labels(a), "candidate": labels(b)},
+                    // Each side's changes the other lacks, and whether every
+                    // one is in the helper's directory: a fixed name, no session's.
+                    "differing": {
+                        "baseline": count(&only[0]),
+                        "candidate": count(&only[1]),
+                        "in_helper_directory": only.iter().flatten().all(|(_, name, _, _)| {
+                            name.starts_with("s/agent-guard/gitleaks-helper/")
+                        }),
+                    },
+                },
                 "native": [a.native, b.native],
             }));
         }
@@ -1145,49 +1211,45 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The helper client stand-in: a call leaves a line in {FILE} of the
-/// helper's state directory, then the given gitleaks scans.
-const HELPER_STUB: &str = r#"#!/bin/sh
-# Every argument on its own line, in the order the caller gave them. Only the
-# plugin root, which differs between the sides, is read as a placeholder, its
-# logical and physical spellings kept apart; the sandbox and the scanner are
-# at the same paths on both sides.
-root=${CLAUDE_PLUGIN_ROOT:-/nonexistent/root}
-root_p=$(CDPATH= cd -P -- "$root" 2>/dev/null && pwd -P) || root_p=/nonexistent/root
-args=
-for arg do
-  case $arg in
-    "$root"/*) arg="<root>/${arg#"$root"/}" ;;
-    "$root_p"/*) arg="<root-p>/${arg#"$root_p"/}" ;;
-  esac
-  args="$args  $arg
-"
-done
-bin= state=
-while [ "$#" -gt 0 ]; do
-  case $1 in
-    --gitleaks) bin=$2; shift 2 ;;
-    --gitleaks-version) shift 2 ;;
-    --state-dir) state=$2; shift 2 ;;
-    --) shift; break ;;
-    *) exit 2 ;;
-  esac
-done
-[ -n "$bin" ] && [ -n "$state" ] || exit 2
-record=$state/gitleaks-helper/{FILE}
+/// The helper client stand-in: a call leaves a record in {FILE} of the
+/// helper's state directory, then the given gitleaks scans. Perl, not a
+/// shell: a shell would change the environment it records before reading it.
+const HELPER_STUB: &str = r#"#!/usr/bin/perl
+# Every argument on its own line, in the order the caller gave them, the names
+# of the variables it was given, and the bytes on standard input. The harness
+# reads each side's plugin root as a placeholder; the sandbox and the scanner
+# are at the same paths on both sides.
+use strict;
+use warnings;
+my @given = @ARGV;
+my ($bin, $state);
+while (@ARGV) {
+    my $arg = shift @ARGV;
+    if ($arg eq '--gitleaks') { $bin = shift @ARGV }
+    elsif ($arg eq '--gitleaks-version') { shift @ARGV }
+    elsif ($arg eq '--state-dir') { $state = shift @ARGV }
+    elsif ($arg eq '--') { last }
+    else { exit 2 }
+}
+exit 2 unless defined $bin && defined $state;
 # In the shape the helper leaves its own entries.
-mkdir -p -m 700 "$state/gitleaks-helper" && : >>"$record" && chmod 600 "$record" || exit 2
-{
-  printf 'call\n%s' "$args"
-  # The names of the variables the scanner gets, but the two the harness
-  # sets for the candidate alone.
-  printf '  env:'
-  awk 'BEGIN { for (name in ENVIRON) if (name !~ /^AGENT_GUARD_NATIVE_(HOOKS|TRACE)$/) print name }' \
-    | LC_ALL=C sort | tr '\n' ' '
-  printf '\n'
-} >>"$record" || exit 2
-# Then the bytes on standard input as they reach the scanner.
-tee -a "$record" | "$bin" "$@"
+my $dir = "$state/gitleaks-helper";
+if (!-d $dir) { mkdir $dir or exit 2; chmod 0700, $dir or exit 2 }
+my $record = "$dir/{FILE}";
+open(my $out, '>>', $record) or exit 2;
+chmod 0600, $record or exit 2;
+binmode $out;
+binmode STDIN;
+my $text = do { local $/; <STDIN> } // '';
+# But the two variables the harness sets for the candidate alone.
+my @names = sort grep { !/^AGENT_GUARD_NATIVE_(?:HOOKS|TRACE)\z/ } keys %ENV;
+print $out "call\n", map("  $_\n", @given), "  env: @names\n", $text or exit 2;
+close $out or exit 2;
+open(my $scan, '|-', $bin, @ARGV) or exit 2;
+binmode $scan;
+print $scan $text;
+close $scan;
+exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
 "#;
 
 /// What the CLI prints when a deny-read-paths match blocks a call; the tests
@@ -1237,31 +1299,75 @@ mod tests {
         ] {
             assert!(!helper_owned(path), "{path}");
         }
-        // Excused only in the shape the helper leaves them.
+        // Excused only in the shape the helper leaves them, its type included.
         let dir = "s/agent-guard/gitleaks-helper/";
         let sock = "s/agent-guard/gitleaks-helper/0123456789abcdef0123.sock";
         let mark = "s/agent-guard/gitleaks-helper/0123456789abcdef0123.spawn";
         let other = b"not a regular file".to_vec();
-        assert!(helper_entry(dir, &(0o700, Vec::new())));
-        assert!(helper_entry(sock, &(0o600, other.clone())));
-        assert!(helper_entry(mark, &(0o600, b"x".to_vec())));
-        assert!(!helper_entry(dir, &(0o755, Vec::new())));
-        assert!(!helper_entry(sock, &(0o600, b"x".to_vec())));
-        assert!(!helper_entry(sock, &(0o644, other.clone())));
-        assert!(!helper_entry(mark, &(0o644, b"x".to_vec())));
-        assert!(!helper_entry(mark, &(0o600, other)));
+        const FIFO: u32 = 0o010000;
+        assert!(helper_entry(dir, &(DIRECTORY | 0o700, Vec::new())));
+        assert!(helper_entry(sock, &(SOCKET | 0o600, other.clone())));
+        assert!(helper_entry(mark, &(REGULAR | 0o600, b"x".to_vec())));
+        assert!(!helper_entry(dir, &(DIRECTORY | 0o755, Vec::new())));
+        assert!(!helper_entry(dir, &(REGULAR | 0o700, Vec::new())));
+        assert!(!helper_entry(sock, &(REGULAR | 0o600, other.clone())));
+        assert!(!helper_entry(sock, &(FIFO | 0o600, other.clone())));
+        assert!(!helper_entry(sock, &(SOCKET | 0o644, other.clone())));
+        assert!(!helper_entry(mark, &(REGULAR | 0o644, b"x".to_vec())));
+        assert!(!helper_entry(mark, &(FIFO | 0o600, other)));
         let before = BTreeMap::new();
         let after: BTreeMap<String, Entry> = [
-            (dir.to_owned(), (0o700, Vec::new())),
-            (mark.to_owned(), (0o600, b"x".to_vec())),
+            (dir.to_owned(), (DIRECTORY | 0o700, Vec::new())),
+            (mark.to_owned(), (REGULAR | 0o600, b"x".to_vec())),
             (
                 "s/agent-guard/gitleaks-helper/other".to_owned(),
-                (0o600, b"x".to_vec()),
+                (REGULAR | 0o600, b"x".to_vec()),
             ),
         ]
         .into();
         assert_eq!(transition(&before, &after, false).len(), 3);
         assert_eq!(transition(&before, &after, true).len(), 1);
+        // A change to an entry another shape held before is compared, and so
+        // is the removal of one; the helper's own replacement is not.
+        let odd: BTreeMap<String, Entry> =
+            [(mark.to_owned(), (REGULAR | 0o644, b"x".to_vec()))].into();
+        let kept: BTreeMap<String, Entry> =
+            [(mark.to_owned(), (REGULAR | 0o600, b"x".to_vec()))].into();
+        let rewritten: BTreeMap<String, Entry> =
+            [(mark.to_owned(), (REGULAR | 0o600, b"y".to_vec()))].into();
+        assert_eq!(transition(&odd, &kept, true).len(), 1);
+        assert_eq!(transition(&kept, &odd, true).len(), 1);
+        assert_eq!(transition(&odd, &BTreeMap::new(), true).len(), 1);
+        assert_eq!(transition(&kept, &rewritten, true).len(), 0);
+        assert_eq!(transition(&kept, &BTreeMap::new(), true).len(), 0);
+    }
+    #[test]
+    fn the_helper_is_excused_only_after_it_ran_and_the_core_deferred() {
+        let lines = |lines: &[&str]| {
+            lines
+                .iter()
+                .map(|line| line.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert!(helper_ran(&lines(&["helper", "defer scan-finding"])));
+        assert!(helper_ran(&lines(&["helper", "defer late"])));
+        assert!(!helper_ran(&lines(&["defer scan-finding"])));
+        assert!(!helper_ran(&lines(&["helper", "allow"])));
+        assert!(!helper_ran(&lines(&["helper"])));
+        assert!(!helper_ran(&[]));
+    }
+    #[test]
+    fn a_snapshot_keeps_each_entry_type() {
+        let base = tempfile::tempdir().unwrap();
+        std::fs::write(base.path().join("file"), b"not a regular file").unwrap();
+        let fifo = std::ffi::CString::new(base.path().join("fifo").display().to_string()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let _socket = std::os::unix::net::UnixListener::bind(base.path().join("socket")).unwrap();
+        let entries = tree(base.path()).unwrap();
+        let kind = |name: &str| entries[name].0 & 0o170000;
+        assert_eq!(kind("file"), REGULAR);
+        assert_eq!(kind("socket"), SOCKET);
+        assert_eq!(kind("fifo"), 0o010000);
     }
     #[test]
     fn names_lose_only_what_changes_between_runs() {
