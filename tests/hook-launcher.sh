@@ -901,23 +901,33 @@ for shell in $shells; do
   fi
   rm -rf "$F.1"
 
-  # A .1 that cannot be replaced (immutable) leaves the log taking records
-  # until 2 MiB.
-  awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
-  : >"$F.1"
-  chmod 600 "$F.1"
-  if chflags uchg "$F.1" 2>/dev/null; then
-    printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-      "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
-    status=$?
-    chflags nouchg "$F.1"
-    if [ "$status" -eq 0 ] && [ "$(lines_of "$F")" -eq 16385 ] && [ ! -s "$F.1" ]; then
-      ok "$shell: timing log keeps taking records below 2 MiB when .1 cannot be replaced"
-    else
-      bad "$shell: timing log keeps taking records below 2 MiB when .1 cannot be replaced ($(lines_of "$F"))"
-    fi
+  # A .1 that cannot be replaced (mv fails) leaves the log taking records
+  # until 2 MiB, then none, for either host.
+  MV="$CASE/timing-mv-fails-$shell"
+  mkdir -p "$MV"
+  printf '#!/bin/sh\nexit 1\n' >"$MV/mv"
+  chmod 755 "$MV/mv"
+  mv_ok=yes
+  for h in claude codex; do
+    : >"$F.1"
+    chmod 600 "$F.1"
+    awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
+    printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" PATH="$MV:$PATH" \
+      "$shell" "$TL" "$h" hook-pre-tool "$TC/3.0.9"
+    s1=$?
+    below=$(lines_of "$F")
+    timing_last "$F" "$h" hook-pre-tool shell 0 || below="$below-no-record"
+    awk 'BEGIN { for (i = 0; i < 32768; i++) printf "%063d\n", 0 }' >"$F"
+    printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" PATH="$MV:$PATH" \
+      "$shell" "$TL" "$h" hook-pre-tool "$TC/3.0.9"
+    s2=$?
+    [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && [ "$below" = 16385 ] && [ "$(lines_of "$F")" -eq 32768 ] \
+      && [ -f "$F.1" ] && [ ! -s "$F.1" ] || mv_ok="no ($h: $s1 $s2 $below $(lines_of "$F"))"
+  done
+  if [ "$mv_ok" = yes ]; then
+    ok "$shell: timing log keeps taking records below 2 MiB when it cannot rotate, then stops"
   else
-    ok "$shell: timing log keeps taking records below 2 MiB when .1 cannot be replaced # SKIP no chflags"
+    bad "$shell: timing log keeps taking records below 2 MiB when it cannot rotate, then stops $mv_ok"
   fi
   rm -f "$F.1"
 
