@@ -1474,19 +1474,23 @@ audit_location() {
 #   access    uid:mode
 #   entry     uid:mode:links:ctime
 #   identity  dev:inode:size:mtime:ctime, with sub-second times
-# Caches trust identity to notice a rewrite, so it fails where stat is not
-# known to print sub-second times (%F): a same-size rewrite within one second
-# would otherwise keep a stale entry. Those platforms run uncached.
+#   stamp     dev:inode:size:mtime, with sub-second times
+# Caches trust identity or stamp to notice a rewrite, so both fail where stat
+# is not known to print sub-second times (%F): a same-size rewrite within one
+# second would otherwise keep a stale entry. Those platforms run uncached.
 file_stat() {
   ag_fs_os=${AG_OS:-$(uname -s)}
   case "$ag_fs_os:$1" in
     Darwin:access|*BSD:access|DragonFly:access) ag_fs_format='-f %u:%Lp' ;;
     Darwin:entry|*BSD:entry|DragonFly:entry) ag_fs_format='-f %u:%Lp:%l:%c' ;;
     Darwin:identity) ag_fs_format='-f %d:%i:%z:%Fm:%Fc' ;;
+    Darwin:stamp) ag_fs_format='-f %d:%i:%z:%Fm' ;;
     *BSD:identity|DragonFly:identity) return 1 ;;
+    *BSD:stamp|DragonFly:stamp) return 1 ;;
     *:access) ag_fs_format='-c %u:%a' ;;
     *:entry) ag_fs_format='-c %u:%a:%h:%Z' ;;
     *:identity) ag_fs_format='-c %d:%i:%s:%y:%z' ;;
+    *:stamp) ag_fs_format='-c %d:%i:%s:%y' ;;
     *) return 1 ;;
   esac
   ag_fs_follow=$2
@@ -4961,13 +4965,18 @@ check_sensitive_reads() {
 }
 
 # Compiling every entry's regex in shell is most of a Bash hook's CPU, and the
-# result depends only on the deny list, this script and the mode. One combined
+# result depends only on the deny list, this script, the code module that
+# holds the scan (lib/bash-paths.sh) and the mode. One combined
 # regex file per mode lets a single grep rule a command out. Only a clean
 # "no match" is trusted: a match, a grep error, or any cache problem runs the
 # per-entry loop below, which names the entry and applies the pin check.
-# The file name carries the identity (device, inode, size, mtime, ctime) of the
-# deny list and of this script, so editing either one misses the cache. The
-# file lives in the private state directory audit_begin validated.
+# The file name carries the stamp (device, inode, size, mtime) of the deny
+# list, this script and that module, so editing any of them misses the cache.
+# ctime is left out: with Linux stat dates it would push the name, with the
+# suffix of the temporary file, past the 255-byte limit of a file name, and a
+# same-size rewrite that also restores mtime already needs write access to the
+# guard or its settings.
+# The file lives in the private state directory audit_begin validated.
 #
 # Without a state directory (diagnostics, AGENT_GUARD_LOG_MODE=off without
 # AGENT_GUARD_SCAN_CACHE=on) the file is built in this invocation's run
@@ -4999,10 +5008,15 @@ deny_path_cache_file() {
   if [ -z "$DENY_PATH_CACHE_ID" ]; then
     dpc_nl='
 '
-    dpc_ids=$(file_stat identity -L "$DENY_READ_PATHS" "$SELF_BIN") || return 1
+    dpc_ids=$(file_stat stamp -L "$DENY_READ_PATHS" "$SELF_BIN" "$AG_LIB_DIR/bash-paths.sh") || return 1
+    dpc_list=${dpc_ids%%"$dpc_nl"*}
+    dpc_ids=${dpc_ids#*"$dpc_nl"}
     # The regex splits a multibyte character differently per locale, so the
-    # locale that built a file is part of its name.
-    dpc_ids="$VERSION:${dpc_ids%%"$dpc_nl"*}:${dpc_ids#*"$dpc_nl"}:L${LC_ALL:-}:${LC_CTYPE:-}:${LANG:-}"
+    # locale that classifies characters (LC_ALL, else LC_CTYPE, else LANG) is
+    # part of its name. The regexes do not depend on collation
+    # (tests/deny-path-regex-cache.sh), so LC_COLLATE, and a LANG that
+    # LC_CTYPE overrides, stay out of the name, which keeps it short.
+    dpc_ids="$VERSION:$dpc_list:${dpc_ids%%"$dpc_nl"*}:${dpc_ids#*"$dpc_nl"}:L${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"
     # Anything outside this alphabet (a Linux stat date has spaces and a
     # sign) is not a file name worth trusting.
     case "$dpc_ids" in *[!0-9A-Za-z.:_+\ -]*) return 1 ;; esac

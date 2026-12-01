@@ -259,6 +259,143 @@ check 'a broken entry gives the same verdict with a run-directory cache' test "$
 LOG=on
 unset AGENT_GUARD_DENY_READ_PATHS
 
+# --- The cache name follows the deny list, the CLI and the scan module -------
+# A copy of the plugin, so that the CLI and its module can be edited. Each of
+# the three files is changed in content (size and mtime) and then in mtime
+# alone; each change builds new cache files, and a second run with nothing
+# changed builds none.
+cp -R "$ROOT/plugins/agent-guard" "$CASE/keyed" || exit 1
+KEYED="$CASE/keyed/bin/agent-guard"
+printf 'secretfile.txt\n' >"$CASE/deny3.txt"
+export AGENT_GUARD_DENY_READ_PATHS="$CASE/deny3.txt"
+# How many cache files one hook run of the copy builds for command BUILD_CMD.
+BUILD_CMD='ls -la'
+builds() {
+  jq -nc --arg d "$CASE/w" --arg s "deny-cache-$$" \
+    --arg c "$BUILD_CMD" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:$s}' \
+    | AGENT_GUARD_LOG_MODE=on AGENT_GUARD_HOOK_HOST=claude sh -x "$KEYED" hook-pre-tool \
+      >/dev/null 2>"$CASE/trace"
+  grep -c '^+* deny_path_cache_store ' "$CASE/trace"
+}
+# A comment as the second line, written in place so the inode stays.
+add_comment() {
+  { sed -n 1p "$1" && echo '# changed' && sed 1d "$1"; } >"$CASE/edited" && cat "$CASE/edited" >"$1"
+}
+rm -rf "$STATE"
+check 'a cold run of the copy builds the cache' test "$(builds)" -gt 0
+check 'a second run of the copy builds nothing' test "$(builds)" -eq 0
+when=0
+for target in "$CASE/deny3.txt" "$KEYED" "$CASE/keyed/bin/lib/bash-paths.sh"; do
+  name=${target#"$CASE/"}
+  add_comment "$target" || exit 1
+  check "editing $name builds new cache files" test "$(builds)" -gt 0
+  check "after editing $name a second run builds nothing" test "$(builds)" -eq 0
+  when=$((when + 1))
+  touch -m -t "20200101010$when" "$target" || exit 1
+  check "a new mtime on $name builds new cache files" test "$(builds)" -gt 0
+  check "after a new mtime on $name a second run builds nothing" test "$(builds)" -eq 0
+done
+check 'the edited copy still blocks its entry' test "$(BIN=$KEYED status_of 'cat secretfile.txt')" = 2
+# Same-size updates that write new content the ordinary way, each with a new
+# mtime: copied over in place (cp), saved through a new file (an editor), and
+# restored by git checkout. Each misses the cache and blocks by the new list.
+# (A same-size rewrite that also puts back the old mtime is not noticed; it
+# needs write access to the list, which can drop an entry anyway.)
+mkdir -p "$CASE/same" && git -C "$CASE/same" init -q || exit 1
+printf 'secretfileA.txt\n' >"$CASE/same/deny.txt"
+git -C "$CASE/same" add deny.txt && git -C "$CASE/same" -c user.email=t@t -c user.name=t commit -qm a || exit 1
+export AGENT_GUARD_DENY_READ_PATHS="$CASE/same/deny.txt"
+builds >/dev/null
+same_update() {
+  case $1 in
+    cp) printf 'secretfileB.txt\n' >"$CASE/same-new" && cp "$CASE/same-new" "$CASE/same/deny.txt" && echo B ;;
+    editor) printf 'secretfileC.txt\n' >"$CASE/same/deny.txt.swp" && mv -f "$CASE/same/deny.txt.swp" "$CASE/same/deny.txt" && echo C ;;
+    git) git -C "$CASE/same" checkout -q -- deny.txt && echo A ;;
+  esac
+}
+for way in cp editor git; do
+  size=$(wc -c <"$CASE/same/deny.txt")
+  entry=$(same_update "$way") || exit 1
+  check "a same-size update by $way keeps the size" test "$(wc -c <"$CASE/same/deny.txt")" -eq "$size"
+  check "a same-size update by $way builds new cache files" test "$(builds)" -gt 0
+  check "after a same-size update by $way the new entry blocks" test "$(BIN=$KEYED status_of "cat secretfile$entry.txt")" = 2
+done
+export AGENT_GUARD_DENY_READ_PATHS="$CASE/deny3.txt"
+# --- The locale in the cache name ---------------------------------------------
+# The name carries only the locale that classifies characters: LC_ALL, else
+# LC_CTYPE, else LANG. A command with a glob character that names no entry
+# runs both modes.
+BUILD_CMD='cat note*.txt'
+mode_files() { ls "$STATE" 2>/dev/null | grep -c "^deny-path-regex-$1-"; }
+# Every locale variable set to a long value: both files are built, and each
+# name leaves room for the suffix of the temporary file it is written through.
+rm -rf "$STATE"
+(export LC_ALL=en_US.UTF-8 LC_CTYPE=en_US.UTF-8 LANG=en_US.UTF-8; builds >/dev/null)
+check 'with long locale names the literal file is built' test "$(mode_files literal)" -eq 1
+check 'with long locale names the shell-expanded file is built' test "$(mode_files shell-expanded)" -eq 1
+longest=$(ls "$STATE" | grep '^deny-path-regex-' | awk '{ if (length($0) > n) n = length($0) } END { print n + 0 }')
+check "with long locale names a cache name and its 7-byte temporary suffix fit a file name (got $longest)" \
+  test "$longest" -gt 0 -a "$((longest + 7))" -le 255
+# Another LANG or LC_COLLATE under the same LC_CTYPE shares the files, with the
+# verdict of the run without a cache; an LC_ALL that names the same locale
+# shares them too, and another LC_ALL builds its own.
+rm -rf "$STATE"
+check 'LC_CTYPE with LANG=C builds the cache' \
+  test "$(unset LC_ALL; export LC_CTYPE=en_US.UTF-8 LANG=C; builds)" -gt 0
+check 'another LANG and LC_COLLATE under the same LC_CTYPE build nothing' \
+  test "$(unset LC_ALL; export LC_CTYPE=en_US.UTF-8 LANG=en_US.UTF-8 LC_COLLATE=en_US.UTF-8; builds)" -eq 0
+for c in 'cat secretfile.txt' 'cat secret*.txt' 'cat note*.txt'; do
+  a=$(unset LC_ALL; export LC_CTYPE=en_US.UTF-8 LANG=C; BIN=$KEYED status_of "$c")
+  b=$(unset LC_ALL; export LC_CTYPE=en_US.UTF-8 LANG=en_US.UTF-8 LC_COLLATE=en_US.UTF-8; BIN=$KEYED status_of "$c")
+  r=$(unset LC_ALL; export LC_CTYPE=en_US.UTF-8 LANG=C; BIN=$REF status_of "$c")
+  check "LANG does not change the verdict through the shared cache on: $c ($a, $b, no cache $r)" \
+    test "$a" = "$b" -a "$a" = "$r"
+done
+check 'an LC_ALL that names the same locale builds nothing' \
+  test "$(export LC_ALL=en_US.UTF-8 LC_CTYPE=C LANG=C; builds)" -eq 0
+check 'another LC_ALL builds its own cache' \
+  test "$(export LC_ALL=C LC_CTYPE=en_US.UTF-8 LANG=C; builds)" -gt 0
+# Leaving LC_COLLATE out of the name holds only while the regexes do not
+# depend on collation. The bundled list is built under one LC_CTYPE, once with
+# LANG=C and once with LANG and LC_COLLATE at en_US.UTF-8, in two state
+# directories, and the files must be the same. No regex may hold a range but
+# 0-9, whose members are the ten digits in every locale.
+collation_fix='the regexes now depend on collation: put LC_COLLATE into the cache name in deny_path_cache_file'
+(unset LC_ALL AGENT_GUARD_DENY_READ_PATHS; export LC_CTYPE=en_US.UTF-8 LANG=C XDG_STATE_HOME="$CASE/coll-a"; builds >/dev/null)
+(unset LC_ALL AGENT_GUARD_DENY_READ_PATHS; export LC_CTYPE=en_US.UTF-8 LANG=en_US.UTF-8 LC_COLLATE=en_US.UTF-8 XDG_STATE_HOME="$CASE/coll-b"; builds >/dev/null)
+built=0 same=yes
+for f in "$CASE/coll-a/agent-guard/deny-path-regex-"*; do
+  [ -f "$f" ] || continue
+  built=$((built + 1))
+  cmp -s "$f" "$CASE/coll-b/agent-guard/$(basename "$f")" || same=no
+done
+check "the bundled list builds both regex files (got $built)" test "$built" -eq 2
+check "LANG and LC_COLLATE leave the regexes unchanged; otherwise $collation_fix" test "$same" = yes
+ranges=$(cat "$CASE/coll-a/agent-guard/deny-path-regex-"* 2>/dev/null | LC_ALL=C awk '
+  {
+    s = $0; n = length(s); i = 1
+    while (i <= n) {
+      c = substr(s, i, 1)
+      if (c == "\\") { i += 2; continue }
+      if (c != "[") { i++; continue }
+      j = i + 1
+      if (substr(s, j, 1) == "^") j++
+      first = j
+      if (substr(s, j, 1) == "]") j++
+      while (j <= n && substr(s, j, 1) != "]") {
+        if (substr(s, j, 2) == "[:" || substr(s, j, 2) == "[." || substr(s, j, 2) == "[=") {
+          e = index(substr(s, j + 2), substr(s, j + 1, 1) "]"); j = (e ? j + e + 3 : n + 1); continue
+        }
+        if (substr(s, j, 1) == "-" && j > first && substr(s, j + 1, 1) != "]" && substr(s, j - 1, 3) != "0-9") seen[substr(s, j - 1, 3)] = 1
+        j++
+      }
+      i = j + 1
+    }
+  }
+  END { for (r in seen) printf "%s ", r }')
+check "the regexes hold no range but 0-9 (found: $ranges); otherwise $collation_fix" test -z "$ranges"
+unset AGENT_GUARD_DENY_READ_PATHS
+
 # --- #477: logging off, the combined file in the run directory ---------------
 # Every Bash command of the deny-path fixtures gets the verdict of the
 # per-entry loop.

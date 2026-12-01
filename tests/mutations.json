@@ -5531,6 +5531,24 @@
     ]
   },
   {
+    "id": "deny-cache-key-no-module",
+    "rule": "deny_path_cache_file: the scan module is part of the cache name",
+    "old": "\"$SELF_BIN\" \"$AG_LIB_DIR/bash-paths.sh\") || return 1",
+    "new": "\"$SELF_BIN\") || return 1",
+    "tests": [
+      "tests/deny-path-regex-cache.sh"
+    ]
+  },
+  {
+    "id": "deny-cache-key-no-lc-all",
+    "rule": "deny_path_cache_file: LC_ALL decides the locale in the cache name",
+    "old": ":L${LC_ALL:-${LC_CTYPE:-${LANG:-}}}\"",
+    "new": ":L${LC_CTYPE:-${LANG:-}}\"",
+    "tests": [
+      "tests/deny-path-regex-cache.sh"
+    ]
+  },
+  {
     "id": "producer-signal-no-run-again",
     "rule": "hook_pre_tool Bash: a check with a failed process runs once more",
     "old": "      if producer_signal_seen && producer_signal_reset again; then\n",
