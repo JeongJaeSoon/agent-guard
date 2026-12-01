@@ -5,7 +5,7 @@
 # native/hook-core/reviewed-cli.sha256) is answered by the CLI alone: the core
 # defers at its root check, and the result is the one AGENT_GUARD_NATIVE_HOOKS
 # off gives. A UNAME_ variable, which changes what uname answers the CLI,
-# defers too. macOS arm64 only.
+# defers too, as does a relative PWD. macOS arm64 only.
 set -u
 src=${1:?plugin root with libexec/agent-guard-hook required}
 [ -x "$src/libexec/agent-guard-hook" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
@@ -92,4 +92,5 @@ check() {
 check bin-changed root-bin
 check lib-changed root-lib
 check unchanged env-uname UNAME_MACHINE=x86_64
+check unchanged env-pwd PWD=.
 exit "$fail"

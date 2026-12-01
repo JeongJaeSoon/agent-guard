@@ -136,13 +136,13 @@ fn main() {
     START.get_or_init(std::time::Instant::now);
     std::thread::spawn(|| {
         std::thread::sleep(DEADLINE);
-        // Held through exit: a commit cannot land between the check and exit.
+        // Both held through exit, the scanner's first: no scan starts once the
+        // deadline has looked, and no commit lands between the check and exit.
+        let child = CHILD.lock();
         let committed = COMMIT.lock();
         if !matches!(committed.as_deref(), Ok(true)) {
             // The scan's whole process group: a client that runs gitleaks as
             // its child instead of exec'ing it leaves no process reading the text.
-            // Held through exit too: no scan starts once this has run.
-            let child = CHILD.lock();
             if let Ok(Some(pid)) = child.as_deref() {
                 unsafe { kill(-*pid, SIGKILL) };
             }
@@ -320,6 +320,10 @@ fn read_env() -> Step<Env> {
             b"SHELLOPTS" | b"BASHOPTS" => return Err("env-shell"),
             // uname answers what these say, and the CLI asks it its platform.
             _ if k.starts_with(b"UNAME_") => return Err("env-uname"),
+            // bash 3.2, which the CLI can stay in, takes a relative PWD that
+            // names the working directory as its own and passes it on as
+            // OLDPWD; dash does not.
+            b"PWD" if !v.starts_with(b"/") => return Err("env-pwd"),
             b"HOME" => home = Some(v.to_vec()),
             b"PATH" => path = Some(v.to_vec()),
             b"XDG_STATE_HOME" => xdg = Some(v.to_vec()),

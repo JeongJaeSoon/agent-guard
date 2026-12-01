@@ -14,7 +14,7 @@ const UNSTABLE: &[&str] = &[
     "the gitleaks helper's own state, which a call the native core defers after a scan may change too: the directory gitleaks-helper in the state directory and the <key>.sock, <key>.lock, <key>.spawn and <key>.unsupported entries in it (key: 20 lowercase hexadecimal characters); any other entry there is compared",
     "inside the repository's .git: content of the logs and the objects (the logs hold times; an object is named by its content), and the index beyond what git ls-files --stage -v lists (file times and sizes)",
     "the warning directory: the user number in its name, and a line of digits only in a marker (the time it was written)",
-    "each side's own plugin root in output and state, its logical and physical spellings each read as a placeholder",
+    "each side's own plugin root in output and in the helper stand-ins' records, its logical and physical spellings each read as a placeholder",
 ];
 
 struct Side {
@@ -317,6 +317,8 @@ fn clear(base: &Path) -> Result<()> {
 /// socket, lock, spawn and unsupported marks): the helper client the native
 /// core runs may change it before the core defers, and the CLI then runs the
 /// client again. Nothing else the helper or a step leaves is excused.
+const HELPER_DIRECTORY: &str = "s/agent-guard/gitleaks-helper/";
+
 fn helper_owned(path: &str) -> bool {
     match path.strip_prefix("s/agent-guard/gitleaks-helper/") {
         Some("") => true,
@@ -375,12 +377,19 @@ fn transition(
     after: &BTreeMap<String, Entry>,
     excuse: bool,
 ) -> Vec<Change> {
+    let shaped = |path: &str| {
+        [before.get(path), after.get(path)]
+            .into_iter()
+            .flatten()
+            .all(|entry| helper_entry(path, entry))
+    };
+    // An entry in the directory, too, only while the directory has the
+    // helper's shape before and after: the helper uses none in another.
     let excused = |path: &str| {
         excuse
-            && [before.get(path), after.get(path)]
-                .into_iter()
-                .flatten()
-                .all(|entry| helper_entry(path, entry))
+            && shaped(path)
+            && (path.ends_with('/')
+                || after.contains_key(HELPER_DIRECTORY) && shaped(HELPER_DIRECTORY))
     };
     let mut out: Vec<Change> = after
         .iter()
@@ -623,13 +632,6 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     // --candidate-native: the candidate runs the native hook core, which traces
     // each call into a file only this run owns, outside the compared sandbox.
     let native = args.flag("--candidate-native");
-    // The launcher stops the core at 3 s, after the core's own deadline has
-    // stopped its scan; a shorter timeout would stop the invocation first and
-    // leave the scan's own process group running.
-    ensure(
-        !native || timeout >= 3.0,
-        "with --candidate-native the timeout must be at least 3 seconds",
-    )?;
     let trace_dir = tempfile::tempdir()?;
     if native {
         sides[1]
@@ -890,10 +892,18 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 };
                 replace(&bytes, side.root.as_bytes(), b"<cli-root>")
             };
+            // In state, only where the helper stand-ins record their calls.
             let owned = |changes: Vec<Change>| -> Vec<Change> {
                 changes
                     .into_iter()
-                    .map(|(label, name, mode, bytes)| (label, name, mode, own(&bytes)))
+                    .map(|(label, name, mode, bytes)| {
+                        let bytes = if name.starts_with(HELPER_DIRECTORY) {
+                            own(&bytes)
+                        } else {
+                            bytes
+                        };
+                        (label, name, mode, bytes)
+                    })
                     .collect()
             };
             let native = match &trace {
@@ -1079,7 +1089,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                         "baseline": count(&only[0]),
                         "candidate": count(&only[1]),
                         "in_helper_directory": only.iter().flatten().all(|(_, name, _, _)| {
-                            name.starts_with("s/agent-guard/gitleaks-helper/")
+                            name.starts_with(HELPER_DIRECTORY)
                         }),
                     },
                 },
@@ -1243,7 +1253,9 @@ binmode STDIN;
 my $text = do { local $/; <STDIN> } // '';
 # But the two variables the harness sets for the candidate alone.
 my @names = sort grep { !/^AGENT_GUARD_NATIVE_(?:HOOKS|TRACE)\z/ } keys %ENV;
-print $out "call\n", map("  $_\n", @given), "  env: @names\n", $text or exit 2;
+# Each value but that of PWD, the run directory, whose name each run draws.
+my @env = map { $_ eq 'PWD' ? "  env $_\n" : "  env $_=$ENV{$_}\n" } @names;
+print $out "call\n", map("  $_\n", @given), @env, $text or exit 2;
 close $out or exit 2;
 open(my $scan, '|-', $bin, @ARGV) or exit 2;
 binmode $scan;
@@ -1338,8 +1350,35 @@ mod tests {
         assert_eq!(transition(&odd, &kept, true).len(), 1);
         assert_eq!(transition(&kept, &odd, true).len(), 1);
         assert_eq!(transition(&odd, &BTreeMap::new(), true).len(), 1);
-        assert_eq!(transition(&kept, &rewritten, true).len(), 0);
-        assert_eq!(transition(&kept, &BTreeMap::new(), true).len(), 0);
+        let with_dir = |mode: u32, map: &BTreeMap<String, Entry>| {
+            let mut map = map.clone();
+            map.insert(dir.to_owned(), (DIRECTORY | mode, Vec::new()));
+            map
+        };
+        assert_eq!(
+            transition(&with_dir(0o700, &kept), &with_dir(0o700, &rewritten), true).len(),
+            0
+        );
+        assert_eq!(
+            transition(
+                &with_dir(0o700, &kept),
+                &with_dir(0o700, &BTreeMap::new()),
+                true
+            )
+            .len(),
+            0
+        );
+        // Without the directory, or with one the helper would not use, its
+        // entries are compared.
+        assert_eq!(transition(&kept, &rewritten, true).len(), 1);
+        assert_eq!(
+            transition(&with_dir(0o755, &kept), &with_dir(0o755, &rewritten), true).len(),
+            1
+        );
+        assert_eq!(
+            transition(&with_dir(0o700, &kept), &with_dir(0o755, &rewritten), true).len(),
+            2
+        );
     }
     #[test]
     fn the_helper_is_excused_only_after_it_ran_and_the_core_deferred() {
