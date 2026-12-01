@@ -313,6 +313,37 @@ root_ok() {
   awk -v w="AG_LIB_VERSION=$u" 'FNR == 1 && NR > 1 && p != w { b = 1; exit } { p = $0 } END { exit b || p != w }' "$@" </dev/null
 }
 
+# Policy packs (#744) are read only by the binary. With one installed, or a
+# policy directory that cannot be listed, a PreToolUse call that no binary can
+# check blocks even under the open policy, and the native core is not offered
+# the call. These two directories and this function are the binary's own, line
+# for line (tests/policy-packs.sh compares them), and run shell tests only.
+AG_POLICY_ORG_DIR_DARWIN='/Library/Application Support/agent-guard/policies'
+AG_POLICY_ORG_DIR=/etc/agent-guard/policies
+policy_packs_present() {
+  for ag_pp_dir in "$AG_POLICY_ORG_DIR_DARWIN" "$AG_POLICY_ORG_DIR" \
+      ${HOME:+"$HOME/.config/agent-guard/policies"}; do
+    if [ -e "$ag_pp_dir" ] || [ -L "$ag_pp_dir" ]; then
+      { [ -d "$ag_pp_dir" ] && [ -r "$ag_pp_dir" ] && [ -x "$ag_pp_dir" ]; } || return 0
+      for ag_pp_file in "$ag_pp_dir"/*.json; do
+        if [ -e "$ag_pp_file" ] || [ -L "$ag_pp_file" ]; then return 0; fi
+      done
+    else
+      # The nearest directory above that exists must be searchable, or it
+      # hides whether the policy directory is there.
+      ag_pp_up=${ag_pp_dir%/*}
+      while [ -n "$ag_pp_up" ]; do
+        if [ -d "$ag_pp_up" ]; then
+          [ -x "$ag_pp_up" ] || return 0
+          break
+        fi
+        ag_pp_up=${ag_pp_up%/*}
+      done
+    fi
+  done
+  return 1
+}
+
 x=
 if [ "$args_ok" -eq 1 ] && [ -n "$r" ]; then
   b=${r%/*}
@@ -348,6 +379,10 @@ if [ ! -x "$x" ]; then
     [ "$mode" = closed ] && { timing_log none 2; exit 2; }
     timing_log none 0
     exit 0
+  fi
+  if [ "$mode" = open ] && [ "$sub" = hook-pre-tool ] && policy_packs_present; then
+    echo "agent-guard: $root_var env not set, selected root was incomplete, or no installed binary was found; blocking because a policy pack is installed; reinstall or update the agent-guard plugin, then restart the host" >&2
+    exit 2
   fi
   # Same default as the CLI's warning_root: sh has no UID variable.
   d=${AGENT_GUARD_WARNING_DIR:-${TMPDIR:-/tmp}/agent-guard-warnings-$(id -u 2>/dev/null || echo user)}
@@ -487,35 +522,6 @@ native_run() {
   fi
   case "$s" in 0|2) timing_log native "$s"; exit "$s" ;; esac
   exec 3<&5 5<&-
-}
-# Policy packs (#744) are read only by the binary: with one installed, or a
-# policy directory that cannot be listed, the native core is not offered the
-# call. These two directories and this function are the binary's own, line for
-# line (tests/policy-packs.sh compares them), and run shell tests only.
-AG_POLICY_ORG_DIR_DARWIN='/Library/Application Support/agent-guard/policies'
-AG_POLICY_ORG_DIR=/etc/agent-guard/policies
-policy_packs_present() {
-  for ag_pp_dir in "$AG_POLICY_ORG_DIR_DARWIN" "$AG_POLICY_ORG_DIR" \
-      ${HOME:+"$HOME/.config/agent-guard/policies"}; do
-    if [ -e "$ag_pp_dir" ] || [ -L "$ag_pp_dir" ]; then
-      { [ -d "$ag_pp_dir" ] && [ -r "$ag_pp_dir" ] && [ -x "$ag_pp_dir" ]; } || return 0
-      for ag_pp_file in "$ag_pp_dir"/*.json; do
-        if [ -e "$ag_pp_file" ] || [ -L "$ag_pp_file" ]; then return 0; fi
-      done
-    else
-      # The nearest directory above that exists must be searchable, or it
-      # hides whether the policy directory is there.
-      ag_pp_up=${ag_pp_dir%/*}
-      while [ -n "$ag_pp_up" ]; do
-        if [ -d "$ag_pp_up" ]; then
-          [ -x "$ag_pp_up" ] || return 0
-          break
-        fi
-        ag_pp_up=${ag_pp_up%/*}
-      done
-    fi
-  done
-  return 1
 }
 case "${AGENT_GUARD_NATIVE_HOOKS:-}:$host:$sub" in
   on:claude:hook-pre-tool) policy_packs_present || native_run ;;

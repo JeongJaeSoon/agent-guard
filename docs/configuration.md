@@ -698,8 +698,9 @@ A pack is used only when where it comes from checks out:
   directory above belongs to root and one that group or others can write is
   sticky; no access control list lets anyone else in (on macOS any `allow`
   entry, elsewhere any POSIX ACL). Every directory on the path as written,
-  before its symlinks are followed, gets the checks of a directory above, so a
-  link that others could remove does not carry a pack.
+  before its symlinks are followed, and on the way to each link's target in
+  turn, gets the checks of a directory above, so a link that others could
+  remove or replace does not carry a pack. More than 16 links stops the call.
 - personal: the checks of [`mask-allow-keys.txt`](#values-to-show-allow-list)
   with one difference. The file must be outside every git work tree, owned by
   the current user and not writable by group or others, with the same rules
@@ -807,7 +808,9 @@ organization's rules but cannot lift an organization `deny`. The packs are
 evaluated before the existing checks (secret scans, protected paths, deny
 patterns): a pack `deny` refuses the call at once, and after a `warn` or
 `audit` the existing checks run as before. Their block wins over a pack
-warning, which is then not shown.
+warning, which is then not shown. When the hook already answered the call
+with an infrastructure notice under the open policy, the warning goes to the
+hook's standard error only.
 
 With `AGENT_GUARD_NATIVE_HOOKS=on`, the hook launcher does not offer a call
 to the native core while a `*.json` name is in a policy directory (or one
@@ -832,7 +835,9 @@ refused until the problem is fixed if:
   points nowhere; a policy directory cannot be listed, or the nearest
   directory above it that exists cannot be searched;
 - jq is missing, the hook input is empty, or evaluating the packs takes more
-  than 5 seconds (a regular expression that backtracks without end).
+  than 5 seconds (a regular expression that backtracks without end);
+- a `PreToolUse` call reaches no check of the packs: the hook launcher finds
+  no installed binary, or the binary cannot load its own files.
 
 The reason names the layer, the file and the problem, never pack text:
 

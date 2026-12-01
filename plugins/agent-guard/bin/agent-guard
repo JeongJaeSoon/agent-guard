@@ -3094,6 +3094,10 @@ begin_infrastructure_failure() {
     withhold_post_tool_output
     exit 2
   fi
+  # Continuing before the packs ran would skip an installed one.
+  if [ "${HOOK_EVENT:-}" = PreToolUse ] && [ "$POLICY_PACK_CHECKED" = 0 ] && policy_packs_present; then
+    policy_pack_refuse 'the checks the hook needs could not start'
+  fi
   bif_open='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default for this check).'
   [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" != open ] \
     || bif_open='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open.'
@@ -3228,7 +3232,7 @@ handle_hook_infrastructure_failure() {
   [ "$INFRA_FAILURE_NOTICE_EMITTED" = 0 ] || return 0
   # A policy pack warning rides along: the hook has one response.
   hif_notice=$INFRA_FAILURE_NOTICE
-  if [ -n "$POLICY_PACK_NOTICE" ] && [ "$hif_event" = PreToolUse ]; then
+  if [ -n "$POLICY_PACK_NOTICE" ] && [ "$hif_event" = PreToolUse ] && [ "$POLICY_PACK_FINAL" = 1 ]; then
     hif_notice="$hif_notice $POLICY_PACK_NOTICE"
     POLICY_PACK_NOTICE=
     audit_note warned
@@ -18320,6 +18324,7 @@ hook_pre_tool() {
   esac
 
   check_pii_hook_input "$input" "$tool"
+  POLICY_PACK_FINAL=1
   finish_pre_tool_scanner_unavailable
   policy_pack_emit_notice
 }
@@ -23755,6 +23760,10 @@ AG_POLICY_AUDIT_MAX_BYTES=1048576
 # it; a check that blocks first answers alone.
 POLICY_PACK_NOTICE=
 POLICY_PACK_WARN=
+# 1 once this call's packs were evaluated (or none is installed); 1 in
+# POLICY_PACK_FINAL once every other PreToolUse check has passed.
+POLICY_PACK_CHECKED=0
+POLICY_PACK_FINAL=0
 
 # Succeeds when a pack may be installed: a *.json name in a policy directory,
 # or a policy path that exists but cannot be listed. Builtins only, so a hook
@@ -23865,13 +23874,31 @@ policy_org_source() (
     po_node=${po_node:-/}
     po_depth=$((po_depth + 1))
   done
-  # The path as named may pass through a symlink that whoever can write the
-  # directory holding it could remove, so every directory named on the way is
-  # checked as a directory above; a symlink is covered by the one holding it.
-  po_node=${1%/*}
-  while [ -n "$po_node" ]; do
-    [ -L "$po_node" ] || po_check "$po_node" above || exit 1
-    po_node=${po_node%/*}
+  # The path as named may pass through symlinks that whoever can write a
+  # directory holding one could remove, so every directory named on the way,
+  # and on the way to each link's target in turn, is checked as a directory
+  # above; a symlink is covered by the directory that holds it. More than 16
+  # links is a loop or too deep to trust.
+  po_hops=0
+  set -- "${1%/*}"
+  while [ "$#" -gt 0 ]; do
+    po_node=$1
+    shift
+    while [ -n "$po_node" ]; do
+      if [ -L "$po_node" ]; then
+        po_hops=$((po_hops + 1))
+        po_link=
+        [ "$po_hops" -le 16 ] && po_link=$(readlink "$po_node" 2>/dev/null) && [ -n "$po_link" ] \
+          || { printf '%s could not be checked' "$po_label"; exit 1; }
+        case $po_link in
+          /*) set -- "$@" "$po_link" ;;
+          *) set -- "$@" "${po_node%/*}/$po_link" ;;
+        esac
+      else
+        po_check "$po_node" above || exit 1
+      fi
+      po_node=${po_node%/*}
+    done
   done
   printf '%s' "$po_file"
 )
@@ -23923,6 +23950,10 @@ policy_pack_audit() {
     if [ "$ag_pa_size" -gt "$AG_POLICY_AUDIT_MAX_BYTES" ] \
         && { [ ! -e "$ag_pa_file.1" ] || [ -f "$ag_pa_file.1" ]; }; then
       ag_pa_lock="$AG_STATE_DIR/policy-audit.lock"
+      if [ -n "$(find "$ag_pa_lock" -prune -mmin +1 2>/dev/null)" ]; then
+        # A breaker killed while it held the second lock left it behind.
+        [ -z "$(find "$ag_pa_lock.break" -prune -mmin +1 2>/dev/null)" ] || rmdir "$ag_pa_lock.break" 2>/dev/null
+      fi
       if [ -n "$(find "$ag_pa_lock" -prune -mmin +1 2>/dev/null)" ] \
           && mkdir "$ag_pa_lock.break" 2>/dev/null; then
         [ -z "$(find "$ag_pa_lock" -prune -mmin +1 2>/dev/null)" ] || rmdir "$ag_pa_lock" 2>/dev/null
@@ -23949,6 +23980,7 @@ policy_pack_audit() {
 # with the rule's reason; a warning waits in POLICY_PACK_NOTICE for the hook's
 # single response; every rule that applied is audited.
 policy_pack_check() {
+  POLICY_PACK_CHECKED=1
   policy_packs_present || return 0
   command -v jq >/dev/null 2>&1 || policy_pack_refuse 'jq is not available'
   [ -n "$1" ] || policy_pack_refuse 'the hook input is empty'
@@ -24058,7 +24090,13 @@ policy_pack_check() {
 # only JSON response, so it runs last and only when no check blocked.
 policy_pack_emit_notice() {
   [ -n "$POLICY_PACK_NOTICE" ] || return 0
-  [ "$INFRA_FAILURE_NOTICE_EMITTED" = 0 ] || return 0
+  # An infrastructure notice that went out earlier was the one response.
+  if [ "$INFRA_FAILURE_NOTICE_EMITTED" != 0 ]; then
+    POLICY_PACK_NOTICE=
+    audit_note warned
+    info "$POLICY_PACK_WARN"
+    return 0
+  fi
   case "$(hook_host)" in
     codex)
       printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$POLICY_PACK_NOTICE" ;;

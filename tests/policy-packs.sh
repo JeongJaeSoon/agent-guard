@@ -180,6 +180,12 @@ filler
 hook claude "$PUBLISH" "$AI"
 check 'audit: a lock left by a killed hook is broken and the log moves' \
   '[ -f "$AUDIT.1" ] && [ ! -e "$STATE/policy-audit.lock" ] && [ "$(wc -l <"$AUDIT" | tr -d " ")" = 2 ] && [ "$(wc -c <"$AUDIT.1" | tr -d " ")" -gt 1048576 ]'
+mkdir "$STATE/policy-audit.lock" "$STATE/policy-audit.lock.break"
+touch -t 202001010000 "$STATE/policy-audit.lock" "$STATE/policy-audit.lock.break"
+filler
+hook claude "$PUBLISH" "$AI"
+check 'audit: a breaking lock left by a killed hook is reclaimed too' \
+  '[ -f "$AUDIT.1" ] && [ ! -e "$STATE/policy-audit.lock" ] && [ ! -e "$STATE/policy-audit.lock.break" ]'
 rm -f "$AUDIT" "$AUDIT.1"
 
 # --- Facts and operators ---------------------------------------------------------
@@ -338,6 +344,17 @@ for host in claude codex; do
   check "$host with AI_AGENT: the block reason carries no pack warning" \
     '[ "$status" -eq 2 ] && ! out_has "warns: shell call" && ! err_has "warns: shell call"'
 done
+# An open notice that goes out before a later check blocks never carries the
+# pack warning; when nothing blocks, the warning follows on stderr.
+UNRESOLVED='watch git commit -m x'
+hook claude "$(jq -nc --arg c "$UNRESOLVED; echo jane@example.com" --arg d "$W" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:"policy-packs"}')" \
+  "$AI" AGENT_GUARD_INFRA_FAILURE_MODE=open AGENT_GUARD_PII_HOOK_MODE=block
+check 'an earlier open notice followed by a block carries no pack warning' \
+  '[ "$status" -eq 2 ] && ! out_has "warns: shell call" && ! err_has "warns: shell call" && err_has "blocked PII"'
+hook claude "$(jq -nc --arg c "$UNRESOLVED" --arg d "$W" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:"policy-packs"}')" \
+  "$AI" AGENT_GUARD_INFRA_FAILURE_MODE=open
+check 'control: with nothing blocking, the earlier notice is the one response and the warning goes to stderr' \
+  '[ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && ! out_has "warns: shell call" && err_has "warns: shell call"'
 clear_packs
 
 # --- Organization layer, on a copy with its constants rewritten -----------------------
@@ -415,6 +432,22 @@ chmod 755 "$OPEN"
 BIN="$CASE/plugin-link/bin/agent-guard" hook claude "$PUBLISH_SUB"
 check 'control: the same link in a directory only its owner can write is followed' \
   '[ "$status" -eq 2 ] && err_has "policy pack org-base rule org-deny-sub (organization layer)"'
+# Each link on the way to a link's target is checked as well.
+mkdir -p "$CASE/hop-a" "$CASE/hop-b"
+ln -s "$CASE/org" "$CASE/hop-b/l2"
+ln -s "$CASE/hop-b/l2" "$CASE/hop-a/l1"
+ORG="$CASE/hop-a/l1/policies"
+if copy_plugin hop "$(id -u)"; then ok 'the two-link copy has its constants rewritten'; else bad 'the two-link copy has its constants rewritten'; fi
+ORG=$ORG_REAL
+chmod 755 "$CASE/hop-a"
+chmod 777 "$CASE/hop-b"
+BIN="$CASE/plugin-hop/bin/agent-guard" hook claude "$PUBLISH_SUB"
+check 'organization: a second link in a directory others can write stops the call' \
+  '[ "$status" -eq 2 ] && err_has "a directory above organization pack org.json is writable by group or others"'
+chmod 755 "$CASE/hop-b"
+BIN="$CASE/plugin-hop/bin/agent-guard" hook claude "$PUBLISH_SUB"
+check 'control: the same two links in directories only their owner can write are followed' \
+  '[ "$status" -eq 2 ] && err_has "policy pack org-base rule org-deny-sub (organization layer)"'
 if copy_plugin root 0; then ok 'the root-owner copy has its constants rewritten'; else bad 'the root-owner copy has its constants rewritten'; fi
 BIN="$CASE/plugin-root/bin/agent-guard" hook claude "$READ_TOOL"
 check 'organization: a directory the user owns is refused when root must own it' \
@@ -454,6 +487,39 @@ if (cd "$LP/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guar
 else
   ok 'launcher native cases # SKIP no sha256sum or shasum'
 fi
+
+# --- A call no binary checks stops while a pack is installed, even when open ------
+pack noread.json '{"id":"noread","version":1,"rules":[{"id":"no-read","events":["PreToolUse"],"when":{"tool_name":"^Read$"},"effect":"deny"}]}'
+LG="$CASE/plugin-gone"
+mkdir -p "$LG/hooks"
+cp "$LAUNCHER" "$LG/hooks/launch.sh"
+gone() {
+  (cd "$W" && printf '%s' "$READ_NOTES" | env AGENT_GUARD_INFRA_FAILURE_MODE=open \
+    AGENT_GUARD_WARNING_DIR="$CASE/warn-gone-$1" sh "$LG/hooks/launch.sh" claude hook-pre-tool "$LG") >"$CASE/out" 2>"$CASE/err"
+  status=$?
+}
+gone 1
+check 'launcher, no binary, open policy, a pack installed: the call stops' \
+  '[ "$status" -eq 2 ] && err_has "blocking because a policy pack is installed"'
+LU="$CASE/plugin-nolib"
+cp -R "$ROOT/plugins/agent-guard" "$LU"
+[ -z "${AGENT_GUARD_TEST_BIN:-}" ] || cp "$GUARD" "$LU/bin/agent-guard"
+rm -rf "$LU/bin/lib"
+nolib() {
+  (cd "$W" && printf '%s' "$READ_NOTES" | env AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=open \
+    AGENT_GUARD_WARNING_DIR="$CASE/warn-nolib-$1" "$LU/bin/agent-guard" hook-pre-tool) >"$CASE/out" 2>"$CASE/err"
+  status=$?
+}
+nolib 1
+check 'binary, bin/lib unusable, open policy, a pack installed: the call stops' \
+  '[ "$status" -eq 2 ] && err_has "policy packs could not be used: the checks the hook needs could not start"'
+clear_packs
+gone 2
+check 'control: launcher, no binary, open policy, no pack: the call goes on' \
+  '[ "$status" -eq 0 ] && ! err_has "policy pack"'
+nolib 2
+check 'control: binary, bin/lib unusable, open policy, no pack: the call goes on' \
+  '[ "$status" -eq 0 ] && ! err_has "policy pack" && err_has "protection is DEGRADED"'
 
 # --- The launcher's pack check is the binary's, line for line ----------------------
 fn_of() { awk '/^policy_packs_present\(\) \{$/ { p = 1 } p { print } p && /^\}$/ { exit }' "$1"; }

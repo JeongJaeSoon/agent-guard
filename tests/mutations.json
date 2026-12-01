@@ -5078,7 +5078,7 @@
   {
     "id": "policy-pack-org-named-path",
     "rule": "policy packs: every directory on the organization path as named is checked, not only the resolved one",
-    "old": "    [ -L \"$po_node\" ] || po_check \"$po_node\" above || exit 1\n",
+    "old": "        po_check \"$po_node\" above || exit 1\n",
     "new": "    :\n",
     "tests": [
       "tests/policy-packs.sh"
@@ -5107,6 +5107,42 @@
     "rule": "policy packs: under the closed policy an unready hook keeps its own block reason",
     "old": "      [ \"$ifm_mode\" = closed ] || ! policy_packs_present \\\n",
     "new": "      ! policy_packs_present \\\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-org-link-hops",
+    "rule": "policy packs: the target of each link on the organization path is checked in turn",
+    "old": "          /*) set -- \"$@\" \"$po_link\" ;;\n",
+    "new": "          /*) ;;\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-open-startup",
+    "rule": "policy packs: an open infrastructure failure before the packs ran stops the call while a pack is installed",
+    "old": "  if [ \"${HOOK_EVENT:-}\" = PreToolUse ] && [ \"$POLICY_PACK_CHECKED\" = 0 ] && policy_packs_present; then\n",
+    "new": "  if false; then\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-early-notice-merge",
+    "rule": "policy packs: only the final response carries a pack warning",
+    "old": "  if [ -n \"$POLICY_PACK_NOTICE\" ] && [ \"$hif_event\" = PreToolUse ] && [ \"$POLICY_PACK_FINAL\" = 1 ]; then\n",
+    "new": "  if [ -n \"$POLICY_PACK_NOTICE\" ] && [ \"$hif_event\" = PreToolUse ]; then\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-audit-break-lock-stuck",
+    "rule": "policy packs: a breaking lock left by a killed hook is reclaimed",
+    "old": "        [ -z \"$(find \"$ag_pa_lock.break\" -prune -mmin +1 2>/dev/null)\" ] || rmdir \"$ag_pa_lock.break\" 2>/dev/null\n",
+    "new": "        :\n",
     "tests": [
       "tests/policy-packs.sh"
     ]
