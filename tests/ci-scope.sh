@@ -473,6 +473,7 @@ fi
 sites_script="$ROOT/.github/scripts/helper-call-sites.sh"
 sites_cli=plugins/agent-guard/bin/agent-guard
 sites_lib=plugins/agent-guard/bin/lib/gitleaks.sh
+sites_mask=plugins/agent-guard/bin/lib/masking.sh
 sites_tmp=$(mktemp -d)
 trap 'rm -rf "$sites_tmp"' 0
 (
@@ -480,7 +481,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYST
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 repo="$sites_tmp/repo"
 git init -q "$repo" && mkdir -p "$repo/plugins/agent-guard/bin/lib" && cp "$ROOT/$sites_cli" "$repo/$sites_cli" \
-  && cp "$ROOT/$sites_lib" "$repo/$sites_lib" \
+  && cp "$ROOT/$sites_lib" "$repo/$sites_lib" && cp "$ROOT/$sites_mask" "$repo/$sites_mask" \
   && git -C "$repo" add . && git -C "$repo" -c user.email=t@example.test -c user.name=t commit -qm base || exit 1
 base_rev=$(git -C "$repo" rev-parse HEAD) || exit 1
 sites_case() { # $1 description, $2 expected output, $3 awk program applied to $5 (default: the CLI), $4 .gitattributes
@@ -495,13 +496,13 @@ sites_case() { # $1 description, $2 expected output, $3 awk program applied to $
   [ "$got" = "$2" ] || fail "the $1 variant gives '$got', not '$2'"
 }
 sites_case 'work before the helper case' scope=full '{ print } /^gitleaks_helper_selected\(\) \{/ { print "  jq -n null >/dev/null" }' '' "$sites_lib"
-sites_case 'plain branch through the wrapper' scope=cost '/^          "\$gl" stdin --report-format json/ && !done { sub(/"\$gl"/, "gitleaks_exec \"$gl\""); done = 1 } { print }'
+sites_case 'plain branch through the wrapper' scope=cost '/^          "\$gl" stdin --report-format json/ && !done { sub(/"\$gl"/, "gitleaks_exec \"$gl\""); done = 1 } { print }' '' "$sites_mask"
 sites_case 'wrapper call dropped' scope=cost '/gitleaks_exec "\$ag_gs_dir" "\$GITLEAKS_BIN" "\$@"/ && !done { sub(/gitleaks_exec /, ""); done = 1 } { print }' '' "$sites_lib"
 sites_case 'work in a function that calls the wrapper' scope=cost '{ print } /^gitleaks_scan\(\) \{/ { print "  jq -n null >/dev/null" }' '' "$sites_lib"
 sites_case 'output change in a function that calls the wrapper' scope=cost '{ sub(/secret-like value detected in/, "secret-like value found in") } { print }' '' "$sites_lib"
 sites_case 'file sourced from an unrelated function' scope=full '{ print } /^block_on_scan_status\(\) \{/ { print "  . ./extra.sh" }'
 sites_case 'helper function definition line' scope=full '{ sub(/^gitleaks_helper_selected\(\) \{/, "gitleaks_helper_selected() { :;") } { print }' '' "$sites_lib"
-sites_case 'work on the definition line of a caller function' scope=cost '/^detect_output_secret_records\(\) \(/ { sub(/\(\) \(/, "() ( jq -n null >/dev/null;") } { print }'
+sites_case 'work on the definition line of a caller function' scope=cost '/^detect_output_secret_records\(\) \(/ { sub(/\(\) \(/, "() ( jq -n null >/dev/null;") } { print }' '' "$sites_mask"
 sites_case 'helper function defined with a space before the parentheses' scope=full '/^block_on_scan_status\(\) \{/ { print "gitleaks_helper_extra () {\n  :\n}\n" } { print }'
 sites_case 'indented helper function inside a caller' scope=full '{ print } /^gitleaks_scan\(\) \{/ { print "  gitleaks_helper_extra() { :; }" }' '' "$sites_lib"
 sites_case 'work before the helper case, file marked -diff' scope=full '{ print } /^gitleaks_helper_selected\(\) \{/ { print "  jq -n null >/dev/null" }' 'plugins/agent-guard/bin/lib/gitleaks.sh -diff' "$sites_lib"

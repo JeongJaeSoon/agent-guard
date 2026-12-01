@@ -3,7 +3,11 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 pub fn reference(source: &Path) -> Result<String> {
-    let text = std::fs::read_to_string(source)?;
+    let mut text = String::new();
+    for path in cli_sources(source)? {
+        text.push_str(&std::fs::read_to_string(path)?);
+        text.push('\n');
+    }
     let walk = text
         .split_once("JQ_SHAPE_SAFE_WALK='")
         .ok_or("jq walk missing")?
