@@ -1096,6 +1096,7 @@ case "${CORE_MODE:-defer}" in
   (block) echo '{"decision":"block"}'; exit 2 ;;
   (crash) kill -SEGV "$$" ;;
   (hang) exec sleep 30 ;;
+  (stubborn) trap '' TERM; exec sleep 30 ;;
 esac
 exit 3
 EOF
@@ -1187,7 +1188,7 @@ for shell in $shells; do
 
   # A deferral, a crash and a hang (stopped after 3 seconds) each run the
   # binary on the same input.
-  for mode in defer crash hang; do
+  for mode in defer crash hang stubborn; do
     native "$mode" on claude hook-pre-tool
     status=$?
     if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] \
@@ -1281,6 +1282,20 @@ EOF
     else
       bad "$shell: shasum checks the core when sha256sum cannot (status $status)"
     fi
+  fi
+
+  # A PATH without cat, which the binary does not need, leaves the call to it.
+  NP="$CASE/native-nocat-$shell"
+  mkdir -p "$NP"
+  for n in sh "$shell" sha256sum shasum mktemp rm rmdir sleep; do
+    real=$(command -v "$n") && ln -sf "$real" "$NP/$n"
+  done
+  native allow on claude hook-pre-tool PATH="$NP"
+  status=$?
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover; then
+    ok "$shell: a PATH without cat leaves the call to the binary"
+  else
+    bad "$shell: a PATH without cat leaves the call to the binary (status $status)"
   fi
 
   # A run directory that cannot be made leaves the input unread for the binary.

@@ -398,6 +398,8 @@ native_run() {
   IFS= read -r ne <"$nb.sha256" || return 0
   na=$(cd "$nr/libexec" 2>/dev/null && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } 2>/dev/null) || return 0
   [ -n "$ne" ] && [ "$na" = "$ne" ] || return 0
+  # The binary reads its input without cat; without one, stdin stays unread.
+  command -v cat >/dev/null 2>&1 || return 0
   nd=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/agent-guard-run.$$.XXXXXX" 2>/dev/null) || return 0
   case "$nd" in
     /*) [ -d "$nd" ] && [ ! -L "$nd" ] || return 0 ;;
@@ -421,9 +423,10 @@ native_run() {
   fi
   "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- &
   child=$!
-  (sleep 3 && kill -TERM "$child") >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- &
+  # KILL: a core that inherited an ignored TERM still stops at the deadline.
+  (sleep 3 && kill -KILL "$child") >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- &
   nw=$!
-  [ -z "$got" ] || kill -TERM "$child" 2>/dev/null
+  [ -z "$got" ] || kill -KILL "$child" 2>/dev/null
   # The shell's report of a core that died by a signal is not for the host.
   wait "$child" 2>/dev/null
   s=$?

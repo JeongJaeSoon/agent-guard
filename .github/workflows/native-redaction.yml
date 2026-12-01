@@ -193,7 +193,15 @@ jobs:
       - name: macOS native hook core differential (AGENT_GUARD_NATIVE_HOOKS)
         if: runner.os == 'macOS'
         run: |
-          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec
+          # A CLI change not yet reviewed for the core (exit 3) builds no core,
+          # so there is nothing to compare; any other failure fails the job.
+          status=0
+          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
+          if [ "$status" -eq 3 ]; then
+            echo '::warning::bin/agent-guard changed since the native hook core was reviewed; no core built, differential skipped'
+            exit 0
+          fi
+          [ "$status" -eq 0 ]
           native/devtools/target/release/agent-guard-devtools cli-differential \
             --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
             --scanner "$RUNNER_TEMP/native-bin/gitleaks" --entry manifest --candidate-native \

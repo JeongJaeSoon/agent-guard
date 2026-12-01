@@ -94,13 +94,22 @@ fn trace(line: &str) {
     if !path.as_bytes().starts_with(b"/") {
         return;
     }
+    // Non-blocking and regular files only: a FIFO with no reader must not
+    // hold a committed answer past the launcher's watchdog.
+    #[cfg(target_os = "macos")]
+    const O_NONBLOCK: i32 = 0x0004;
+    #[cfg(not(target_os = "macos"))]
+    const O_NONBLOCK: i32 = 0o4000;
     if let Ok(mut f) = OpenOptions::new()
         .append(true)
         .create(true)
         .mode(0o600)
+        .custom_flags(O_NONBLOCK)
         .open(&path)
     {
-        let _ = writeln!(f, "{line}");
+        if f.metadata().is_ok_and(|m| m.is_file()) {
+            let _ = writeln!(f, "{line}");
+        }
     }
 }
 
@@ -931,6 +940,24 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(jq_accepts(&hung, &vec![b' '; 300_000]), Err("jq-timeout"));
         assert!(started.elapsed() < JQ_LIMIT + Duration::from_millis(500));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_trace_fifo_without_a_reader_does_not_block() {
+        let dir = std::env::temp_dir().join(format!("agent-guard-trace-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("trace");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        std::env::set_var("AGENT_GUARD_NATIVE_TRACE", &fifo);
+        let started = std::time::Instant::now();
+        trace("allow");
+        std::env::remove_var("AGENT_GUARD_NATIVE_TRACE");
+        assert!(started.elapsed() < Duration::from_secs(1));
         fs::remove_dir_all(&dir).unwrap();
     }
 
