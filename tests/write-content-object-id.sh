@@ -8,8 +8,9 @@ set -u
 # Only a line that names the id as a commit (commit, sha, rev, merge, head as
 # the last word before the colon) and holds no other value-length run after a
 # separator may pass; numbered dummy/example placeholders pass too. A
-# verification report names ids the same way: a git tree id or a digest
-# (tree, digest as that word), and a UUID after exactly \`API request id:\`. Branch
+# verification report names a git tree id the same way (tree as that word),
+# and a UUID after exactly `API request id:` passes. digest is not such a
+# word: `password digest:` names a password hash. Branch
 # names stay as they are: one with a stopword word passes, others are found,
 # because an issue-key branch name and a human passphrase share a shape.
 # A 40-hex value under a credential name without that git
@@ -179,7 +180,7 @@ MCP クライアントの $P 更新の競合を直す。
 REPORT_BODY="## Verification
 - $P rotation tree: $SHA1
 - $AU check tree: \`$SHA2\`
-- $AP release digest: $SHA2
+- $AP release sha256: $SHA2
 - GitHub $APU request id: $RID
 - $APU Request ID: \`$RID\`"
 TABLE_BODY="| 변경 | 커밋 |
@@ -255,7 +256,7 @@ $P change branch: $BR_STOP"
 write_case 2 'branch name without a stopword word after a credential word' "$P change branch: $BRANCH"
 write_case 0 'numbered dummy credential in a test description' "The test sends $AP-$K=dummy-$K-12345 and expects a block."
 write_case 0 'numbered example credential' "$P=example_$P-123456"
-write_case 0 'verification report naming tree, digest and API request ids' "$REPORT_BODY"
+write_case 0 'verification report naming tree, sha256 and API request ids' "$REPORT_BODY"
 
 # Real-looking secrets keep blocking, alone and inside the same drafts.
 write_case 2 '40 hex under a credential name without a git word' "$P: $SHA1"
@@ -303,7 +304,8 @@ scan_case 0 'id followed by prose with short words' "$P fix commit: $SHA1 (see: 
 scan_case 0 'bold git word' "**$P fix commit**: $SHA1"
 scan_case 1 'hyphen-joined field name ending in commit' "$AU-fix-commit: $SHA1"
 scan_case 0 'tree word with a 64-hex id' "$P tree: $SHA2"
-scan_case 0 'digest word with a 40-hex id' "$K digest: $SHA1"
+scan_case 1 'digest word with a 40-hex id' "$K digest: $SHA1"
+scan_case 1 'password hash under a digest label' "pass$(printf w)ord digest: $SHA2"
 scan_case 1 'credential word after the tree word' "tree $P: $SHA1"
 scan_case 1 'credential word after the digest word' "digest $K: $SHA2"
 scan_case 1 'tree word then an equals sign' "$P tree = $SHA1"
@@ -313,6 +315,18 @@ scan_case 1 'digest then a second assignment' "$K digest: $SHA2, api_$P=$OTHER"
 # A UUID after exactly "API request id:"; every other label keeps its finding.
 scan_case 0 'API request id' "$AP request id: $RID"
 scan_case 0 'API Request ID in backticks after a vendor name' "GitHub $APU Request ID: \`$RID\`"
+scan_case 0 'backticked API request id ending a sentence' "$APU request id: \`$RID\`."
+scan_case 0 'backticked API request id in parentheses' "($APU request id: \`$RID\`)."
+scan_case 0 'backticked API request id in a table cell' "| $APU request id: \`$RID\`|"
+scan_case 0 'backticked API request id then a comma and prose' "$APU request id: \`$RID\`, ok"
+scan_case 0 'backticked API request id on a CRLF line' "$(printf '%s request id: `%s`\r' "$APU" "$RID")"
+scan_case 1 'API request id on a CRLF line' "$(printf '%s request id: %s\r' "$APU" "$RID")"
+scan_case 1 'backticked API request id glued to more text' "$APU request id: \`$RID\`suffix"
+scan_case 1 'backticked API request id glued with a hyphen' "$APU request id: \`$RID\`-x9"
+scan_case 1 'backticked API request id, a period and more text' "$APU request id: \`$RID\`.x9"
+scan_case 1 'backticked API request id, two closers and more text' "$APU request id: \`$RID\`).x"
+scan_case 1 'backticked API request id then three closers' "$APU request id: \`$RID\`..."
+scan_case 1 'backticked API request id, a lone CR and more text' "$(printf '%s request id: `%s`\rx' "$APU" "$RID")"
 scan_case 1 'UUID under an API key label' "$APU $K: $RID"
 scan_case 1 'UUID under an API request token label' "$APU request $P: $RID"
 scan_case 1 'UUID under a password reset request id label' "pass$(printf w)ord reset request id: $RID"

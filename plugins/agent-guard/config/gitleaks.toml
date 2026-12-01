@@ -91,6 +91,21 @@ keywords = ["access", "auth", "api", "credential", "creds", "key", "passwd", "pa
     '''SRC[^=]*=\s*"[a-zA-Z0-9]+''',
   ]
 
+# Backstop for the "API request id" allowlist below. generic-api-key's match
+# stops at the closing backtick of a backticked value, so the allowlist cannot
+# see text glued to it: a backticked UUID followed by `suffix` would pass. This rule
+# finds that label and a backticked UUID when the next character continues the
+# value: anything but a blank or a line end, after at most two of `.` `,` `;`
+# `:` `)` `]` `|` (sentence and table punctuation). A CR that does not end a
+# CRLF continues it too. The 3.5 entropy floor mirrors generic-api-key, so the
+# rule finds what the allowlist would otherwise excuse.
+[[rules]]
+id = "agent-guard-request-id-concatenation"
+description = "Backticked UUID after an API request id label joined to more text"
+regex = '''(?:[Aa]pi|API)[ \t]+(?i:request)[ \t]+(?i:id)[ \t]*:[ \t]*\x60([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\x60(?:[.,;:)\]|]{0,2}(?:[^ \t\r\n.,;:)\]|]|\r[^\n])|[.,;:)\]|]{3})'''
+entropy = 3.5
+keywords = ["api"]
+
 [[allowlists]]
 description = "Obvious dummy placeholders"
 # Every entry is anchored to the WHOLE secret. A docs placeholder is exempt
@@ -226,8 +241,9 @@ regexes = [
 #   backtick or word that starts with `-` and a letter (a shell option);
 # - the last of those words, right before the colon and standing alone
 #   (optionally in `(`, `*` or `[`), is commit, commits, committed, sha,
-#   sha1, sha256, rev, revision, merge, merged, merges, head, tree (a git
-#   tree id, as a verification report names one) or digest, in any case.
+#   sha1, sha256, rev, revision, merge, merged, merges, head or tree (a git
+#   tree id, as a verification report names one), in any case. Not digest:
+#   `password digest:` names a password hash.
 #   The word names what the value is: in `commit signing key:` it is key, so
 #   the value is a credential; `deploy-key-commit`, `token_commit` and
 #   `headroom` are field names, not such a word. Prose that names the commit
@@ -254,7 +270,7 @@ description = "Git object ids named as commits in prose (#599)"
 targetRules = ["generic-api-key"]
 regexTarget = "line"
 regexes = [
-  '''^\n?(?:[ \t]*(?:(?:[^\n=:>,|?'"\x60 \t-][^\n=:>,|?'"\x60 \t]*(?:'[^\n=:>,|?'"\x60 \t]+)*|-+)[ \t]+)*[(*\[]{0,2}(?i:commits?|committed|sha(?:1|256)?|rev(?:ision)?|merge[ds]?|head|tree|digest)[)*\]]{0,2}[ \t]*|(?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*(?:(?:[=:>,|?][\x60\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n'"-](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*|[^\w.=+/:>,|?\n\x60'"\t\f\r -](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*)?|[=:>,|?][\x60\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?][\x60\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n'"-](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*|[^\w.=+/:>,|?\n\x60'"\t\f\r -](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*)?)*[=:>,|?]|(?:[=:>,|?][\x60\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n'"-](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*|[^\w.=+/:>,|?\n\x60'"\t\f\r -](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*)?|[=:>,|?][\x60\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?][\x60\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n'"-](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*|[^\w.=+/:>,|?\n\x60'"\t\f\r -](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*)?)*[=:>,|?][\x60\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?])[ \t]+(?:[\w.+/][\w.+/-]{0,8}[ \t]+(?:(?:[^\n=:>,|?'"\x60 \t-][^\n=:>,|?'"\x60 \t]*(?:'[^\n=:>,|?'"\x60 \t]+)*|-+)[ \t]+)*[(*\[]{0,2}(?i:commits?|committed|sha(?:1|256)?|rev(?:ision)?|merge[ds]?|head|tree|digest)[)*\]]{0,2}[ \t]*|[(*\[]{0,2}(?i:commits?|committed|sha(?:1|256)?|rev(?:ision)?|merge[ds]?|head|tree|digest)[)*\]]{0,2}[ \t]*)):[ \t]{0,3}(?:\x60(?:[0-9a-f]{40}|[0-9a-f]{64})|(?:[0-9a-f]{40}|[0-9a-f]{64}))(?:\x60(?:\.?[ \t)\]][^\n=:>,|?]*(?:[=:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?|[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?)*(?:[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*)?|\.?(?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*(?:[:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?(?:[=:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?|[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?)*(?:[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*)?)?)|\.?[ \t)\]][^\n=:>,|?]*(?:[=:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?|[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?)*(?:[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*)?|\.?(?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*(?:[:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?(?:[=:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?|[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?)*(?:[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*)?)?)\r?$'''
+  '''^\n?(?:[ \t]*(?:(?:[^\n=:>,|?'"\x60 \t-][^\n=:>,|?'"\x60 \t]*(?:'[^\n=:>,|?'"\x60 \t]+)*|-+)[ \t]+)*[(*\[]{0,2}(?i:commits?|committed|sha(?:1|256)?|rev(?:ision)?|merge[ds]?|head|tree)[)*\]]{0,2}[ \t]*|(?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*(?:(?:[=:>,|?][\x60\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n'"-](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*|[^\w.=+/:>,|?\n\x60'"\t\f\r -](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*)?|[=:>,|?][\x60\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?][\x60\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n'"-](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*|[^\w.=+/:>,|?\n\x60'"\t\f\r -](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*)?)*[=:>,|?]|(?:[=:>,|?][\x60\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n'"-](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*|[^\w.=+/:>,|?\n\x60'"\t\f\r -](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*)?|[=:>,|?][\x60\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?][\x60\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n'"-](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*|[^\w.=+/:>,|?\n\x60'"\t\f\r -](?:[^\n=:>,|?'"\w]|\w+(?:'\w+)*)*)?)*[=:>,|?][\x60\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?])[ \t]+(?:[\w.+/][\w.+/-]{0,8}[ \t]+(?:(?:[^\n=:>,|?'"\x60 \t-][^\n=:>,|?'"\x60 \t]*(?:'[^\n=:>,|?'"\x60 \t]+)*|-+)[ \t]+)*[(*\[]{0,2}(?i:commits?|committed|sha(?:1|256)?|rev(?:ision)?|merge[ds]?|head|tree)[)*\]]{0,2}[ \t]*|[(*\[]{0,2}(?i:commits?|committed|sha(?:1|256)?|rev(?:ision)?|merge[ds]?|head|tree)[)*\]]{0,2}[ \t]*)):[ \t]{0,3}(?:\x60(?:[0-9a-f]{40}|[0-9a-f]{64})|(?:[0-9a-f]{40}|[0-9a-f]{64}))(?:\x60(?:\.?[ \t)\]][^\n=:>,|?]*(?:[=:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?|[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?)*(?:[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*)?|\.?(?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*(?:[:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?(?:[=:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?|[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?)*(?:[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*)?)?)|\.?[ \t)\]][^\n=:>,|?]*(?:[=:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?|[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?)*(?:[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*)?|\.?(?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*(?:[:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?(?:[=:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?|[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*[:>,|?][\x60'"\t\f\r ]*(?:[\w.=+/-]{0,8}[\w.+/-][^\w.=+/:>,|?\n-][^\n=:>,|?]*|[^\w.=+/:>,|?\n\x60'"\t\f\r -][^\n=:>,|?]*)?)*(?:[=:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-](?:[:>,|?][\x60'"\t\f\r ]*[\w.=+/-]{0,8}[\w.+/-])*)?)?)\r?$'''
 ]
 
 # A verification report quotes the request id an API response carried
@@ -264,11 +280,12 @@ regexes = [
 # not a credential. Anchored to the whole match, which starts at the keyword:
 # `API` (as generic-api-key spells it), blanks, `request`, blanks, `id` in
 # any case, a colon, and one lowercase canonical UUID, bare or in backticks,
-# ended by a blank, LF or the line end. Any other label (`API key`,
-# `API request token`, `password reset request id`, a longer name such as
-# `github-api`), `=`, quotes, a value glued to more text, a value on the
-# next line, uppercase, and every vendor rule keep their findings, and so does
-# any other finding on the same line.
+# ended by a blank, LF or the line end. Text glued after a closing backtick is
+# the agent-guard-request-id-concatenation rule's finding. Any other label
+# (`API key`, `API request token`, `password reset request id`, a longer
+# name such as `github-api`), `=`, quotes, a value glued to more text, a value
+# on the next line, uppercase, a CRLF line and every vendor rule keep their
+# findings, and so does any other finding on the same line.
 [[allowlists]]
 description = "UUID request ids under an API request id label"
 targetRules = ["generic-api-key"]
