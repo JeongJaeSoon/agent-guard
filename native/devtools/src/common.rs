@@ -254,21 +254,29 @@ pub fn cli_sources(cli: &Path) -> Result<Vec<PathBuf>> {
     Ok(sources)
 }
 // One digest for the CLI and its modules: the sha256 of each file, then its
-// path from the CLI's directory, one line per file.
+// path from the CLI's directory, one line per file. The CLI refuses a linked
+// bin/lib or module, so a link is part of the digest even to the same bytes.
 pub fn cli_digest(cli: &Path) -> Result<String> {
     let sources = cli_sources(cli)?;
     let dir = sources[0]
         .parent()
         .ok_or("CLI directory missing")?
         .to_path_buf();
+    let linked = |path: &Path| {
+        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+    };
     let mut lines = String::new();
+    if linked(&dir.join("lib")) {
+        lines.push_str("link  lib\n");
+    }
     for path in &sources {
         let name = path
             .strip_prefix(&dir)
             .unwrap_or(path)
             .display()
             .to_string();
-        lines.push_str(&format!("{}  {name}\n", hash(path)?));
+        let link = if linked(path) { " (link)" } else { "" };
+        lines.push_str(&format!("{}  {name}{link}\n", hash(path)?));
     }
     Ok(format!("{:x}", Sha256::digest(lines.as_bytes())))
 }

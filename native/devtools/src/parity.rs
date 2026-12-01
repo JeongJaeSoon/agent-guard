@@ -922,7 +922,8 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     }
     let describe = |side: &Side| -> Result<Value> {
         let settings: Vec<&String> = side.env.iter().map(|(name, _)| name).collect();
-        Ok(json!({"sha256": hash(&side.cli)?, "shell": side.shell, "settings": settings}))
+        let sha256 = cli_digest(Path::new(&side.cli))?;
+        Ok(json!({"sha256": sha256, "shell": side.shell, "settings": settings}))
     };
     let report = json!({
         "tool": "cli-differential",

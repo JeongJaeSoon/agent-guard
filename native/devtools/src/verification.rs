@@ -71,7 +71,8 @@ fn selected_functions(
         root.join("tests/helpers/extract-functions.sh")
             .display()
             .to_string(),
-        root.join("plugins/agent-guard/bin/agent-guard")
+        // The resolved CLI, beside which the extractor finds lib/.
+        std::fs::canonicalize(root.join("plugins/agent-guard/bin/agent-guard"))?
             .display()
             .to_string(),
         functions.display().to_string(),
@@ -115,7 +116,8 @@ pub fn refresh_selected_bash(_args: &Args) -> Result<()> {
 
 pub fn selected_bash(_args: &Args) -> Result<()> {
     let root = root()?;
-    let source = Path::new(&root).join("plugins/agent-guard/bin/agent-guard");
+    let source =
+        std::fs::canonicalize(Path::new(&root).join("plugins/agent-guard/bin/agent-guard"))?;
     let manifest = read_json(root.join("tests/selected-bash-locations.json"))?;
     let manifest = manifest.as_object().ok_or("invalid manifest")?;
     // Source lines are counted in the file that defines the function.
