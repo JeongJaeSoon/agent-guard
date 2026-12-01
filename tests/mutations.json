@@ -40,6 +40,7 @@
   {
     "id": "deny-hex-no-e",
     "rule": "deny_path_char_hex_pattern: a letter also matches its hex escape",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "d|D) sx_hex='6[4]' ;; e|E) sx_hex='6[5]' ;;",
     "new": "d|D) sx_hex='6[4]' ;; e|E) return 1 ;;",
     "tests": [
@@ -49,6 +50,7 @@
   {
     "id": "deny-shell-no-glob-char",
     "rule": "deny_path_shell_expansion_char_pattern: ? and * stand for a character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "sx_char=\"($sx_char_literal|\\\\\\\\x$sx_hex|\\\\?|\\\\*|$sx_bracket)\"",
     "new": "sx_char=\"($sx_char_literal|\\\\\\\\x$sx_hex|$sx_bracket)\"",
     "tests": [
@@ -58,6 +60,7 @@
   {
     "id": "deny-shell-dot-no-hex",
     "rule": "deny_path_shell_expansion_char_pattern: a dot also matches its hex escape",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        sx_char=\"($sx_char_literal|\\\\\\\\x$sx_hex)\"\n",
     "new": "        sx_char=$sx_char_literal\n",
     "tests": [
@@ -67,6 +70,7 @@
   {
     "id": "deny-pin-no-hex",
     "rule": "deny_path_pin_char_pattern: a pinned character also matches its hex escape",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    sx_pin=\"($1|\\\\[[^]]*$1[^]]*\\\\]|\\\\\\\\x$sx_hex)\"",
     "new": "    sx_pin=\"($1|\\\\[[^]]*$1[^]]*\\\\])\"",
     "tests": [
@@ -430,6 +434,7 @@
   {
     "id": "bash-awk-getline",
     "rule": "awk line filter (#624): getline is refused",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (v ~ /getline|system|[|@`]|ARGV|ARGC|SYMTAB|FUNCTAB/",
     "new": "if (v ~ /system|[|@`]|ARGV|ARGC|SYMTAB|FUNCTAB/",
     "tests": [
@@ -440,6 +445,7 @@
   {
     "id": "bash-awk-symtab",
     "rule": "awk line filter (#624): gawk SYMTAB is refused",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (v ~ /getline|system|[|@`]|ARGV|ARGC|SYMTAB|FUNCTAB/",
     "new": "if (v ~ /getline|system|[|@`]|ARGV|ARGC|FUNCTAB/",
     "tests": [
@@ -450,6 +456,7 @@
   {
     "id": "bash-awk-print-redirect",
     "rule": "awk line filter (#624): a print redirected to a name is refused",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "|| v ~ />/ && v ~ /print/) return 0",
     "new": ") return 0",
     "tests": [
@@ -460,6 +467,7 @@
   {
     "id": "bash-awk-program-file",
     "rule": "awk line filter (#624): no option but -F and -v",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (substr(v, 1, 1) == \"-\") return 0\n        break",
     "new": "        break",
     "tests": [
@@ -470,6 +478,7 @@
   {
     "id": "bash-sink-xargs",
     "rule": "search pattern exemption (#616): the pipeline feeds only plain text filters",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "} else if (wv[f] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat|jq)$/) return 0",
     "new": "} else if (wv[f] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat|jq|xargs)$/) return 0",
     "tests": [
@@ -480,6 +489,7 @@
   {
     "id": "bash-sink-sort-o",
     "rule": "search pattern exemption (#616): sort -o is not a plain filter",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (bad(g) || substr(wv[g], 1, 2) == \"--\" || wv[f] == \"sort\" && wv[g] ~ /^-[A-Za-z]*o/) return 0",
     "new": "if (bad(g) || substr(wv[g], 1, 2) == \"--\") return 0",
     "tests": [
@@ -490,6 +500,7 @@
   {
     "id": "bash-git-ls-files-any",
     "rule": "search pattern exemption (#616): git counts as inert only for ls-files into a pipe",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (w[a] == \"git\") return a < b && w[a + 1] == \"ls-files\" && b < n && w[b + 1] == \"|\"",
     "new": "if (w[a] == \"git\") return 1",
     "tests": [
@@ -500,6 +511,7 @@
   {
     "id": "bash-neutralize-path-assign",
     "rule": "deny pattern search exemption (#616): a PATH assignment turns it off",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": " || w[k] ~ /\\(\\)/ || w[k] ~ /^PATH=/) exit 1",
     "new": " || w[k] ~ /\\(\\)/) exit 1",
     "tests": [
@@ -510,6 +522,7 @@
   {
     "id": "bash-neutralize-before-any",
     "rule": "deny pattern search exemption (#616): only known options may stand before a data word",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    function before_ok(p) {\n",
     "new": "    function before_ok(p) {\n      return 1\n",
     "tests": [
@@ -520,6 +533,7 @@
   {
     "id": "bash-neutralize-pipe-xargs",
     "rule": "deny pattern search exemption (#616): the pipeline feeds only plain text filters",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (j + 1 > n || w[j + 1] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat)$/) { ok = 0; break }",
     "new": "if (j + 1 > n || w[j + 1] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat|xargs)$/) { ok = 0; break }",
     "tests": [
@@ -530,6 +544,7 @@
   {
     "id": "bash-neutralize-redirect",
     "rule": "deny pattern search exemption (#616): only stderr may be redirected",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "for (k = s; k <= e; k++) if (w[k] ~ /[<>]/ && !literal(w[k]) && w[k] !~ /^2>(&1|\\/dev\\/null)$/) ok = 0",
     "new": "for (k = s; k <= e; k++) ;",
     "tests": [
@@ -540,6 +555,7 @@
   {
     "id": "bash-program-ssh",
     "rule": "bash_shell_program_texts (#616): ssh runs its quoted words",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (i <= m && base(seg[i]) ~ /^(eval|ssh|trap|watch|su)$/) all = 1",
     "new": "if (i <= m && base(seg[i]) ~ /^(eval|trap|watch|su)$/) all = 1",
     "tests": [
@@ -550,6 +566,7 @@
   {
     "id": "bash-program-dash-lc",
     "rule": "bash_shell_program_texts (#616): a -c inside a flag cluster (-lc) counts",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (seg[j] ~ /^-[A-Za-z]*c$/) { only = j + 1; break }",
     "new": "if (seg[j] == \"-c\") { only = j + 1; break }",
     "tests": [
@@ -560,6 +577,7 @@
   {
     "id": "bash-exclude-no-index",
     "rule": "exclude pathspec (#616): --no-index turns the exemption off",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "*GIT_LITERAL_PATHSPECS*|*--literal-pathspecs*|*--no-index*) git_state=off ;;",
     "new": "*GIT_LITERAL_PATHSPECS*|*--literal-pathspecs*) git_state=off ;;",
     "tests": [
@@ -570,6 +588,7 @@
   {
     "id": "bash-exclude-expansion",
     "rule": "exclude pathspec (#616): a $ in the excluded name refuses it",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        ':(exclude)'*) value=${value#':(exclude)'} ;;\n        *) return 1 ;;\n      esac\n      case \"$value\" in\n        *[[:space:]]*|*\\'*|*\\\"*|*'$'*|",
     "new": "        ':(exclude)'*) value=${value#':(exclude)'} ;;\n        *) return 1 ;;\n      esac\n      case \"$value\" in\n        *[[:space:]]*|*\\'*|*\\\"*|",
     "tests": [
@@ -580,6 +599,7 @@
   {
     "id": "bash-heredoc-body-file-runnable",
     "rule": "bash_strip_heredoc_bodies: a here-document written to a file the same command may run keeps its body",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "  if [ \"$hd_new\" = \"$hd_cmd\" ] || ! heredoc_files_are_documents \"$hd_cmd\" \"$hd_new\"; then\n",
     "new": "  if [ \"$hd_new\" = \"$hd_cmd\" ]; then\n",
     "tests": [
@@ -589,6 +609,7 @@
   {
     "id": "bash-message-option-value",
     "rule": "message values (#624): an option-shaped value is not a message",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "(substr(word[j + 1], 1, 1) != \"-\" || word[j + 1] ~ /^-[ \\t]/)) out = out rec[j + 1] \"\\n\"",
     "new": "(1)) out = out rec[j + 1] \"\\n\"",
     "tests": [
@@ -599,6 +620,7 @@
   {
     "id": "bash-message-pipe-target",
     "rule": "message values (#616): a command piped after a message command must be inert",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      if (pipe_target && !(all && inert())) bail()\n",
     "new": "",
     "tests": [
@@ -609,6 +631,7 @@
   {
     "id": "bash-message-quiet-redirect",
     "rule": "message values (#624): only 2>&1 and /dev/null redirections are quiet",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (word[j] ~ /^[12]?>\\/dev\\/null$/) continue",
     "new": "        if (word[j] ~ /^[12]?>/) continue",
     "tests": [
@@ -619,6 +642,7 @@
   {
     "id": "bash-message-git-before-commit",
     "rule": "message values (#624): only git add and git status may come before git commit -m",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "word[2] ~ /^(add|status)$/ && quiet_none()) ok = 0",
     "new": "word[2] ~ /./ && quiet_none()) ok = 0",
     "tests": [
@@ -639,6 +663,7 @@
   {
     "id": "bash-last-argument-bare-only",
     "rule": "bash_uses_last_argument (#624): $_ followed by text or in braces counts",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    *'$_'|*'$_'[!A-Za-z0-9_]*|*'${_'[!A-Za-z0-9_]*) return 0 ;;",
     "new": "    *'$_') return 0 ;;",
     "tests": [
@@ -649,6 +674,7 @@
   {
     "id": "bash-default-word-any-value",
     "rule": "default_word_mark: the variable is empty, the name, or an absolute path whose last component is the name",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          && (val == \"\" || val == name || path)) {\n",
     "new": "          && 1) {\n",
     "tests": [
@@ -658,6 +684,7 @@
   {
     "id": "bash-default-word-name-spelled",
     "rule": "default_word_mark: the command spells the variable name nowhere else",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    for (var in vars) if (index(rest, var)) exit 1\n",
     "new": "",
     "tests": [
@@ -667,6 +694,7 @@
   {
     "id": "bash-heredoc-other-mention",
     "rule": "heredoc_reused_as_body_file (#624): the file appears only as a body-file value",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      if (c != v) exit 1\n",
     "new": "",
     "tests": [
@@ -677,6 +705,7 @@
   {
     "id": "bash-data-exemptions-last-argument",
     "rule": "bash_deny_path_scan (#624): a command using $_ gets no data exemption",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "  if ! bash_uses_last_argument \"$deny_cmd\"; then\n    deny_cmd=$(bash_strip_heredoc_bodies \"$deny_cmd\")",
     "new": "  if true; then\n    deny_cmd=$(bash_strip_heredoc_bodies \"$deny_cmd\")",
     "tests": [
@@ -687,6 +716,7 @@
   {
     "id": "git-commit-edit-flag-ignored",
     "rule": "message_value_records: git commit -e/--edit keeps the message in the scan",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (commit && git_edits()) out = substr(out, 1, before)\n",
     "new": "",
     "tests": [
@@ -696,6 +726,7 @@
   {
     "id": "git-global-c-alias-taken",
     "rule": "message_value_records: git -c alias.* before commit gets no message exemption",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": " || word[j] == \"-c\" && tolower(word[j + 1]) ~ /^alias\\./) return 0",
     "new": ") return 0",
     "tests": [
@@ -715,6 +746,7 @@
   {
     "id": "perl-sub-eval-flag",
     "rule": "perl_script_without_regex: the e flag runs the replacement as code",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "index(\"gimsx\", substr(t, i, 1))",
     "new": "index(\"gimsxe\", substr(t, i, 1))",
     "tests": [
@@ -725,6 +757,7 @@
   {
     "id": "perl-sub-other-statement",
     "rule": "perl_script_without_regex: a statement that is not a substitution keeps the whole program",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "index(\"/|#,!%\", d) == 0) exit 1",
     "new": "index(\"/|#,!%\", d) == 0) { printf \"%s\", out substr(t, i); exit 0 }",
     "tests": [
@@ -735,6 +768,7 @@
   {
     "id": "perl-sub-colon-delimiter",
     "rule": "perl_script_without_regex: an escaped `:` delimiter becomes part of a package name",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "index(\"/|#,!%\", d)",
     "new": "index(\"/|#,:!%\", d)",
     "tests": [
@@ -745,6 +779,7 @@
   {
     "id": "perl-sub-code-block",
     "rule": "perl_script_without_regex: a code block in a pattern is code",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": " || t ~ /\\((\\?+[a-z]*|\\*)\\{/) exit 1",
     "new": ") exit 1",
     "tests": [
@@ -754,6 +789,7 @@
   {
     "id": "perl-sub-pattern-variable",
     "rule": "perl_script_without_regex: a variable in a pattern is interpolated",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (c == \"$\" && x != d && x != \")\" && x != \"|\") exit 1\n",
     "new": "",
     "tests": [
@@ -763,6 +799,7 @@
   {
     "id": "perl-sub-replacement-array",
     "rule": "perl_script_without_regex: an array in a replacement is interpolated",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "x !~ /[1-9]/ || c == \"@\" || c",
     "new": "x !~ /[1-9]/ || c",
     "tests": [
@@ -772,6 +809,7 @@
   {
     "id": "perl-sub-subscript",
     "rule": "perl_script_without_regex: a subscript after $1 is an expression",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "index(\"[{:-0123456789\", substr(t, i + 2, 1))",
     "new": "index(\":-0123456789\", substr(t, i + 2, 1))",
     "tests": [
@@ -781,6 +819,7 @@
   {
     "id": "perl-sub-backref-subscript",
     "rule": "perl_script_without_regex: perl reads \\1 in a replacement as $1, subscript and all",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "(c == \"$\" || c == \"\\\\\" && x ~ /[1-9]/) && index(",
     "new": "c == \"$\" && index(",
     "tests": [
@@ -791,6 +830,7 @@
   {
     "id": "perl-sub-control-escape",
     "rule": "perl_script_without_regex: \\c takes the next byte, so the escape pairs are off by one",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (c == \"\\\\\") { if (x == \"c\") exit 1; i++; continue }",
     "new": "if (c == \"\\\\\") { i++; continue }",
     "tests": [
@@ -800,6 +840,7 @@
   {
     "id": "perl-sub-option-after",
     "rule": "perl_kind: perl reads an option after the program, such as a second -e",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      for (k = j + 2; k <= pn; k++) if (substr(wv[pw[k]], 1, 1) == \"-\") return \"pl\"\n",
     "new": "",
     "tests": [
@@ -809,6 +850,7 @@
   {
     "id": "perl-sub-no-loop",
     "rule": "perl_kind: only perl -pe and perl -ne qualify",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "return loop ? \"pls\" : \"pl\"",
     "new": "return \"pls\"",
     "tests": [
@@ -818,6 +860,7 @@
   {
     "id": "perl-sub-other-option",
     "rule": "perl_kind: no option but -l, -0 and -C beside -p, -n and -e",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "\"^-([lnp]|0[0-7]*|C[0-9IOEioASDLa]*)$\"",
     "new": "\"^-([lnpw]|0[0-7]*|C[0-9IOEioASDLa]*)$\"",
     "tests": [
@@ -827,6 +870,7 @@
   {
     "id": "bash-program-cd-home-any-operand",
     "rule": "program text after a home-relative cd (#636): only `~` or `~/literal/path` is read as $HOME",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "match(s, /[;&|][ \\t]*cd[ \\t]+~(\\/[A-Za-z0-9_.\\/:@%+,=-]*)?([ \\t;&|]|$)/)",
     "new": "match(s, /[;&|][ \\t]*cd[ \\t]+~/)",
     "tests": [
@@ -837,6 +881,7 @@
   {
     "id": "bash-program-home-any-word",
     "rule": "home_is_plain_path (#636): a $HOME with a blank, glob or `..` step is no plain word",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "  case $HOME in *[!A-Za-z0-9_./@%+,:-]*|*/../*|*/..) return 1 ;; esac\n",
     "new": "",
     "tests": [
@@ -847,6 +892,7 @@
   {
     "id": "bash-program-assign-any-name",
     "rule": "assignment-only segments (#630, #636): an assignment to a name such as PATH stops the reading",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "            if (name in vbad) break\n",
     "new": "",
     "tests": [
@@ -857,6 +903,7 @@
   {
     "id": "bash-program-var-any-segment",
     "rule": "plain_var (#636): only an assignment that starts the line or follows `;` and feeds no pipe gives a variable its value",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": " && (wseg[r] == 1 || segsemi[wseg[r]]) && !segpipe[wseg[r]]) {",
     "new": ") {",
     "tests": [
@@ -867,6 +914,7 @@
   {
     "id": "bash-gh-jq-short-any-option",
     "rule": "gh --jq (#647): only -q is the short form of --jq",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "wv[k] != \"--jq\" && wv[k] != \"-q\")) continue",
     "new": "wv[k] != \"--jq\" && wv[k] !~ /^-[A-Za-z]$/)) continue",
     "tests": [
@@ -876,6 +924,7 @@
   {
     "id": "bash-gh-jq-prev-any-option",
     "rule": "gh --jq (#647): no option before -q or --jq may take it as its value",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (substr(prev, 1, 1) == \"-\" && prev !~ /^(--paginate|--slurp|--include|-i|--silent|--verbose)$/) return 0\n        return k\n",
     "new": "        return k\n",
     "tests": [
@@ -885,6 +934,7 @@
   {
     "id": "bash-gh-jq-any-subcommand",
     "rule": "gh --jq (#647): only built-in queries that take --jq qualify",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      if (jq) return sub1 ~ /^(api|run view|run list|pr view|pr list|pr checks|pr status|issue view|issue list|issue status|release view|release list|repo view|repo list|cache list)$/\n",
     "new": "      if (jq) return 1\n",
     "tests": [
@@ -894,6 +944,7 @@
   {
     "id": "bash-gh-jq-cache-any-subcommand",
     "rule": "gh --jq on gh cache (item 158): only cache list is a query, in the awk segment check",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "|repo view|repo list|cache list)$/\n",
     "new": "|repo view|repo list|cache [a-z]+)$/\n",
     "tests": [
@@ -903,6 +954,7 @@
   {
     "id": "bash-gh-jq-cache-any-subcommand-shell",
     "rule": "gh --jq on gh cache (item 158): only cache list is a query, in the first-pipeline rewrite",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "            'cache list') gh_cache_builtin \"$jq_orig\" || jq_ghok=0 ;;\n",
     "new": "            'cache '*) gh_cache_builtin \"$jq_orig\" || jq_ghok=0 ;;\n",
     "tests": [
@@ -912,6 +964,7 @@
   {
     "id": "bash-gh-cache-awk-unchecked",
     "rule": "gh_query (item 158): the awk segment check asks gh_cache_builtin before cache list counts",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      if (sub1 == \"cache list\" && gh_cache != \"1\") return 0\n",
     "new": "",
     "tests": [
@@ -921,6 +974,7 @@
   {
     "id": "bash-gh-cache-shell-unchecked",
     "rule": "bash_neutralize_first_pipeline (item 158): the rewrite asks gh_cache_builtin before cache list counts",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "            'cache list') gh_cache_builtin \"$jq_orig\" || jq_ghok=0 ;;\n",
     "new": "            'cache list') ;;\n",
     "tests": [
@@ -1038,6 +1092,7 @@
   {
     "id": "bash-env-lookup-grep-name-prefix",
     "rule": "bash_strip_safe_env_lookups: an env | grep lookup names CLAUDE_JOB_DIR whole, with its =",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      return s ~ /^\\^CLAUDE_JOB_DIR=$/ && !secretish(s)\n",
     "new": "      return s ~ /^\\^CLAUDE_JOB_DIR/ && !secretish(s)\n",
     "tests": [
@@ -1047,6 +1102,7 @@
   {
     "id": "bash-env-lookup-printenv-name-prefix",
     "rule": "bash_strip_safe_env_lookups: printenv names CLAUDE_JOB_DIR whole",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (wk != \"u\" || wv !~ /^CLAUDE_JOB_DIR$/ || secretish(wv)) return 0\n",
     "new": "        if (wk != \"u\" || wv !~ /^CLAUDE_JOB_DIR/ || secretish(wv)) return 0\n",
     "tests": [
@@ -1290,6 +1346,7 @@
   {
     "id": "bash-unresolved-operand-no-nesting",
     "rule": "bash_unresolved_read_operand: the code of a command substitution is read too",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        bash_unresolved_read_operand \"$uo_body\" \"$((uo_depth + 1))\" \"$uo_moved\" \"$uo_tab\"\n        uo_status=$?\n",
     "new": "        uo_status=1\n",
     "tests": [
@@ -1317,6 +1374,7 @@
   {
     "id": "bash-unresolved-operand-stops-at-unknown",
     "rule": "bash_unresolved_read_operand: operands after an unknown one are still matched",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      U) uo_unknown=1 ;;\n",
     "new": "      U) exit 3 ;;\n",
     "tests": [
@@ -1407,6 +1465,7 @@
   {
     "id": "bash-unresolved-operand-value-unmatched",
     "rule": "bash_unresolved_read_operand: a resolved assignment value is matched against the deny list",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        bash_matches_deny_path \"cat $(sh_squote \"${uo_record#V}\")\" \"${input-}\" && exit 0\n",
     "new": "",
     "tests": [
@@ -1497,6 +1556,7 @@
   {
     "id": "bash-unresolved-operand-no-join",
     "rule": "bash_unresolved_read_operand: line continuations are joined before reading words",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "\"*) uo_text=$(shell_join_line_continuations \"$uo_text\") ;;",
     "new": "\"*) ;;",
     "tests": [
@@ -1956,6 +2016,7 @@
   {
     "id": "bash-jq-segments-alias-ignored",
     "rule": "jq in any segment (94S-2135): an alias, hash or enable word keeps the old rule",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (k[i] == \"0\" && v ~ /^(alias|hash|enable|shopt|setopt|unsetopt|emulate)$/) exit 1\n",
     "new": "",
     "tests": [
@@ -1965,6 +2026,7 @@
   {
     "id": "bash-jq-segments-relative-path",
     "rule": "jq in any segment (94S-2135): a relative PATH entry keeps the old rule",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "bash_jq_any_segment_vars() {\n  path_entries_absolute || return 1\n",
     "new": "bash_jq_any_segment_vars() {\n",
     "tests": [
@@ -1974,6 +2036,7 @@
   {
     "id": "bash-jq-segments-any-var",
     "rule": "jq in any segment (94S-2135): only a qualifying for-loop variable is a file operand",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "            case \"$jq_vars\" in *\" $jq_var \"*) continue ;; esac\n",
     "new": "            continue\n",
     "tests": [
@@ -1983,6 +2046,7 @@
   {
     "id": "bash-jq-segments-dash-list",
     "rule": "jq in any segment (94S-2135): a loop list word that starts with a dash disqualifies the variable",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "w[j] == \"\" || w[j] ~ /^-/ || glob(w[j])",
     "new": "w[j] == \"\" || glob(w[j])",
     "tests": [
@@ -1992,6 +2056,7 @@
   {
     "id": "bash-jq-segments-var-reassigned",
     "rule": "jq in any segment (94S-2135): any other word that names the loop variable disqualifies it",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          if (match(w[i], \"(^|[^A-Za-z0-9_])\" n \"([^A-Za-z0-9_]|$)\")) break\n",
     "new": "",
     "tests": [
@@ -2001,6 +2066,7 @@
   {
     "id": "bash-jq-segments-command-name",
     "rule": "jq in any segment (94S-2135): a tilde or extglob command name keeps the old rule",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        case \"$jq_word\" in '~'*|*[!A-Za-z0-9_./+:=,-]*) jq_bail ;; esac\n",
     "new": "",
     "tests": [
@@ -2010,6 +2076,7 @@
   {
     "id": "bash-jq-segments-sed-crossed",
     "rule": "jq in any segment (94S-2135): a sed past the first pipeline is left as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      if [ \"$jq_state:$jq_tool:$jq_crossed\" = opt:sed:1 ]; then jq_state=other; continue; fi\n",
     "new": "",
     "tests": [
@@ -2019,6 +2086,7 @@
   {
     "id": "bash-jq-segments-var-outside-body",
     "rule": "jq in any segment (94S-2135): a loop variable counts only inside its loop body",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": " && i > bs[n] && (n in be) && i < be[n]) { uses++; continue }\n",
     "new": ") { uses++; continue }\n",
     "tests": [
@@ -2028,6 +2096,7 @@
   {
     "id": "bash-jq-segments-heredoc",
     "rule": "jq in any segment (94S-2135): a here-document keeps the old rule",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "  case $1 in *'<<'*) return 1 ;; esac\n",
     "new": "",
     "tests": [
@@ -2037,6 +2106,7 @@
   {
     "id": "bash-jq-segments-glued-var",
     "rule": "jq in any segment (94S-2135): a loop variable counts only where the raw text has it as a whole quoted word",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (i > NR && uses == standalone(n)) out = out \" \" n\n",
     "new": "        if (i > NR) out = out \" \" n\n",
     "tests": [
@@ -2046,6 +2116,7 @@
   {
     "id": "bash-jq-segments-glob-jq-ignored",
     "rule": "jq in any segment (94S-2135): a glob word that can name jq keeps the old rule",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          if (gm(b, \"jq\")) exit 1\n",
     "new": "",
     "tests": [
@@ -2055,6 +2126,7 @@
   {
     "id": "bash-jq-segments-glob-var-ignored",
     "rule": "jq in any segment (94S-2135): a glob word that can name a loop variable disqualifies it",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (j <= ng) continue\n",
     "new": "",
     "tests": [
@@ -2064,6 +2136,7 @@
   {
     "id": "bash-jq-segments-glob-bracket-literal",
     "rule": "jq in any segment (94S-2135): a closed [...] set matches any one character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (j) return s != \"\" && gm(substr(q, j + 2), substr(s, 2))\n",
     "new": "",
     "tests": [
@@ -2073,6 +2146,7 @@
   {
     "id": "bash-jq-segments-glob-redirect-prefix",
     "rule": "jq in any segment (94S-2135): a glued redirect operator is not part of the glob",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          b = v; sub(/^[0-9]*[<>|&]+/, \"\", b); sub(/.*[\\/=]/, \"\", b)\n",
     "new": "          b = v; sub(/.*[\\/=]/, \"\", b)\n",
     "tests": [
@@ -2082,6 +2156,7 @@
   {
     "id": "bash-jq-segments-case-variant",
     "rule": "jq in any segment (94S-2135): a word that names jq in another case keeps the old rule",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (k[i] == \"0\" && v !~ /jq/ && tolower(v) ~ /jq/) exit 1\n",
     "new": "",
     "tests": [
@@ -2091,6 +2166,7 @@
   {
     "id": "bash-jq-segments-glued-paren",
     "rule": "jq in any segment (94S-2135): a ( inside a command keeps the old rule",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (k[i] == \"3\" && v == \"(\" && !start) exit 1\n",
     "new": "",
     "tests": [
@@ -2100,6 +2176,7 @@
   {
     "id": "bash-jq-segments-posix-class",
     "rule": "jq in any segment (94S-2135): a POSIX bracket class matches any character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (index(p, \"[:\") || index(p, \"[=\") || index(p, \"[.\")) return 1\n",
     "new": "",
     "tests": [
@@ -2109,6 +2186,7 @@
   {
     "id": "bash-gh-segments-name-ignored",
     "rule": "gh program in any segment (#662): a word that names gh keeps every gh program as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      [gG][hH]) return 0 ;;\n      ''|*[[:space:]]*) return 1 ;;",
     "new": "      [gG][hH]) return 1 ;;\n      ''|*[[:space:]]*) return 1 ;;",
     "tests": [
@@ -2118,6 +2196,7 @@
   {
     "id": "bash-gh-segments-case-variant",
     "rule": "gh program in any segment (#662): a word that names gh in another case counts",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      [gG][hH]) return 0 ;;",
     "new": "      gh) return 0 ;;",
     "tests": [
@@ -2127,6 +2206,7 @@
   {
     "id": "bash-gh-segments-glob-ignored",
     "rule": "gh program in any segment (#662): a glob word that can match gh counts",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      *[#^]*) return 0 ;;\n      *[\\*?[]*) ;;",
     "new": "      *[#^]*) return 0 ;;\n      *[\\*?[]*) return 1 ;;",
     "tests": [
@@ -2136,6 +2216,7 @@
   {
     "id": "bash-gh-segments-launcher",
     "rule": "gh program in any segment (#662): only a bare gh at a command start qualifies",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "case \"$jq_state:$jq_cmdw\" in ghopt:) ;;",
     "new": "case \"$jq_state:$jq_cmdw\" in ghopt:*) ;;",
     "tests": [
@@ -2145,6 +2226,7 @@
   {
     "id": "bash-gh-segments-sink-any",
     "rule": "gh program in any segment (#662): a gh that feeds a pipe needs a plain text filter after it",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          *) jq_ghpend= ;;\n        esac\n      elif",
     "new": "          *) jq_sink=1 jq_sinkcmd=$jq_word ;;\n        esac\n      elif",
     "tests": [
@@ -2154,6 +2236,7 @@
   {
     "id": "bash-gh-segments-sink-long-option",
     "rule": "gh program in any segment (#662): a long option of a filter after gh disqualifies",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "case \"$jq_sinkcmd:$jq_word\" in *:--*|sort:-*o*) jq_ghpend= ;; esac",
     "new": "case \"$jq_sinkcmd:$jq_word\" in sort:-*o*) jq_ghpend= ;; esac",
     "tests": [
@@ -2163,6 +2246,7 @@
   {
     "id": "bash-gh-segments-while-body",
     "rule": "gh program in any segment (#662): a while loop after gh may only read and print",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          *) jq_ghpend= jq_sink= ;;\n        esac\n      fi",
     "new": "          *) ;;\n        esac\n      fi",
     "tests": [
@@ -2172,6 +2256,7 @@
   {
     "id": "bash-gh-segments-pipe-commit",
     "rule": "gh program in any segment (#662): the programs of a gh that feeds a pipe wait for the filters after it",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "jq_ghpend=$jq_ghpend$jq_ghseg; else",
     "new": "jq_ghq=$jq_ghq$jq_ghseg; else",
     "tests": [
@@ -2181,6 +2266,7 @@
   {
     "id": "bash-gh-segments-two-programs",
     "rule": "gh program in any segment (#662): two program options in one gh call keep both as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          [ \"$jq_ghnp\" = 1 ] || jq_seg_bad=1\n",
     "new": "",
     "tests": [
@@ -2190,6 +2276,7 @@
   {
     "id": "bash-gh-segments-background",
     "rule": "gh program in any segment (#662): a background job in all mode keeps every gh program as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": " && [ \"$jq_mode:$jq_broke\" != all:1 ]; then",
     "new": "; then",
     "tests": [
@@ -2199,6 +2286,7 @@
   {
     "id": "bash-gh-segments-subshell-sink",
     "rule": "gh program in any segment (#662): a group or subshell in the pipe a gh feeds disqualifies",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      3*) if [ \"$jq_sinkwant\" = 1 ] || [ -n \"$jq_sink\" ]; then jq_ghpend= jq_sinkwant=0 jq_sink=; fi ;;\n",
     "new": "      3*) ;;\n",
     "tests": [
@@ -2208,6 +2296,7 @@
   {
     "id": "bash-gh-segments-stdout-file",
     "rule": "gh program in any segment (#662): gh standard output sent to a file disqualifies",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    [ \"$jq_state\" != ghopt ] || jq_seg_bad=1\n",
     "new": "",
     "tests": [
@@ -2217,6 +2306,7 @@
   {
     "id": "bash-gh-segments-sink-to-file",
     "rule": "gh program in any segment (#662): a filter after gh that writes a file disqualifies",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    [ -z \"$jq_sink\" ] || jq_ghpend=\n",
     "new": "",
     "tests": [
@@ -2226,6 +2316,7 @@
   {
     "id": "bash-gh-segments-closer-pipe",
     "rule": "gh program in any segment (#662): only an end of the list or another closer may follow a loop, condition or group closer",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      case \"$jq_rec\" in \"0;\"|\"0&&\"|\"0||\"|\"3)\"|0done|0fi|0esac) ;; *) jq_ghbad=1 ;; esac\n",
     "new": "      :\n",
     "tests": [
@@ -2235,6 +2326,7 @@
   {
     "id": "bash-gh-segments-process-subst",
     "rule": "gh program in any segment (#662): a gh inside a process substitution keeps every gh program as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      \"3(\") case \"$jq_before\" in 0*'<'|0*'>'|0*=) jq_ghbad=1 ;; esac ;;\n",
     "new": "",
     "tests": [
@@ -2244,6 +2336,7 @@
   {
     "id": "bash-gh-segments-exec",
     "rule": "gh program in any segment (#662): an exec word keeps every gh program as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      0exec) jq_ghbad=1 ;;\n",
     "new": "",
     "tests": [
@@ -2253,6 +2346,7 @@
   {
     "id": "bash-gh-segments-equals-subst",
     "rule": "gh program in any segment (#662): a zsh =(...) substitution keeps every gh program as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "0*'<'|0*'>'|0*=) jq_ghbad=1 ;; esac ;;",
     "new": "0*'<'|0*'>') jq_ghbad=1 ;; esac ;;",
     "tests": [
@@ -2262,6 +2356,7 @@
   {
     "id": "bash-gh-segments-body-echo-plain",
     "rule": "gh program in any segment (#662): an echo argument in a loop body may hold only plain $name references",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      exit index(v, \"$\") || index(v, \"`\") || substr(v, 1, 1) == \"~\"\n",
     "new": "      exit 0\n",
     "tests": [
@@ -2271,6 +2366,7 @@
   {
     "id": "bash-gh-segments-body-echo-only",
     "rule": "gh program in any segment (#662): only an echo argument in a loop body may be an expansion",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    [ \"$jq_sink:$jq_state:$jq_cmdname\" = 2:other:echo ] || return 1\n",
     "new": "    [ \"$jq_sink:$jq_state\" = 2:other ] || return 1\n",
     "tests": [
@@ -2280,6 +2376,7 @@
   {
     "id": "bash-gh-segments-loop-end",
     "rule": "gh program in any segment (#662): nothing may follow a while loop a gh pipe feeds",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    elif [ \"$jq_loopend\" = 2 ]; then\n      jq_ghbad=1\n",
     "new": "    elif false; then\n      jq_ghbad=1\n",
     "tests": [
@@ -2289,6 +2386,7 @@
   {
     "id": "bash-gh-segments-stderr-file",
     "rule": "gh program in any segment (#662): standard error sent to a file disqualifies",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      [ \"$jq_rec\" = \"3&\" ] || jq_out_file\n",
     "new": "      :\n",
     "tests": [
@@ -2298,6 +2396,7 @@
   {
     "id": "bash-search-rg-config-env-ignored",
     "rule": "search pattern (rg): a config path set for the hook keeps the pattern",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "!noconf && rg_env != \"\"",
     "new": "0",
     "tests": [
@@ -2307,6 +2406,7 @@
   {
     "id": "bash-search-rg-no-config-ignored",
     "rule": "search pattern (rg): --no-config leaves the pattern out under a config path",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "!noconf && rg_env != \"\"",
     "new": "rg_env != \"\"",
     "tests": [
@@ -2316,6 +2416,7 @@
   {
     "id": "bash-search-rg-config-named-ignored",
     "rule": "search pattern (rg): a line naming RIPGREP_CONFIG_PATH keeps the pattern",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "env_named[\"rg\"] || !noconf",
     "new": "!noconf",
     "tests": [
@@ -2325,6 +2426,7 @@
   {
     "id": "bash-search-grep-options-named-ignored",
     "rule": "search pattern (grep): a line naming GREP_OPTIONS keeps the pattern",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "(env_named[\"grep\"] || grep_env != \"\")",
     "new": "grep_env != \"\"",
     "tests": [
@@ -2334,6 +2436,7 @@
   {
     "id": "bash-search-grep-options-env-ignored",
     "rule": "search pattern (grep): GREP_OPTIONS set for the hook keeps the pattern",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "(env_named[\"grep\"] || grep_env != \"\")",
     "new": "env_named[\"grep\"]",
     "tests": [
@@ -2343,6 +2446,7 @@
   {
     "id": "bash-search-env-name-quotes-kept",
     "rule": "search pattern: quotes and backslashes do not hide an option variable name",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "named = s; gsub(/[\\047\"\\\\]/, \"\", named)",
     "new": "named = s",
     "tests": [
@@ -2352,6 +2456,7 @@
   {
     "id": "bash-sink-uniq-output-operand",
     "rule": "sink_ok: uniq with a second (output) operand is not a plain filter",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (ops > 1) return 0",
     "new": "if (ops > 9) return 0",
     "tests": [
@@ -2361,6 +2466,7 @@
   {
     "id": "bash-sink-uniq-dash-operand",
     "rule": "sink_ok: a lone dash counts as a uniq operand",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (wv[g] == \"-\" || substr(wv[g], 1, 1) != \"-\") ops++",
     "new": "if (substr(wv[g], 1, 1) != \"-\") ops++",
     "tests": [
@@ -2370,6 +2476,7 @@
   {
     "id": "bash-sink-uniq-option-value",
     "rule": "sink_ok: the value of uniq -f, -s or -w is no operand",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (wv[g] ~ /^-[A-Za-z]*[fsw]$/) g++",
     "new": "if (0) g++",
     "tests": [
@@ -2379,6 +2486,7 @@
   {
     "id": "bash-sink-uniq-cluster-value",
     "rule": "sink_ok: a uniq option cluster ending in -f, -s or -w takes the next word",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (wv[g] ~ /^-[A-Za-z]*[fsw]$/) g++",
     "new": "if (wv[g] ~ /^-[fsw]$/) g++",
     "tests": [
@@ -2388,6 +2496,7 @@
   {
     "id": "bash-git-diff-rev-tilde-refused",
     "rule": "git diff before a search (#626): a revision with a tilde or caret keeps it a printing command",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (bad(k) && wv[k] !~ /^[A-Za-z0-9_][A-Za-z0-9_.\\/@~^-]*$/) return 0",
     "new": "if (bad(k)) return 0",
     "tests": [
@@ -2398,6 +2507,7 @@
   {
     "id": "bash-git-diff-rev-leading-tilde",
     "rule": "git diff before a search (#626): a word that starts with a tilde is refused",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (bad(k) && wv[k] !~ /^[A-Za-z0-9_][A-Za-z0-9_.\\/@~^-]*$/) return 0",
     "new": "if (bad(k) && wv[k] !~ /^[A-Za-z0-9_~][A-Za-z0-9_.\\/@~^-]*$/) return 0",
     "tests": [
@@ -2408,6 +2518,7 @@
   {
     "id": "bash-git-diff-rev-assignment-tilde",
     "rule": "git diff before a search (#626): a tilde in a word shaped like an assignment is refused",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (bad(k) && wv[k] !~ /^[A-Za-z0-9_][A-Za-z0-9_.\\/@~^-]*$/) return 0",
     "new": "if (bad(k) && wv[k] !~ /^[A-Za-z0-9_][A-Za-z0-9_.\\/@~^=-]*$/) return 0",
     "tests": [
@@ -2468,6 +2579,7 @@
   {
     "id": "bash-gh-query-sequenced-not-inert",
     "rule": "program text after a gh query (#502): a query sequenced with ; or && is inert too",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (mode == \"program\" && a == h && gh_query(h, e, 0)) continue",
     "new": "if (mode == \"program\" && a == h && segpipe[wseg[k]] && gh_query(h, e, 0)) continue",
     "tests": [
@@ -2477,6 +2589,7 @@
   {
     "id": "bash-gh-query-download-inert",
     "rule": "program text after a gh query (#502): a gh command that writes files is no query",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "return sub1 ~ /^(api|run view|run list|run watch|pr view|pr list|pr checks|pr diff|pr status|issue view|issue list|issue status)$/",
     "new": "return sub1 ~ /^(api|run view|run list|run watch|run download|pr view|pr list|pr checks|pr diff|pr status|issue view|issue list|issue status)$/",
     "tests": [
@@ -2486,6 +2599,7 @@
   {
     "id": "bash-message-value-backslash-refused",
     "rule": "message value (#502): a double-quoted value with a backslash before an ordinary character is one literal",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (flat == v && !(q == \"\\\"\" && body ~ /[$`]/) && ++seen == want) {",
     "new": "if (flat == v && !(q == \"\\\"\" && body ~ /[$`\\\\]/) && ++seen == want) {",
     "tests": [
@@ -2495,6 +2609,7 @@
   {
     "id": "bash-message-value-dollar-accepted",
     "rule": "message value (#409): a double-quoted value with a dollar sign stays in the scan",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (flat == v && !(q == \"\\\"\" && body ~ /[$`]/) && ++seen == want) {",
     "new": "if (flat == v && !(q == \"\\\"\" && body ~ /[`]/) && ++seen == want) {",
     "tests": [
@@ -2963,6 +3078,7 @@
   {
     "id": "bash-git-gate-heredoc-writer-words",
     "rule": "heredoc_body_rewrite view for the gate: the command that takes a here-document is judged by its own words",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        view[nk] = lead (reader == \"gate\" ? pre : \" true \" mark) post",
     "new": "        view[nk] = lead \" true\" post",
     "tests": [
@@ -3288,6 +3404,7 @@
   {
     "id": "deny-chars-gate-never",
     "rule": "deny_match_counts_characters: a rule with [, or one with ? over a non-ASCII path, takes the character match",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      ?:*'['*|0:*'?'*) return 0 ;;\n",
     "new": "      ?:*'['*|0:*'?'*) return 1 ;;\n",
     "tests": [
@@ -3297,6 +3414,7 @@
   {
     "id": "deny-chars-tracked-shell-match",
     "rule": "tracked_file_exception_applies: a rule with a slash is matched by character for a non-ASCII path",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    tfe_verdict=$(deny_rules_by_character tree \"$tfe_real\" \"/$tfe_path\" 2>/dev/null) \\\n      && [ \"$tfe_verdict\" = clear ] || exit 1\n",
     "new": "",
     "tests": [
@@ -3306,6 +3424,7 @@
   {
     "id": "deny-chars-entry-bytes",
     "rule": "deny_entry_chars: a non-ASCII entry is read one whole character at a time",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    dec_rest=$dec_split dec_lines=1\n",
     "new": "    :\n",
     "tests": [
@@ -3315,6 +3434,7 @@
   {
     "id": "deny-chars-entry-letter",
     "rule": "deny_entry_char_is_alnum: a non-ASCII character of an entry is a letter",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "  [ \"${dec_ascii_pins-0}\" -eq 0 ] && ! text_is_printable_ascii \"$1\"\n}",
     "new": "  return 1\n}",
     "tests": [
@@ -3324,6 +3444,7 @@
   {
     "id": "deny-chars-one-reading",
     "rule": "deny_rules_by_character: text that is not UTF-8 is read in every way",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    for (r = 1; r <= 3; r++) {",
     "new": "    for (r = 1; r <= 1; r++) {",
     "tests": [
@@ -3333,6 +3454,7 @@
   {
     "id": "deny-chars-class-locale",
     "rule": "deny_rules_by_character: a non-ASCII character is in every class",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      if (P[i + 1] != \".\" && (length(c) > 1 || c >= \"\\200\")) return 1\n",
     "new": "",
     "tests": [
@@ -3342,6 +3464,7 @@
   {
     "id": "deny-chars-failed-run-allows",
     "rule": "deny_wildcard_rules_match: a match that did not run is not a clear verdict",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    esac\n  fi\n  return 2\n}",
     "new": "    esac\n  fi\n  return 1\n}",
     "tests": [
@@ -3351,6 +3474,7 @@
   {
     "id": "deny-chars-no-parent",
     "rule": "deny_rules_by_character: a rule that matches a directory protects what is below it",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      else if (dirs && k > kn && S[s] == \"/\" && s > 1 && (s > 2 || S[1] != \"/\")) return 1\n",
     "new": "      else if (0 && k > kn && S[s] == \"/\" && s > 1 && (s > 2 || S[1] != \"/\")) return 1\n",
     "tests": [
@@ -3360,6 +3484,7 @@
   {
     "id": "deny-chars-range-ends-only",
     "rule": "deny_rules_by_character: a range holds every character between its ends",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      if (c >= lo && c <= hi) hit = 1\n",
     "new": "      if (c == lo || c == hi) hit = 1\n",
     "tests": [
@@ -3369,6 +3494,7 @@
   {
     "id": "deny-chars-two-byte-width",
     "rule": "deny_rules_by_character: a two-byte sequence is one character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    if (b >= \"\\302\" && b <= \"\\337\") return utf8_tail(c) ? 2 : 0\n",
     "new": "    if (b >= \"\\302\" && b <= \"\\337\") return 0\n",
     "tests": [
@@ -3378,6 +3504,7 @@
   {
     "id": "deny-chars-gate-plain-rule",
     "rule": "deny_match_counts_characters: a plain path takes the character match under a rule with [",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      ?:*'['*|0:*'?'*) return 0 ;;\n",
     "new": "      0:*'['*|0:*'?'*) return 0 ;;\n",
     "tests": [
@@ -3387,6 +3514,7 @@
   {
     "id": "deny-chars-status-ignored",
     "rule": "deny_wildcard_rules_match: a clear verdict counts only from a matcher that exited 0",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "  if dwm_verdict=$(deny_rules_by_character path \"$1\" 2>/dev/null); then",
     "new": "  dwm_verdict=$(deny_rules_by_character path \"$1\" 2>/dev/null)\n  if :; then",
     "tests": [
@@ -3396,6 +3524,7 @@
   {
     "id": "deny-chars-split-failure-used",
     "rule": "deny_path_command_regex_set: an entry that could not be split into characters yields no regex",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "  [ \"$dec_failed\" -eq 0 ] || return 2\n  converted=$dprf_out\n",
     "new": "  converted=$dprf_out\n",
     "tests": [
@@ -3405,6 +3534,7 @@
   {
     "id": "deny-chars-bytewise-glob",
     "rule": "deny_path_shell_expanded_fragment: one-byte wildcards for every byte of a character stand for it",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          sx_c=\"($sx_char_literal|$sx_bytes)\"\n",
     "new": "          :\n",
     "tests": [
@@ -3414,6 +3544,7 @@
   {
     "id": "deny-chars-bytewise-star",
     "rule": "deny_path_shell_expanded_fragment: a star may be one of the one-byte wildcards that stand for a character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          sx_bytes='(\\?|\\*|\\[[^]]+\\]){'$dec_bytes'}'\n",
     "new": "          sx_bytes='(\\?|\\[[^]]+\\]){'$dec_bytes'}'\n",
     "tests": [
@@ -3432,6 +3563,7 @@
   {
     "id": "deny-chars-ascii-pin-dropped",
     "rule": "deny_path_shell_expanded_fragment: an entry with a non-ASCII character is also read with only its ASCII letters and digits as pins",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "  [ \"$sx_reading\" -eq 1 ] || dec_ascii_pins=1\n",
     "new": "  [ \"$sx_reading\" -ge 1 ] || dec_ascii_pins=1\n",
     "tests": [
@@ -3441,6 +3573,7 @@
   {
     "id": "deny-chars-named-symbol",
     "rule": "deny_rules_by_character: a bracket expression with a named collating symbol matches every character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (P[i + 1] == \".\" && m - i > 4) return 1\n",
     "new": "        if (P[i + 1] == \".\" && m - i > 99) return 1\n",
     "tests": [
@@ -3450,6 +3583,7 @@
   {
     "id": "deny-chars-unconfirmed-mask",
     "rule": "deny_path_match_is_confirmed: a match that did not run earns no masked view",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "  matches_deny_path \"$1\" && [ \"$DENY_SCAN_FAILED\" -eq 0 ]\n",
     "new": "  matches_deny_path \"$1\"\n",
     "tests": [
@@ -3459,6 +3593,7 @@
   {
     "id": "deny-chars-failed-verdict-dropped",
     "rule": "candidate_matches_deny: a verdict that is neither a match nor a clear one counts as a match",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "  DENY_SCAN_FAILED=1\n  return 0\n}",
     "new": "  DENY_SCAN_FAILED=1\n  return 1\n}",
     "tests": [
@@ -3468,6 +3603,7 @@
   {
     "id": "deny-chars-unknown-class",
     "rule": "deny_rules_by_character: a bracket expression with a class name outside the table matches every character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          if (!(lo in CLASS)) return 1\n",
     "new": "          if (!(lo in CLASS)) return 0\n",
     "tests": [
@@ -3477,6 +3613,7 @@
   {
     "id": "deny-chars-mixed-readings",
     "rule": "deny_path_shell_expanded_fragment: a word is held to one reading, whole characters or bytes",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if [ \"$dec_bytes\" -gt 1 ] && [ \"$sx_reading\" -eq 3 ]; then\n          sx_bytes=",
     "new": "        if [ \"$dec_bytes\" -gt 1 ] && [ \"$sx_reading\" -eq 3 ]; then\n          sx_char_literal=${sx_c#?}; sx_char_literal=${sx_char_literal%?}\n          sx_bytes=",
     "tests": [
@@ -3486,6 +3623,7 @@
   {
     "id": "deny-chars-partial-prefix",
     "rule": "deny_path_sx_prefixes: read byte by byte, a prefix may end inside a multibyte character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    sx_close=\"${sx_part:+|$sx_part})?$sx_close\"\n",
     "new": "    sx_close=\")?$sx_close\"\n",
     "tests": [
@@ -3495,6 +3633,7 @@
   {
     "id": "deny-chars-partial-suffix",
     "rule": "deny_path_sx_suffixes: read byte by byte, a suffix may start inside a multibyte character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    sx_out=\"$sx_out${sx_part:+|$sx_part})?\"\n",
     "new": "    sx_out=\"$sx_out)?\"\n",
     "tests": [
@@ -3504,6 +3643,7 @@
   {
     "id": "deny-chars-partial-head",
     "rule": "deny_path_spanning_component_alternatives: read byte by byte, the head may end inside its last character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    if [ -n \"$sca_part\" ]; then\n",
     "new": "    if false; then\n",
     "tests": [
@@ -3513,6 +3653,7 @@
   {
     "id": "deny-chars-pin-check-unsplit",
     "rule": "bash_shell_expanded_match_is_pinned: a pin check that could not split the entry is a failed scan, not a pinned match",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "  [ \"$dec_failed\" -eq 0 ] || return 2\n  [ -n \"$sx_out\" ] || return 0\n",
     "new": "  [ \"$dec_failed\" -eq 0 ] || return 0\n  [ -n \"$sx_out\" ] || return 0\n",
     "tests": [
@@ -3531,6 +3672,7 @@
   {
     "id": "deny-chars-nested-recheck-status-dropped",
     "rule": "bash_unresolved_read_operand_scan: a failed deny-read scan inside nested code is handed up",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        [ \"$uo_status\" -ne 2 ] || exit 2\n        [ \"$uo_status\" -ne 3 ] || uo_unknown=1\n",
     "new": "        [ \"$uo_status\" -ne 3 ] || uo_unknown=1\n",
     "tests": [
@@ -3550,6 +3692,7 @@
   {
     "id": "deny-chars-equivalence-literal",
     "rule": "deny_rules_by_character: a bracket expression with an equivalence class matches every character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "        if (P[i + 1] == \"=\") return 1\n",
     "new": "        if (P[i + 1] == \"=\") return 0\n",
     "tests": [
@@ -3569,6 +3712,7 @@
   {
     "id": "deny-chars-range-end-token",
     "rule": "deny_rules_by_character: a range that ends in a class or an equivalence class matches every character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          if (P[i + 1] != \".\" || m - i > 4) return 1\n",
     "new": "          if (P[i + 1] == \".\" && m - i > 4) return 1\n",
     "tests": [
@@ -3618,6 +3762,7 @@
   {
     "id": "bash-default-word-shell-variable",
     "rule": "default_word_mark: a variable a shell sets itself is not read",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          && var !~ shellset && var !~ startup \\\n",
     "new": "",
     "tests": [
@@ -3627,6 +3772,7 @@
   {
     "id": "bash-default-word-reserved-name",
     "rule": "default_word_mark: a reserved word is not read as the name",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "          && (!bare || name !~ /^(if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time|coproc|foreach|end|repeat|nocorrect)$/) \\\n",
     "new": "",
     "tests": [
@@ -3636,6 +3782,7 @@
   {
     "id": "bash-default-word-builtin-before",
     "rule": "message_value_records gate: a marked word that names a shell builtin is no command before another",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      else if (cli && word[1] !~ builtin_names && quiet()) cli_name = word[1]",
     "new": "      else if (cli && quiet()) cli_name = word[1]",
     "tests": [
@@ -3645,6 +3792,7 @@
   {
     "id": "bash-default-word-other-name-before",
     "rule": "message_value_records gate: only the same name may come before a marked word",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      cli = cli && all && (cli_name == \"\" || cli_name == word[1])",
     "new": "      cli = cli && all",
     "tests": [
@@ -3654,6 +3802,7 @@
   {
     "id": "bash-gate-gh-read-only-list",
     "rule": "message_value_records gate: only gh view, list, checks, status and diff are inert",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "word[3] !~ /^(view|list|checks|status|diff)$/) return 0",
     "new": "word[3] !~ /^[a-z]+$/) return 0",
     "tests": [
@@ -3663,6 +3812,7 @@
   {
     "id": "bash-gate-gh-read-only-literal",
     "rule": "message_value_records gate: a gh command with an expansion is not inert",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      for (j = 1; j <= n; j++) if (kind[j] != \"0\") return 0\n",
     "new": "",
     "tests": [
@@ -3672,6 +3822,7 @@
   {
     "id": "bash-default-word-path-kept",
     "rule": "default_word_mark: an absolute path in the variable stays a path in the reading",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "mark (path ? \"\\047\" val \"\\047\" : val == \"\" ? dflt : name);",
     "new": "mark (val == \"\" ? dflt : name);",
     "tests": [
@@ -3681,6 +3832,7 @@
   {
     "id": "bash-gate-gh-read-only-browser",
     "rule": "message_value_records gate: a gh read with -w or --web is not inert",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      for (j = 4; j <= n; j++) if (word[j] ~ /^(--web(=|$)|-[A-Za-z]*w)/) return 0\n",
     "new": "",
     "tests": [
@@ -3690,6 +3842,7 @@
   {
     "id": "bash-gate-gh-read-only-glob",
     "rule": "message_value_records gate: a gh read with an unquoted glob is not inert",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      if (ENVIRON[\"MV_CLI_GLOB\"] != \"\") return 0\n",
     "new": "",
     "tests": [
@@ -3699,6 +3852,7 @@
   {
     "id": "bash-gate-gh-read-only-glob-anywhere",
     "rule": "default_words_as_names: an unquoted glob in any command of the line counts, not only behind a literal gh",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "message_command_has_glob \"$dw_marked\" any ||",
     "new": "message_command_has_glob \"$dw_marked\" ||",
     "tests": [
@@ -3708,6 +3862,7 @@
   {
     "id": "bash-default-word-path-default-kept",
     "rule": "default_word_mark: an absolute path default stays a path in the reading",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": ": val == \"\" ? dflt : name); rest",
     "new": ": name); rest",
     "tests": [
@@ -3717,6 +3872,7 @@
   {
     "id": "bash-default-word-path-default-absolute",
     "rule": "default_word_mark: a default with a slash is read only as an absolute path",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": ":-((\\/\\.?[A-Za-z0-9_]",
     "new": ":-((\\/?\\.?[A-Za-z0-9_]",
     "tests": [
@@ -3780,6 +3936,7 @@
   {
     "id": "bash-default-word-reserved-bare-reading",
     "rule": "default_word_mark: a reserved word is refused wherever the word is read as a bare name, also with a path as its default",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "      bare = !path && (val != \"\" || dflt == name)\n",
     "new": "      bare = !path && dflt == name\n",
     "tests": [
@@ -5366,6 +5523,7 @@
   {
     "id": "producer-signal-deny-cache-stores-marked",
     "rule": "deny_path_cache_store: a marked check publishes no regex file",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "&& ! producer_signal_seen && mv -f \"$dpc_tmp\" \"$dpc_file\"",
     "new": "&& mv -f \"$dpc_tmp\" \"$dpc_file\"",
     "tests": [

@@ -30,6 +30,7 @@ bad() { fail=$((fail + 1)); printf 'not ok - %s\n' "$*"; }
 check() { label=$1; shift; if "$@"; then ok "$label"; else bad "$label"; fi; }
 
 # The reference plugin: identical except that the combined file is never used.
+# The scan is in the code module beside the CLI, which the copy keeps.
 cp -R "$ROOT/plugins/agent-guard" "$CASE/ref" || exit 1
 awk '
   $0 == "deny_path_cache_rules_out() {" { print; print "  return 1"; skipping = 1; patched++; next }
@@ -37,7 +38,7 @@ awk '
   skipping { next }
   { print }
   END { if (patched != 1 || skipping) exit 1 }
-' "$GUARD" >"$CASE/ref/bin/agent-guard" || { echo 'not ok - cannot build the reference CLI'; exit 1; }
+' "$(dirname -- "$GUARD")/lib/bash-paths.sh" >"$CASE/ref/bin/lib/bash-paths.sh" || { echo 'not ok - cannot build the reference CLI'; exit 1; }
 REF="$CASE/ref/bin/agent-guard"
 
 # $1 command; LOG (log mode), BIN (CLI) and HOST are the only differences
