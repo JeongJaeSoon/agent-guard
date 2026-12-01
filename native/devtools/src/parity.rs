@@ -20,6 +20,9 @@ struct Side {
     cli: String,
     root: String,
     shell: Option<String>,
+    // AGENT_GUARD_* settings only this side runs with (--baseline-env,
+    // --candidate-env), such as an experimental path under comparison.
+    env: Vec<(String, String)>,
 }
 /// One thing a step changed: a label safe to publish, the name compared, the
 /// permission bits, and the bytes compared (empty where only the name is).
@@ -31,6 +34,8 @@ struct Outcome {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     state: Vec<Change>,
+    // The lines the native hook core traced for this step (AGENT_GUARD_NATIVE_TRACE).
+    native: Vec<String>,
 }
 
 /// Replace the corpus placeholders. The text of a case is never echoed.
@@ -263,6 +268,15 @@ fn change(path: &str, entry: &Entry) -> Change {
             (label, path.to_owned(), bytes.to_vec())
         };
     (label, name, mode, bytes)
+}
+
+/// An AGENT_GUARD_* setting a case or a side may run with. No path but one
+/// that names nothing: a path could move the CLI's writes out of the sandbox
+/// both sides are rebuilt from.
+fn setting_ok(key: &str, value: &str) -> bool {
+    key.starts_with("AGENT_GUARD_")
+        && (!value.contains('/')
+            || value.starts_with("/nonexistent/") && !value.split('/').any(|part| part == ".."))
 }
 
 /// The sandbox as a step leaves it. The index is read as Git lists it: its
@@ -510,9 +524,41 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             !manifest || shell.is_none(),
             "a manifest command chooses its own shell",
         )?;
-        Ok(Side { cli, root, shell })
+        let mut env = Vec::new();
+        for setting in args.all(&format!("--{name}-env")) {
+            let (key, value) = setting
+                .split_once('=')
+                .filter(|(key, value)| setting_ok(key, value))
+                .ok_or(
+                    "a side setting is AGENT_GUARD_NAME=VALUE, with no path but /nonexistent/",
+                )?;
+            ensure(
+                key != "AGENT_GUARD_NATIVE_TRACE",
+                "the native trace is the harness's own file (--candidate-native)",
+            )?;
+            env.push((key.to_owned(), value.to_owned()));
+        }
+        Ok(Side {
+            cli,
+            root,
+            shell,
+            env,
+        })
     };
-    let sides = [side("baseline")?, side("candidate")?];
+    let mut sides = [side("baseline")?, side("candidate")?];
+    // --candidate-native: the candidate runs the native hook core, which traces
+    // each call into a file only this run owns, outside the compared sandbox.
+    let native = args.flag("--candidate-native");
+    let trace_dir = tempfile::tempdir()?;
+    if native {
+        sides[1]
+            .env
+            .push(("AGENT_GUARD_NATIVE_HOOKS".into(), "on".into()));
+        sides[1].env.push((
+            "AGENT_GUARD_NATIVE_TRACE".into(),
+            trace_dir.path().join("trace").display().to_string(),
+        ));
+    }
     let scanner = absolute(args.opt(
         "--scanner",
         version(&["sh", "-c", "command -v gitleaks"]).unwrap_or_default(),
@@ -586,6 +632,15 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                     && (step["stdin"].is_string() != step.get("input").is_some()),
                 invalid("a step needs args and either input or stdin"),
             )?;
+            ensure(
+                step.get("deny").is_none_or(|deny| {
+                    deny.is_boolean()
+                        || deny.as_str().is_some_and(|reason| {
+                            !reason.is_empty() && reason.bytes().all(|b| b.is_ascii_graphic())
+                        })
+                }),
+                invalid("deny is true, false or the reason the native core defers"),
+            )?;
         }
         for (field, key_ok) in [("env", true), ("files", false)] {
             let fields = case.get(field).map(|v| v.as_object().ok_or(()));
@@ -595,14 +650,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 Some(Ok(fields)) => fields.iter().all(|(key, value)| {
                     value.is_string()
                         && if key_ok {
-                            // No path but one that names nothing: a path
-                            // could move the CLI's writes out of the sandbox
-                            // both sides are rebuilt from.
-                            let text = value.as_str().unwrap_or_default();
-                            key.starts_with("AGENT_GUARD_")
-                                && (!text.contains('/')
-                                    || text.starts_with("/nonexistent/")
-                                        && !text.split('/').any(|part| part == ".."))
+                            setting_ok(key, value.as_str().unwrap_or_default())
                         } else {
                             !key.starts_with('/') && !key.split('/').any(|part| part == "..")
                         }
@@ -663,6 +711,22 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                     env.insert(name.clone(), value.as_str().unwrap_or_default().to_owned());
                 }
             }
+            for (name, value) in &side.env {
+                env.insert(name.clone(), value.clone());
+            }
+            let trace = side
+                .env
+                .iter()
+                .find(|(name, _)| name == "AGENT_GUARD_NATIVE_TRACE")
+                .map(|(_, path)| std::path::PathBuf::from(path));
+            if let Some(trace) = &trace {
+                match std::fs::remove_file(trace) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(error.into())
+                    }
+                    _ => {}
+                }
+            }
             let mut command = if args.len() == 1 && args[0].starts_with("hook-") {
                 hook_command(&side.cli, manifest, host, &args[0], &mut env)?
             } else {
@@ -687,6 +751,14 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 "a build changed the scanner directory, which no hook writes to",
             )?;
             let own = |bytes: &[u8]| replace(bytes, side.root.as_bytes(), b"<cli-root>");
+            let native = match &trace {
+                Some(trace) => std::fs::read_to_string(trace)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::to_owned)
+                    .collect(),
+                None => Vec::new(),
+            };
             outcomes.push(Outcome {
                 // A signal is its negative number: never a status a program exits with.
                 status: out
@@ -696,6 +768,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 stdout: own(&out.stdout),
                 stderr: own(&out.stderr),
                 state,
+                native,
             });
         }
         Ok(outcomes)
@@ -703,6 +776,22 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
 
     let mut rows = Vec::new();
     let mut different = Vec::new();
+    // Steps the candidate's native core answered, and the reasons it deferred.
+    let mut native_allow = 0;
+    let mut native_defer: BTreeMap<String, usize> = BTreeMap::new();
+    // Steps the baseline blocked on a deny-read-paths match, and what the
+    // candidate's native core did with each: every one must be deferred.
+    let mut deny_steps = 0;
+    let mut deny_deferred = 0;
+    let mut deny_decided = 0;
+    let mut deny_untraced = 0;
+    // Steps the corpus marks "deny": the baseline must block each on a deny
+    // match, so a rule or fixture that stops matching fails instead of
+    // dropping out of the counts above.
+    let mut expected_deny = 0;
+    let mut deny_missed = 0;
+    let mut deny_unchecked = 0;
+    let mut deny_reasons: BTreeMap<String, usize> = BTreeMap::new();
     // A step that cannot run ends the comparison; the report then says it is
     // incomplete instead of leaving an earlier result in place.
     let mut aborted = Value::Null;
@@ -734,6 +823,42 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 && a.stderr == b.stderr
                 && a.state == b.state;
             equal &= same;
+            let matched = a.status == 2 && DENY_MATCH.iter().any(|mark| contains(&a.stderr, mark));
+            // true: the native core reaches its protected-path check and
+            // defers there (read-deny); a string names an earlier reason.
+            let expected = match &case["steps"][index]["deny"] {
+                Value::Bool(true) => Some("read-deny"),
+                Value::String(reason) => Some(reason.as_str()),
+                _ => None,
+            };
+            if let Some(reason) = expected {
+                expected_deny += 1;
+                deny_missed += usize::from(!matched);
+                if native {
+                    if b.native == [format!("defer {reason}")] {
+                        *deny_reasons.entry(reason.to_owned()).or_insert(0) += 1;
+                    } else {
+                        deny_unchecked += 1;
+                    }
+                }
+            }
+            if matched {
+                deny_steps += 1;
+                if b.native.is_empty() {
+                    deny_untraced += 1;
+                } else if b.native.iter().all(|line| line.starts_with("defer ")) {
+                    deny_deferred += 1;
+                } else {
+                    deny_decided += 1;
+                }
+            }
+            for line in &b.native {
+                match line.strip_prefix("defer ") {
+                    Some(reason) => *native_defer.entry(reason.to_owned()).or_insert(0) += 1,
+                    None if line == "allow" => native_allow += 1,
+                    None => *native_defer.entry(format!("unknown: {line}")).or_insert(0) += 1,
+                }
+            }
             if args.flag("--names") && a.state != b.state {
                 // Names can hold a session identifier: standard error only,
                 // and only when asked, for a synthetic corpus.
@@ -755,6 +880,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 "stdout": compared(&a.stdout, &b.stdout),
                 "stderr": compared(&a.stderr, &b.stderr),
                 "state": {"equal": a.state == b.state, "changes": {"baseline": labels(a), "candidate": labels(b)}},
+                "native": [a.native, b.native],
             }));
         }
         eprintln!("{} {name}", if equal { "same" } else { "DIFFERENT" });
@@ -795,7 +921,8 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         commands_run.sort();
     }
     let describe = |side: &Side| -> Result<Value> {
-        Ok(json!({"sha256": hash(&side.cli)?, "shell": side.shell}))
+        let settings: Vec<&String> = side.env.iter().map(|(name, _)| name).collect();
+        Ok(json!({"sha256": hash(&side.cli)?, "shell": side.shell, "settings": settings}))
     };
     let report = json!({
         "tool": "cli-differential",
@@ -815,6 +942,9 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         "aborted": aborted,
         "differences": different.len(),
         "different_cases": different,
+        "native": {"allow": native_allow, "defer": native_defer},
+        "native_on_deny_matches": {"steps": deny_steps, "deferred": deny_deferred, "decided": deny_decided, "untraced": deny_untraced},
+        "expected_deny": {"steps": expected_deny, "missed": deny_missed, "not_deferred_as_expected": deny_unchecked, "native_reasons": deny_reasons},
     });
     // The report is stored first: a closed standard output must not lose it.
     let mut full = report.clone();
@@ -833,12 +963,57 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     ensure(
         report["differences"] == 0,
         "the two builds differ; see different_cases",
-    )
+    )?;
+    ensure(
+        deny_missed == 0,
+        "a step the corpus marks deny was not blocked on a deny match by the baseline",
+    )?;
+    if native {
+        ensure(
+            deny_unchecked == 0,
+            "the native core did not defer a step the corpus marks deny for the reason it names",
+        )?;
+        ensure(
+            deny_decided == 0,
+            "the native core answered a call the baseline blocked on a deny-read-paths match",
+        )?;
+        // A core that never ran (missing, wrong checksum, no trace) would
+        // pass every comparison above by falling back each time.
+        ensure(
+            native_allow > 0,
+            "the native core answered no call; it may not have run",
+        )?;
+        ensure(
+            deny_untraced == 0,
+            "a call the baseline blocked on a deny match left no native trace",
+        )?;
+    }
+    Ok(())
+}
+
+/// What the CLI prints when a deny-read-paths match blocks a call; the tests
+/// of the read path expect the first.
+const DENY_MATCH: [&[u8]; 2] = [
+    b"agent-guard: blocked sensitive file access: ",
+    b"agent-guard: deny-read-paths scan failed",
+];
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_name_no_path_outside_the_sandbox() {
+        assert!(setting_ok("AGENT_GUARD_NATIVE_HOOKS", "on"));
+        assert!(setting_ok("AGENT_GUARD_X", "/nonexistent/a"));
+        assert!(!setting_ok("AGENT_GUARD_X", "/tmp/a"));
+        assert!(!setting_ok("AGENT_GUARD_X", "/nonexistent/../tmp"));
+        assert!(!setting_ok("AGENT_GUARD_X", "rel/a"));
+        assert!(!setting_ok("HOME", "x"));
+    }
     #[test]
     fn names_lose_only_what_changes_between_runs() {
         for (path, stable) in [
