@@ -223,7 +223,8 @@ both found.
 
 `tests/mutations.json` lists hand-written mutants of the core detection rules:
 each entry is one literal edit (`old` occurs exactly once in
-`plugins/agent-guard/bin/agent-guard` and becomes `new`) that loosens one
+`plugins/agent-guard/bin/agent-guard`, or in the policy file or `bin/lib`
+module its optional `file` names, and becomes `new`) that loosens one
 rule, and the test files that must catch it. Run:
 
 ```sh
