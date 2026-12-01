@@ -632,6 +632,10 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                     && (step["stdin"].is_string() != step.get("input").is_some()),
                 invalid("a step needs args and either input or stdin"),
             )?;
+            ensure(
+                step.get("deny").is_none_or(Value::is_boolean),
+                invalid("deny is true or false"),
+            )?;
         }
         for (field, key_ok) in [("env", true), ("files", false)] {
             let fields = case.get(field).map(|v| v.as_object().ok_or(()));
@@ -776,6 +780,13 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     let mut deny_deferred = 0;
     let mut deny_decided = 0;
     let mut deny_untraced = 0;
+    // Steps the corpus marks "deny": the baseline must block each on a deny
+    // match, so a rule or fixture that stops matching fails instead of
+    // dropping out of the counts above.
+    let mut expected_deny = 0;
+    let mut deny_missed = 0;
+    let mut deny_unchecked = 0;
+    let mut deny_reasons: BTreeMap<String, usize> = BTreeMap::new();
     // A step that cannot run ends the comparison; the report then says it is
     // incomplete instead of leaving an earlier result in place.
     let mut aborted = Value::Null;
@@ -807,7 +818,23 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 && a.stderr == b.stderr
                 && a.state == b.state;
             equal &= same;
-            if a.status == 2 && DENY_MATCH.iter().any(|mark| contains(&a.stderr, mark)) {
+            let matched = a.status == 2 && DENY_MATCH.iter().any(|mark| contains(&a.stderr, mark));
+            if case["steps"][index]["deny"] == true {
+                expected_deny += 1;
+                deny_missed += usize::from(!matched);
+                // One deferral; its reason shows whether the core got as far
+                // as its protected-path check (read-deny) or stopped earlier.
+                match (native, b.native.as_slice()) {
+                    (false, _) => {}
+                    (true, [line]) if line.starts_with("defer ") => {
+                        *deny_reasons
+                            .entry(line["defer ".len()..].to_owned())
+                            .or_insert(0) += 1
+                    }
+                    (true, _) => deny_unchecked += 1,
+                }
+            }
+            if matched {
                 deny_steps += 1;
                 if b.native.is_empty() {
                     deny_untraced += 1;
@@ -909,6 +936,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         "different_cases": different,
         "native": {"allow": native_allow, "defer": native_defer},
         "native_on_deny_matches": {"steps": deny_steps, "deferred": deny_deferred, "decided": deny_decided, "untraced": deny_untraced},
+        "expected_deny": {"steps": expected_deny, "missed": deny_missed, "not_deferred_by_native": deny_unchecked, "native_reasons": deny_reasons},
     });
     // The report is stored first: a closed standard output must not lose it.
     let mut full = report.clone();
@@ -928,7 +956,15 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         report["differences"] == 0,
         "the two builds differ; see different_cases",
     )?;
+    ensure(
+        deny_missed == 0,
+        "a step the corpus marks deny was not blocked on a deny match by the baseline",
+    )?;
     if native {
+        ensure(
+            deny_unchecked == 0,
+            "the native core did not defer a step the corpus marks deny",
+        )?;
         ensure(
             deny_decided == 0,
             "the native core answered a call the baseline blocked on a deny-read-paths match",

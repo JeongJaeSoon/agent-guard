@@ -405,8 +405,16 @@ native_run() {
     /*) [ -d "$nd" ] && [ ! -L "$nd" ] || return 0 ;;
     *) rmdir "$nd" 2>/dev/null; return 0 ;;
   esac
-  if ! (umask 077; set -C; exec cat >"$nd/input") <&3 2>/dev/null \
-      || [ ! -f "$nd/input" ] || [ -L "$nd/input" ] \
+  # A file that cannot be created leaves stdin unread for the binary; once cat
+  # has read from it, only the saved copy can replay it, so a failure blocks.
+  (umask 077; set -C; { command : >"$nd/input"; } 2>/dev/null || exit 125; exec cat >>"$nd/input") <&3 2>/dev/null
+  ns=$?
+  if [ "$ns" -eq 125 ]; then
+    rm -f "$nd/input" 2>/dev/null
+    rmdir "$nd" 2>/dev/null
+    return 0
+  fi
+  if [ "$ns" -ne 0 ] || [ ! -f "$nd/input" ] || [ -L "$nd/input" ] \
       || ! { command exec 4<"$nd/input" 5<"$nd/input"; } 2>/dev/null; then
     rm -f "$nd/input" 2>/dev/null
     rmdir "$nd" 2>/dev/null

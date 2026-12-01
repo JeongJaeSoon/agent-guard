@@ -1254,6 +1254,19 @@ EOF
     [ ! -d "$left" ] || rmdir "$left"
   done
 
+  # An input file that cannot be created leaves stdin unread for the binary.
+  NM="$CASE/native-create-$shell"
+  mkdir -p "$NM"
+  printf '#!/bin/sh\nd=$(%s "$@") || exit 1\nchmod 500 "$d"\nprintf "%%s\\n" "$d"\n' "$(command -v mktemp)" >"$NM/mktemp"
+  chmod 755 "$NM/mktemp"
+  native allow on claude hook-pre-tool PATH="$NM:$PATH"
+  status=$?
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover; then
+    ok "$shell: an input file that cannot be created leaves the call to the binary"
+  else
+    bad "$shell: an input file that cannot be created leaves the call to the binary (status $status)"
+  fi
+
   # A saved input that cannot be opened again blocks with a message and no
   # leftover, in every shell (dash would otherwise exit on the failed exec).
   NO="$CASE/native-open-$shell"

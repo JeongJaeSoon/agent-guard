@@ -83,7 +83,18 @@ for i, rule in enumerate(rules):
     target = path.replace("{{REPO}}", "/r")
     assert glob(rule, target) or glob("*/" + rule, target), rule
     cases.append({"name": "deny-rule-%02d" % (i + 1), "rule": i + 1,
-                  "steps": [warm, {"args": ["hook-pre-tool"], "input": ev({"file_path": path})}]})
+                  "steps": [warm, {"args": ["hook-pre-tool"], "input": ev({"file_path": path}), "deny": True}]})
+# The last step of these blocks on a deny match: the differential tool fails
+# when the shell stops blocking one, or the native core does not defer it at
+# its protected-path check.
+deny_cases = {"warm-pre-read-protected-path", "warm-unicode-pre-read-protected-path",
+              "read-ssh-config", "read-key-file", "read-array-leaf", "read-newline-path",
+              "read-parent-dots", "read-under-pem-dir", "read-under-missing-pem-dir",
+              "read-twice-then-protected"}
+named = {c["name"]: c for c in cases}
+assert deny_cases <= named.keys(), deny_cases - named.keys()
+for name in deny_cases:
+    named[name]["steps"][-1]["deny"] = True
 print("rules", len(rules))
 json.dump(cases, open(out, "w"), indent=1, ensure_ascii=True)
 open(out, "a").write("\n")

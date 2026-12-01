@@ -33,6 +33,9 @@ const DENY_READ_PATHS: &[u8] =
 const INPUT_LIMIT: usize = 262_144;
 const DEADLINE: Duration = Duration::from_secs(2);
 const JQ_LIMIT: Duration = Duration::from_secs(1);
+// No audit event is written this late: the launcher kills the core at 3 s and
+// runs the CLI, which writes its own.
+const COMMIT_BY: Duration = Duration::from_millis(1500);
 const EXIT_DEFER: i32 = 3;
 const STATE_CACHE_TTL_SECONDS: u64 = 600;
 const RUNDIR_REAP_INTERVAL_SECONDS: u64 = 3600;
@@ -50,8 +53,10 @@ type Step<T> = Result<T, &'static str>;
 // committed: the audit event is written, so the deadline no longer defers.
 static COMMIT: Mutex<bool> = Mutex::new(false);
 static RUNDIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 fn main() {
+    START.get_or_init(std::time::Instant::now);
     std::thread::spawn(|| {
         std::thread::sleep(DEADLINE);
         // Held through exit: a commit cannot land between the check and exit.
@@ -833,6 +838,9 @@ fn audit_record(
 // audit_finish would leave. A failure removes the file and defers.
 fn commit(state_dir: &str, uid: u32, start: u64) -> Step<()> {
     let mut committed = COMMIT.lock().map_err(|_| "commit")?;
+    if START.get().is_some_and(|start| start.elapsed() > COMMIT_BY) {
+        return Err("late");
+    }
     let run_id = format!("{start}-{}", random_suffix()?);
     let path = format!("{state_dir}/event-{run_id}");
     let mut file = OpenOptions::new()
@@ -858,8 +866,9 @@ fn commit(state_dir: &str, uid: u32, start: u64) -> Step<()> {
             "0",
             end - start,
         ));
-        file.write_all(text.as_bytes()).map_err(|_| "audit-write")?;
-        file.sync_data().map_err(|_| "audit-write")
+        // One write and no fsync, as the CLI appends its records: nothing
+        // here waits on the disk once the file exists.
+        file.write_all(text.as_bytes()).map_err(|_| "audit-write")
     })();
     if let Err(reason) = written {
         let _ = fs::remove_file(&path);
