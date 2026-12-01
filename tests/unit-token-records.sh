@@ -13,12 +13,16 @@ trap 'rm -rf "$CASE"' 0
 sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE" mktemp_files mktemp_file
 # The detector body is a subshell: from its definition line to the first ")".
 # It is in the CLI or in a code module beside it, as extract-functions.sh reads.
+set -- "$SOURCE"
+for lib in "$(dirname -- "$SOURCE")"/lib/*.sh; do
+  if [ -f "$lib" ]; then set -- "$@" "$lib"; fi
+done
 awk '
   $0 == "detect_output_secret_records() (" { starts++; copying=1 }
   copying { print }
   copying && $0 == ")" { ends++; copying=0 }
   END { if (starts != 1 || ends != 1 || copying) exit 1 }
-' "$SOURCE" "$(dirname -- "$SOURCE")"/lib/*.sh >"$CASE/detect.sh" || { printf 'not ok - cannot isolate detect_output_secret_records exactly once\n'; exit 1; }
+' "$@" >"$CASE/detect.sh" || { printf 'not ok - cannot isolate detect_output_secret_records exactly once\n'; exit 1; }
 sh -n "$CASE/detect.sh"
 . "$CASE/mktemp_files.sh"
 . "$CASE/mktemp_file.sh"

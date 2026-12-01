@@ -241,7 +241,7 @@ pub fn cli_sources(cli: &Path) -> Result<Vec<PathBuf>> {
             let mut modules = Vec::new();
             for entry in entries {
                 let path = entry?.path();
-                if path.extension().is_some_and(|ext| ext == "sh") {
+                if path.extension().is_some_and(|ext| ext == "sh") && path.is_file() {
                     modules.push(path);
                 }
             }

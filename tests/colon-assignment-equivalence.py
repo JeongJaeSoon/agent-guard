@@ -23,7 +23,7 @@ WS = "[ \\t\\r]"
 
 def program():
     # The CLI and its code modules, as tests/helpers/extract-functions.sh reads them.
-    files = [SOURCE, *sorted((SOURCE.parent / "lib").glob("*.sh"))]
+    files = [SOURCE, *sorted(p for p in (SOURCE.parent / "lib").glob("*.sh") if p.is_file())]
     lines = "\n".join(path.read_text() for path in files).split("\n")
     lines = lines[lines.index("secretish_env_values() {"):]
 
