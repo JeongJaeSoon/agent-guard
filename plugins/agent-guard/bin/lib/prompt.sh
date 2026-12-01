@@ -94,7 +94,7 @@ emit_prompt_response() {
   else
     shown="$shown$message"
   fi
-  if [ -n "$shown" ] && [ "$(hook_host)" != codex ]; then
+  if [ -n "$shown" ] && [ "${AGENT_GUARD_HOOK_HOST:-claude}" != codex ]; then
     jq -nc --arg m "$shown" --arg c "$context" \
       '{systemMessage: $m,
         hookSpecificOutput: {hookEventName: "UserPromptSubmit",

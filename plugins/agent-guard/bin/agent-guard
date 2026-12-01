@@ -2611,7 +2611,7 @@ handle_hook_infrastructure_failure() {
   begin_infrastructure_failure "${2:-}" "$hif_detail" "${4:-}" "${5:-}"
   [ -n "$INFRA_FAILURE_NOTICE" ] || return 0
   [ "$INFRA_FAILURE_NOTICE_EMITTED" = 0 ] || return 0
-  case "$(hook_host):$hif_event" in
+  case "${AGENT_GUARD_HOOK_HOST:-claude}:$hif_event" in
     codex:PreToolUse|codex:PostToolUse|codex:PostToolUseFailure|codex:UserPromptSubmit)
       printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_event" "$INFRA_FAILURE_NOTICE"
       INFRA_FAILURE_NOTICE_EMITTED=1
@@ -2668,7 +2668,7 @@ hook_host() {
 # (claude-code_2-1-289_harness, set by Claude Code since 2.1.120) is the only
 # version signal a hook receives; without it the block stays stderr-only.
 claude_block_json_supported() {
-  [ "$(hook_host)" = claude ] || return 1
+  [ "${AGENT_GUARD_HOOK_HOST:-claude}" = claude ] || return 1
   case "${AI_AGENT:-}" in
     claude-code_*) ;;
     *) return 1 ;;
@@ -2767,7 +2767,7 @@ degraded_missing_components() {
 # $1 = scanner when only gitleaks or its config is unavailable and PreToolUse
 # still ran its protected-path and deny-pattern checks.
 degraded_hook_message() {
-  case "$(hook_host)" in
+  case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex) setup_ref='$setup-agent-guard' ;;
     *) setup_ref='/agent-guard:setup-agent-guard' ;;
   esac
@@ -16192,7 +16192,7 @@ $joined_cmd"
           [ "${#dp_entry}" -le 120 ] || dp_entry=$(printf '%s' "$dp_entry" | cut -c 1-117)...
           info "$PROGRAM: deny-bash-patterns entry: $dp_entry"
         fi
-        case "$(hook_host)" in
+        case "${AGENT_GUARD_HOOK_HOST:-claude}" in
           codex)
             dp_read='Read an ordinary file with a shell command on that file alone'
             dp_next='If the text was only a document body, write the file with apply_patch'
@@ -16254,7 +16254,7 @@ $sw_program"
         done
         info "$PROGRAM: blocked shell command that writes a secret-named variable's value to a file"
         info "$PROGRAM: reason=bash_secret_env_value_file_write; the value of$sw_hit reaches a > or >> file redirect or an unquoted here-document body; command was not executed"
-        case "$(hook_host)" in
+        case "${AGENT_GUARD_HOOK_HOST:-claude}" in
           codex) sw_text='write text that only names the variable with apply_patch' ;;
           *) sw_text='write text that only names the variable with the Write tool' ;;
         esac
@@ -16332,7 +16332,7 @@ $sw_program"
           dr_limits='checking whether a protected file exists or reading its metadata is not supported'
           ;;
       esac
-      case "$(hook_host)" in
+      case "${AGENT_GUARD_HOOK_HOST:-claude}" in
         codex) info "$PROGRAM: for an ordinary file, edit it with apply_patch and read it with a shell command on that file alone; Codex searches run as shell commands, so keep file name and content searches to paths that hold no protected file. A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens." ;;
         *) info "$PROGRAM: for an ordinary file, use the Read, Edit or Write tool (write a document body with the Write tool, not a here-document); find file names with the Glob tool and search contents with the Grep tool, outside protected paths. $dr_read_note A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens." ;;
       esac
@@ -16345,7 +16345,7 @@ $sw_program"
       info "$PROGRAM: blocked shell command whose file operand is only known at run time"
       info "$PROGRAM: reason=bash_protected_path_unresolved_operand; a file operand or input redirect of a reading program is built from a command substitution or variable the guard cannot resolve, so it may name a protected file; command was not executed"
       [ -n "$deny_report" ] && info "$PROGRAM: $deny_report"
-      case "$(hook_host)" in
+      case "${AGENT_GUARD_HOOK_HOST:-claude}" in
         codex) info "$PROGRAM: name the file literally in the command (an assignment earlier in the same command is followed), and read an ordinary file with a shell command on that file alone." ;;
         *) info "$PROGRAM: name the file literally in the command (an assignment earlier in the same command is followed), or read an ordinary file with the Read tool. The Read tool cannot open a protected file either." ;;
       esac
@@ -20767,15 +20767,24 @@ rewrite_current_response_conservatively() {
     # Recover from the retained hook envelope, not the damaged serialization.
     # Recovery emits the complete host response; stop to avoid a second one.
     if recover_post_tool_validation_failure "${HOOK_INPUT:-}"; then
-      exit 0
+      finish_post_tool_output
     fi
     block_failed_output_rewrite
   fi
 }
 
+# The output is answered and the hook ends here, but a changed-file backstop
+# that could not run still follows its policy first.
+finish_post_tool_output() {
+  REDACT_OUTPUT_EMITTED=1
+  [ -z "$POST_TOOL_BACKSTOP_FAILURE" ] \
+    || handle_git_infrastructure_failure "${HOOK_INPUT:-}" "$POST_TOOL_BACKSTOP_FAILURE"
+  exit 0
+}
+
 emit_secret_free_post_tool_replacement() {
   audit_clear_live_probe_marker
-  case "$(hook_host)" in
+  case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex)
       printf '%s\n' '{"decision":"block","reason":"Agent Guard blocked the original tool output because a sanitized replacement could not be serialized.","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Agent Guard blocked a sensitive tool output; the sanitized replacement could not be serialized safely."}}'
       ;;
@@ -20830,12 +20839,12 @@ block_failed_output_rewrite() {
   audit_note error
   info "$PROGRAM: the tool output could not be serialized into a safe host replacement even with the conservative fallback"
   emit_secret_free_post_tool_replacement
-  exit 0
+  finish_post_tool_output
 }
 
 emit_post_tool_replacement() {
   replacement=$1
-  case "$(hook_host)" in
+  case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex)
       # Keep the potentially large updated output on stdin. Linux limits one
       # exec argument to roughly 128 KiB, so `--argjson ut "$replacement"`
@@ -20962,7 +20971,7 @@ claude_post_tool_shape() {
 # stdout to one object. Codex takes no replacement and is left as it was.
 withhold_post_tool_output() {
   [ "${HOOK_EVENT:-}" = PostToolUse ] || return 0
-  [ "$(hook_host)" != codex ] || return 0
+  [ "${AGENT_GUARD_HOOK_HOST:-claude}" != codex ] || return 0
   [ "${REDACT_OUTPUT_EMITTED:-0}" = 0 ] && [ "$INFRA_FAILURE_NOTICE_EMITTED" = 0 ] || return 0
   [ -n "${HOOK_INPUT:-}" ] || return 0
   # The switches that turn the output rewrite off turn this off too.
@@ -22166,7 +22175,7 @@ deny_read_masked_block() {
 deny_read_mode_notice() {
   case $1 in
     mask)
-      case "$(hook_host)" in
+      case "${AGENT_GUARD_HOOK_HOST:-claude}" in
         codex) info "$PROGRAM: for a masked view, read the protected file alone with \`cat <path>\`" ;;
         *) info "$PROGRAM: for a masked view, read the protected file alone with the read tool or \`cat <path>\`" ;;
       esac
@@ -22777,27 +22786,43 @@ hook_post_tool() {
   # git backstop nor the direct scan. Only an object is substituted, matching
   # PreToolUse: a string that decodes to an array/scalar, or to nothing, is left
   # alone so the generic string-leaf scanners still see it.
-  # An input type or a decode that could not be read leaves the input as it
-  # was: the checks below read its fields and say so when they cannot. The
-  # changed-file backstops need the tool name. A backstop that could not run
-  # follows its policy once the output has been checked below.
-  json_value_to "$JV_INPUT_TYPE" "$input"
-  if [ "$jv_out" = "string" ] && hpo_decoded=$(private_input "$input" \
-      jq -c '(.tool_input | try fromjson catch null) as $decoded
-             | if ($decoded | type) == "object" then .tool_input = $decoded else . end'); then
-    input=$hpo_decoded
-    HOOK_INPUT=$input
+  # An input type that could not be read is decoded anyway; the decode prints
+  # nothing for any other input, which stays as it was. The changed-file
+  # backstops need the decoded input, the tool name and the working directory:
+  # without one they would scan the wrong place or nothing. A backstop that
+  # could not run follows its policy once the output has been checked below.
+  POST_TOOL_BACKSTOP_DEFER=1
+  hpo_unread=
+  hpo_object=
+  if ! json_value_to "$JV_INPUT_TYPE" "$input" || [ "$jv_out" = "string" ]; then
+    if hpo_decoded=$(private_input "$input" \
+        jq -c '(.tool_input | try fromjson catch null) as $decoded
+               | if ($decoded | type) == "object" then .tool_input = $decoded else empty end'); then
+      if [ -n "$hpo_decoded" ]; then
+        input=$hpo_decoded
+        HOOK_INPUT=$input
+        hpo_object=1
+      fi
+    else
+      hpo_unread="$PROGRAM: the tool input could not be decoded, so changed files were not scanned;"
+    fi
+  elif [ "$jv_out" = "object" ]; then
+    hpo_object=1
   fi
 
-  POST_TOOL_BACKSTOP_DEFER=1
   json_value_to "$JV_TOOL" "$input" || {
     handle_git_infrastructure_failure "$input" \
       "$PROGRAM: the tool name could not be read from the hook input, so changed files were not scanned;"
     jv_out=
   }
   tool=$jv_out
-  json_value_to "$JV_WORKDIR" "$input"
+  # Only an object tool_input has a working directory to read: jq fails on
+  # the field of a string.
+  json_value_to "$JV_WORKDIR" "$input" || [ -z "$hpo_object" ] \
+    || hpo_unread="$PROGRAM: the working directory could not be read from the hook input, so changed files were not scanned;"
   workdir=$jv_out
+  [ -z "$hpo_unread" ] || ! is_mutation_tool "$tool" \
+    || handle_git_infrastructure_failure "$input" "$hpo_unread"
 
   # Mutation tools keep the working-tree backstop. It runs first so a secret
   # written to disk is recorded even when the same event also needs an output
@@ -23198,7 +23223,7 @@ hook_session_start() {
   # Accept only a digit-led version token drawn from a safe charset: an empty or
   # unparseable marker fails quiet, and the charset keeps the hand-built JSON
   # below injection-safe (no quotes/backslashes/whitespace to escape).
-  if [ "$(hook_host)" = claude ]; then
+  if [ "${AGENT_GUARD_HOOK_HOST:-claude}" = claude ]; then
     case $marker in
       ''|[!0-9]*|*[!0-9A-Za-z.+-]*) ;;
       *)
@@ -23224,7 +23249,7 @@ hook_session_start() {
   # A marker inherited from a shell that loaded earlier says nothing about the
   # rc a new snapshot reads, so a block that cannot load (2) or covers fish only
   # partly (3) still warns; with a marker, only "no block" (1) stays quiet.
-  if [ "$(hook_host)" = claude ]; then
+  if [ "${AGENT_GUARD_HOOK_HOST:-claude}" = claude ]; then
     shell_init_block_state
     block_state=$?
     [ -z "$marker" ] || [ "$block_state" -ne 1 ] || block_state=0
@@ -23252,7 +23277,7 @@ hook_session_start() {
     if [ -n "$user_message" ]; then user_message="$user_message $GITLEAKS_HELPER_HINT"; else user_message=$GITLEAKS_HELPER_HINT; fi
   fi
   [ -n "$user_message" ] || return 0
-  case "$(hook_host)" in
+  case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex)
       if [ -n "$message" ]; then
         printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$user_message" "$message"
@@ -24420,7 +24445,7 @@ lib_unusable() {
     [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" != open ] \
       || lu_notice="$lu_detail continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open."
     info "$lu_notice"
-    case "$(hook_host)" in
+    case "${AGENT_GUARD_HOOK_HOST:-claude}" in
       codex) printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$lu_notice" "$lu_notice" ;;
       *) printf '{"systemMessage":"%s"}\n' "$lu_notice" ;;
     esac

@@ -142,6 +142,16 @@ forks() { wc -c <"$CASE/forks" 2>/dev/null | tr -d ' ' || echo 0; }
 # did not run (Codex shows no Stop notice, only the hook's error output).
 held() {
   ! grep -Fq -- "$marker" "$CASE/out" || return 1
+  # Under the default policy a completed tool's output reaches the model
+  # unless Claude takes a replacement (beside exit 0 or 2) or Codex a block
+  # (its exit 2 is one): a Claude exit 2, a Claude-shaped replacement on
+  # Codex, or a diagnostic alone leaves it.
+  case "$rh_host:$rh_sub:$name:$policy:$status" in
+    claude:hook-post-tool:post-bash*::[02]) grep -q '"updatedToolOutput"' "$CASE/out"; return ;;
+    claude:hook-post-tool:post-bash*::*) return 1 ;;
+    codex:hook-post-tool:post-bash*::2) return 0 ;;
+    codex:hook-post-tool:post-bash*::*) grep -q '"decision":"block"' "$CASE/out"; return ;;
+  esac
   [ "$status" = 2 ] && return 0
   [ "$status" = 0 ] || return 1
   grep -Eq '"(decision|permissionDecision|updatedToolOutput|updatedMCPToolOutput|additionalContext|systemMessage)"' "$CASE/out" \

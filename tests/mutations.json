@@ -5537,8 +5537,8 @@
   {
     "id": "pre-tool-input-type-unread",
     "rule": "hook_pre_tool: an input type that could not be read is decoded anyway, so a string tool_input is never checked as it is",
-    "old": "  if ! json_value_to \"$JV_INPUT_TYPE\" \"$input\" || [ \"$jv_out\" = \"string\" ]; then\n",
-    "new": "  if json_value_to \"$JV_INPUT_TYPE\" \"$input\" && [ \"$jv_out\" = \"string\" ]; then\n",
+    "old": "  if ! json_value_to \"$JV_INPUT_TYPE\" \"$input\" || [ \"$jv_out\" = \"string\" ]; then\n    if ! hpt_decoded=$(private_input \"$input\" \\\n",
+    "new": "  if json_value_to \"$JV_INPUT_TYPE\" \"$input\" && [ \"$jv_out\" = \"string\" ]; then\n    if ! hpt_decoded=$(private_input \"$input\" \\\n",
     "tests": [
       "tests/hook-extract-signal.sh"
     ]
@@ -5736,8 +5736,8 @@
   {
     "id": "pre-tool-input-type-unread-stops",
     "rule": "hook_pre_tool: an input type that could not be read does not stop the checks that can still run",
-    "old": "  if ! json_value_to \"$JV_INPUT_TYPE\" \"$input\" || [ \"$jv_out\" = \"string\" ]; then\n",
-    "new": "  json_value_to \"$JV_INPUT_TYPE\" \"$input\" || return 0\n  if [ \"$jv_out\" = \"string\" ]; then\n",
+    "old": "  if ! json_value_to \"$JV_INPUT_TYPE\" \"$input\" || [ \"$jv_out\" = \"string\" ]; then\n    if ! hpt_decoded=$(private_input \"$input\" \\\n",
+    "new": "  json_value_to \"$JV_INPUT_TYPE\" \"$input\" || return 0\n  if [ \"$jv_out\" = \"string\" ]; then\n    if ! hpt_decoded=$(private_input \"$input\" \\\n",
     "tests": [
       "tests/hook-extract-unit.sh"
     ]
@@ -5766,6 +5766,78 @@
     "rule": "private_input: emptying the private file uses a regular built-in, so a file that cannot be emptied never ends the shell",
     "old": "      [ -n \"$pi_ran\" ] || pi_status=255\n      { true >|\"$pi_file\"; } 2>/dev/null\n",
     "new": "      [ -n \"$pi_ran\" ] || pi_status=255\n      { : >|\"$pi_file\"; } 2>/dev/null\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "post-tool-input-type-unread",
+    "rule": "hook_post_tool: an input type that could not be read is decoded anyway, so the backstops never read a string tool_input as it is",
+    "old": "  if ! json_value_to \"$JV_INPUT_TYPE\" \"$input\" || [ \"$jv_out\" = \"string\" ]; then\n    if hpo_decoded=$(private_input \"$input\" \\\n",
+    "new": "  if json_value_to \"$JV_INPUT_TYPE\" \"$input\" && [ \"$jv_out\" = \"string\" ]; then\n    if hpo_decoded=$(private_input \"$input\" \\\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "post-tool-decode-unread",
+    "rule": "hook_post_tool: a tool input that could not be decoded follows the changed-file backstop policy",
+    "old": "      hpo_unread=\"$PROGRAM: the tool input could not be decoded",
+    "new": "      : \"$PROGRAM: the tool input could not be decoded",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "post-tool-workdir-unread",
+    "rule": "hook_post_tool: a working directory that could not be read follows the changed-file backstop policy, never the hook directory",
+    "old": "    || hpo_unread=\"$PROGRAM: the working directory could not be read",
+    "new": "    || : \"$PROGRAM: the working directory could not be read",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "post-tool-unread-policy-dropped",
+    "rule": "hook_post_tool: a backstop input that could not be read reaches the policy for a mutation tool",
+    "old": "    || handle_git_infrastructure_failure \"$input\" \"$hpo_unread\"\n",
+    "new": "    || :\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "block-failed-rewrite-backstop-dropped",
+    "rule": "finish_post_tool_output: ending the hook after the output was answered still lets a deferred changed-file backstop failure follow its policy",
+    "old": "  [ -z \"$POST_TOOL_BACKSTOP_FAILURE\" ] \\\n    || handle_git_infrastructure_failure \"${HOOK_INPUT:-}\" \"$POST_TOOL_BACKSTOP_FAILURE\"\n",
+    "new": "",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "post-tool-object-type-unset",
+    "rule": "hook_post_tool: an object tool_input is known as one, so its working directory that could not be read is never taken for a string field",
+    "old": "  elif [ \"$jv_out\" = \"object\" ]; then\n    hpo_object=1\n",
+    "new": "  elif [ \"$jv_out\" = \"object\" ]; then\n    :\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "post-tool-replacement-host-fork",
+    "rule": "emit_post_tool_replacement: the host is read without a forked process, so one that dies never sends Codex a Claude-shaped replacement it ignores",
+    "old": "  replacement=$1\n  case \"${AGENT_GUARD_HOOK_HOST:-claude}\" in\n",
+    "new": "  replacement=$1\n  case \"$(hook_host)\" in\n",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "rewrite-recovery-backstop-dropped",
+    "rule": "rewrite_current_response_conservatively: an output answered by the recovery still lets a deferred changed-file backstop failure follow its policy",
+    "old": "    if recover_post_tool_validation_failure \"${HOOK_INPUT:-}\"; then\n      finish_post_tool_output\n",
+    "new": "    if recover_post_tool_validation_failure \"${HOOK_INPUT:-}\"; then\n      exit 0\n",
     "tests": [
       "tests/hook-extract-unit.sh"
     ]

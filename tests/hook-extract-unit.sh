@@ -19,7 +19,8 @@ sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" private_input
   check_sensitive_reads matches_deny_path pii_tier2_present prompt_has_secretish_assignment \
   gitleaks_clean_cache_key gitleaks_clean_cache_hasher gitleaks_clean_cache_hash \
   gitleaks_clean_cache_sums text_pipe producer_signal_mark hook_post_tool hook_pre_tool \
-  handle_git_infrastructure_failure || exit 1
+  handle_git_infrastructure_failure block_failed_output_rewrite finish_post_tool_output \
+  rewrite_current_response_conservatively || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -257,7 +258,7 @@ hook_dependencies_ready() { :; }
 json_value_prime() { :; }
 json_input_is_primed_object() { :; }
 json_value_to() { jv_out=; [ "$1" != "$JV_TOOL" ]; }
-is_mutation_tool() { [ -n "$1" ]; }
+is_mutation_tool() { case $1 in Bash|Write) return 0 ;; esac; return 1; }
 redact_tool_output() { printf 'output checked\n' >>"$CASE/info"; REDACT_OUTPUT_EMITTED=1; }
 # The closed policy.
 begin_infrastructure_failure() { printf 'backstop policy\n' >>"$CASE/info"; exit 2; }
@@ -265,6 +266,53 @@ fresh
 (hook_post_tool)
 check 'a tool name that could not be read checks the output before a closed backstop policy ends the hook' \
   test "$?|$(tr '\n' '|' <"$CASE/info")" = '2|output checked|backstop policy|'
+
+scan_working_tree_in() { printf 'tree scanned\n' >>"$CASE/info"; return 0; }
+scan_post_tool_write_target() { return 0; }
+private_input() { return 255; }
+json_value_to() { jv_out=; case $1 in "$JV_INPUT_TYPE") jv_out=string ;; "$JV_TOOL") jv_out=Bash ;; esac; }
+fresh
+(hook_post_tool)
+check 'a tool input that could not be decoded follows the backstop policy after the output check' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '2|tree scanned|output checked|backstop policy|'
+json_value_to() { jv_out=; case $1 in "$JV_INPUT_TYPE") jv_out=string ;; "$JV_TOOL") jv_out=Read ;; esac; }
+fresh
+(hook_post_tool)
+check 'control: a tool with no changed-file backstop has no backstop to fail' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|output checked|'
+json_value_to() {
+  jv_out=
+  case $1 in "$JV_INPUT_TYPE") jv_out=$input_type ;; "$JV_TOOL") jv_out=Bash ;; "$JV_WORKDIR") return 255 ;; esac
+}
+fresh
+(input_type=object; hook_post_tool)
+check 'a working directory that could not be read follows the backstop policy after the output check' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '2|tree scanned|output checked|backstop policy|'
+private_input() { :; }
+fresh
+(input_type=string; hook_post_tool)
+check 'control: a string tool_input has no working directory to read' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|tree scanned|output checked|'
+json_value_to() { jv_out=; case $1 in "$JV_INPUT_TYPE") return 255 ;; "$JV_TOOL") jv_out=Bash ;; esac; }
+private_input() { printf 'decoded\n' >>"$CASE/info"; printf '%s' "$1"; }
+fresh
+(hook_post_tool)
+check 'an input type that could not be read is decoded anyway after the tool output' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|decoded|tree scanned|output checked|'
+
+# --- block_failed_output_rewrite: a deferred backstop failure ------------------
+audit_note() { :; }
+emit_secret_free_post_tool_replacement() { printf 'replaced\n' >>"$CASE/info"; }
+fresh
+(POST_TOOL_BACKSTOP_FAILURE=unscanned; block_failed_output_rewrite)
+check 'an output that could not be rewritten still follows a deferred backstop policy' \
+  sh -c 'test "$1" = "2|replaced|backstop policy|"' _ "$?|$(grep -v 'could not be serialized' "$CASE/info" | tr '\n' '|')"
+redact_response_whole_leaf_fail_closed() { return 1; }
+recover_post_tool_validation_failure() { printf 'recovered\n' >>"$CASE/info"; }
+fresh
+(POST_TOOL_BACKSTOP_FAILURE=unscanned; rewrite_current_response_conservatively)
+check 'an output answered by the recovery still follows a deferred backstop policy' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '2|recovered|backstop policy|'
 
 # --- hook_pre_tool: an input type that could not be read ------------------------
 HOOK_SCANNER_UNAVAILABLE=0 HOOK_FIELD_UNREAD=unread

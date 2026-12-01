@@ -46,8 +46,10 @@ cat "$CASE/functions/frame_plaintext_leaf.sh" "$CASE/functions/secretish_env_val
   "$CASE/functions/private_writes_end.sh" >"$CASE/probe.sh"
 # The check reads its text from a private file of the hook's run directory.
 mkdir -m 700 "$CASE/run"
-printf '\nAGENT_GUARD_RUNDIR=%s AG_UMASK=$(umask)\nprompt_has_secretish_assignment "$1"\n' \
-  "$CASE/run" >>"$CASE/probe.sh"
+printf '\nAGENT_GUARD_RUNDIR=$PROBE_RUNDIR AG_UMASK=$(umask)\nprompt_has_secretish_assignment "$1"\n' \
+  >>"$CASE/probe.sh"
+PROBE_RUNDIR=$CASE/run
+export PROBE_RUNDIR
 PATH="$CASE/bin:$PATH"
 export PATH
 pass=0 fail=0
