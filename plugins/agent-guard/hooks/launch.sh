@@ -419,6 +419,7 @@ native_run() {
   if [ -n "$got" ]; then
     rm -f "$nd/input" 2>/dev/null
     rmdir "$nd" 2>/dev/null
+    [ ! -e "$nd/input" ] || echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and unset AGENT_GUARD_NATIVE_HOOKS if this repeats" >&2
     echo "agent-guard: the hook was stopped before it finished its check$unchecked; blocking because $because" >&2
     timing_log native 2
     exit 2
@@ -432,6 +433,7 @@ native_run() {
       || ! { command exec 4<"$nd/input" 5<"$nd/input"; } 2>/dev/null; then
     rm -f "$nd/input" 2>/dev/null
     rmdir "$nd" 2>/dev/null
+    [ ! -e "$nd/input" ] || echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and unset AGENT_GUARD_NATIVE_HOOKS if this repeats" >&2
     echo "agent-guard: the hook input could not be saved for the native check$unchecked; blocking because $because; retry the call, or unset AGENT_GUARD_NATIVE_HOOKS if it keeps failing" >&2
     timing_log native 2
     exit 2

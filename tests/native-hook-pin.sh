@@ -25,7 +25,9 @@ run() {
 run off
 run on
 fail=0
-[ ! -e "$work/trace.off" ] || fail=1
+# A clean Read the CLI could check: an infrastructure failure on both sides
+# would compare equal without showing anything.
+[ "$(cat "$work/status.off")" = 0 ] || { echo "the clean Read did not pass with native hooks off" >&2; fail=1; }
 [ "$(cat "$work/trace" 2>/dev/null)" = "defer root-bin" ] || { echo "trace: $(cat "$work/trace" 2>/dev/null)" >&2; fail=1; }
 for part in status out err; do
   cmp -s "$work/$part.off" "$work/$part.on" || { echo "$part differs between off and on" >&2; fail=1; }

@@ -1256,11 +1256,13 @@ EOF
 
   # A stop while the host still holds stdin open ends the copy: the call
   # blocks at once with the stop message and no input file is left.
+  # With an rm that fails, the input left on disk is reported as well.
+  for ns_path in "$PATH" "$NR:$PATH"; do
   NF="$CASE/native-fifo-$shell"
   rm -f "$NF"
   mkfifo "$NF"
   ns_start=$(date +%s)
-  env TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE=allow AGENT_GUARD_NATIVE_HOOKS=on \
+  env TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE=allow AGENT_GUARD_NATIVE_HOOKS=on PATH="$ns_path" \
     "$shell" "$NL" claude hook-pre-tool "$NC/3.0.9" <"$NF" >"$OUT" 2>"$ERR" &
   ns_pid=$!
   # The writer holds stdin open for 5 seconds; a launcher that waits for EOF
@@ -1275,12 +1277,25 @@ EOF
   kill "$ns_writer" 2>/dev/null
   wait "$ns_writer" 2>/dev/null
   rm -f "$NF"
-  if [ "$status" -eq 2 ] && [ "$ns_took" -lt 4 ] && [ ! -e "$CL" ] && no_leftover \
-      && grep -q 'stopped before it finished' "$ERR"; then
-    ok "$shell: a stop while stdin is still open ends the copy and blocks"
+  ns_ok=yes
+  if [ "$ns_path" = "$PATH" ]; then
+    ns_label="a stop while stdin is still open ends the copy and blocks"
+    no_leftover && ! grep -q 'could not be removed' "$ERR" || ns_ok=no
   else
-    bad "$shell: a stop while stdin is still open ends the copy and blocks (status $status, $ns_took s)"
+    ns_label="a stop that leaves the input on disk reports it"
+    grep -q 'could not be removed from' "$ERR" || ns_ok=no
+    for left in "$NT"/agent-guard-run.*; do
+      [ ! -e "$left/input" ] || /bin/rm -f "$left/input"
+      [ ! -d "$left" ] || rmdir "$left"
+    done
   fi
+  if [ "$status" -eq 2 ] && [ "$ns_took" -lt 4 ] && [ ! -e "$CL" ] && [ "$ns_ok" = yes ] \
+      && grep -q 'stopped before it finished' "$ERR"; then
+    ok "$shell: $ns_label"
+  else
+    bad "$shell: $ns_label (status $status, $ns_took s)"
+  fi
+  done
 
   # An input file that cannot be created leaves stdin unread for the binary.
   NM="$CASE/native-create-$shell"

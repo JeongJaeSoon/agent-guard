@@ -882,6 +882,19 @@ fn commit(state_dir: &str, uid: u32, start: u64) -> Step<()> {
 mod tests {
     use super::*;
 
+    // A new private directory only this test created: a shared temporary
+    // directory may already hold an entry under a predictable name.
+    fn fresh_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("agent-guard-{tag}-{}-{nanos}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn glob_matches_shell_case() {
         assert!(glob(b"*.env", b".env"));
@@ -931,9 +944,7 @@ mod tests {
 
     #[test]
     fn a_jq_that_cannot_run_defers() {
-        let dir =
-            std::env::temp_dir().join(format!("agent-guard-hook-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = fresh_dir("hook-test");
         let broken = dir.join("jq");
         fs::write(&broken, "#!/bin/sh\nexit 126\n").unwrap();
         fs::set_permissions(&broken, fs::Permissions::from_mode(0o755)).unwrap();
@@ -954,8 +965,7 @@ mod tests {
 
     #[test]
     fn a_trace_fifo_without_a_reader_does_not_block() {
-        let dir = std::env::temp_dir().join(format!("agent-guard-trace-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = fresh_dir("trace");
         let fifo = dir.join("trace");
         let made = std::process::Command::new("mkfifo")
             .arg(&fifo)
@@ -973,7 +983,7 @@ mod tests {
     #[test]
     fn only_the_embedded_cli_passes_the_root_check() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/agent-guard");
-        let root = std::env::temp_dir().join(format!("agent-guard-root-{}", std::process::id()));
+        let root = fresh_dir("root");
         fs::create_dir_all(root.join("bin")).unwrap();
         fs::create_dir_all(root.join("config")).unwrap();
         for policy in ["config/gitleaks.toml", "config/deny-bash-patterns.txt"] {
