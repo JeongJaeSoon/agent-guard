@@ -23365,7 +23365,8 @@ policy_pack_audit() {
 
 # Evaluates the installed packs for hook input $1 of event $2. A deny exits 2
 # with the rule's reason; a warning waits in POLICY_PACK_NOTICE for the hook's
-# single response; every rule that applied is audited.
+# single response; every rule that applied is audited. A rule in count mode is
+# only audited, so the call goes on as if it were not there.
 policy_pack_check() {
   POLICY_PACK_CHECKED=1
   policy_packs_present || return 0
@@ -23514,6 +23515,7 @@ POLICY_PACK_JQ='
 def pk_fail($m): error($m);
 def pk_id: type == "string" and test("\\A[a-z0-9][a-z0-9._-]{0,63}\\z");
 def pk_text($max): type == "string" and length <= $max and (test("[[:cntrl:]]") | not);
+def pk_mode: . == "enforce" or . == "count";
 def pk_scalar: type == "string" or type == "number" or type == "boolean";
 def pk_scalars($max): type == "array" and length >= 1 and length <= $max and all(.[]; pk_scalar);
 def pk_regex($what):
@@ -23566,7 +23568,7 @@ def pk_cond($kinds; $params; $in_cls; $depth):
   else pk_fail("a condition has an unknown shape") end;
 def pk_rule($kinds; $params):
   if type != "object" then pk_fail("a rule is not an object")
-  elif (keys - ["id", "description", "events", "when", "effect", "message", "on_unknown", "sinks", "ttl"]) != []
+  elif (keys - ["id", "description", "events", "when", "effect", "mode", "message", "on_unknown", "sinks", "ttl"]) != []
   then pk_fail("a rule has an unknown key")
   elif (.id | pk_id | not) then pk_fail("a rule id is missing or not of the form [a-z0-9][a-z0-9._-]{0,63}")
   else .id as $id
@@ -23579,6 +23581,7 @@ def pk_rule($kinds; $params):
       then pk_fail("rule \($id): unknown effect")
       elif (.effect as $e | any("deny", "warn", "audit"; . == $e)) and any(.events[]; . != "PreToolUse")
       then pk_fail("rule \($id): deny, warn and audit apply only to PreToolUse")
+      elif has("mode") and (.mode | pk_mode | not) then pk_fail("rule \($id): mode must be enforce or count")
       elif has("message") and (.message | pk_text(200) | not) then
         pk_fail("rule \($id): message must be text of up to 200 characters")
       elif has("on_unknown") and (.on_unknown as $u | any("deny", "warn", "audit", "skip"; . == $u) | not)
@@ -23593,12 +23596,13 @@ def pk_rule($kinds; $params):
   end;
 def pk_validate:
   if type != "object" then pk_fail("the pack is not a JSON object")
-  elif (keys - ["id", "version", "description", "classifiers", "rules", "params"]) != []
+  elif (keys - ["id", "version", "description", "mode", "classifiers", "rules", "params"]) != []
   then pk_fail("the pack has an unknown key")
   elif (.id | pk_id | not) then pk_fail("the pack id is missing or not of the form [a-z0-9][a-z0-9._-]{0,63}")
   elif (.version | type) != "number" or .version < 1 or .version > 999999999 or .version != (.version | floor)
   then pk_fail("version must be a positive integer")
   elif has("description") and (.description | pk_text(512) | not) then pk_fail("description must be text of up to 512 characters")
+  elif has("mode") and (.mode | pk_mode | not) then pk_fail("mode must be enforce or count")
   elif has("params") and (.params | type) != "object" then pk_fail("params must be an object")
   elif has("params") and any(.params | to_entries[];
          (.key | pk_id | not) or ((.value | pk_scalar) or (.value | pk_scalars(1024)) | not))
@@ -23701,23 +23705,25 @@ def pk_suffix: (if .message then ": " + .message else "" end)
      | (if $r == true then .effect elif $r == null then (.on_unknown // .effect) else "skip" end) as $applied
      | select($applied != "skip")
      | {layer: $l.layer, pack: $p.id, pack_version: $p.version, rule: .id, effect: $applied,
+        mode: (if has("mode") then .mode else ($p.mode // "enforce") end),
         unknown: ($r == null), message: (.message // null)}] as $hits
-    | (if any($hits[]; .effect == "deny") then "deny"
-       elif any($hits[]; .effect == "warn") then "warn"
-       elif $hits != [] then "audit" else "none" end) as $decision
+    | [$hits[] | select(.mode == "enforce")] as $enforced
+    | (if any($enforced[]; .effect == "deny") then "deny"
+       elif any($enforced[]; .effect == "warn") then "warn"
+       elif $enforced != [] then "audit" else "none" end) as $decision
     | ($evs[0].tool_name | if type == "string" and test("\\A[A-Za-z0-9_.:-]{1,128}\\z") then . else "other" end) as $tool
     | (pk_fact("agent.is_subagent") | if . == [] then null else .[0] end) as $sub
     | (if $decision == "deny" then
-         [$hits[] | select(.effect == "deny")][0]
+         [$enforced[] | select(.effect == "deny")][0]
          | "D agent-guard: blocked by policy pack \(.pack) rule \(.rule) (\(.layer) layer)" + pk_suffix
        else empty end),
       (if $decision == "warn" then
-         ([$hits[] | select(.effect == "warn")
+         ([$enforced[] | select(.effect == "warn")
            | "agent-guard: policy pack \(.pack) rule \(.rule) (\(.layer) layer) warns" + pk_suffix] | join(" ")) as $w
          | "W " + $w, "J " + ($w | tojson | .[1:-1])
        else empty end),
       ($hits[] | "A " + ({schema: 1, time: ($time | tonumber), run_id: $run_id, host: $host, event: $event,
-                          tool: $tool, subagent: $sub, layer, pack, pack_version, rule, effect,
+                          tool: $tool, subagent: $sub, layer, pack, pack_version, rule, effect, mode,
                           unknown, decision: $decision} | tojson))
   end
 '

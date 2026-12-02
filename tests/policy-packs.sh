@@ -1,10 +1,10 @@
 #!/usr/bin/env sh
 # Policy packs (#744), Phase 1: the PreToolUse engine with deny, warn and audit,
-# tool classifiers, and the organization and personal layers, on Claude (with
-# and without the JSON block reply) and Codex. The organization layer is read
-# from a fixed root-owned path, so its cases run a copy of the plugin whose
-# path, owner and timer constants are rewritten; the unmodified CLI is checked
-# to read no variable that would move either layer.
+# count mode, tool classifiers, and the organization and personal layers, on
+# Claude (with and without the JSON block reply) and Codex. The organization
+# layer is read from a fixed root-owned path, so its cases run a copy of the
+# plugin whose path, owner and timer constants are rewritten; the unmodified
+# CLI is checked to read no variable that would move either layer.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 GUARD=${AGENT_GUARD_TEST_BIN:-"$ROOT/plugins/agent-guard/bin/agent-guard"}
@@ -277,6 +277,77 @@ hook claude "$BASH_LS"
 check 'a dangling pack link counts as installed and stops the call' '[ "$status" -eq 2 ] && err_has "policy packs could not be used"'
 clear_packs
 
+# --- Count mode: evaluated and recorded, never applied ---------------------------
+# A rule or a whole pack in count mode is evaluated as usual and recorded with
+# the effect it would have had; the call goes on as if the rule did not exist.
+clear_packs
+# records JQ_FILTER: the audit file holds records and the filter holds for them.
+records() { [ -f "$AUDIT" ] && jq -se "$1" "$AUDIT" >/dev/null; }
+pack count.json "$(printf '%s' "$DEMO" | jq -c '.mode = "count"')"
+for host in claude claude-ai codex; do
+  case $host in claude-ai) h=claude; set -- "$AI" ;; *) h=$host; set -- ;; esac
+  rm -f "$AUDIT"
+  hook "$h" "$PUBLISH_SUB" "$@"
+  check "$host: a count pack lets a call its deny rule matches pass with no output" '[ "$status" -eq 0 ] && quiet'
+  check "$host: the count pack records each rule with the effect it would have had" \
+    'records "map([.rule, .effect, .mode, .decision]) == [[\"no-subagent-publish\",\"deny\",\"count\",\"none\"],[\"publish-notice\",\"warn\",\"count\",\"none\"]]"'
+done
+set --
+rm -f "$AUDIT"
+hook codex "$PUBLISH"
+check 'count: an unknown fact records the on_unknown outcome (here the rule effect) as unknown' \
+  '[ "$status" -eq 0 ] && quiet && records "map(select(.rule == \"no-subagent-publish\")) | length == 1 and .[0].effect == \"deny\" and .[0].unknown == true and .[0].mode == \"count\""'
+pack count.json "$(printf '%s' "$DEMO" | jq -c '.mode = "count" | .rules[0].on_unknown = "skip"')"
+rm -f "$AUDIT"
+hook codex "$PUBLISH"
+check 'count: on_unknown skip records nothing for that rule' \
+  '[ "$status" -eq 0 ] && quiet && records "map(.rule) == [\"publish-notice\",\"publish-audit\"] and all(.[]; .mode == \"count\")"'
+rm -f "$AUDIT"
+hook claude "$PUBLISH_SUB" "$AI" AGENT_GUARD_LOG_MODE=off
+check 'count: with AGENT_GUARD_LOG_MODE=off nothing is written and the call passes' '[ "$status" -eq 0 ] && quiet && [ ! -e "$AUDIT" ]'
+
+# A rule's own mode wins over its pack's, both ways.
+pack count.json "$(printf '%s' "$DEMO" | jq -c '.mode = "count" | .rules[0].mode = "enforce"')"
+rm -f "$AUDIT"
+hook claude "$PUBLISH_SUB" "$AI"
+check 'count: a rule set to enforce in a count pack is enforced' \
+  '[ "$status" -eq 2 ] && err_has "policy pack demo rule no-subagent-publish (personal layer)" && records "map([.rule, .mode, .decision]) == [[\"no-subagent-publish\",\"enforce\",\"deny\"],[\"publish-notice\",\"count\",\"deny\"]]"'
+pack count.json "$(printf '%s' "$DEMO" | jq -c '.rules[0].mode = "count"')"
+rm -f "$AUDIT"
+hook claude "$PUBLISH_SUB" "$AI"
+check 'count: a count rule in an enforced pack is counted, and the warning names only the enforced rule' \
+  '[ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && out_has "rule publish-notice (personal layer) warns" && ! out_has "no-subagent-publish" && records "map([.rule, .effect, .mode, .decision]) == [[\"no-subagent-publish\",\"deny\",\"count\",\"warn\"],[\"publish-notice\",\"warn\",\"enforce\",\"warn\"]]"'
+pack count.json "$(printf '%s' "$DEMO" | jq -c '.rules[0].mode = "count" | .rules[1].effect = "warn" | .rules[1].mode = "count" | .rules += [{"id":"enforced-warn","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"warn","message":"enforced"}]')"
+hook codex "$PUBLISH_SUB"
+check 'count: a count warning beside an enforced one is not shown' \
+  '[ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && out_has "rule enforced-warn (personal layer) warns: enforced" && ! out_has "publish-notice" && ! out_has "no-subagent-publish"'
+
+# A count rule never turns an enforced deny or an existing block into a pass.
+pack count.json "$(printf '%s' "$DEMO" | jq -c '.mode = "count"')"
+pack deny.json '{"id":"deny","version":1,"rules":[{"id":"no-publish","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"deny"}]}'
+rm -f "$AUDIT"
+hook codex "$PUBLISH_SUB"
+check 'count: an enforced deny in another pack still blocks, and the count records carry its decision' \
+  '[ "$status" -eq 2 ] && err_has "policy pack deny rule no-publish (personal layer)" && ! err_has "no-subagent-publish" && records "map(select(.mode == \"count\")) | length == 2 and all(.[]; .decision == \"deny\")"'
+rm -f "$PERSONAL/deny.json"
+pack count.json '{"id":"count","version":1,"mode":"count","rules":[{"id":"bash","events":["PreToolUse"],"when":{"tool_name":"^Bash$"},"effect":"deny"}]}'
+for host in claude codex; do
+  hook "$host" "$(call Bash "{\"command\":\"echo AGENT_GUARD_TEST_SECRET\"}")"
+  check "$host: a count deny does not lift the existing secret block" '[ "$status" -eq 2 ] && err_has "secret" && ! err_has "policy pack"'
+done
+
+# mode takes only enforce or count, on a pack or a rule.
+for bad_mode in '"COUNT"' 'null' 'true' '"dry-run"'; do
+  invalid "pack mode $bad_mode" "{\"id\":\"a\",\"version\":1,\"mode\":$bad_mode,\"rules\":[{\"id\":\"r\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"x\"},\"effect\":\"deny\"}]}" 'mode must be enforce or count'
+  invalid "rule mode $bad_mode" "{\"id\":\"a\",\"version\":1,\"rules\":[{\"id\":\"r\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"x\"},\"effect\":\"deny\",\"mode\":$bad_mode}]}" 'rule r: mode must be enforce or count'
+done
+clear_packs
+pack count.json "$(printf '%s' "$DEMO" | jq -c '.mode = "count"')"
+chmod 620 "$PERSONAL/count.json"
+hook claude "$BASH_LS"
+check 'count: a count pack that fails its layer checks still stops the call' \
+  '[ "$status" -eq 2 ] && err_has "personal pack count.json or its directory is writable by group or others"'
+clear_packs
 # --- Personal layer trust checks ---------------------------------------------------
 pack demo.json "$DEMO"
 chmod 620 "$PERSONAL/demo.json"
@@ -407,6 +478,32 @@ pack mine.json '{"id":"mine","version":1,"rules":[{"id":"mine-audit","events":["
 BIN=$BIN hook codex "$PUBLISH_SUB"
 check 'an organization deny is not lifted by a personal pack' \
   '[ "$status" -eq 2 ] && err_has "policy pack org-base rule org-deny-sub (organization layer)"'
+rm -f "$PERSONAL/mine.json"
+# Organization count mode: a personal pack can neither lift nor change it, and
+# a personal count rule never weakens an organization deny.
+SHARE=$(call mcp__example__share '{"doc":"draft"}')
+org_pack count.json '{"id":"org-count","version":1,"mode":"count","rules":[{"id":"share","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__share$"},"effect":"deny"}]}'
+rm -f "$AUDIT"
+BIN=$BIN hook codex "$SHARE"
+check 'organization: a count pack lets the call pass and records the deny it would have made' \
+  '[ "$status" -eq 0 ] && quiet && records "length == 1 and .[0].layer == \"organization\" and .[0].effect == \"deny\" and .[0].mode == \"count\" and .[0].decision == \"none\""'
+pack mine.json '{"id":"org-count","version":1,"mode":"enforce","rules":[{"id":"share","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__share$"},"effect":"audit","mode":"enforce"}]}'
+rm -f "$AUDIT"
+BIN=$BIN hook claude "$SHARE" "$AI"
+check 'organization: a personal pack with the same pack and rule ids does not enforce the organization count rule' \
+  '[ "$status" -eq 0 ] && quiet && records "map([.layer, .effect, .mode, .decision]) == [[\"organization\",\"deny\",\"count\",\"audit\"],[\"personal\",\"audit\",\"enforce\",\"audit\"]]"'
+pack mine.json '{"id":"org-count","version":1,"rules":[{"id":"share","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__share$"},"effect":"deny","message":"personal"}]}'
+rm -f "$AUDIT"
+BIN=$BIN hook claude "$SHARE"
+check 'organization: under a personal deny the organization count rule is still recorded as count' \
+  '[ "$status" -eq 2 ] && err_has "(personal layer): personal" && records "map(select(.layer == \"organization\")) | length == 1 and .[0].mode == \"count\" and .[0].decision == \"deny\""'
+rm -f "$ORG/count.json"
+pack mine.json '{"id":"mine","version":1,"mode":"count","rules":[{"id":"mine-count","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"audit"}]}'
+for host in claude codex; do
+  BIN=$BIN hook "$host" "$PUBLISH_SUB"
+  check "$host: a personal count rule does not weaken an organization deny" \
+    '[ "$status" -eq 2 ] && err_has "policy pack org-base rule org-deny-sub (organization layer)"'
+done
 rm -f "$PERSONAL/mine.json"
 chmod 775 "$ORG"
 BIN=$BIN hook claude "$READ_TOOL"

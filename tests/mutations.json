@@ -5033,7 +5033,7 @@
   {
     "id": "policy-pack-deny-loses",
     "rule": "policy packs: a deny wins over every other effect",
-    "old": "    | (if any($hits[]; .effect == \"deny\") then \"deny\"",
+    "old": "    | (if any($enforced[]; .effect == \"deny\") then \"deny\"",
     "new": "    | (if false then \"deny\"",
     "tests": [
       "tests/policy-packs.sh"
@@ -5542,6 +5542,51 @@
     "new": "      tool_patch=$(tool_patch_text \"$1\")\n",
     "tests": [
       "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-count-enforced",
+    "rule": "policy packs: a rule in count mode never enters the decision",
+    "old": "    | [$hits[] | select(.mode == \"enforce\")] as $enforced",
+    "new": "    | $hits as $enforced",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-count-pack-mode-ignored",
+    "rule": "policy packs: a pack in count mode counts the rules that set no mode",
+    "old": "        mode: (if has(\"mode\") then .mode else ($p.mode // \"enforce\") end),",
+    "new": "        mode: (if has(\"mode\") then .mode else \"enforce\" end),",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-count-pack-wins",
+    "rule": "policy packs: a rule's own mode wins over its pack's",
+    "old": "        mode: (if has(\"mode\") then .mode else ($p.mode // \"enforce\") end),",
+    "new": "        mode: ($p.mode // .mode // \"enforce\"),",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-count-unmarked",
+    "rule": "policy packs: an audit record says whether the rule was counted",
+    "old": "tool: $tool, subagent: $sub, layer, pack, pack_version, rule, effect, mode,",
+    "new": "tool: $tool, subagent: $sub, layer, pack, pack_version, rule, effect,",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-mode-unchecked",
+    "rule": "policy packs: mode is enforce or count, nothing else",
+    "old": "def pk_mode: . == \"enforce\" or . == \"count\";",
+    "new": "def pk_mode: true;",
+    "tests": [
+      "tests/policy-packs.sh"
     ]
   }
 ]

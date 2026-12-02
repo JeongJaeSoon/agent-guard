@@ -3782,9 +3782,9 @@ else
   sed 's/^/  stdout: /' "$cbr_dir/v.out"; sed 's/^/  stderr: /' "$cbr_dir/v.err"
 fi
 
-# About 90 hook runs. Partition 1, not 3: partition 3 is near the 25-minute
+# About 120 hook runs. Partition 1, not 3: partition 3 is near the 25-minute
 # macOS limit (see CONTRIBUTING.md#test-partitions).
-run_expect 0 "policy packs deny, warn and audit on both hosts from the organization and personal layers, stop a call when a pack cannot be used, and keep the native core from answering while one is installed" \
+run_expect 0 "policy packs deny, warn, audit and count on both hosts from the organization and personal layers, stop a call when a pack cannot be used, and keep the native core from answering while one is installed" \
   sh "$ROOT/tests/policy-packs.sh"
 
 fi # end of shard 1

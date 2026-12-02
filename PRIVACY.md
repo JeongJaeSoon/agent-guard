@@ -76,7 +76,8 @@ holds `policy-audit.jsonl` (and, past 1 MiB, the previous `policy-audit.jsonl.1`
 one line per pack rule that applied to a tool call, with the time, the `run_id`,
 the host, the event, the tool name (`other` when it holds characters outside
 `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-`), whether a subagent made the call,
-the layer, the pack id and version, the rule id, the effect and the decision.
+the layer, the pack id and version, the rule id, the effect, whether the rule
+was enforced or only counted, and the decision.
 It never holds tool input or a value. `agent-guard logs export` does not include
 it, and nothing is written to it with `AGENT_GUARD_LOG_MODE=off`.
 

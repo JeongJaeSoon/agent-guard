@@ -750,12 +750,14 @@ A directory may hold at most 32 packs; more stops the call.
   are unique within a layer, rule ids within a pack.
 - `version` is the pack's own revision, a positive integer. It is recorded
   with each audit record.
+- `mode` is `enforce` (the default) or `count`; see
+  [Count mode](#count-mode).
 - `classifiers` maps `tool.kind=<name>` to a list of conditions; a tool is of
   that kind when any of them holds. A classifier cannot test `tool.kind`.
 - `rules` lists 1 to 128 rules. A rule has `id`, `events`, `when` and
   `effect`, and may have `message` (up to 200 characters, no control
-  characters), `on_unknown` and `description`. `events` lists `PreToolUse`
-  or `PostToolUse`; a `deny`, `warn` or `audit` rule lists only
+  characters), `on_unknown`, `mode` and `description`. `events` lists
+  `PreToolUse` or `PostToolUse`; a `deny`, `warn` or `audit` rule lists only
   `PreToolUse`.
 - `params` holds values a pack shares between rules, such as an
   organization's own ids, so the rest of the pack can be shared as it is.
@@ -804,8 +806,8 @@ cannot be read leads to the stricter outcome.
 | `audit` | `PreToolUse` | The call goes on and is recorded |
 | `mask`, `show`, `pass-by-ref` | reserved | Accepted and skipped: default masking applies. `sinks` and `ttl` are accepted on `pass-by-ref` only |
 
-Rules from both layers are evaluated together and the strictest effect wins:
-`deny`, then `warn`, then `audit`. A personal pack can add to the
+Rules from both layers are evaluated together and the strictest effect of an
+enforced rule wins: `deny`, then `warn`, then `audit`. A personal pack can add to the
 organization's rules but cannot lift an organization `deny`. The packs are
 evaluated before the existing checks (secret scans, protected paths, deny
 patterns): a pack `deny` refuses the call at once, and after a `warn` or
@@ -824,6 +826,56 @@ in the plugin's `PreToolUse` matcher (file, search, shell, web, delegation and
 tools. A rule about any other tool name never applies. A subagent's tool calls
 and the delegation call (`Agent`, or `Task` on older hosts) go through the
 same rules.
+
+### Count mode
+
+To try a rule before it takes effect, like a web application firewall rule
+in count mode, set `"mode": "count"` on the rule, or on the pack for every
+rule in it:
+
+```json
+{
+  "id": "publish-guard",
+  "version": 2,
+  "mode": "count",
+  "rules": [
+    {
+      "id": "no-publish",
+      "events": ["PreToolUse"],
+      "when": { "tool_name": "^mcp__example__publish$" },
+      "effect": "deny"
+    },
+    {
+      "id": "no-subagent-publish",
+      "events": ["PreToolUse"],
+      "when": { "all": [
+        { "tool_name": "^mcp__example__publish$" },
+        { "fact": "agent.is_subagent", "eq": true }
+      ] },
+      "effect": "deny",
+      "mode": "enforce"
+    }
+  ]
+}
+```
+
+- `mode` is `enforce` or `count`; any other value, `null` included, makes the
+  pack invalid. A rule's own `mode` wins over its pack's, so here
+  `no-publish` is counted and `no-subagent-publish` is enforced. Without
+  either, a rule is enforced.
+- A counted rule is evaluated as usual, `on_unknown` included, and the effect
+  it would have applied is recorded in the [audit records](#audit-records)
+  with `"mode":"count"`. Nothing else happens: the call goes on as if the
+  rule were not there, with no block and no warning, and the rule takes no
+  part in the call's `decision`.
+- `mode` belongs to the pack that holds the rule. A pack in one layer cannot
+  change another pack's mode, even with the same pack and rule ids, so a
+  personal pack can neither enforce nor lift an organization pack in count
+  mode, and a personal count rule leaves an organization `deny` as it is.
+- Count mode does not relax the checks below: a counted pack that cannot be
+  used still refuses every call.
+- With `AGENT_GUARD_LOG_MODE=off` nothing is recorded, so a counted rule
+  leaves no trace.
 
 ### A pack that cannot be used
 
@@ -869,12 +921,15 @@ the previous one; one hook at a time moves it, and the others keep appending.
 A file that cannot be moved stops taking records at 2 MiB.
 
 ```json
-{"schema":1,"time":1796000000,"run_id":"1796000000-Ab3dE6","host":"claude","event":"PreToolUse","tool":"mcp__example__publish","subagent":true,"layer":"personal","pack":"publish-guard","pack_version":1,"rule":"no-subagent-publish","effect":"deny","unknown":false,"decision":"deny"}
+{"schema":1,"time":1796000000,"run_id":"1796000000-Ab3dE6","host":"claude","event":"PreToolUse","tool":"mcp__example__publish","subagent":true,"layer":"personal","pack":"publish-guard","pack_version":1,"rule":"no-subagent-publish","effect":"deny","mode":"enforce","unknown":false,"decision":"deny"}
+{"schema":1,"time":1796000000,"run_id":"1796000000-Ab3dE6","host":"claude","event":"PreToolUse","tool":"mcp__example__publish","subagent":true,"layer":"personal","pack":"publish-guard","pack_version":2,"rule":"no-publish","effect":"deny","mode":"count","unknown":false,"decision":"deny"}
 ```
 
-`effect` is what the rule applied, `decision` what the packs decided for the
-call, and `unknown` whether the rule's condition could not be read. A tool
-name outside `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-` is recorded as
+`effect` is what the rule applied, or for a counted rule what it would have
+applied; `mode` is `enforce` or `count`; `decision` is what the enforced rules
+decided for the call (`deny`, `warn`, `audit`, or `none` when only counted
+rules applied); and `unknown` says whether the rule's condition could not be
+read. A tool name outside `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-` is recorded as
 `other`. No tool input or value is recorded. With
 `AGENT_GUARD_LOG_MODE=off` nothing is written; deny and warn still apply.
 `agent-guard logs export` does not include these records.
