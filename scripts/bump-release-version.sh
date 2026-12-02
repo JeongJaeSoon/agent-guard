@@ -11,15 +11,17 @@ case $v in
 esac
 [ -n "$v" ] || { echo "release version must be X.Y.Z (got: $1)" >&2; exit 2; }
 CDPATH= cd -- "$(dirname -- "$0")/.."
-tmp=$(mktemp) || exit 2
-trap 'rm -f "$tmp"' EXIT
-# rewrite FILE COMMAND...: replace FILE with what COMMAND prints for it,
-# keeping the file's mode and touching no other path.
+new=
+trap 'rm -f "$new"' EXIT
+# rewrite FILE COMMAND...: replace FILE with what COMMAND prints for it, by a
+# rename from a new file beside it that has FILE's mode.
 rewrite() {
   f=$1
   shift
-  "$@" "$f" >"$tmp"
-  cat "$tmp" >"$f"
+  new=$(mktemp "$f.XXXXXX")
+  cp -p "$f" "$new"
+  "$@" "$f" >"$new"
+  mv -f "$new" "$f"
 }
 for f in plugins/agent-guard/.claude-plugin/plugin.json plugins/agent-guard/.codex-plugin/plugin.json; do
   rewrite "$f" jq --arg v "$v" '.version=$v'
