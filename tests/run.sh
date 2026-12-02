@@ -152,6 +152,21 @@ case ${AGENT_GUARD_TEST_SHARD:-} in
     exit 2
     ;;
 esac
+# Partition 4 can also run as AGENT_GUARD_TEST_PART 1-3 (the native redactor CI
+# jobs); unset runs every part. A part is a set of self-contained groups.
+case ${AGENT_GUARD_TEST_PART:-} in
+  '') ;;
+  1|2|3)
+    if [ "${AGENT_GUARD_TEST_SHARD:-}" != 4 ]; then
+      say "AGENT_GUARD_TEST_PART requires AGENT_GUARD_TEST_SHARD=4" >&2
+      exit 2
+    fi
+    ;;
+  *)
+    say "AGENT_GUARD_TEST_PART must be unset, 1, 2, or 3, got: $AGENT_GUARD_TEST_PART" >&2
+    exit 2
+    ;;
+esac
 case ${AGENT_GUARD_TEST_NAVIGATION_HOST:-} in
   '') ;;
   claude|codex)
@@ -168,6 +183,10 @@ esac
 
 in_shard() {
   [ -z "${AGENT_GUARD_TEST_SHARD:-}" ] || [ "$AGENT_GUARD_TEST_SHARD" = "$1" ]
+}
+
+in_part() {
+  [ -z "${AGENT_GUARD_TEST_PART:-}" ] || [ "$AGENT_GUARD_TEST_PART" = "$1" ]
 }
 
 in_navigation_host() {
@@ -6525,13 +6544,20 @@ fi
 fi # end of shard 5
 
 if in_shard 4; then
+if in_part 3; then
 run_expect 0 "scanner report validation stays fail-closed" sh "$ROOT/tests/scanner-report.sh"
+fi
+if in_part 1; then
 run_expect 0 "a hook field reader reads from a private file, and one that did not finish follows the policy" \
   sh "$ROOT/tests/hook-extract-unit.sh"
+fi
+if in_part 3; then
 # Linux only, and about 2 minutes there: every forked process of 34 hook calls
-# is killed in turn. This partition runs alone on Linux and has room.
+# is killed in turn.
 run_expect 0 "no killed process of a hook call lets it through unchecked, for Claude and Codex" \
   sh "$ROOT/tests/hook-extract-signal.sh"
+fi
+if in_part 1; then
 SYMLINK_REPO="$TMP_ROOT/symlink-repo"
 mkdir -p "$SYMLINK_REPO"
 (
@@ -8669,6 +8695,11 @@ else
   not_ok "scan-path reports unavailable when gitleaks is missing (expected 3, got $status)"
 fi
 
+fi # end of part 1, first span
+# The scanner groups below are self-contained suites; parts 2 (the readiness
+# cache, over 9 minutes alone) and 3 split them so the native redactor jobs stay
+# well under their time limit.
+if in_part 3; then
 run_expect 0 "direct scan dependency statuses and recovery" \
   "$REAL_SH" "$ROOT/tests/direct-scan-status.sh"
 run_expect 0 "regular and linked executable paths select the same payload" \
@@ -8683,9 +8714,13 @@ run_expect 0 "completed scanner probes retain their status after parent scheduli
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-completion.sh"
 run_expect 0 "unreaped completed scanner probes retain their exit status" \
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-zombie.sh"
+fi # end of part 3, first span
+if in_part 2; then
 run_expect 0 "gitleaks readiness cache reuses only a fresh verdict for the same binary" \
   env AGENT_GUARD_TEST_REAL_GITLEAKS="$REAL_GITLEAKS" \
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-cache.sh"
+fi # end of part 2
+if in_part 3; then
 run_expect 0 "gitleaks clean-verdict cache skips only an identical clean scan (#407)" \
   "$REAL_SH" "$ROOT/tests/gitleaks-clean-cache.sh"
 run_expect 0 "scan input comes from a private file and a scan killed by a signal runs once more" \
@@ -8699,6 +8734,8 @@ run_expect 0 "the opt-in warm-helper client gets every scan only when enabled, a
   "$REAL_SH" "$ROOT/tests/gitleaks-helper-routing.sh"
 run_expect 0 "setup and manifest hook outcome contracts" \
   "$REAL_SH" "$ROOT/tests/hook-outcome-contract.sh"
+fi # end of part 3, second span
+if in_part 1; then
 
 # Reuse NO_GITLEAKS_BIN: jq must remain reachable so setup can report jq ok
 # while gitleaks is missing.
@@ -17913,6 +17950,7 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
+fi # end of part 1, second span
 fi # end of shard 4
 
 say "passed: $pass"

@@ -568,7 +568,13 @@ for gated in native-redaction legacy-tools; do
   wf="$ROOT/.github/workflows/$gated.yml"
   grep -Fq "sh .github/scripts/reuse-tested-tree.sh $gated.yml >> \"\$GITHUB_OUTPUT\"" "$wf" || fail "$gated reads its own tested-tree evidence"
 done
-[ "$(grep -c "needs.evidence.outputs.reuse != 'true'" "$ROOT/.github/workflows/native-redaction.yml")" -eq 1 ] || fail 'only the native contracts job is reused'
+[ "$(grep -c "needs.evidence.outputs.reuse != 'true'" "$ROOT/.github/workflows/native-redaction.yml")" -eq 2 ] || fail 'only the native contracts and scanner partition jobs are reused'
+# Partition 4 runs as parts 1-3: part 1 in the contracts job, the others in the
+# scanner partition matrix, so no part is left out of the workflow.
+run_parts=$(sed -n 's/^if in_part \([0-9]*\); then$/\1/p' "$ROOT/tests/run.sh" | sort -u | tr '\n' ' ')
+[ "$run_parts" = '1 2 3 ' ] || fail "run.sh parts: $run_parts"
+grep -Fxq "          AGENT_GUARD_TEST_PART: '1'" "$ROOT/.github/workflows/native-redaction.yml" || fail 'the contracts job runs part 1'
+grep -Fxq '        part: [2, 3]' "$ROOT/.github/workflows/native-redaction.yml" || fail 'the scanner partition matrix runs parts 2 and 3'
 [ "$(grep -c "needs.evidence.outputs.reuse != 'true'" "$ROOT/.github/workflows/legacy-tools.yml")" -eq 3 ] || fail 'every legacy job is reused'
 # The release PR and the native core test after a bump run the same script.
 grep -Fxq '        run: sh scripts/bump-release-version.sh "$RELEASE_VERSION"' "$ROOT/.github/workflows/release.yml" \
