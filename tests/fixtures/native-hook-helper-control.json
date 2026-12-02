@@ -1,0 +1,40 @@
+[
+ {
+  "name": "helper-unlisted-finding",
+  "env": {
+   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
+  },
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{TOKEN}}"
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ]
+ }
+]
