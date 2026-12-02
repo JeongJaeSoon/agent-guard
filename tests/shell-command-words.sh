@@ -92,6 +92,8 @@ case_run 2 "a comment after ) with an apostrophe" \
 # search pattern may be code the shell runs.
 case_run 2 "a search pattern after unusual quoting stays in the scan (1)" \
   "echo \$'\\'' ' ; grep -c ' ;cat .env;echo ' x ' #'"
+case_run 2 "a search pattern with a backquote before unusual quoting stays in the scan" \
+  "grep -c '\`' x ; echo \$'\\'' ' ; grep -c ' ;cat .env;echo ' x ' #'"
 case_run 2 "a search pattern after unusual quoting stays in the scan (2)" \
   "echo \$'a\\'b' ' ; grep -c ' ;cat .env;echo ' x ' #'"
 case_run 2 "a search pattern after unusual quoting stays in the scan (3)" \
@@ -132,6 +134,7 @@ case_run 0 "env template after a quoted assignment" "X='a b' cat .env.example"
 # The same search pattern without that quoting stays exempt, and the quoting
 # alone blocks nothing.
 case_run 0 "a search pattern naming a protected file stays exempt" "grep -c ' ;cat .env;echo ' x"
+case_run 0 "a search pattern with a backquote stays exempt" "grep -c '\` ;cat .env;echo ' x"
 case_run 0 "unusual quoting alone" "echo \$'it\\'s' \"\${x:-\"a b\"}\""
 done
 
