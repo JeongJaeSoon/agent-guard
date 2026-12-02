@@ -2211,44 +2211,6 @@ GITLEAKS_CLEAN_CACHE_CHECKER_FORMAT=1
 GITLEAKS_CLEAN_CACHE_FILE=
 GITLEAKS_CLEAN_CACHE_CONFIG_SUM=
 
-# $1 is the scanned text, fed as printf '%s\n'. Sets GITLEAKS_CLEAN_CACHE_FILE
-# and GITLEAKS_CLEAN_CACHE_CONFIG_SUM, or fails when the scan must not be cached.
-gitleaks_clean_cache_key() {
-  GITLEAKS_CLEAN_CACHE_FILE=
-  GITLEAKS_CLEAN_CACHE_CONFIG_SUM=
-  [ "${AGENT_GUARD_SCAN_CACHE:-on}" = on ] || return 1
-  state_cache_ready || return 1
-  # The probe cache's identity of a native executable; a script shim has none.
-  [ -n "$GITLEAKS_PROBE_CACHE_KEY" ] && [ "$GITLEAKS_PROBE_STATE" = ready ] \
-    && [ -n "$GITLEAKS_READY_BIN" ] || return 1
-  case "$GITLEAKS_PROBE_CACHE_KEY" in *" $GITLEAKS_READY_BIN") ;; *) return 1 ;; esac
-  case "$GITLEAKS_PROBE_VERSION" in ''|*[!0-9.]*) return 1 ;; esac
-  # The scan this verdict stands for runs where no ignore file is.
-  gitleaks_hook_scan_dir || return 1
-  [ -f "$GITLEAKS_CONFIG" ] || return 1
-  gitleaks_clean_cache_hasher || return 1
-  # Length-prefixed fields; the scanned bytes come last, exactly as fed. The
-  # shell builds the key text and writes it itself: a forked writer that died
-  # part way would leave the key of a shorter text.
-  ag_glc_text="agent-guard gitleaks clean $GITLEAKS_CLEAN_CACHE_FORMAT
-"
-  for ag_glc_field in "$VERSION" "$GITLEAKS_STDIN_SCAN_FLAGS" \
-      "$GITLEAKS_PROBE_CACHE_KEY" "$GITLEAKS_PROBE_VERSION" \
-      "${GITLEAKS_CONFIG+set}:${GITLEAKS_CONFIG:-}" \
-      "${GITLEAKS_CONFIG_TOML+set}:${GITLEAKS_CONFIG_TOML:-}"; do
-    ag_glc_text="$ag_glc_text${#ag_glc_field}:$ag_glc_field
-"
-  done
-  # The text ends in a newline, as it always has, so stored keys still match.
-  ag_glc_sums=$(private_input "$ag_glc_text$1
-" gitleaks_clean_cache_hash - "$GITLEAKS_CONFIG" /dev/null 2>/dev/null) \
-    || return 1
-  ag_glc_text=
-  gitleaks_clean_cache_sums "$ag_glc_sums" 3 || return 1
-  GITLEAKS_CLEAN_CACHE_FILE="$AG_STATE_DIR/gitleaks-clean/$ag_glc_sum1"
-  GITLEAKS_CLEAN_CACHE_CONFIG_SUM=$ag_glc_sum2
-}
-
 # A digest from a tool someone else controls could turn any text into a hit,
 # and no check of its output can rule that out. So the hash tool is never
 # taken from PATH: only a fixed system path, not a symlink, in a directory that
@@ -8982,101 +8944,6 @@ def pk_suffix: (if .message then ": " + .message else "" end)
   end
 '
 
-deny_read_mode_notice() {
-  case $1 in
-    mask)
-      case "${AGENT_GUARD_HOOK_HOST:-claude}" in
-        codex) info "$PROGRAM: for a masked view, read the protected file alone with \`cat <path>\`" ;;
-        *) info "$PROGRAM: for a masked view, read the protected file alone with the read tool or \`cat <path>\`" ;;
-      esac
-      ;;
-    invalid) info "$PROGRAM: AGENT_GUARD_DENY_READ_MODE must be block or mask; no masked view" ;;
-  esac
-}
-
-# PostToolUse output guard. Applies, in one rewrite: secret-literal redaction
-# (AGENT_GUARD_OUTPUT_REDACT, on by default) and PII masking
-# (AGENT_GUARD_PII_HOOK_MODE=mask). Both transform the same tool_response and are
-# emitted as a single updatedToolOutput, so they compose instead of racing for
-# the one rewrite slot. PostToolUse cannot retract a completed tool result with
-# exit status alone, so mandatory masking has a dependency-independent,
-# shape-preserving fallback and emits one host-valid replacement.
-# $2 is the tool name the caller read from $1 with $JV_TOOL; there is no
-# fallback read, because the only caller has it and re-reading costs a jq run
-# on large outputs.
-redact_tool_output() {
-  input=$1
-  REDACT_OUTPUT_EMITTED=0
-  # Validate the skip set here too: the masker reads it inside $( ), where a
-  # die would only leave the response unmasked.
-  pii_hook_mode
-  pii_skip_set
-  secrets_on=0; pii_on=0
-  output_redact_enabled && secrets_on=1
-  [ "$PII_HOOK_MODE" = mask ] && pii_on=1
-  [ "$secrets_on" -eq 1 ] || [ "$pii_on" -eq 1 ] || { hook_input_file_release; return 0; }
-  # The backstops let the input file go; the output reads below use it again.
-  [ -n "$HOOK_INPUT_FILE" ] || hook_input_file_write
-  redact_figma_tool=0
-  if is_figma_mcp_tool "$2"; then
-    redact_figma_tool=1
-  fi
-  ag_known_value_base=
-  if [ "$secrets_on" -eq 1 ] && known_value_redact_enabled; then
-    ag_known_value_base=$(hook_input_run jq -r '.cwd // empty' 2>/dev/null) \
-      || ag_known_value_base=
-  fi
-
-  resp=
-  if ! resp=$(hook_input_run jq -c '.tool_response // empty' 2>/dev/null); then
-    hook_input_file_release
-    resp=
-    if recover_post_tool_validation_failure "$input"; then
-      REDACT_OUTPUT_EMITTED=1
-      return 0
-    fi
-    block_failed_output_rewrite
-  fi
-  hook_input_file_release
-  case "$resp" in
-    ''|null) return 0 ;;
-  esac
-
-  # A quote-free JSON value is ASCII and has no string or binary payload. Its
-  # character count is its byte count. Above the existing cap it must take the
-  # conservative path anyway; do so before another large copy and NUL walk.
-  # The same validated fallback and failure recovery remain authoritative.
-  #
-  # Only quote-free oversized JSON enters this scope. Such a value has no
-  # strings or binary payload and is ASCII; byte and character semantics agree.
-  # Older macOS shells otherwise spend substantial CPU expanding these large
-  # ASCII variables in a multibyte locale. Assign in this shell, then restore
-  # the exact prior set/unset state. The temporary function-call environment
-  # alone did not resolve the measured older-shell regression.
-  if [ "$secrets_on" -eq 1 ]; then
-    case "$resp" in
-      *'"'*) ;;
-      *)
-        if [ "${#resp}" -gt "$OUTPUT_SCAN_MAX_BYTES" ]; then
-          ag_output_lc_all_set=${LC_ALL+x}
-          ag_output_lc_all_saved=${LC_ALL-}
-          LC_ALL=C
-          export LC_ALL
-          redact_tool_output_response conservative
-          ag_output_response_status=$?
-          if [ "$ag_output_lc_all_set" = x ]; then
-            LC_ALL=$ag_output_lc_all_saved
-          else
-            unset LC_ALL
-          fi
-          return "$ag_output_response_status"
-        fi
-        ;;
-    esac
-  fi
-  redact_tool_output_response
-}
-
 # --- PostToolUse: scan the path this tool call actually wrote ----------------
 # The working-tree backstop is git-shaped. `git diff` and `git ls-files --others
 # --exclude-standard` both skip ignored paths, and neither reaches past the
@@ -9601,25 +9468,6 @@ hook_stop() {
         "$PROGRAM: changed files could not be scanned before stop;"
       ;;
   esac
-}
-
-# Detection = gitleaks (rule-based) OR the streaming secret-ish KEY=value
-# assignment probe. The probe is what catches a pasted .env whose custom value
-# formats gitleaks has no rule for — the single most common prompt-leak shape.
-prompt_has_secretish_assignment() {
-  # Check each stage before consuming its output: a POSIX pipeline otherwise
-  # turns producer/detector failure into grep's ordinary no-match status.
-  # Framing ends with RS, so command substitution preserves its trailing LFs.
-  # A stage that fails is tried once more. On a stalled machine an awk can
-  # fail to start in the same call in which the scanner does not answer, and
-  # then this check is all that keeps a pasted value from the open policy.
-  for prompt_assignment_try in 1 2; do
-    prompt_assignment_framed=$(private_input "$1" frame_plaintext_leaf 2>/dev/null) || continue
-    prompt_assignment_result=$(private_input "$prompt_assignment_framed" secretish_env_values probe) || continue
-    [ -n "$prompt_assignment_result" ]
-    return
-  done
-  return 2
 }
 
 # --- hook-session-start: report degraded setup and shell-integration drift ----

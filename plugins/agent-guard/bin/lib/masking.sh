@@ -3531,6 +3531,18 @@ deny_read_mode() {
   esac
 }
 
+deny_read_mode_notice() {
+  case $1 in
+    mask)
+      case "${AGENT_GUARD_HOOK_HOST:-claude}" in
+        codex) info "$PROGRAM: for a masked view, read the protected file alone with \`cat <path>\`" ;;
+        *) info "$PROGRAM: for a masked view, read the protected file alone with the read tool or \`cat <path>\`" ;;
+      esac
+      ;;
+    invalid) info "$PROGRAM: AGENT_GUARD_DENY_READ_MODE must be block or mask; no masked view" ;;
+  esac
+}
+
 masked_view_scan() {
   ( scan_text_direct "masked view" "$1" ) >/dev/null 2>&1
 }
@@ -4016,6 +4028,89 @@ rewrite_out_conservatively() {
   rewrite_response_conservatively "$out"
   out=$SAFE_REWRITE
   conservative_done=1
+}
+
+# PostToolUse output guard. Applies, in one rewrite: secret-literal redaction
+# (AGENT_GUARD_OUTPUT_REDACT, on by default) and PII masking
+# (AGENT_GUARD_PII_HOOK_MODE=mask). Both transform the same tool_response and are
+# emitted as a single updatedToolOutput, so they compose instead of racing for
+# the one rewrite slot. PostToolUse cannot retract a completed tool result with
+# exit status alone, so mandatory masking has a dependency-independent,
+# shape-preserving fallback and emits one host-valid replacement.
+# $2 is the tool name the caller read from $1 with $JV_TOOL; there is no
+# fallback read, because the only caller has it and re-reading costs a jq run
+# on large outputs.
+redact_tool_output() {
+  input=$1
+  REDACT_OUTPUT_EMITTED=0
+  # Validate the skip set here too: the masker reads it inside $( ), where a
+  # die would only leave the response unmasked.
+  pii_hook_mode
+  pii_skip_set
+  secrets_on=0; pii_on=0
+  output_redact_enabled && secrets_on=1
+  [ "$PII_HOOK_MODE" = mask ] && pii_on=1
+  [ "$secrets_on" -eq 1 ] || [ "$pii_on" -eq 1 ] || { hook_input_file_release; return 0; }
+  # The backstops let the input file go; the output reads below use it again.
+  [ -n "$HOOK_INPUT_FILE" ] || hook_input_file_write
+  redact_figma_tool=0
+  if is_figma_mcp_tool "$2"; then
+    redact_figma_tool=1
+  fi
+  ag_known_value_base=
+  if [ "$secrets_on" -eq 1 ] && known_value_redact_enabled; then
+    ag_known_value_base=$(hook_input_run jq -r '.cwd // empty' 2>/dev/null) \
+      || ag_known_value_base=
+  fi
+
+  resp=
+  if ! resp=$(hook_input_run jq -c '.tool_response // empty' 2>/dev/null); then
+    hook_input_file_release
+    resp=
+    if recover_post_tool_validation_failure "$input"; then
+      REDACT_OUTPUT_EMITTED=1
+      return 0
+    fi
+    block_failed_output_rewrite
+  fi
+  hook_input_file_release
+  case "$resp" in
+    ''|null) return 0 ;;
+  esac
+
+  # A quote-free JSON value is ASCII and has no string or binary payload. Its
+  # character count is its byte count. Above the existing cap it must take the
+  # conservative path anyway; do so before another large copy and NUL walk.
+  # The same validated fallback and failure recovery remain authoritative.
+  #
+  # Only quote-free oversized JSON enters this scope. Such a value has no
+  # strings or binary payload and is ASCII; byte and character semantics agree.
+  # Older macOS shells otherwise spend substantial CPU expanding these large
+  # ASCII variables in a multibyte locale. Assign in this shell, then restore
+  # the exact prior set/unset state. The temporary function-call environment
+  # alone did not resolve the measured older-shell regression.
+  if [ "$secrets_on" -eq 1 ]; then
+    case "$resp" in
+      *'"'*) ;;
+      *)
+        if [ "${#resp}" -gt "$OUTPUT_SCAN_MAX_BYTES" ]; then
+          ag_output_lc_all_set=${LC_ALL+x}
+          ag_output_lc_all_saved=${LC_ALL-}
+          LC_ALL=C
+          export LC_ALL
+          redact_tool_output_response conservative
+          ag_output_response_status=$?
+          if [ "$ag_output_lc_all_set" = x ]; then
+            LC_ALL=$ag_output_lc_all_saved
+          else
+            unset LC_ALL
+          fi
+          return "$ag_output_response_status"
+        fi
+        ;;
+    esac
+  fi
+  redact_tool_output_response
 }
 
 # $1 = conservative when the caller found $resp quote-free and over the scan cap.

@@ -5993,6 +5993,7 @@
   {
     "id": "prompt-assign-frame-pipe",
     "rule": "prompt_has_secretish_assignment: the prompt is framed from a private file, never through a pipe whose writer could die unseen",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
     "old": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null) || continue\n",
     "new": "    prompt_assignment_framed=$(printf '%s' \"$1\" | frame_plaintext_leaf 2>/dev/null) || continue\n",
     "tests": [
@@ -6002,6 +6003,7 @@
   {
     "id": "prompt-assign-probe-pipe",
     "rule": "prompt_has_secretish_assignment: the framed prompt is probed from a private file, never through a pipe whose writer could die unseen",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
     "old": "    prompt_assignment_result=$(private_input \"$prompt_assignment_framed\" secretish_env_values probe) || continue\n",
     "new": "    prompt_assignment_result=$(printf '%s' \"$prompt_assignment_framed\" | secretish_env_values probe) || continue\n",
     "tests": [
@@ -6011,6 +6013,7 @@
   {
     "id": "prompt-assign-frame-unchecked",
     "rule": "prompt_has_secretish_assignment: a framing that could not run is never probed as an empty prompt",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
     "old": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null) || continue\n",
     "new": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null)\n",
     "tests": [
@@ -6020,6 +6023,7 @@
   {
     "id": "prompt-assign-probe-unchecked",
     "rule": "prompt_has_secretish_assignment: a probe that could not run is never no assignment",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
     "old": "    prompt_assignment_result=$(private_input \"$prompt_assignment_framed\" secretish_env_values probe) || continue\n",
     "new": "    prompt_assignment_result=$(private_input \"$prompt_assignment_framed\" secretish_env_values probe)\n",
     "tests": [
@@ -6038,6 +6042,7 @@
   {
     "id": "redact-tool-output-response-pipe",
     "rule": "redact_tool_output: the tool response is read from a private file",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
     "old": "  if ! resp=$(hook_input_run jq -c '.tool_response // empty' 2>/dev/null); then",
     "new": "  if ! resp=$(printf '%s' \"$input\" | jq -c '.tool_response // empty' 2>/dev/null); then",
     "tests": [
@@ -6047,6 +6052,7 @@
   {
     "id": "gitleaks-clean-key-pipe",
     "rule": "gitleaks_clean_cache_key: the key text is hashed from a private file, never through a pipe whose writer could die part way",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null) \\\n    || return 1\n",
     "new": "  ag_glc_sums=$(text_pipe \"$ag_glc_text$1\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null) \\\n    || return 1\n",
     "tests": [
@@ -6056,6 +6062,7 @@
   {
     "id": "gitleaks-clean-key-unchecked",
     "rule": "gitleaks_clean_cache_key: a key text that could not be hashed in full gives no key",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null) \\\n    || return 1\n",
     "new": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null)\n",
     "tests": [
@@ -6274,6 +6281,7 @@
   {
     "id": "post-tool-input-file-not-rewritten",
     "rule": "redact_tool_output: the hook input file is written again for the output reads after the backstops let it go",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
     "old": "  # The backstops let the input file go; the output reads below use it again.\n  [ -n \"$HOOK_INPUT_FILE\" ] || hook_input_file_write\n",
     "new": "  # The backstops let the input file go; the output reads below use it again.\n",
     "tests": [
@@ -6283,6 +6291,7 @@
   {
     "id": "redact-input-file-kept-when-unmasked",
     "rule": "redact_tool_output: with nothing to mask, the hook input file is let go instead of kept until exit",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
     "old": "  [ \"$secrets_on\" -eq 1 ] || [ \"$pii_on\" -eq 1 ] || { hook_input_file_release; return 0; }\n",
     "new": "  [ \"$secrets_on\" -eq 1 ] || [ \"$pii_on\" -eq 1 ] || return 0\n",
     "tests": [

@@ -19,6 +19,25 @@ prompt_guard_mode() {
   esac
 }
 
+# Detection = gitleaks (rule-based) OR the streaming secret-ish KEY=value
+# assignment probe. The probe is what catches a pasted .env whose custom value
+# formats gitleaks has no rule for — the single most common prompt-leak shape.
+prompt_has_secretish_assignment() {
+  # Check each stage before consuming its output: a POSIX pipeline otherwise
+  # turns producer/detector failure into grep's ordinary no-match status.
+  # Framing ends with RS, so command substitution preserves its trailing LFs.
+  # A stage that fails is tried once more. On a stalled machine an awk can
+  # fail to start in the same call in which the scanner does not answer, and
+  # then this check is all that keeps a pasted value from the open policy.
+  for prompt_assignment_try in 1 2; do
+    prompt_assignment_framed=$(private_input "$1" frame_plaintext_leaf 2>/dev/null) || continue
+    prompt_assignment_result=$(private_input "$prompt_assignment_framed" secretish_env_values probe) || continue
+    [ -n "$prompt_assignment_result" ]
+    return
+  done
+  return 2
+}
+
 # Claude Code also runs UserPromptSubmit on messages nobody typed: a background
 # task's notification, a subagent's hand-back, another session's message. A
 # block drops them before the model sees them, and the block reason reaches
