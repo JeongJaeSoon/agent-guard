@@ -630,5 +630,96 @@
     "classification": "must-still-block",
     "description": "an unquoted $IFS splits an exclude pathspec into a positive one that git reads (#590 mutation bash-exclude-expansion)",
     "command": "git grep -n VALUE -- :!$IFS.env"
+  },
+  {
+    "id": "awk-regex-names-protected-file",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "an awk regex literal that names a protected file, in a pipeline over a log",
+    "command": "awk '/terraform\\.rc|credentials/ {print NR\": \"$0}' ci.log | grep -v debug | sed -n '1,20p'"
+  },
+  {
+    "id": "awk-reads-protected-file",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "the same awk program reading the protected file",
+    "command": "awk '/terraform\\.rc|credentials/ {print NR\": \"$0}' terraform.rc | grep -v debug"
+  },
+  {
+    "id": "awk-regex-pair-names-protected-file",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "two awk regex literals joined by &&",
+    "command": "awk '/blocked/ && /terraform.rc/' ci.log"
+  },
+  {
+    "id": "awk-getline-string-protected-file",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "an awk program that reads the protected file with getline",
+    "command": "awk '/x/ { while ((getline l < \"terraform.rc\") > 0) print l }' ci.log"
+  },
+  {
+    "id": "awk-division-not-regex",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "an awk regex after a division keeps the division",
+    "command": "awk '{ n = $1 / 2 } /terraform.rc/ { print n }' ci.log"
+  },
+  {
+    "id": "awk-division-hides-getline",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "two divisions around a getline of the protected file are not read as a regex",
+    "command": "awk '{ x = $1 / 2; getline l < \"terraform.rc\"; y = x / 3 }' ci.log"
+  },
+  {
+    "id": "jq-variable-field-key",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a jq field of a variable whose name ends like a key file",
+    "command": "jq -r 'to_entries[] as $e | $e.key' tests/mutations.json"
+  },
+  {
+    "id": "jq-variable-field-key-file-operand",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "the same jq program reading a key file",
+    "command": "jq -r 'to_entries[] as $e | $e.key' server.key"
+  },
+  {
+    "id": "jq-variable-field-interpolation",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a variable field inside a jq string interpolation",
+    "command": "jq -r '.[] | to_entries[] as $e | \"\\($e.key)=\\($e.value)\"' tests/mutations.json"
+  },
+  {
+    "id": "jq-rawfile-key-file",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a key file loaded into a jq variable",
+    "command": "jq -n --rawfile e server.key '$e'"
+  },
+  {
+    "id": "awk-regex-glob-operand",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a glob operand that can expand to a key file",
+    "command": "awk '/x/' *.key"
+  },
+  {
+    "id": "awk-regex-substitution-operand",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a protected file named inside a command substitution",
+    "command": "awk '/terraform.rc/' $(echo terraform.rc)"
+  },
+  {
+    "id": "awk-regex-then-source",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a protected file sourced after an awk filter",
+    "command": "awk '/terraform.rc/' ci.log; . ./terraform.rc"
   }
 ]

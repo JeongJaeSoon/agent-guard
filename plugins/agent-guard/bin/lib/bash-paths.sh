@@ -2624,11 +2624,10 @@ message_heredoc_placeholders() (
 
 # Replace each message value message_value_records finds, quotes included,
 # with `_`. A value is replaced only when it is one quoted literal (single
-# quotes, or double quotes holding no `$` or backquote, escaped or not) and
-# re-tokenizing shows that it changed that record and nothing else. A
-# backslash before an ordinary character is text inside double quotes; one
-# that escapes a quote or a backslash makes the text differ from the value
-# the tokenizer read, so that value stays as written. Leaving no
+# quotes, or double quotes holding no unescaped `$` or backquote) and
+# re-tokenizing shows that it changed that record and nothing else. Inside
+# double quotes a backslash escapes `$`, a backquote, `"` and itself, and
+# is text before any other character, as the shell reads it. Leaving no
 # quotes lets the deny-path check skip its dequoted pass.
 #
 # Any other substitution in a message value, or anywhere in the command,
@@ -2678,16 +2677,33 @@ bash_strip_literal_message_values() (
     mv_value=$(printf '%s\n' "$mv_records" | awk -v k="$mv_at" 'NR == k { print substr($0, 2) }')
     mv_try=1
     while [ "$mv_try" -le 20 ]; do
-      mv_candidate=$(MV_CMD=$mv_cmd MV_VALUE=$mv_value LC_ALL=C awk -v want="$mv_try" 'BEGIN {
+      mv_candidate=$(MV_CMD=$mv_cmd MV_VALUE=$mv_value LC_ALL=C awk -v want="$mv_try" '
+      # The text of double-quoted body t as the shell reads it, or a byte
+      # no value holds when an unescaped $ or backquote may expand.
+      function dq_text(t,   out, k, c, m) {
+        out = ""; m = length(t)
+        for (k = 1; k <= m; k++) {
+          c = substr(t, k, 1)
+          if (c == "$" || c == "\140") return "\001"
+          if (c == "\\" && k < m) {
+            c = substr(t, ++k, 1)
+            if (c == "\n") continue
+            if (c != "$" && c != "\140" && c != "\"" && c != "\\") out = out "\\"
+          }
+          out = out c
+        }
+        return out
+      }
+      BEGIN {
         s = ENVIRON["MV_CMD"]; v = ENVIRON["MV_VALUE"]; n = length(s); seen = 0
         for (i = 1; i <= n; i++) {
           q = substr(s, i, 1)
           if (q != "\047" && q != "\"") continue
-          for (j = i + 1; j <= n && substr(s, j, 1) != q; j++) ;
+          for (j = i + 1; j <= n && substr(s, j, 1) != q; j++) if (q == "\"" && substr(s, j, 1) == "\\") j++
           if (j > n) exit 1
           body = substr(s, i + 1, j - i - 1)
-          flat = body; gsub(/\n/, " ", flat)
-          if (flat == v && !(q == "\"" && body ~ /[$`]/) && ++seen == want) {
+          flat = q == "\"" ? dq_text(body) : body; gsub(/\n/, " ", flat)
+          if (flat == v && ++seen == want) {
             printf "%s", substr(s, 1, i - 1) "_" substr(s, j + 1)
             exit 0
           }
@@ -3641,10 +3657,10 @@ O'*)
     }'
 )
 
-# Print $1, a jq filter, with the names of the field chains rooted at `.`
-# removed: `.data.key` becomes `.`, and `env.X` becomes `env`. `$x.y` keeps
-# its names, and so do strings (an import or include path names a file jq
-# reads) and a comment.
+# Print $1, a jq filter, with the names of the field chains rooted at `.` or
+# a variable removed: `.data.key` becomes `.`, `env.X` becomes `env`, and
+# `$x.y` becomes `$x`. Strings keep their text (an import or include path
+# names a file jq reads), and so does a comment.
 jq_filter_without_field_names() {
   JQ_FILTER=$1 LC_ALL=C awk '
     # t[k] opens a string; return the index of its closing quote, or 0.
@@ -3717,6 +3733,14 @@ jq_filter_without_field_names() {
             && (i == 1 || substr(t, i - 1, 1) !~ /[A-Za-z0-9_$.]/)) {
           out = out "env"
           i += 2
+          chain = 1
+          continue
+        }
+        # A variable holds a value, never a file: its field chain goes too.
+        if (c == "$" && substr(t, i + 1, 1) ~ /[A-Za-z_]/) {
+          for (j = i + 1; j <= n && substr(t, j, 1) ~ /[A-Za-z0-9_]/; j++) ;
+          out = out substr(t, i, j - i)
+          i = j - 1
           chain = 1
           continue
         }
@@ -3815,6 +3839,66 @@ sed_script_without_regex() {
       if (substr(t, i, 1) != ";") exit 1
       out = out ";"
       i++
+    }
+    printf "%s", out
+  }'
+}
+
+# Print $1, an awk program, with the text of each regex literal removed:
+# `/x\.y/ && $1 ~ /z/` becomes `// && $1 ~ //`. A regex literal names no file the
+# program opens and no command it runs. A `/` opens one only where an operand
+# must follow: at the start, or after `(`, `,`, `{`, `}`, `;`, a newline, `!`, `~`,
+# `&`, `|`, `?`, `:` or `=`. After anything else it may be a division, and the
+# text stays. Strings and comments stay as written. Fail, and the caller keeps
+# every byte, on a backslash before a newline, a newline in a string or a
+# regex, and a `/` or `\]` in a bracket expression, since awks end such a regex
+# at different places; and on the bytes sed_script_without_regex refuses.
+awk_program_without_regex() {
+  AWK_PROGRAM=$1 LC_ALL=C awk '
+  BEGIN {
+    t = ENVIRON["AWK_PROGRAM"]; n = length(t); out = ""; prev = ""
+    if (t ~ /[^ -~\t\n][@-~]/ || index(t, "\\\n")) exit 1
+    for (i = 1; i <= n; i++) {
+      c = substr(t, i, 1)
+      if (c == "\"") {
+        for (j = i + 1; j <= n && (d = substr(t, j, 1)) != "\""; j++) {
+          if (d == "\n") exit 1
+          if (d == "\\") j++
+        }
+        if (j > n) exit 1
+        out = out substr(t, i, j - i + 1); i = j; prev = c
+        continue
+      }
+      if (c == "#") {
+        for (j = i; j <= n && substr(t, j, 1) != "\n"; j++) ;
+        out = out substr(t, i, j - i); i = j - 1
+        continue
+      }
+      if (c == "/" && (prev == "" || index("(,{};\n!~&|?:=", prev))) {
+        for (i++; i <= n && (c = substr(t, i, 1)) != "/"; i++) {
+          if (c == "\n") exit 1
+          if (c == "\\") { i++; if (substr(t, i, 1) == "\n") exit 1; continue }
+          if (c != "[") continue
+          j = i + 1
+          if (substr(t, j, 1) == "^") j++
+          if (substr(t, j, 1) == "]") j++
+          for (; j <= n && (c = substr(t, j, 1)) != "]"; j++) {
+            if (c == "/" || c == "\n" || substr(t, j, 2) == "\\]") exit 1
+            if (c == "[" && (k = index(":.=", substr(t, j + 1, 1)))) {
+              e = index(substr(t, j + 2), substr(":.=", k, 1) "]")
+              if (e == 0 || index(substr(t, j + 2, e - 1), "/")) exit 1
+              j += e + 2
+            }
+          }
+          if (j > n) exit 1
+          i = j
+        }
+        if (i > n) exit 1
+        out = out "//"; prev = "/"
+        continue
+      }
+      out = out c
+      if (c != " " && c != "\t") prev = c
     }
     printf "%s", out
   }'
@@ -5520,6 +5604,7 @@ program_text_bare_suffixes() (
 # - jq: the field names of the filter (jq_filter_without_field_names).
 # - sed: the regexes of a script made only of s and print commands
 #   (sed_script_without_regex); any other script keeps its text.
+# - awk: the regex literals of the program (awk_program_without_regex).
 # - pls (perl -pe or -ne, see perl_kind): the regexes of a program made only
 #   of s statements (perl_script_without_regex); any other keeps its text.
 # - py, js: member names in code outside string literals (`row.key`,
@@ -5537,6 +5622,8 @@ program_text_residual() {
     # flag) or name a file (r, w): it keeps every byte.
     sed) pr_text=$(sed_script_without_regex "$pr_text") || return 1 ;;
     pls) pr_text=$(perl_script_without_regex "$pr_text") || return 1 ;;
+    # A program this cannot read keeps its regexes, not its other exemptions.
+    awk) pr_text=$(awk_program_without_regex "$pr_text") || pr_text=$2 ;;
   esac
   PT_TEXT=$pr_text LC_ALL=C awk -v kind="$1" -v suffixes="$3" '
     function chains(t,   out, n, i, c, q, p) {
