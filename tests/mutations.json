@@ -6464,8 +6464,8 @@
     "id": "bash-awk-regex-revert",
     "rule": "awk program text (2026-12-02): the regex literals of an awk program are not path operands",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "    awk) pr_text=$(awk_program_without_regex \"$pr_text\") || pr_text=$2 ;;",
-    "new": "    awk) ;;",
+    "old": "          *) pr_text=$pr_awk ;;",
+    "new": "          *) ;;",
     "tests": [
       "tests/bash-path-text-data.sh"
     ]
