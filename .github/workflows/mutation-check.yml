@@ -78,7 +78,7 @@ jobs:
         # everything else spread by position over the bash-N, deny-chars-N
         # and core-N shards. Keep each shard under about 35 minutes; add a
         # core-N, bash-N or deny-chars-N entry when one grows past that.
-        group: [core-1, core-2, core-3, handback, bash-1, bash-2, bash-3, bash-4, bash-5, bash-6, bash-7, deny-chars-1, deny-chars-2, deny-chars-3]
+        group: [core-1, core-2, core-3, core-4, handback, bash-1, bash-2, bash-3, bash-4, bash-5, bash-6, bash-7, deny-chars-1, deny-chars-2, deny-chars-3]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
