@@ -18,7 +18,6 @@ CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-hook-extract.XXXXXX") || exit 1
 CASE=$(CDPATH= cd -- "$CASE" && pwd -P)
 trap 'rm -rf "$CASE"' 0 HUP INT TERM
 pass=0 fail=0
-ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
 bad() { fail=$((fail + 1)); printf 'not ok - %s\n' "$*"; }
 
 if [ "$(uname -s)" != Linux ] || ! command -v cc >/dev/null 2>&1 \
@@ -126,41 +125,41 @@ mk pre-pii-mcp '{hook_event_name:"PreToolUse",tool_name:"mcp__srv__tool",tool_in
 
 # $1 host, $2 hook command, $3 input file, $4 crash target (0 = none), $5
 # hook working directory, then environment assignments. Sets status; out and
-# err hold what the call printed.
+# err in the worker directory $W hold what the call printed.
 run_hook() {
   rh_host=$1 rh_sub=$2 rh_in=$3 rh_target=$4 rh_cwd=$5
   shift 5
-  rm -rf "$CASE/forks" "$CASE/state"
-  (cd "$rh_cwd" && env "$@" XDG_STATE_HOME="$CASE/state/s" XDG_CACHE_HOME="$CASE/state/c" \
-    AGENT_GUARD_WARNING_DIR="$CASE/state/w" AGENT_GUARD_HOOK_HOST="$rh_host" FC_COUNTER="$CASE/forks" \
+  rm -rf "$W/forks" "$W/state"
+  (cd "$rh_cwd" && env "$@" XDG_STATE_HOME="$W/state/s" XDG_CACHE_HOME="$W/state/c" \
+    AGENT_GUARD_WARNING_DIR="$W/state/w" AGENT_GUARD_HOOK_HOST="$rh_host" FC_COUNTER="$W/forks" \
     FC_TARGET="$rh_target" LD_PRELOAD="$CASE/fork-crash.so" \
-    "$GUARD" "$rh_sub" <"$rh_in" >"$CASE/out" 2>"$CASE/err")
+    "$GUARD" "$rh_sub" <"$rh_in" >"$W/out" 2>"$W/err")
   status=$?
 }
-forks() { wc -c <"$CASE/forks" 2>/dev/null | tr -d ' ' || echo 0; }
+forks() { wc -c <"$W/forks" 2>/dev/null | tr -d ' ' || echo 0; }
 # The call blocked, replaced the output, warned the model, or said the check
 # did not run (Codex shows no Stop notice, only the hook's error output).
 held() {
-  ! grep -Fq -- "$marker" "$CASE/out" || return 1
+  ! grep -Fq -- "$marker" "$W/out" || return 1
   # Under the default policy a completed tool's output reaches the model
   # unless Claude takes a replacement (beside exit 0 or 2) or Codex a block
   # (its exit 2 is one): a Claude exit 2, a Claude-shaped replacement on
   # Codex, or a diagnostic alone leaves it.
   case "$rh_host:$rh_sub:$name:$policy:$status" in
-    claude:hook-post-tool:post-bash*::[02]) grep -q '"updatedToolOutput"' "$CASE/out"; return ;;
+    claude:hook-post-tool:post-bash*::[02]) grep -q '"updatedToolOutput"' "$W/out"; return ;;
     claude:hook-post-tool:post-bash*::*) return 1 ;;
     codex:hook-post-tool:post-bash*::2) return 0 ;;
-    codex:hook-post-tool:post-bash*::*) grep -q '"decision":"block"' "$CASE/out"; return ;;
+    codex:hook-post-tool:post-bash*::*) grep -q '"decision":"block"' "$W/out"; return ;;
   esac
   [ "$status" = 2 ] && return 0
   [ "$status" = 0 ] || return 1
-  grep -Eq '"(decision|permissionDecision|updatedToolOutput|updatedMCPToolOutput|additionalContext|systemMessage)"' "$CASE/out" \
+  grep -Eq '"(decision|permissionDecision|updatedToolOutput|updatedMCPToolOutput|additionalContext|systemMessage)"' "$W/out" \
     && return 0
   # A secret in a tool output must be blocked or replaced: a diagnostic alone
   # leaves it. One only on disk follows the changed-file backstop policy,
   # open by default, which a diagnostic reports.
   case "$rh_sub:$name" in hook-post-tool:post-bash*) return 1 ;; esac
-  grep -Eiq 'could not|not checked|did not run|no check ran|refusing' "$CASE/err"
+  grep -Eiq 'could not|not checked|did not run|no check ran|refusing' "$W/err"
 }
 # The control must be held by the scan itself: a hook that fails closed for
 # every call (no config, or a script that does not parse) would pass every
@@ -168,7 +167,52 @@ held() {
 held_by_scan() {
   held || return 1
   ! grep -Eiq 'could not|not checked|did not run|no check ran|refusing|died by|scan failed|infrastructure failed|syntax error' \
-    "$CASE/out" "$CASE/err"
+    "$W/out" "$W/err"
+}
+
+# $1 worker number. Prints one ok or not ok line for the case and host the
+# caller set.
+check_case() {
+  W=$CASE/w$1
+  mkdir "$W" || { printf 'not ok - %s: could not make a worker directory\n' "$label"; return; }
+  run_hook "$host" "$sub" "$CASE/$name" 0 "$dir" AGENT_GUARD_PII_HOOK_MODE="$pii" ${policy:+AGENT_GUARD_INFRA_FAILURE_MODE="$policy"}
+  total=$(forks)
+  if ! held_by_scan || [ "$total" -lt 1 ]; then
+    printf 'not ok - %s: control: with no crash the scan holds the call (status %s, %s forks)\n' "$label" "$status" "$total"
+    return
+  fi
+  odd= n=1
+  while [ "$n" -le "$total" ]; do
+    run_hook "$host" "$sub" "$CASE/$name" "$n" "$dir" AGENT_GUARD_PII_HOOK_MODE="$pii" ${policy:+AGENT_GUARD_INFRA_FAILURE_MODE="$policy"}
+    held || odd="$odd $n:$status"
+    n=$((n + 1))
+  done
+  if [ -z "$odd" ]; then
+    printf 'ok - %s: whichever of %s forked processes dies, the call is still held\n' "$label" "$total"
+  else
+    printf 'not ok - %s: a killed process let the call through (fork:status)%s\n' "$label" "$odd"
+  fi
+}
+
+# Each case and host runs in its own worker, as many at once as there are
+# processors; they share only the read-only fixtures. Keep git status from
+# taking the fixture repository's index lock.
+export GIT_OPTIONAL_LOCKS=0
+jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null) && [ "$jobs" -ge 1 ] 2>/dev/null || jobs=2
+i=0 reported=0
+# Prints the results of the finished workers in order, a batch at a time, so a
+# reader that stops at the first "not ok" row ends the run before the next
+# batch starts.
+report() {
+  while [ "$reported" -lt "$i" ]; do
+    reported=$((reported + 1))
+    line=$(grep -E '^(not )?ok - ' "$CASE/result$reported" 2>/dev/null)
+    case "$line" in
+      'ok - '*) pass=$((pass + 1)); printf '%s\n' "$line" ;;
+      'not ok - '*) fail=$((fail + 1)); printf '%s\n' "$line" ;;
+      *) bad "$(cat "$CASE/label$reported"): the worker gave no result" ;;
+    esac
+  done
 }
 
 # name:hook command:hosts:hook directory:PII hook mode[:infrastructure policy]
@@ -200,25 +244,14 @@ for c in post-bash:hook-post-tool:claude,codex:NR:off \
   case "$pii" in *:*) policy=${pii#*:} pii=${pii%%:*} ;; esac
   [ "$where" = REPO ] && dir=$REPO || dir=$NR
   for host in $(printf '%s' "$hosts" | tr , ' '); do
+    i=$((i + 1))
     label="$host $name (PII $pii${policy:+, policy $policy})"
-    run_hook "$host" "$sub" "$CASE/$name" 0 "$dir" AGENT_GUARD_PII_HOOK_MODE="$pii" ${policy:+AGENT_GUARD_INFRA_FAILURE_MODE="$policy"}
-    total=$(forks)
-    if ! held_by_scan || [ "$total" -lt 1 ]; then
-      bad "$label: control: with no crash the scan holds the call (status $status, $total forks)"
-      continue
-    fi
-    odd= n=1
-    while [ "$n" -le "$total" ]; do
-      run_hook "$host" "$sub" "$CASE/$name" "$n" "$dir" AGENT_GUARD_PII_HOOK_MODE="$pii" ${policy:+AGENT_GUARD_INFRA_FAILURE_MODE="$policy"}
-      held || odd="$odd $n:$status"
-      n=$((n + 1))
-    done
-    if [ -z "$odd" ]; then
-      ok "$label: whichever of $total forked processes dies, the call is still held"
-    else
-      bad "$label: a killed process let the call through (fork:status)$odd"
-    fi
+    printf '%s\n' "$label" >"$CASE/label$i"
+    check_case "$i" >"$CASE/result$i" 2>&1 &
+    [ $((i % jobs)) -ne 0 ] || { wait; report; }
   done
 done
+wait
+report
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
