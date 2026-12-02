@@ -387,6 +387,8 @@ json_value_to() {
 private_input() { printf 'decoded\n' >>"$CASE/info"; printf '%s' "$1"; }
 check_sensitive_reads() { printf 'read checked\n' >>"$CASE/info"; }
 finish_pre_tool_scanner_unavailable() { :; }
+policy_pack_check() { :; }
+policy_pack_emit_notice() { :; }
 fresh
 (hook_pre_tool)
 check 'an input type that could not be read is decoded anyway and the tool is still checked' \

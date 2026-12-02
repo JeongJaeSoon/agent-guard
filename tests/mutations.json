@@ -6049,5 +6049,239 @@
     "tests": [
       "tests/hook-extract-unit.sh"
     ]
+  },
+  {
+    "id": "policy-pack-unlistable-dir-absent",
+    "rule": "policy packs: a policy directory that cannot be listed counts as installed",
+    "old": "    { [ -d \"$ag_pp_dir\" ] && [ -r \"$ag_pp_dir\" ] && [ -x \"$ag_pp_dir\" ]; } || return 0",
+    "new": "    { [ -d \"$ag_pp_dir\" ] && [ -r \"$ag_pp_dir\" ] && [ -x \"$ag_pp_dir\" ]; } || continue",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-unknown-and-true",
+    "rule": "policy packs: all() of a true and an unknown fact is unknown",
+    "old": "  if $x == false then false elif $x == null then null else . end;",
+    "new": "  if $x == false then false else . end;",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-deny-loses",
+    "rule": "policy packs: a deny wins over every other effect",
+    "old": "    | (if any($enforced[]; .effect == \"deny\") then \"deny\"",
+    "new": "    | (if false then \"deny\"",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-personal-untrusted",
+    "rule": "policy packs: a personal pack that fails the ownership checks is not used",
+    "old": "\"personal pack $(policy_pack_label \"$pc_file\")\" tree-only) || policy_pack_refuse \"$pc_src\"",
+    "new": "\"personal pack $(policy_pack_label \"$pc_file\")\" tree-only) || pc_src=$pc_file",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-org-any-owner",
+    "rule": "policy packs: an organization pack and its directory belong to root",
+    "old": "      [ \"$po_owner\" = \"$AG_POLICY_ORG_OWNER\" ] || {\n        printf '%s or its directory is not owned by root' \"$po_label\"",
+    "new": "      [ -n \"$po_owner\" ] || {\n        printf '%s or its directory is not owned by root' \"$po_label\"",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-ancestor-unsearchable",
+    "rule": "policy packs: a directory above a policy directory that cannot be searched counts as installed",
+    "old": "          [ -x \"$ag_pp_up\" ] || return 0\n",
+    "new": "          :\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-check-ancestor-unsearchable",
+    "rule": "policy packs: the evaluation refuses a policy directory hidden by an unsearchable directory above",
+    "old": "          [ -x \"$pc_up\" ] || policy_pack_refuse \"the $pc_layer policy directory cannot be read\"\n",
+    "new": "          :\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-org-named-path",
+    "rule": "policy packs: every directory on the organization path as named is checked, not only the resolved one",
+    "old": "        po_check \"$po_node\" above || exit 1\n",
+    "new": "    :\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-audit-rotation-unlocked",
+    "rule": "policy packs: the audit log moves to .1 only under the rotation lock",
+    "old": "      if mkdir \"$ag_pa_lock\" 2>/dev/null; then\n",
+    "new": "      if :; then\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-warn-before-checks",
+    "rule": "policy packs: a pack warning waits until no other check has blocked",
+    "old": "  POLICY_PACK_WARN=$pc_warn\n",
+    "new": "  POLICY_PACK_WARN=$pc_warn\n  [ -z \"$pc_warn\" ] || info \"$pc_warn\"\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-closed-reason",
+    "rule": "policy packs: under the closed policy an unready hook keeps its own block reason",
+    "old": "      [ \"$ifm_mode\" = closed ] || ! policy_packs_present \\\n",
+    "new": "      ! policy_packs_present \\\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-org-link-hops",
+    "rule": "policy packs: the target of each link on the organization path is checked in turn",
+    "old": "          /*) set -- \"$@\" \"$po_link\" ;;\n",
+    "new": "          /*) ;;\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-open-startup",
+    "rule": "policy packs: an open infrastructure failure before the packs ran stops the call while a pack is installed",
+    "old": "  if [ \"${HOOK_EVENT:-}\" = PreToolUse ] && [ \"$POLICY_PACK_CHECKED\" = 0 ] && policy_packs_present; then\n",
+    "new": "  if false; then\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-early-notice-merge",
+    "rule": "policy packs: only the final response carries a pack warning",
+    "old": "  if [ -n \"$POLICY_PACK_NOTICE\" ] && [ \"$hif_event\" = PreToolUse ] && [ \"$POLICY_PACK_FINAL\" = 1 ]; then\n",
+    "new": "  if [ -n \"$POLICY_PACK_NOTICE\" ] && [ \"$hif_event\" = PreToolUse ]; then\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-audit-break-lock-stuck",
+    "rule": "policy packs: a breaking lock left by a killed hook is reclaimed",
+    "old": "        [ -z \"$(find \"$ag_pa_lock.break\" -prune -mmin +1 2>/dev/null)\" ] || rmdir \"$ag_pa_lock.break\" 2>/dev/null\n",
+    "new": "        :\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-postuse-active-effect",
+    "rule": "policy packs: deny, warn and audit rules apply only to PreToolUse and are refused elsewhere",
+    "old": "      elif (.effect as $e | any(\"deny\", \"warn\", \"audit\"; . == $e)) and any(.events[]; . != \"PreToolUse\")\n",
+    "new": "      elif false\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-input-outside-rundir",
+    "rule": "policy packs: the hook input is written only inside the private run directory",
+    "old": "    \"$pc_run\"/?*:\"$pc_run\"/?*) [ -n \"$pc_run\" ] ;;\n",
+    "new": "    \"$pc_run\"/?*:\"$pc_run\"/?*) : ;;\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-audit-batch-cap",
+    "rule": "policy packs: a log that cannot move takes no batch that would pass twice the limit",
+    "old": "    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0\n",
+    "new": "    [ \"$ag_pa_size\" -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-multi-object",
+    "rule": "policy packs: hook input that is not one JSON object stops the call",
+    "old": "| if ($evs | length) != 1 then \"E the hook input is not one JSON object\"\n",
+    "new": "| if false then \"E the hook input is not one JSON object\"\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-all-no-short-circuit",
+    "rule": "policy packs: all stops at its first false",
+    "old": "  if $x == \"end\" or . == false then ., break $o else empty end);\n",
+    "new": "  if $x == \"end\" then ., break $o else empty end);\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-any-no-short-circuit",
+    "rule": "policy packs: any stops at its first true",
+    "old": "  if $x == \"end\" or . == true then ., break $o else empty end);\n",
+    "new": "  if $x == \"end\" then ., break $o else empty end);\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-count-enforced",
+    "rule": "policy packs: a rule in count mode never enters the decision",
+    "old": "    | [$hits[] | select(.mode == \"enforce\")] as $enforced",
+    "new": "    | $hits as $enforced",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-count-pack-mode-ignored",
+    "rule": "policy packs: a pack in count mode counts the rules that set no mode",
+    "old": "        mode: (if has(\"mode\") then .mode else ($p.mode // \"enforce\") end),",
+    "new": "        mode: (if has(\"mode\") then .mode else \"enforce\" end),",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-count-pack-wins",
+    "rule": "policy packs: a rule's own mode wins over its pack's",
+    "old": "        mode: (if has(\"mode\") then .mode else ($p.mode // \"enforce\") end),",
+    "new": "        mode: ($p.mode // .mode // \"enforce\"),",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-count-unmarked",
+    "rule": "policy packs: an audit record says whether the rule was counted",
+    "old": "tool: $tool, subagent: $sub, layer, pack, pack_version, rule, effect, mode,",
+    "new": "tool: $tool, subagent: $sub, layer, pack, pack_version, rule, effect,",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-mode-unchecked",
+    "rule": "policy packs: mode is enforce or count, nothing else",
+    "old": "def pk_mode: . == \"enforce\" or . == \"count\";",
+    "new": "def pk_mode: true;",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
   }
 ]

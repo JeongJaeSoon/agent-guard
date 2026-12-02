@@ -3784,6 +3784,11 @@ else
   sed 's/^/  stdout: /' "$cbr_dir/v.out"; sed 's/^/  stderr: /' "$cbr_dir/v.err"
 fi
 
+# About 120 hook runs. Partition 1, not 3: partition 3 is near the 25-minute
+# macOS limit (see CONTRIBUTING.md#test-partitions).
+run_expect 0 "policy packs deny, warn, audit and count on both hosts from the organization and personal layers, stop a call when a pack cannot be used, and keep the native core from answering while one is installed" \
+  sh "$ROOT/tests/policy-packs.sh"
+
 fi # end of shard 1
 
 if in_shard 6; then
@@ -5625,6 +5630,7 @@ fi
 # it goes where there is room: see CONTRIBUTING.md#test-partitions.
 run_expect 0 "a field value that repeats the field name is code on both hosts; config literals stay masked" \
   sh "$ROOT/tests/key-name-masking.sh"
+
 
 fi # end of shard 3
 
