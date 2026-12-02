@@ -104,8 +104,8 @@ check 'text_pipe marks a command that died by a signal' marked
 producer_signal_reset again
 GREP_TEXT_FILE=$CASE/missing/text
 text_pipe 'x' grep -q x
-check 'a text text_pipe could not write reaches the command through a pipe' test "$?" = 0
-check 'a text text_pipe could not write leaves the check unmarked' unmarked
+check 'a text text_pipe could not write gives 2, not the pipe' test "$?" = 2
+check 'a text text_pipe could not write marks the check' marked
 producer_signal_reset again
 : >"$CASE/write-only"
 chmod 200 "$CASE/write-only"
@@ -119,10 +119,13 @@ else
   check 'a text text_pipe cannot open again marks the check' marked
 fi
 producer_signal_reset again
+# A readable file: one that could not be read again would give 2 anyway.
+GREP_TEXT_FILE=$CASE/limit-text
 long=$(awk 'BEGIN { for (i = 0; i < 600; i++) printf "word%d ", i }')
-got=$( (ulimit -f 1) 2>/dev/null && ulimit -f 1 2>/dev/null; text_pipe "$long" wc -l; echo alive)
-check 'a text over the file size limit fails the write, not the shell, and reaches the command' \
-  test "$(printf '%s' "$got" | tr -d ' ' | tr '\n' :)" = '1:alive'
+got=$( (ulimit -f 1) 2>/dev/null && ulimit -f 1 2>/dev/null; text_pipe "$long" wc -l; echo "alive:$?")
+check 'a text over the file size limit fails the write, not the shell, and gives 2' \
+  test "$(printf '%s' "$got" | tr -d ' ' | tr '\n' :)" = 'alive:2'
+check 'a text over the file size limit marks the check' marked
 
 # Added-line extraction through the private file: a failed extractor is a
 # scan that could not run (2), which the scan protocol never reads as a

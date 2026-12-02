@@ -55,6 +55,7 @@ expect_shard() {
     fi
   done
 }
+expect_shard 4 hook-extract-unit hook-extract-signal
 expect_shard 1 policy-packs
 expect_shard 2 tracked-file-exception path-operands-only redaction-wrapped-values
 expect_shard 6 search-operand-ground-truth gh-program-segments tool-coverage jq-program-segments env-lookup-allowlist container-session-boundary heredoc-body-text gh-jq-option plugin-management runtime-global-text long-input

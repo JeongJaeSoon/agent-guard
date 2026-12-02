@@ -12,7 +12,7 @@
 #
 # Usage: sh tests/mutation-check.sh [--lint] [ID...]
 #   --lint  only validate the list and the workflow that runs it, run no test.
-#   --group NAME  check the mutations of one workflow group (core, handback,
+#   --group NAME  check the mutations of one workflow group (core-N, handback,
 #           bash-N, deny-chars-N); --lint proves the workflow's groups cover
 #           each id once.
 #   ID      check only these mutations.
@@ -63,21 +63,21 @@ shard_count() {
 }
 
 # group_ids GROUP: the ids of one group. Every id falls in exactly one group:
-# handback-*, bash-* and deny-chars-* each spread over their own shards by
-# position, and everything else in core.
+# handback-* in handback; bash-*, deny-chars-* and everything else (core) each
+# spread over their own shards by position.
 group_ids() {
   case $1 in
-    bash-*|deny-chars-*) gi_n=$(shard_count "${1%-*}") ;;
+    bash-*|deny-chars-*|core-*) gi_n=$(shard_count "${1%-*}") ;;
     *) gi_n=0 ;;
   esac
   jq -r --arg g "$1" --argjson n "$gi_n" '
     map(.id) as $all
-    | ([$g | capture("^(?<f>bash|deny-chars)-(?<k>[0-9]+)$")?] | first) as $s
-    | if $g == "core" then $all[]
-        | select((startswith("handback-") or startswith("bash-") or startswith("deny-chars-")) | not)
-      elif $g == "handback" then $all[] | select(startswith("handback-"))
-      elif $s != null then [$all[] | select(startswith($s.f + "-"))] | to_entries[]
-        | select(.key % $n == ($s.k | tonumber) - 1) | .value
+    | [$all[] | select((startswith("handback-") or startswith("bash-") or startswith("deny-chars-")) | not)] as $core
+    | ([$g | capture("^(?<f>bash|deny-chars|core)-(?<k>[0-9]+)$")?] | first) as $s
+    | if $g == "handback" then $all[] | select(startswith("handback-"))
+      elif $s != null then
+        (if $s.f == "core" then $core else [$all[] | select(startswith($s.f + "-"))] end)
+        | to_entries[] | select(.key % $n == ($s.k | tonumber) - 1) | .value
       else empty
       end
   ' "$LIST"
@@ -118,8 +118,8 @@ if [ "$lint" -eq 1 ]; then
   [ -n "$groups" ] || die "no matrix group list found in $WORKFLOW"
   for g in $groups; do
     case $g in
-      core|handback) ;;
-      bash-[1-9]|bash-[1-9][0-9]|deny-chars-[1-9]|deny-chars-[1-9][0-9])
+      handback) ;;
+      core-[1-9]|core-[1-9][0-9]|bash-[1-9]|bash-[1-9][0-9]|deny-chars-[1-9]|deny-chars-[1-9][0-9])
         shards=$(shard_count "${g%-*}")
         [ "${g##*-}" -le "$shards" ] || die "shard $g is beyond the $shards ${g%-*} shards" ;;
       *) die "unknown matrix group in $WORKFLOW: $g" ;;

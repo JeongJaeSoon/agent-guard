@@ -2228,8 +2228,8 @@ gitleaks_clean_cache_key() {
   [ -f "$GITLEAKS_CONFIG" ] || return 1
   gitleaks_clean_cache_hasher || return 1
   # Length-prefixed fields; the scanned bytes come last, exactly as fed. The
-  # shell builds the key text itself: a forked writer that died would leave a
-  # key with no scanned bytes in it, the same for every command.
+  # shell builds the key text and writes it itself: a forked writer that died
+  # part way would leave the key of a shorter text.
   ag_glc_text="agent-guard gitleaks clean $GITLEAKS_CLEAN_CACHE_FORMAT
 "
   for ag_glc_field in "$VERSION" "$GITLEAKS_STDIN_SCAN_FLAGS" \
@@ -2239,7 +2239,9 @@ gitleaks_clean_cache_key() {
     ag_glc_text="$ag_glc_text${#ag_glc_field}:$ag_glc_field
 "
   done
-  ag_glc_sums=$(text_pipe "$ag_glc_text$1" gitleaks_clean_cache_hash - "$GITLEAKS_CONFIG" /dev/null 2>/dev/null) \
+  # The text ends in a newline, as it always has, so stored keys still match.
+  ag_glc_sums=$(private_input "$ag_glc_text$1
+" gitleaks_clean_cache_hash - "$GITLEAKS_CONFIG" /dev/null 2>/dev/null) \
     || return 1
   ag_glc_text=
   gitleaks_clean_cache_sums "$ag_glc_sums" 3 || return 1
@@ -2534,7 +2536,7 @@ producer_signal_seen() {
 text_pipe() {
   if [ -n "$GREP_TEXT_FILE" ]; then
     # A file size limit below the text would end this shell, not fail the
-    # write; a text that cannot be written goes through the pipe below.
+    # write.
     trap '' XFSZ
     { printf '%s\n' "$1" >|"$GREP_TEXT_FILE"; } 2>/dev/null
     tp_status=$?
@@ -2550,11 +2552,95 @@ text_pipe() {
       producer_signal_mark "$tp_status"
       return
     fi
+    # Through a pipe, a writer that died would read as no input.
+    producer_signal_mark 255
+    return 2
   fi
+  # Outside the Bash command check there is no such file and no mark.
   tp_text=$1
   shift
   printf '%s\n' "$tp_text" | "$@"
   producer_signal_mark "$?"
+}
+
+# private_input TEXT COMMAND... runs COMMAND with TEXT, as it is, on its
+# standard input, from a new private file the shell writes itself: a forked
+# writer of a pipe that died before it wrote would give the reader no input,
+# which reads as an empty value. Where no such file can be written the text
+# goes through a pipe, and the status is 255, as for a process killed by a
+# signal, whatever the command did: its output stands for a caller that
+# ignores the status, and one that checks it follows the policy for a check
+# that could not run. A command's own 2 (jq's for text that is not JSON) stays
+# apart from it.
+private_input() {
+  # A file size limit would end this shell, not fail a write: the allocator
+  # writes too.
+  trap '' XFSZ
+  if rundir_temp_file >/dev/null; then
+    pi_file=$rt_file
+    { printf '%s' "$1" >|"$pi_file"; } 2>/dev/null
+    pi_status=$?
+    trap - XFSZ
+    if [ "$pi_status" -eq 0 ]; then
+      shift
+      # Only a command that ran sets pi_ran: a file that cannot be opened
+      # again gives the shell's own status.
+      pi_ran=
+      { pi_ran=1; "$@"; } <"$pi_file"
+      pi_status=$?
+      [ -n "$pi_ran" ] || pi_status=255
+      { true >|"$pi_file"; } 2>/dev/null
+      return "$pi_status"
+    fi
+    { true >|"$pi_file"; } 2>/dev/null
+  fi
+  trap - XFSZ
+  pi_text=$1
+  shift
+  printf '%s' "$pi_text" | "$@"
+  return 255
+}
+
+# A hook input over the field cache limit is written to HOOK_INPUT_FILE once
+# and read from there: passing that text to private_input at every read copies
+# it in the shell once more. Without that file (a smaller input, or one that
+# could not be written) a read goes through private_input, whose status says
+# when its own file could not be written either. A check that writes its own
+# private copy of the input lets this file go first: one copy at a time.
+HOOK_INPUT_FILE=
+hook_input_file_release() {
+  [ -z "$HOOK_INPUT_FILE" ] || { true >|"$HOOK_INPUT_FILE"; } 2>/dev/null
+  HOOK_INPUT_FILE=
+}
+hook_input_file_write() {
+  hook_input_file_release
+  [ "${#input}" -gt 262144 ] || return 0
+  trap '' XFSZ
+  if rundir_temp_file >/dev/null; then
+    if { printf '%s' "$input" >|"$rt_file"; } 2>/dev/null; then
+      HOOK_INPUT_FILE=$rt_file
+    else
+      { true >|"$rt_file"; } 2>/dev/null
+    fi
+  fi
+  trap - XFSZ
+}
+
+# hook_input_run COMMAND... is private_input "$input" COMMAND... for the hook
+# input, from HOOK_INPUT_FILE when there is one.
+hook_input_run() {
+  [ -n "$HOOK_INPUT_FILE" ] || { private_input "$input" "$@"; return; }
+  hir_ran=
+  { hir_ran=1; "$@"; } <"$HOOK_INPUT_FILE"
+  hir_status=$?
+  [ -n "$hir_ran" ] || hir_status=255
+  return "$hir_status"
+}
+
+# hook_input_to EXPR is json_value_to EXPR "$input" for the hook input.
+hook_input_to() {
+  [ -n "$HOOK_INPUT_FILE" ] || { json_value_to "$1" "$input"; return; }
+  jv_out=$(hook_input_run jq -r "$1")
 }
 
 handle_hook_infrastructure_failure() {
@@ -2583,7 +2669,7 @@ handle_hook_infrastructure_failure() {
     audit_note warned
     info "$POLICY_PACK_WARN"
   fi
-  case "$(hook_host):$hif_event" in
+  case "${AGENT_GUARD_HOOK_HOST:-claude}:$hif_event" in
     codex:PreToolUse|codex:PostToolUse|codex:PostToolUseFailure|codex:UserPromptSubmit)
       printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_event" "$hif_notice"
       INFRA_FAILURE_NOTICE_EMITTED=1
@@ -2640,7 +2726,7 @@ hook_host() {
 # (claude-code_2-1-289_harness, set by Claude Code since 2.1.120) is the only
 # version signal a hook receives; without it the block stays stderr-only.
 claude_block_json_supported() {
-  [ "$(hook_host)" = claude ] || return 1
+  [ "${AGENT_GUARD_HOOK_HOST:-claude}" = claude ] || return 1
   case "${AI_AGENT:-}" in
     claude-code_*) ;;
     *) return 1 ;;
@@ -2739,7 +2825,7 @@ degraded_missing_components() {
 # $1 = scanner when only gitleaks or its config is unavailable and PreToolUse
 # still ran its protected-path and deny-pattern checks.
 degraded_hook_message() {
-  case "$(hook_host)" in
+  case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex) setup_ref='$setup-agent-guard' ;;
     *) setup_ref='/agent-guard:setup-agent-guard' ;;
   esac
@@ -2789,7 +2875,16 @@ emit_degraded_hook_warning() {
 
 # PostToolUse may still emit one redaction response after an open git-backstop
 # failure. Warn on stderr only here so the hook never emits two JSON responses.
+# hook_post_tool checks the output before a changed-file backstop that could
+# not run follows its policy: a closed policy ends the hook, and on Codex
+# nothing would replace the output after that.
+POST_TOOL_BACKSTOP_DEFER=0
+POST_TOOL_BACKSTOP_FAILURE=
 handle_git_infrastructure_failure() {
+  if [ "$POST_TOOL_BACKSTOP_DEFER" = 1 ]; then
+    [ -n "$POST_TOOL_BACKSTOP_FAILURE" ] || POST_TOOL_BACKSTOP_FAILURE=$2
+    return 0
+  fi
   begin_infrastructure_failure "${1:-}" "$2" "${3:-}"
   return 0
 }
@@ -3335,7 +3430,7 @@ pii_text_has_match() {
   [ "$status" -eq 0 ] || exit "$status"
   [ "$masked" != "$text" ]
 }
-PII_CHECK_FAILED="$PROGRAM: a process of the PII check died by a signal, so the text was not checked for PII;"
+PII_CHECK_FAILED="$PROGRAM: the text could not be read, or a process of the PII check died by a signal, so it was not checked for PII;"
 
 # Sets PII_HOOK_MODE; like pii_skip_set it runs in the caller's shell so an
 # unsupported value stops the hook instead of turning the gate off.
@@ -3358,7 +3453,7 @@ pii_tier2_present() {
   text=$1
   [ -n "$text" ] || return 1
   need_cmd awk
-  printf '%s' "$text" | pii_awk '
+  private_input "$text" pii_awk '
     mask_tier2($0) != $0 { found = 1 }
     END { exit (found ? 0 : 1) }
   '
@@ -3410,7 +3505,7 @@ block_on_pii_text() {
 # tool_patch_text INPUT prints the apply_patch body from whichever field the
 # host put it in.
 tool_patch_text() {
-  printf '%s' "$1" | jq -r '
+  private_input "$1" jq -r '
     .tool_input.command // .tool_input.patch // .tool_input.input //
     .tool_input.diff // .tool_input.content // empty |
     if type == "string" then . else tojson end
@@ -3435,12 +3530,13 @@ tool_proposed_text() {
     Write) json_value "$JV_CONTENT" "$1" ;;
     Edit) json_value "$JV_NEW_STRING" "$1" ;;
     MultiEdit)
-      printf '%s' "$1" | jq -r '[.tool_input.edits[]?.new_string // empty] | join("\n")' ;;
+      private_input "$1" jq -r '[.tool_input.edits[]?.new_string // empty] | join("\n")' ;;
     NotebookEdit) json_value '.tool_input.new_source // empty' "$1" ;;
     apply_patch)
-      # A patch that could not be read is the caller's to judge, not an empty one.
-      tool_patch=$(tool_patch_text "$1") || return
-      printf '%s\n' "$tool_patch" | extract_patch_added_lines
+      # A patch that could not be read is not an empty one: 255, which the
+      # caller tells from the lockfile filter's own 2.
+      tool_patch=$(tool_patch_text "$1") || return 255
+      extract_patch_added_lines "$tool_patch"
       ;;
   esac
 }
@@ -3454,16 +3550,17 @@ check_pii_hook_input() {
   need_cmd jq
 
   case "$tool" in
+    # Text that could not be read was not checked (2).
     Write|Edit|MultiEdit|NotebookEdit)
-      content=$(tool_proposed_text "$input" "$tool")
+      content=$(tool_proposed_text "$input" "$tool") || return 2
       block_on_pii_text "proposed $tool content" "$content"
       ;;
     apply_patch)
-      content=$(tool_proposed_text "$input" "$tool")
+      content=$(tool_proposed_text "$input" "$tool") || return 2
       block_on_pii_text "proposed apply_patch added lines" "$content"
       ;;
     Bash)
-      content=$(json_value "$JV_COMMAND" "$input")
+      content=$(json_value "$JV_COMMAND" "$input") || return 2
       block_on_pii_text "Bash command" "$content"
       ;;
     WebFetch|WebSearch|Agent|Task|mcp__*)
@@ -3472,7 +3569,7 @@ check_pii_hook_input() {
         mcp__*) pii_input_label='MCP tool input' ;;
         *) pii_input_label="$tool input" ;;
       esac
-      content=$(printf '%s' "$input" | jq -r '.tool_input // {} | .. | strings')
+      content=$(private_input "$input" jq -r '.tool_input // {} | .. | strings') || return 2
       block_on_pii_text "$pii_input_label" "$content"
       ;;
   esac
@@ -4286,7 +4383,7 @@ extract_added_lines() {
       filter_lockfile_records '' "$eal_file"
       eal_status=$?
     fi
-    { : >|"$eal_file"; } 2>/dev/null
+    { true >|"$eal_file"; } 2>/dev/null
     producer_signal_mark "$eal_status"
     # A failure here is a scan that could not run (2), never a finding (1).
     [ "$eal_status" -eq 0 ] || return 2
@@ -4302,8 +4399,31 @@ extract_added_records() {
     in_hunk && /^\+/ { print lockfile_kind(path) "\t" substr($0, 2) }
   '
 }
-# Extract lines introduced by Codex apply_patch envelopes or unified diffs.
+# Extract the lines the Codex apply_patch envelope or unified diff $1 adds.
+# The patch and awk's records go through this run's private files: a pipe's
+# reader takes a writer that died for a patch that adds nothing. Any failure
+# gives 255: patch records carry fragment kinds, which the lockfile filter
+# never finds incomplete, so a 2 from it too is a read that did not run.
 extract_patch_added_lines() {
+  rundir_temp_file >/dev/null || return 255
+  epal_in=$rt_file
+  rundir_temp_file >/dev/null || return 255
+  epal_out=$rt_file
+  trap '' XFSZ
+  { printf '%s\n' "$1" >|"$epal_in"; } 2>/dev/null \
+    && extract_patch_added_records <"$epal_in" >|"$epal_out"
+  epal_status=$?
+  trap - XFSZ
+  { true >|"$epal_in"; } 2>/dev/null
+  if [ "$epal_status" -eq 0 ]; then
+    filter_lockfile_records '' "$epal_out" || epal_status=255
+  else
+    epal_status=255
+  fi
+  { true >|"$epal_out"; } 2>/dev/null
+  return "$epal_status"
+}
+extract_patch_added_records() {
   LC_ALL=C awk "$AWK_LOCKFILE_KIND"'
     BEGIN { mode = "none"; in_hunk = 0 }
     /^\*\*\* Begin Patch/ { mode = "none"; in_hunk = 0; next }
@@ -4339,7 +4459,7 @@ extract_patch_added_lines() {
         print lockfile_kind(path) "\t" line
       }
     }
-  ' | filter_lockfile_records
+  '
 }
 # A hook asks this twice for the same directory (the caller's guard, then
 # require_git_repo), so a yes is remembered for the exact $PWD of this shell
@@ -4814,7 +4934,7 @@ json_value() {
     [ "$jv_set" = 0 ] || printf '%s\n' "$jv_val"
     return 0
   fi
-  printf '%s' "$input" | jq -r "$expr"
+  private_input "$input" jq -r "$expr"
 }
 
 # Set jv_out to what `jv_out=$(json_value "$1" "$2")` would hold and return the
@@ -4835,7 +4955,7 @@ json_value_to() {
       esac
     done
   fi
-  jv_out=$(printf '%s' "$2" | jq -r "$1")
+  jv_out=$(private_input "$2" jq -r "$1")
 }
 
 normalize_path() {
@@ -4877,10 +4997,12 @@ matches_deny_path() {
   raw=$1
   [ -f "$DENY_READ_PATHS" ] || return 1
 
-  normalized=$(normalize_path "$raw")
+  # Each prints with status 0: any other is a process that died, which leaves
+  # no path to match, and is a match that did not run.
+  normalized=$(normalize_path "$raw") || { DENY_SCAN_FAILED=1; return 0; }
   candidate_matches_deny "$normalized" && return 0
 
-  resolved=$(resolve_path "$normalized")
+  resolved=$(resolve_path "$normalized") || { DENY_SCAN_FAILED=1; return 0; }
   if [ "$resolved" != "$normalized" ]; then
     candidate_matches_deny "$resolved" && return 0
   fi
@@ -4924,13 +5046,17 @@ check_sensitive_reads() {
   # keep the every-leaf gate. Glob's `pattern` is a path glob and stays
   # checked. Secret-shaped Grep patterns are still handled by
   # check_broad_grep_content.
-  values=$(printf '%s' "$input" | jq -r --arg tool "$reads_tool" '
+  # Candidates that could not be read were not checked, like a failed match.
+  if ! values=$(private_input "$input" jq -r --arg tool "$reads_tool" '
     .tool_input // {}
     | if $tool == "Grep" and type == "object"
          and (.pattern | type) == "string"
          and (.pattern | startswith("-") | not)
       then del(.pattern) else . end
-    | .. | strings')
+    | .. | strings'); then
+    info "$PROGRAM: deny-read-paths scan failed; refusing to allow the read"
+    exit 2
+  fi
   [ -n "$values" ] || return 0
 
   # Drive the loop from a temp file so it runs in this shell, not a pipeline
@@ -9713,6 +9839,8 @@ check_bash_command() {
   input=$1
   need_cmd jq
   json_value_to "$JV_COMMAND" "$input"
+  # A reader killed by a signal is recorded, and the command is checked again.
+  producer_signal_mark "$?" || return 0
   cmd=$jv_out
   [ -n "$cmd" ] || return 0
   # POSIX sh has no locals, so a helper that assigns the bare name `cmd` would
@@ -9874,7 +10002,7 @@ $joined_cmd"
           [ "${#dp_entry}" -le 120 ] || dp_entry=$(printf '%s' "$dp_entry" | cut -c 1-117)...
           info "$PROGRAM: deny-bash-patterns entry: $dp_entry"
         fi
-        case "$(hook_host)" in
+        case "${AGENT_GUARD_HOOK_HOST:-claude}" in
           codex)
             dp_read='Read an ordinary file with a shell command on that file alone'
             dp_next='If the text was only a document body, write the file with apply_patch'
@@ -9936,7 +10064,7 @@ $sw_program"
         done
         info "$PROGRAM: blocked shell command that writes a secret-named variable's value to a file"
         info "$PROGRAM: reason=bash_secret_env_value_file_write; the value of$sw_hit reaches a > or >> file redirect or an unquoted here-document body; command was not executed"
-        case "$(hook_host)" in
+        case "${AGENT_GUARD_HOOK_HOST:-claude}" in
           codex) sw_text='write text that only names the variable with apply_patch' ;;
           *) sw_text='write text that only names the variable with the Write tool' ;;
         esac
@@ -10014,7 +10142,7 @@ $sw_program"
           dr_limits='checking whether a protected file exists or reading its metadata is not supported'
           ;;
       esac
-      case "$(hook_host)" in
+      case "${AGENT_GUARD_HOOK_HOST:-claude}" in
         codex) info "$PROGRAM: for an ordinary file, edit it with apply_patch and read it with a shell command on that file alone; Codex searches run as shell commands, so keep file name and content searches to paths that hold no protected file. A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens." ;;
         *) info "$PROGRAM: for an ordinary file, use the Read, Edit or Write tool (write a document body with the Write tool, not a here-document); find file names with the Glob tool and search contents with the Grep tool, outside protected paths. $dr_read_note A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens." ;;
       esac
@@ -10027,7 +10155,7 @@ $sw_program"
       info "$PROGRAM: blocked shell command whose file operand is only known at run time"
       info "$PROGRAM: reason=bash_protected_path_unresolved_operand; a file operand or input redirect of a reading program is built from a command substitution or variable the guard cannot resolve, so it may name a protected file; command was not executed"
       [ -n "$deny_report" ] && info "$PROGRAM: $deny_report"
-      case "$(hook_host)" in
+      case "${AGENT_GUARD_HOOK_HOST:-claude}" in
         codex) info "$PROGRAM: name the file literally in the command (an assignment earlier in the same command is followed), and read an ordinary file with a shell command on that file alone." ;;
         *) info "$PROGRAM: name the file literally in the command (an assignment earlier in the same command is followed), or read an ordinary file with the Read tool. The Read tool cannot open a protected file either." ;;
       esac
@@ -10050,7 +10178,11 @@ scan_tool_input() {
   input=$1
   label=$2
   need_cmd jq
-  text=$(printf '%s' "$input" | jq -c '.tool_input // {}')
+  if ! text=$(private_input "$input" jq -c '.tool_input // {}'); then
+    handle_hook_infrastructure_failure "${HOOK_EVENT:-PreToolUse}" "${HOOK_INPUT:-}" \
+      "$PROGRAM: the $label could not be read;" scan
+    return 0
+  fi
   scan_text_direct "$label" "$text"
   block_on_scan_status "$?" "$label contains secret-like values"
 }
@@ -10059,7 +10191,11 @@ scan_tool_input() {
 # read the original event from the caller's `input`.
 scan_mcp_input() {
   need_cmd jq
-  text=$(printf '%s' "$1" | jq -c '.tool_input // {}')
+  if ! text=$(private_input "$1" jq -c '.tool_input // {}'); then
+    handle_hook_infrastructure_failure "${HOOK_EVENT:-PreToolUse}" "${HOOK_INPUT:-}" \
+      "$PROGRAM: the MCP tool input could not be read;" scan
+    return 0
+  fi
   if is_figma_mcp_tool "${2:-}"; then
     text=$(figma_file_key_scan_view "$text")
   fi
@@ -10124,12 +10260,10 @@ scan_proposed_write() {
     Write|Edit|MultiEdit|NotebookEdit|apply_patch) ;;
     *) return 0 ;;
   esac
-  content=$(tool_proposed_text "$input" "$tool")
-  # A process that died by a signal leaves the content short or empty, which
-  # would scan clean; other statuses are the extractor's own result.
-  if [ "$?" -gt 128 ]; then
+  # Content that could not be read would scan clean.
+  if ! content=$(tool_proposed_text "$input" "$tool"); then
     handle_hook_infrastructure_failure "${HOOK_EVENT:-PreToolUse}" "${HOOK_INPUT:-}" \
-      "$PROGRAM: a process reading the proposed $tool content died by a signal;" scan
+      "$PROGRAM: the proposed $tool content could not be read;" scan
     return 0
   fi
   case "$tool" in
@@ -10206,6 +10340,7 @@ hook_read_input() {
   HOOK_READ_LOST="$PROGRAM: the process reading the hook input died by a signal, and the input could not be read again;"
   return 1
 }
+HOOK_FIELD_UNREAD="$PROGRAM: a field of the hook input could not be read, so the tool call was not checked;"
 
 hook_pre_tool() {
   if ! hook_read_input PreToolUse; then
@@ -10255,15 +10390,27 @@ hook_pre_tool() {
   # (e.g. an mcp__* tool_input of "AGENT_GUARD_TEST_SECRET") through — a
   # regression. Recover-not-block keeps a string-encoding host from being
   # over-blocked.
-  json_value_to "$JV_INPUT_TYPE" "$input"
-  if [ "$jv_out" = "string" ]; then
-    input=$(printf '%s' "$input" \
-      | jq -c '(.tool_input | try fromjson catch null) as $decoded
-               | if ($decoded | type) == "object" then .tool_input = $decoded else . end')
+  # A field that could not be read would leave every check below nothing to
+  # check: the decoded input and the tool name. An input type that could not
+  # be read is decoded anyway; the decode keeps any other input as it was.
+  hook_input_file_write
+  if ! hook_input_to "$JV_INPUT_TYPE" || [ "$jv_out" = "string" ]; then
+    if ! hpt_decoded=$(hook_input_run \
+        jq -c '(.tool_input | try fromjson catch null) as $decoded
+               | if ($decoded | type) == "object" then .tool_input = $decoded else . end'); then
+      handle_hook_infrastructure_failure PreToolUse "$input" "$HOOK_FIELD_UNREAD" scan
+      return 0
+    fi
+    input=$hpt_decoded
+    hook_input_file_write
   fi
 
-  json_value_to "$JV_TOOL" "$input"
+  hook_input_to "$JV_TOOL" || {
+    handle_hook_infrastructure_failure PreToolUse "$input" "$HOOK_FIELD_UNREAD" scan
+    return 0
+  }
   tool=$jv_out
+  hook_input_file_release
   policy_pack_check "$input" PreToolUse
 
   case "$tool" in
@@ -11148,9 +11295,18 @@ extract_post_tool_response_awk() {
   return "$response_status"
 }
 
+# The output is answered and the hook ends here, but a changed-file backstop
+# that could not run still follows its policy first.
+finish_post_tool_output() {
+  REDACT_OUTPUT_EMITTED=1
+  [ -z "$POST_TOOL_BACKSTOP_FAILURE" ] \
+    || handle_git_infrastructure_failure "${HOOK_INPUT:-}" "$POST_TOOL_BACKSTOP_FAILURE"
+  exit 0
+}
+
 emit_secret_free_post_tool_replacement() {
   audit_clear_live_probe_marker
-  case "$(hook_host)" in
+  case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex)
       printf '%s\n' '{"decision":"block","reason":"Agent Guard blocked the original tool output because a sanitized replacement could not be serialized.","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Agent Guard blocked a sensitive tool output; the sanitized replacement could not be serialized safely."}}'
       ;;
@@ -11203,7 +11359,7 @@ emit_secret_free_post_tool_replacement() {
 
 emit_post_tool_replacement() {
   replacement=$1
-  case "$(hook_host)" in
+  case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex)
       # Keep the potentially large updated output on stdin. Linux limits one
       # exec argument to roughly 128 KiB, so `--argjson ut "$replacement"`
@@ -11211,8 +11367,7 @@ emit_post_tool_replacement() {
       # the complete envelope before printing so a jq failure cannot append a
       # fixed response after a partial JSON document.
       codex_envelope=
-      if codex_envelope=$(printf '%s' "$replacement" \
-        | jq -c '
+      if codex_envelope=$(private_input "$replacement" jq -c '
             {decision: "block",
              reason: "Agent Guard blocked the original tool output because it contained sensitive values; use the sanitized replacement in additionalContext.",
              hookSpecificOutput: {
@@ -11331,7 +11486,7 @@ claude_post_tool_shape() {
 # stdout to one object. Codex takes no replacement and is left as it was.
 withhold_post_tool_output() {
   [ "${HOOK_EVENT:-}" = PostToolUse ] || return 0
-  [ "$(hook_host)" != codex ] || return 0
+  [ "${AGENT_GUARD_HOOK_HOST:-claude}" != codex ] || return 0
   [ "${REDACT_OUTPUT_EMITTED:-0}" = 0 ] && [ "$INFRA_FAILURE_NOTICE_EMITTED" = 0 ] || return 0
   [ -n "${HOOK_INPUT:-}" ] || return 0
   # The switches that turn the output rewrite off turn this off too.
@@ -12207,9 +12362,9 @@ policy_pack_check() {
   # the version only from AI_AGENT (2.1.120 and later). Without it a missing
   # agent_id may be an older host, so the fact stays unknown.
   pc_agent_known=0
-  case "$(hook_host):${AI_AGENT:-}" in claude:claude-code_*) pc_agent_known=1 ;; esac
+  case "${AGENT_GUARD_HOOK_HOST:-claude}:${AI_AGENT:-}" in claude:claude-code_*) pc_agent_known=1 ;; esac
   policy_pack_jq "$pc_out" -nr --slurpfile evs "$pc_tmp" --argjson files "[$pc_files]" \
-    --arg event "$pc_hook" --arg host "$(hook_host)" --arg os "$pc_os" --arg agent_known "$pc_agent_known" \
+    --arg event "$pc_hook" --arg host "${AGENT_GUARD_HOOK_HOST:-claude}" --arg os "$pc_os" --arg agent_known "$pc_agent_known" \
     --arg run_id "${AG_AUDIT_ID:-}" --arg time "${AG_AUDIT_START:-0}" \
     "$POLICY_PACK_JQ" "$@"
   pc_status=$?
@@ -12262,7 +12417,7 @@ policy_pack_emit_notice() {
     info "$POLICY_PACK_WARN"
     return 0
   fi
-  case "$(hook_host)" in
+  case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex)
       printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$POLICY_PACK_NOTICE" ;;
     *)
@@ -12499,7 +12654,7 @@ def pk_suffix: (if .message then ": " + .message else "" end)
 deny_read_mode_notice() {
   case $1 in
     mask)
-      case "$(hook_host)" in
+      case "${AGENT_GUARD_HOOK_HOST:-claude}" in
         codex) info "$PROGRAM: for a masked view, read the protected file alone with \`cat <path>\`" ;;
         *) info "$PROGRAM: for a masked view, read the protected file alone with the read tool or \`cat <path>\`" ;;
       esac
@@ -12528,19 +12683,22 @@ redact_tool_output() {
   secrets_on=0; pii_on=0
   output_redact_enabled && secrets_on=1
   [ "$PII_HOOK_MODE" = mask ] && pii_on=1
-  [ "$secrets_on" -eq 1 ] || [ "$pii_on" -eq 1 ] || return 0
+  [ "$secrets_on" -eq 1 ] || [ "$pii_on" -eq 1 ] || { hook_input_file_release; return 0; }
+  # The backstops let the input file go; the output reads below use it again.
+  [ -n "$HOOK_INPUT_FILE" ] || hook_input_file_write
   redact_figma_tool=0
   if is_figma_mcp_tool "$2"; then
     redact_figma_tool=1
   fi
   ag_known_value_base=
   if [ "$secrets_on" -eq 1 ] && known_value_redact_enabled; then
-    ag_known_value_base=$(json_value '.cwd // empty' "$input" 2>/dev/null) \
+    ag_known_value_base=$(hook_input_run jq -r '.cwd // empty' 2>/dev/null) \
       || ag_known_value_base=
   fi
 
   resp=
-  if ! resp=$(printf '%s' "$input" | jq -c '.tool_response // empty' 2>/dev/null); then
+  if ! resp=$(hook_input_run jq -c '.tool_response // empty' 2>/dev/null); then
+    hook_input_file_release
     resp=
     if recover_post_tool_validation_failure "$input"; then
       REDACT_OUTPUT_EMITTED=1
@@ -12548,6 +12706,7 @@ redact_tool_output() {
     fi
     block_failed_output_rewrite
   fi
+  hook_input_file_release
   case "$resp" in
     ''|null) return 0 ;;
   esac
@@ -12666,7 +12825,9 @@ scan_write_target_path() {
   [ -n "$target" ] || return 0
   # Resolve first: a symlink parked in an ignored directory must not launder
   # its target, and a link to a device or fifo must not become a blocking read.
-  target=$(resolve_path "$(normalize_path "$target")")
+  # A path that could not be worked out would read as no file to scan.
+  target=$(normalize_path "$target") || return "$SCAN_STATUS_UNAVAILABLE"
+  target=$(resolve_path "$target") || return "$SCAN_STATUS_UNAVAILABLE"
   [ -f "$target" ] || return 0
   git_backstop_covers_path "$target" "$scanned_root" && return 0
 
@@ -12868,24 +13029,54 @@ hook_post_tool() {
   # git backstop nor the direct scan. Only an object is substituted, matching
   # PreToolUse: a string that decodes to an array/scalar, or to nothing, is left
   # alone so the generic string-leaf scanners still see it.
-  json_value_to "$JV_INPUT_TYPE" "$input"
-  if [ "$jv_out" = "string" ]; then
-    input=$(printf '%s' "$input" \
-      | jq -c '(.tool_input | try fromjson catch null) as $decoded
-               | if ($decoded | type) == "object" then .tool_input = $decoded else . end')
-    HOOK_INPUT=$input
+  # An input type that could not be read is decoded anyway; the decode prints
+  # nothing for any other input, which stays as it was. The changed-file
+  # backstops need the decoded input, the tool name and the working directory:
+  # without one they would scan the wrong place or nothing. A backstop that
+  # could not run follows its policy once the output has been checked below.
+  POST_TOOL_BACKSTOP_DEFER=1
+  hpo_unread=
+  hpo_object=
+  hook_input_file_write
+  if ! hook_input_to "$JV_INPUT_TYPE" || [ "$jv_out" = "string" ]; then
+    if hpo_decoded=$(hook_input_run \
+        jq -c '(.tool_input | try fromjson catch null) as $decoded
+               | if ($decoded | type) == "object" then .tool_input = $decoded else empty end'); then
+      if [ -n "$hpo_decoded" ]; then
+        input=$hpo_decoded
+        HOOK_INPUT=$input
+        hook_input_file_write
+        hpo_object=1
+      fi
+    else
+      hpo_unread="$PROGRAM: the tool input could not be decoded, so changed files were not scanned;"
+    fi
+  elif [ "$jv_out" = "object" ]; then
+    hpo_object=1
   fi
 
-  json_value_to "$JV_TOOL" "$input"
+  hook_input_to "$JV_TOOL" || {
+    handle_git_infrastructure_failure "$input" \
+      "$PROGRAM: the tool name could not be read from the hook input, so changed files were not scanned;"
+    jv_out=
+  }
   tool=$jv_out
-  json_value_to "$JV_WORKDIR" "$input"
+  # Only an object tool_input has a working directory to read: jq fails on
+  # the field of a string.
+  hook_input_to "$JV_WORKDIR" || [ -z "$hpo_object" ] \
+    || hpo_unread="$PROGRAM: the working directory could not be read from the hook input, so changed files were not scanned;"
   workdir=$jv_out
+  [ -z "$hpo_unread" ] || ! is_mutation_tool "$tool" \
+    || handle_git_infrastructure_failure "$input" "$hpo_unread"
 
   # Mutation tools keep the working-tree backstop. It runs first so a secret
   # written to disk is recorded even when the same event also needs an output
-  # rewrite; a disk-only finding still exits 2 below.
+  # rewrite; a disk-only finding still exits 2 below. Without the decoded input
+  # or the working directory it would scan the hook's own directory instead, so
+  # it does not run and its recorded failure follows the policy.
   post_tool_disk_finding=0
-  if is_mutation_tool "$tool"; then
+  if [ -z "$hpo_unread" ] && is_mutation_tool "$tool"; then
+    hook_input_file_release
     git_backstop_ok=0
     if ! command -v git >/dev/null 2>&1; then
       handle_git_infrastructure_failure "$input" \
@@ -12917,7 +13108,10 @@ hook_post_tool() {
 
   # All matched tools: mask secret-like values (and PII, when
   # AGENT_GUARD_PII_HOOK_MODE=mask) using the selected host's output contract.
+  POST_TOOL_BACKSTOP_DEFER=0
   redact_tool_output "$input" "$tool"
+  [ -z "$POST_TOOL_BACKSTOP_FAILURE" ] \
+    || handle_git_infrastructure_failure "$input" "$POST_TOOL_BACKSTOP_FAILURE"
   if [ "$post_tool_disk_finding" -eq 1 ] \
     && [ "$REDACT_OUTPUT_EMITTED" -eq 0 ]; then
     exit 2
@@ -12963,9 +13157,19 @@ hook_post_tool_failure() {
   output_redact_enabled || return 0
   # A malformed envelope cannot be inspected, and exit 2 would block nothing:
   # the tool already failed. Pass it through with a diagnostic, unless the
-  # reader died partway and left the rest of the event unread.
-  if command -v jq >/dev/null 2>&1 \
-    && ! printf '%s' "$input" | jq -e 'type == "object"' >/dev/null 2>&1; then
+  # reader died partway and left the rest of the event unread, or the check
+  # itself did not run.
+  hptf_object=0
+  if command -v jq >/dev/null 2>&1; then
+    hook_input_run jq -e 'type == "object"' >/dev/null 2>&1
+    hptf_object=$?
+  fi
+  if [ "$hptf_object" -gt 128 ]; then
+    post_tool_failure_unverified "$input" \
+      "$PROGRAM: a process checking the hook input died by a signal, or the input could not be written to a private file;"
+    return 0
+  fi
+  if [ "$hptf_object" -ne 0 ]; then
     if [ -n "$HOOK_READ_SIGNAL" ]; then
       post_tool_failure_unverified "$input" \
         "$PROGRAM: the process reading the hook input died by a signal before it read all of it;"
@@ -12981,23 +13185,30 @@ hook_post_tool_failure() {
   fi
   # The output detectors take the value as a JSON string. An event without an
   # error field is not one this hook knows, so it passes through.
-  if ! failure_output=$(printf '%s' "$input" | jq -c '
+  # The input file is written after the scanner check, which writes files of
+  # its own, and let go once the error and the tool name are read.
+  hook_input_file_write
+  if ! failure_output=$(hook_input_run jq -c '
       .error | if . == null then empty
                elif type == "string" then .
                else tojson end' 2>/dev/null); then
+    hook_input_file_release
     post_tool_failure_unverified "$input" \
       "$PROGRAM: the failed tool output could not be parsed;"
     return 0
   fi
-  case "$failure_output" in ''|'""') return 0 ;; esac
+  case "$failure_output" in ''|'""') hook_input_file_release; return 0 ;; esac
   # The detector treats an over-cap value as one whole-leaf secret. That is
   # right for a rewrite, but here it would report an exposure nobody saw.
   if output_scan_input_exceeds_cap "$failure_output"; then
+    hook_input_file_release
     post_tool_failure_unverified "$input" \
       "$PROGRAM: the failed tool output is too large to scan (over $OUTPUT_SCAN_MAX_BYTES bytes), so ask for less at a time, such as a smaller read, head or a file range;"
     return 0
   fi
-  if is_figma_mcp_tool "$(json_value '.tool_name // empty' "$input" 2>/dev/null)"; then
+  failure_tool=$(hook_input_run jq -r '.tool_name // empty' 2>/dev/null)
+  hook_input_file_release
+  if is_figma_mcp_tool "$failure_tool"; then
     failure_output=$(figma_file_key_scan_view "$failure_output")
   fi
   failure_bundle=
@@ -13043,7 +13254,12 @@ hook_stop() {
       "$PROGRAM: git is unavailable, so changed files could not be scanned before stop;"
     return 0
   fi
-  workdir=$(json_value "$JV_WORKDIR" "$input")
+  # An unread directory would scan the hook's own one instead.
+  if ! workdir=$(json_value "$JV_WORKDIR" "$input"); then
+    handle_hook_infrastructure_failure Stop "$input" \
+      "$PROGRAM: the session directory could not be read from the hook input, so changed files could not be scanned before stop;"
+    return 0
+  fi
   scan_working_tree_in "$workdir"
   status=$?
   case "$status" in
@@ -13067,8 +13283,8 @@ prompt_has_secretish_assignment() {
   # fail to start in the same call in which the scanner does not answer, and
   # then this check is all that keeps a pasted value from the open policy.
   for prompt_assignment_try in 1 2; do
-    prompt_assignment_framed=$(printf '%s' "$1" | frame_plaintext_leaf 2>/dev/null) || continue
-    prompt_assignment_result=$(printf '%s' "$prompt_assignment_framed" | secretish_env_values probe) || continue
+    prompt_assignment_framed=$(private_input "$1" frame_plaintext_leaf 2>/dev/null) || continue
+    prompt_assignment_result=$(private_input "$prompt_assignment_framed" secretish_env_values probe) || continue
     [ -n "$prompt_assignment_result" ]
     return
   done
@@ -13262,7 +13478,7 @@ hook_session_start() {
   # Accept only a digit-led version token drawn from a safe charset: an empty or
   # unparseable marker fails quiet, and the charset keeps the hand-built JSON
   # below injection-safe (no quotes/backslashes/whitespace to escape).
-  if [ "$(hook_host)" = claude ]; then
+  if [ "${AGENT_GUARD_HOOK_HOST:-claude}" = claude ]; then
     case $marker in
       ''|[!0-9]*|*[!0-9A-Za-z.+-]*) ;;
       *)
@@ -13288,7 +13504,7 @@ hook_session_start() {
   # A marker inherited from a shell that loaded earlier says nothing about the
   # rc a new snapshot reads, so a block that cannot load (2) or covers fish only
   # partly (3) still warns; with a marker, only "no block" (1) stays quiet.
-  if [ "$(hook_host)" = claude ]; then
+  if [ "${AGENT_GUARD_HOOK_HOST:-claude}" = claude ]; then
     shell_init_block_state
     block_state=$?
     [ -z "$marker" ] || [ "$block_state" -ne 1 ] || block_state=0
@@ -13316,7 +13532,7 @@ hook_session_start() {
     if [ -n "$user_message" ]; then user_message="$user_message $GITLEAKS_HELPER_HINT"; else user_message=$GITLEAKS_HELPER_HINT; fi
   fi
   [ -n "$user_message" ] || return 0
-  case "$(hook_host)" in
+  case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex)
       if [ -n "$message" ]; then
         printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$user_message" "$message"
@@ -14484,7 +14700,7 @@ lib_unusable() {
     [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" != open ] \
       || lu_notice="$lu_detail continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open."
     info "$lu_notice"
-    case "$(hook_host)" in
+    case "${AGENT_GUARD_HOOK_HOST:-claude}" in
       codex) printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$lu_notice" "$lu_notice" ;;
       *) printf '{"systemMessage":"%s"}\n' "$lu_notice" ;;
     esac

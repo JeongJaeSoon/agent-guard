@@ -3299,7 +3299,7 @@ rewrite_current_response_conservatively() {
     # Recover from the retained hook envelope, not the damaged serialization.
     # Recovery emits the complete host response; stop to avoid a second one.
     if recover_post_tool_validation_failure "${HOOK_INPUT:-}"; then
-      exit 0
+      finish_post_tool_output
     fi
     block_failed_output_rewrite
   fi
@@ -3309,7 +3309,7 @@ block_failed_output_rewrite() {
   audit_note error
   info "$PROGRAM: the tool output could not be serialized into a safe host replacement even with the conservative fallback"
   emit_secret_free_post_tool_replacement
-  exit 0
+  finish_post_tool_output
 }
 
 recover_post_tool_validation_failure() {
@@ -4173,7 +4173,7 @@ redact_tool_output_response() {
   emit_post_tool_replacement "$out"
 
   tool=
-  if ! tool=$(json_value '.tool_name // "tool"' "$input"); then
+  if ! tool=$(hook_input_run jq -r '.tool_name // "tool"'); then
     tool=tool
   fi
   if [ "${POST_TOOL_SHAPE_KEPT:-}" = 0 ]; then

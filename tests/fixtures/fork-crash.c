@@ -7,6 +7,9 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 /* LD_PRELOAD fault injection for tests/gate-producer-signal.sh: the
    FC_TARGET-th fork, counted across the process tree in the file FC_COUNTER,
@@ -38,6 +41,11 @@ static pid_t do_fork(void) {
   long target = t ? atol(t) : 0;
   pid_t p = real_fork();
   if (p == 0 && idx > 0 && idx == target) {
+#ifdef __linux__
+    /* No core dump: a crash handler the kernel pipes dumps to (apport,
+       systemd-coredump) would otherwise run for every injected crash. */
+    prctl(PR_SET_DUMPABLE, 0);
+#endif
     signal(SIGSEGV, SIG_DFL);
     raise(SIGSEGV);
     _exit(139);

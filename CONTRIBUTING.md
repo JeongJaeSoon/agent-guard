@@ -432,7 +432,8 @@ limit. Partition 3 later reached 23 to 25 minutes again, so its slowest suite,
 `tests/message-value-prose.sh` (457 seconds on macOS), moved to partition 7.
 Partition 8 had room on macOS but not on Linux, where
 `tests/gate-producer-signal.sh` (Linux only) makes it the slowest partition
-of the command runner. `tests/partition-membership.sh` keeps them there. The CI log of each core job
+of the command runner. `tests/hook-extract-signal.sh` (Linux only, about 2 minutes) runs
+in partition 4, which runs alone on Linux. `tests/partition-membership.sh` keeps them there. The CI log of each core job
 prints per-suite seconds and, per partition, the total beside the timed-suite
 sum, so the next move can be chosen from measured numbers. When you move a suite,
 compare the macOS job times of both partitions. Do not raise the timeout, and
