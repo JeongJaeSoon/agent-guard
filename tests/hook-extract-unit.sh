@@ -307,8 +307,8 @@ private_input() { return 255; }
 json_value_to() { jv_out=; case $1 in "$JV_INPUT_TYPE") jv_out=string ;; "$JV_TOOL") jv_out=Bash ;; esac; }
 fresh
 (hook_post_tool)
-check 'a tool input that could not be decoded follows the backstop policy after the output check' \
-  test "$?|$(tr '\n' '|' <"$CASE/info")" = '2|tree scanned|output checked|backstop policy|'
+check 'a tool input that could not be decoded skips the backstops and follows their policy after the output check' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '2|output checked|backstop policy|'
 json_value_to() { jv_out=; case $1 in "$JV_INPUT_TYPE") jv_out=string ;; "$JV_TOOL") jv_out=Read ;; esac; }
 fresh
 (hook_post_tool)
@@ -320,8 +320,8 @@ json_value_to() {
 }
 fresh
 (input_type=object; hook_post_tool)
-check 'a working directory that could not be read follows the backstop policy after the output check' \
-  test "$?|$(tr '\n' '|' <"$CASE/info")" = '2|tree scanned|output checked|backstop policy|'
+check 'a working directory that could not be read skips the backstops (not the hook directory) and follows their policy after the output check' \
+  test "$?|$(tr '\n' '|' <"$CASE/info")" = '2|output checked|backstop policy|'
 private_input() { :; }
 fresh
 (input_type=string; hook_post_tool)

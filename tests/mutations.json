@@ -5923,6 +5923,15 @@
     ]
   },
   {
+    "id": "post-tool-unread-backstop-runs",
+    "rule": "hook_post_tool: a backstop without its decoded input or working directory does not scan the hook directory instead",
+    "old": "  if [ -z \"$hpo_unread\" ] && is_mutation_tool \"$tool\"; then\n",
+    "new": "  if is_mutation_tool \"$tool\"; then\n",
+    "tests": [
+      "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
     "id": "post-tool-unread-policy-dropped",
     "rule": "hook_post_tool: a backstop input that could not be read reaches the policy for a mutation tool",
     "old": "    || handle_git_infrastructure_failure \"$input\" \"$hpo_unread\"\n",

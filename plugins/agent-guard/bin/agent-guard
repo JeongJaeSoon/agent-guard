@@ -18698,9 +18698,11 @@ hook_post_tool() {
 
   # Mutation tools keep the working-tree backstop. It runs first so a secret
   # written to disk is recorded even when the same event also needs an output
-  # rewrite; a disk-only finding still exits 2 below.
+  # rewrite; a disk-only finding still exits 2 below. Without the decoded input
+  # or the working directory it would scan the hook's own directory instead, so
+  # it does not run and its recorded failure follows the policy.
   post_tool_disk_finding=0
-  if is_mutation_tool "$tool"; then
+  if [ -z "$hpo_unread" ] && is_mutation_tool "$tool"; then
     hook_input_file_release
     git_backstop_ok=0
     if ! command -v git >/dev/null 2>&1; then
