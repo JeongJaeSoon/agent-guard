@@ -449,6 +449,11 @@ and only for the navigation partition: an unknown host or a combination with
 another partition exits with an error. The default `tests/run.sh` runs both
 hosts.
 
+Partition 4 also splits into parts for the native redactor workflow:
+`AGENT_GUARD_TEST_PART` 1-3 selects one, only with `AGENT_GUARD_TEST_SHARD=4`,
+and unset runs all three. Each part is a set of self-contained groups, and
+`tests/ci-scope.sh` checks that the workflow runs every part.
+
 On Linux CI the Codex navigation job then runs `tests/real-gitleaks-rules.sh`:
 the eight suites that check the rules and allowlists of `gitleaks.toml`, there
 against the real scanner. They are a step of that job, not a job of their own,

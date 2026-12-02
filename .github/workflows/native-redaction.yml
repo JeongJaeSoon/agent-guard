@@ -132,13 +132,62 @@ jobs:
           native/devtools/target/release/agent-guard-devtools native-integration --core "$PWD/native/redaction-core/target/release/agent-guard-redact" --scanner "$RUNNER_TEMP/gitleaks"
       - name: Developer tool compatibility contracts
         run: sh tests/devtools.sh "$PWD/native/devtools/target/release/agent-guard-devtools" "$RUNNER_TEMP/gitleaks"
-      - name: Native scanner and output regression partition
+      # Partition 4 of tests/run.sh is split into three parts (the other two run in
+      # scanner-partitions); the job ran 18 to 22 minutes of one 25-minute limit.
+      - name: Native scanner and output regression partition (part 1)
         env:
           AGENT_GUARD_TEST_SHARD: '4'
+          AGENT_GUARD_TEST_PART: '1'
         run: |
           export AGENT_GUARD_RUST_CORE_BIN="$PWD/native/redaction-core/target/release/agent-guard-redact"
           sh tests/native-suite.sh
           sh tests/native-suite.sh audit
+
+  scanner-partitions:
+    # Parts 2 and 3 of partition 4: the gitleaks-heavy suites (readiness cache,
+    # killed hook processes, .gitleaksignore) that ran inside the contracts job.
+    name: Native scanner partition (part ${{ matrix.part }})
+    needs: evidence
+    if: ${{ !cancelled() && needs.evidence.outputs.reuse != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build the pinned native core
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          cargo +1.85.1 build --release --locked --manifest-path native/redaction-core/Cargo.toml
+      - name: Pin reference jq
+        run: |
+          curl -fL https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64 -o "$RUNNER_TEMP/jq"
+          echo "5942c9b0934e510ee61eb3e30273f1b3fe2590df93933a93d7c58b81d19c8ff5  $RUNNER_TEMP/jq" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/jq"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Install pinned real scanner
+        run: |
+          scanner_version=$(sed -n 's/^  GITLEAKS_VERSION: "\([^"]*\)"/\1/p' .github/workflows/ci.yml)
+          scanner_checksum=$(sed -n 's/^  GITLEAKS_CHECKSUM_LINUX_X64: "\([^"]*\)"/\1/p' .github/workflows/ci.yml)
+          test -n "$scanner_version" && test -n "$scanner_checksum"
+          archive="gitleaks_${scanner_version}_linux_x64.tar.gz"
+          scanner_tmp=$(mktemp -d)
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${scanner_version}/${archive}" -o "$scanner_tmp/$archive"
+          echo "$scanner_checksum  $scanner_tmp/$archive" | sha256sum -c -
+          tar -xzf "$scanner_tmp/$archive" -C "$scanner_tmp" gitleaks
+          install -m 755 "$scanner_tmp/gitleaks" "$RUNNER_TEMP/gitleaks"
+          rm -rf "$scanner_tmp"
+      - name: Native scanner regression partition (part ${{ matrix.part }})
+        env:
+          AGENT_GUARD_TEST_SHARD: '4'
+          AGENT_GUARD_TEST_PART: ${{ matrix.part }}
+        run: |
+          export AGENT_GUARD_RUST_CORE_BIN="$PWD/native/redaction-core/target/release/agent-guard-redact"
+          sh tests/native-suite.sh
 
   hook-core-linux-arm:
     # The core's open flags differ by kernel and architecture; ubuntu-latest
