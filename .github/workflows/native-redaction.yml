@@ -159,6 +159,7 @@ jobs:
       - name: Unit tests after a release bump
         run: |
           sh scripts/bump-release-version.sh 99.0.0
+          [ "$(plugins/agent-guard/bin/agent-guard version)" = 'agent-guard 99.0.0' ]
           cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
 
   developer-tools:
