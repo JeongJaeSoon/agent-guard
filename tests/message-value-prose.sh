@@ -83,6 +83,13 @@ check 0 'gh issue comment 12 --body "see [the \`.env.local\` row](https://exampl
 check 0 'git commit -m "docs: quote \`.env.local\` in the guide"'
 check 2 'gh pr comment 12 --body "see `cat .env`"'
 check 2 'gh pr comment 12 --body "see \\`cat .env`"'
+# An even run of backslashes is literal backslashes, so what follows is live.
+check 2 'gh pr comment 12 --body "see \\\\$(cat .env)"'
+check 2 'gh pr comment 12 --body "see \\\\`cat .env`"'
+# One escaped substitution does not make a live one in the same value text.
+check 2 'gh pr comment 12 --body "\$(x) $(cat .env)"'
+check 2 'gh pr comment 12 --body "\`x\` `cat .env`"'
+check 2 'gh pr comment 12 --body "see \\" .env'
 check 2 'gh pr comment 12 --body "say \"hi\"" .env.local'
 check 2 'x=`gh pr comment 1 --body "\`cat .env\`"`'
 check 2 'gh pr comment 12 --body "see \`x\`" < .env'
