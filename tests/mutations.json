@@ -784,6 +784,16 @@
     ]
   },
   {
+    "id": "gate-quoting-unmodelled-shell-code",
+    "rule": "is_git_commit_or_push: code a shell or eval runs with quoting the records do not follow leaves the git command to the policy and scans the index",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "            [ \"$shell_code_status\" -ne 0 ] || ! shell_quoting_unmodelled \"${shell_code#*:}\" || shell_code_status=quoting\n",
+    "new": "            :\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
     "id": "git-commit-edit-flag-ignored",
     "rule": "message_value_records: git commit -e/--edit keeps the message in the scan",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",

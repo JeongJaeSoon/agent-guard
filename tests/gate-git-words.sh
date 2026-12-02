@@ -487,6 +487,15 @@ while IFS= read -r words_cmd; do
   says closed - "$CLEAN" 2 "$MAY" '' "$words_cmd"
   says open - "$CLEAN" 0 "$MAY" '' "$words_cmd"
   says open - "$DIRTY" 2 "$SCAN" '' "$words_cmd"
+  # The same line as code a shell or eval runs, and as a git alias, which
+  # is code only run time knows.
+  words_quoted=$(printf '%s\n' "$words_cmd" | sed "s/'/'\\\\''/g")
+  for words_wrap in 'sh -c' 'bash -c' eval; do
+    says closed - "$CLEAN" 2 "$MAY" '' "$words_wrap '$words_quoted'"
+    says open - "$CLEAN" 0 "$MAY" '' "$words_wrap '$words_quoted'"
+    says open - "$DIRTY" 2 "$SCAN" '' "$words_wrap '$words_quoted'"
+  done
+  unknown "git -c 'alias.k=!$words_quoted' k"
 done <<EOF
 $QUOTING_ROWS
 EOF
@@ -535,8 +544,11 @@ for words_shell in sh bash dash zsh; do
   truth "$words_shell" "AGX=$OBIN" 'tool-ran push --no-verify' 'find . -prune -exec "$AGX/tool" push --no-verify \;'
 done
 while IFS= read -r words_cmd; do
+  words_quoted=$(printf '%s\n' "$words_cmd" | sed "s/'/'\\\\''/g")
   for words_shell in bash zsh; do
     truth "$words_shell" - 'git-ran commit -qm x' "$words_cmd"
+    truth "$words_shell" - 'git-ran commit -qm x' "bash -c '$words_quoted'"
+    truth "$words_shell" - 'git-ran commit -qm x' "eval '$words_quoted'"
   done
 done <<EOF
 $QUOTING_ROWS
