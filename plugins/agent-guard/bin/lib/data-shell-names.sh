@@ -11,4 +11,4 @@ SHELL_STARTUP_VARIABLES_ERE='^(DIRSTACK|SHELL|SHELLOPTS|TERM|POSIXLY_CORRECT|CPU
 # The builtins of bash, zsh, ksh and dash that are no inert command: one may
 # assign a variable its arguments name, or run code, in the shell itself.
 SHELL_BUILTIN_NAMES_ERE='^(alarm|alias|autoload|bg|bind|bindkey|break|builtin|bye|caller|chdir|command|compadd|comparguments|compcall|compctl|compdescribe|compfiles|compgen|compgroups|complete|compopt|compquote|compset|comptags|comptry|compvalues|continue|declare|dirs|disable|disown|echotc|echoti|emulate|enable|enum|eval|exec|exit|export|fc|fg|float|functions|getln|getopts|hash|help|hist|history|integer|jobs|kill|let|limit|local|log|login|logout|mapfile|nameref|newgrp|noglob|popd|print|printf|private|pushd|pushln|r|read|readarray|readonly|rehash|return|sched|set|setopt|shift|shopt|source|suspend|test|times|trap|ttyctl|type|typeset|ulimit|umask|unalias|unfunction|unhash|unlimit|unset|unsetopt|vared|vmap|vpath|wait|whence|where|which|zcompile|zformat|zle|zmodload|zparseopts|zregexparse|zstyle)$'
-AG_LIB_VERSION=3.17.1
+AG_LIB_VERSION=3.17.2
