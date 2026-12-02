@@ -4,17 +4,20 @@ compares AGENT_GUARD_NATIVE_HOOKS=on with the shell CLI through the launcher:
     python3 -I native/hook-core/corpus.py tests/fixtures/cli-differential.json \
         tests/fixtures/native-hook-differential.json \
         plugins/agent-guard/config/deny-read-paths.txt \
-        tests/fixtures/native-hook-helper-control.json
+        tests/fixtures/native-hook-helper-control.json \
+        tests/fixtures/native-hook-policy-pack.json
 
-The last file is the control: a helper stand-in that records its calls in a
+The fourth file is the control: a helper stand-in that records its calls in a
 file the helper allowlist does not name, so the differential must report the
-second call a deferred scan makes there.
+second call a deferred scan makes there. The fifth holds the policy pack
+cases, for a launcher without its own pack check: the core must leave every
+call to the CLI while a pack may be installed.
 
 Every case starts with a clean Read, so the state a warm session has exists
 and the step after it is one the native core can answer.
 """
 import json, sys, copy
-src, out, deny, control = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+src, out, deny, control, packs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 corpus = json.load(open(src))
 def ev(tool_input, tool='Read'):
     return {"hook_event_name": "PreToolUse", "session_id": "parity", "cwd": "{{REPO}}",
@@ -186,3 +189,25 @@ control_cases = [{"name": "helper-unlisted-finding", "env": {"AGENT_GUARD_GITLEA
 json.dump(control_cases, open(control, "w"), indent=1, ensure_ascii=True)
 open(control, "a").write("\n")
 print(len(cases))
+# Policy packs in the personal layer, made by a command both sides run after
+# the warm Read. Directories that cannot be listed would stop the comparison
+# from reading the sandbox; the core's unit tests cover those.
+def packs_setup(script):
+    return {"args": ["exec", "--", "sh", "-c", 'p="$HOME/.config/agent-guard/policies"; ' + script], "stdin": ""}
+pack_steps = [wr("plain"), ev({"file_path": "{{REPO}}/src/lib.js"}),
+              wr("new text", tool="Edit", key="new_string", extra={"old_string": "old"})]
+pack_cases = []
+for name, script, native in [
+    ("pack-json", 'mkdir -p "$p" && : >"$p/x.json"', "defer policy-pack"),
+    ("pack-dangling-link", 'mkdir -p "$p" && ln -s missing.json "$p/x.json"', "defer policy-pack"),
+    # The CLI's glob skips a dot name; the core leaves it to the CLI anyway.
+    ("pack-dot-name", 'mkdir -p "$p" && : >"$p/.x.json"', "defer policy-pack"),
+    ("pack-directory-is-a-file", 'mkdir -p "$(dirname "$p")" && : >"$p"', "defer policy-pack"),
+    ("pack-directory-dangling-link", 'mkdir -p "$(dirname "$p")" && ln -s missing "$p"', "defer policy-pack"),
+    ("pack-readme-only", 'mkdir -p "$p" && : >"$p/README.md"', "allow"),
+    ("pack-empty-directory", 'mkdir -p "$p"', "allow"),
+]:
+    pack_cases.append({"name": name, "steps": [warm, packs_setup(script)] +
+                       [{"args": ["hook-pre-tool"], "input": step, "native": native} for step in pack_steps]})
+json.dump(pack_cases, open(packs, "w"), indent=1, ensure_ascii=True)
+open(packs, "a").write("\n")

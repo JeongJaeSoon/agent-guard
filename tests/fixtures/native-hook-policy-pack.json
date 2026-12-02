@@ -1,0 +1,541 @@
+[
+ {
+  "name": "pack-json",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && : >\"$p/x.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer policy-pack"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "defer policy-pack"
+   }
+  ]
+ },
+ {
+  "name": "pack-dangling-link",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && ln -s missing.json \"$p/x.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer policy-pack"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "defer policy-pack"
+   }
+  ]
+ },
+ {
+  "name": "pack-dot-name",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && : >\"$p/.x.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer policy-pack"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "defer policy-pack"
+   }
+  ]
+ },
+ {
+  "name": "pack-directory-is-a-file",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$(dirname \"$p\")\" && : >\"$p\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer policy-pack"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "defer policy-pack"
+   }
+  ]
+ },
+ {
+  "name": "pack-directory-dangling-link",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$(dirname \"$p\")\" && ln -s missing \"$p\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer policy-pack"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "defer policy-pack"
+   }
+  ]
+ },
+ {
+  "name": "pack-readme-only",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && : >\"$p/README.md\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-empty-directory",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ }
+]

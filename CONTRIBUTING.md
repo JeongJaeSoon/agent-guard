@@ -242,7 +242,11 @@ candidate's record must hold the baseline's calls twice, and they cannot be
 none. Each side's plugin root, in output and in that record, is read as a
 placeholder (every `<` already there doubled), its physical spelling apart
 from the one the CLI was named by.
-Both corpora are written by `native/hook-core/corpus.py`.
+`tests/fixtures/native-hook-policy-pack.json` puts a policy pack (or a
+policy path the CLI cannot read) in the personal layer and runs through a copy
+of the plugin whose launcher offers the core every call: the core must defer
+each call there (`defer policy-pack`), so its own check holds without the
+launcher's. All three corpora are written by `native/hook-core/corpus.py`.
 
 Before trusting a result, qualify the comparison on the machine at hand: a
 build against itself must report no difference (run it twice), and

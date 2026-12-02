@@ -64,6 +64,13 @@ const CLI_LIB: &[(&str, &[u8])] = &[
     ),
 ];
 const GITLEAKS_MIN_VERSION: &str = "8.30.0";
+// policy_packs_present's directories (bin/agent-guard, and the launcher's
+// copy): an installed policy pack can deny a call this core does not evaluate.
+const POLICY_ORG_DIRS: [&str; 2] = [
+    "/Library/Application Support/agent-guard/policies",
+    "/etc/agent-guard/policies",
+];
+const POLICY_PERSONAL_DIR: &str = ".config/agent-guard/policies";
 const DENY_READ_PATHS: &[u8] =
     include_bytes!("../../../plugins/agent-guard/config/deny-read-paths.txt");
 
@@ -275,6 +282,7 @@ fn run(args: &[OsString]) -> Step<()> {
     let call = parse_call(&input)?;
 
     let root = plugin_root(&args[1])?;
+    policy_packs_absent(&env.home)?;
     let patterns = deny_patterns(&root)?;
     for tool in ["awk", "mktemp", "date", "id", "uname"] {
         path_lookup(&env.path, tool)?;
@@ -512,6 +520,67 @@ fn read_leaves(tool_input: &Value) -> Step<Vec<String>> {
         }
     }
     Ok(leaves)
+}
+
+// policy_packs_present read with every doubt as present: a dot name, an entry
+// that cannot be read, a HOME the CLI would read from its working directory.
+fn policy_packs_absent(home: &str) -> Step<()> {
+    if !home.is_empty() && !home.starts_with('/') {
+        return Err("policy-pack");
+    }
+    let personal = (!home.is_empty()).then(|| format!("{home}/{POLICY_PERSONAL_DIR}"));
+    let dirs: Vec<String> = POLICY_ORG_DIRS
+        .iter()
+        .map(|dir| dir.to_string())
+        .chain(personal)
+        .collect();
+    no_policy_pack_in(&dirs)
+}
+
+fn no_policy_pack_in(dirs: &[String]) -> Step<()> {
+    for dir in dirs {
+        match fs::symlink_metadata(dir) {
+            // A directory it can list and enter, with no *.json name in it, a
+            // link that leads nowhere included.
+            Ok(_) => {
+                if !fs::metadata(dir).is_ok_and(|meta| meta.is_dir())
+                    || fs::metadata(format!("{dir}/.")).is_err()
+                {
+                    return Err("policy-pack");
+                }
+                for entry in fs::read_dir(dir).map_err(|_| "policy-pack")? {
+                    let name = entry.map_err(|_| "policy-pack")?.file_name();
+                    if name.as_bytes().ends_with(b".json") {
+                        return Err("policy-pack");
+                    }
+                }
+            }
+            // The nearest directory above that exists must be searchable, or it
+            // hides whether the policy directory is there.
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let mut up = dir.as_str();
+                while let Some(cut) = up.rfind('/') {
+                    up = &up[..cut];
+                    if up.is_empty() {
+                        break;
+                    }
+                    match fs::metadata(up) {
+                        Ok(meta) if meta.is_dir() => {
+                            if fs::metadata(format!("{up}/.")).is_err() {
+                                return Err("policy-pack");
+                            }
+                            break;
+                        }
+                        Ok(_) => {}
+                        Err(error) if error.kind() == ErrorKind::NotFound => {}
+                        Err(_) => return Err("policy-pack"),
+                    }
+                }
+            }
+            Err(_) => return Err("policy-pack"),
+        }
+    }
+    Ok(())
 }
 
 // ROOT_DIR as the CLI computes it from its own path, and the release it holds.
@@ -1431,6 +1500,113 @@ mod tests {
             }
         }
         panic!("{} stayed busy", path.display());
+    }
+
+    // The CLI's function this core follows, as reviewed: a change to it, its
+    // directories or where packs apply is a change to review here.
+    const POLICY_PACKS_PRESENT_REVIEWED: &str = r##"policy_packs_present() {
+  for ag_pp_dir in "$AG_POLICY_ORG_DIR_DARWIN" "$AG_POLICY_ORG_DIR" \
+      ${HOME:+"$HOME/.config/agent-guard/policies"}; do
+    if [ -e "$ag_pp_dir" ] || [ -L "$ag_pp_dir" ]; then
+      { [ -d "$ag_pp_dir" ] && [ -r "$ag_pp_dir" ] && [ -x "$ag_pp_dir" ]; } || return 0
+      for ag_pp_file in "$ag_pp_dir"/*.json; do
+        if [ -e "$ag_pp_file" ] || [ -L "$ag_pp_file" ]; then return 0; fi
+      done
+    else
+      # The nearest directory above that exists must be searchable, or it
+      # hides whether the policy directory is there.
+      ag_pp_up=${ag_pp_dir%/*}
+      while [ -n "$ag_pp_up" ]; do
+        if [ -d "$ag_pp_up" ]; then
+          [ -x "$ag_pp_up" ] || return 0
+          break
+        fi
+        ag_pp_up=${ag_pp_up%/*}
+      done
+    fi
+  done
+  return 1
+}
+"##;
+
+    #[test]
+    fn the_policy_pack_check_is_the_clis() {
+        let texts: Vec<String> = std::iter::once(CLI_BIN)
+            .chain(CLI_LIB.iter().map(|(_, bytes)| *bytes))
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .collect();
+        let lines = || texts.iter().flat_map(|text| text.lines());
+        let assigned = |name: &str| -> Vec<String> {
+            let prefix = format!("{name}=");
+            lines()
+                .filter_map(|line| line.strip_prefix(&prefix))
+                .map(|value| value.trim_matches('\'').to_owned())
+                .collect()
+        };
+        assert_eq!(assigned("AG_POLICY_ORG_DIR_DARWIN"), [POLICY_ORG_DIRS[0]]);
+        assert_eq!(assigned("AG_POLICY_ORG_DIR"), [POLICY_ORG_DIRS[1]]);
+        let bodies: Vec<&str> = texts
+            .iter()
+            .filter_map(|text| {
+                let start = text.find("\npolicy_packs_present() {\n")? + 1;
+                let end = text[start..].find("\n}\n")? + start + 3;
+                Some(&text[start..end])
+            })
+            .collect();
+        assert_eq!(bodies, [POLICY_PACKS_PRESENT_REVIEWED]);
+        assert!(POLICY_PACKS_PRESENT_REVIEWED
+            .contains(&format!("{}{{HOME:+\"$HOME/{POLICY_PERSONAL_DIR}\"}}", '$')));
+        // Packs apply to PreToolUse alone, through one call.
+        let calls: Vec<&str> = lines()
+            .filter(|line| line.contains("policy_pack_check \""))
+            .map(str::trim)
+            .collect();
+        assert_eq!(calls, ["policy_pack_check \"$input\" PreToolUse"]);
+    }
+
+    #[test]
+    fn a_policy_pack_or_a_doubt_about_one_defers() {
+        let base = fresh_dir("policy");
+        let dir = base.join("policies");
+        let check = |dir: &Path| no_policy_pack_in(&[dir.display().to_string()]);
+        // None there, under a directory that can be searched: judged as before.
+        assert_eq!(check(&dir), Ok(()));
+        assert_eq!(check(&base.join("a/b/policies")), Ok(()));
+        fs::create_dir(&dir).unwrap();
+        assert_eq!(check(&dir), Ok(()));
+        fs::write(dir.join("README.md"), "").unwrap();
+        assert_eq!(check(&dir), Ok(()));
+        // A pack, also one the CLI's glob skips, and a link that leads nowhere.
+        for name in ["x.json", ".x.json"] {
+            fs::write(dir.join(name), "").unwrap();
+            assert_eq!(check(&dir), Err("policy-pack"));
+            fs::remove_file(dir.join(name)).unwrap();
+        }
+        std::os::unix::fs::symlink("missing.json", dir.join("x.json")).unwrap();
+        assert_eq!(check(&dir), Err("policy-pack"));
+        fs::remove_file(dir.join("x.json")).unwrap();
+        // A policy path that is not a directory.
+        fs::write(base.join("file"), "").unwrap();
+        assert_eq!(check(&base.join("file")), Err("policy-pack"));
+        std::os::unix::fs::symlink(base.join("missing"), base.join("link")).unwrap();
+        assert_eq!(check(&base.join("link")), Err("policy-pack"));
+        // A directory that cannot be listed or entered, or a parent that
+        // cannot be searched; root passes these checks, so only as a user.
+        if unsafe { geteuid() } != 0 {
+            for mode in [0o300, 0o600] {
+                fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+                assert_eq!(check(&dir), Err("policy-pack"), "mode {mode:o}");
+                fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let closed = base.join("closed");
+            fs::create_dir(&closed).unwrap();
+            fs::set_permissions(&closed, fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(check(&closed.join("policies")), Err("policy-pack"));
+            fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        // A HOME the CLI would read from its working directory.
+        assert_eq!(policy_packs_absent("relative"), Err("policy-pack"));
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
