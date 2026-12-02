@@ -1,3 +1,11 @@
+## v3.17.0 - 2026-12-02
+
+- fix(hooks): 훅 입력 값을 꺼내는 프로세스가 죽으면 빈 값을 검사하지 않는다 (#760)
+- fix(policy): 상대 경로 HOME에서 policy pack 검사의 상위 디렉터리 탐색이 끝나지 않던 문제를 고친다 (#766)
+- refactor(cli): Bash 경로 검사를 bin/lib/bash-paths.sh로 옮기고 deny-path cache 이름에 모듈을 넣는다 (#763)
+- feat(native): AGENT_GUARD_NATIVE_HOOKS=on이면 깨끗한 Write/Edit도 네이티브 코어가 판정한다 (#764)
+- feat(policy): 조직·개인 계층의 opt-in policy pack으로 PreToolUse를 deny/warn/audit한다 (#744 Phase 1) (#745)
+
 ## v3.16.8 - 2026-12-02
 
 - fix(release): 네이티브 코어 감사 기록의 릴리스를 임베드한 CLI의 VERSION에서 읽고 bump 뒤 코어 테스트를 PR CI에서 돌린다 (#762)

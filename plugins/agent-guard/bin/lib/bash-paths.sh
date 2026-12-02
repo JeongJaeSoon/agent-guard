@@ -6264,4 +6264,4 @@ bash_deny_path_scan() {
   bash_matches_deny_path_mode "$decoded" "shell-expanded"
 }
 
-AG_LIB_VERSION=3.16.8
+AG_LIB_VERSION=3.17.0
