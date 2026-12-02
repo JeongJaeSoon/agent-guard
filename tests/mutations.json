@@ -5214,7 +5214,8 @@
     "old": "  ( \"$@\" ) >|\"$scan_input_path\"\n  ag_sco_status=$?\n  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
     "new": "  { \"$@\"; } >|\"$scan_input_path\"\n  ag_sco_status=$?\n  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
     "tests": [
-      "tests/scan-input-signal.sh"
+      "tests/scan-input-signal.sh",
+      "tests/hook-extract-unit.sh"
     ]
   },
   {

@@ -24,7 +24,7 @@ sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" private_input
   gitleaks_clean_cache_sums text_pipe producer_signal_mark hook_post_tool hook_pre_tool \
   handle_git_infrastructure_failure block_failed_output_rewrite finish_post_tool_output \
   rewrite_current_response_conservatively json_value_to hook_input_file_write hook_input_run \
-  hook_input_to hook_input_file_release redact_tool_output || exit 1
+  hook_input_to hook_input_file_release redact_tool_output scan_command_output || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -423,6 +423,20 @@ check 'a large Write whose string tool_input decodes reads its working directory
 (ulimit -f 1) 2>/dev/null && (ulimit -f 100; real_hook AGENT_GUARD_INFRA_FAILURE_MODE=closed)
 check 'a large input that cannot be written to a private file follows the closed policy' \
   sh -c '[ "$1" = 2 ] && grep -q "changed files were not scanned" "$2" && ! grep -q aaaa "$3"' _ "$?" "$CASE/e" "$CASE/o"
+
+# --- scan_command_output: the writer of the scan input ----------------------
+# A scan input the file size limit stops ends its writing subshell, not the
+# hook, and the scan that could not run gives 2.
+HOOK_SCANNER_UNAVAILABLE=0
+scan_input_claim() { rundir_temp_file >/dev/null && scan_input_path=$rt_file; }
+scan_input_status() { printf 'scanned\n' >>"$CASE/info"; }
+sco_text=$(awk 'BEGIN { for (i = 0; i < 600; i++) printf "word%d ", i }')
+fresh
+got=$( (ulimit -f 1) 2>/dev/null && ulimit -f 1 2>/dev/null; trap - XFSZ
+  { scan_command_output 'shell command' '' printf '%s\n' "$sco_text"; } 2>/dev/null; echo ":alive:$?")
+check 'a scan input over the file size limit ends its writer, not the hook, and gives 2' \
+  test "${got##*:alive:}" = 2
+check 'a scan input that could not be written is not scanned' quiet
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
