@@ -6521,5 +6521,15 @@
     "tests": [
       "tests/message-value-prose.sh"
     ]
+  },
+  {
+    "id": "bash-awk-regex-any-program",
+    "rule": "awk program text: only a program that can neither open a file nor run a command loses its regexes",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          *getline*|*system*|*ARGV*|*ARGC*|*SYMTAB*|*FUNCTAB*|*ENVIRON*|*FILENAME*|*close*|*'|'*|*@*|*'`'*) ;;",
+    "new": "          *agent-guard-never*) ;;",
+    "tests": [
+      "tests/bash-path-text-data.sh"
+    ]
   }
 ]

@@ -721,5 +721,19 @@
     "classification": "must-still-block",
     "description": "a protected file sourced after an awk filter",
     "command": "awk '/terraform.rc/' ci.log; . ./terraform.rc"
+  },
+  {
+    "id": "awk-regex-picks-argv",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "an awk regex that picks piped names to add to ARGV, so the program opens them",
+    "command": "ls | awk '/terraform\\.rc/ { ARGV[ARGC++] = $0 }'"
+  },
+  {
+    "id": "awk-regex-picks-getline",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "an awk regex that picks piped names to read with getline",
+    "command": "ls | awk '/terraform\\.rc/ { while ((getline l < $0) > 0) print l }'"
   }
 ]

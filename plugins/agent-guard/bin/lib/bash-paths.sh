@@ -5622,8 +5622,18 @@ program_text_residual() {
     # flag) or name a file (r, w): it keeps every byte.
     sed) pr_text=$(sed_script_without_regex "$pr_text") || return 1 ;;
     pls) pr_text=$(perl_script_without_regex "$pr_text") || return 1 ;;
-    # A program this cannot read keeps its regexes, not its other exemptions.
-    awk) pr_text=$(awk_program_without_regex "$pr_text") || pr_text=$2 ;;
+    # Only a program that can neither open a file nor run a command loses its
+    # regexes (the awk row of tier below, past the regex text): elsewhere a
+    # regex may pick the names the program opens. Any other keeps them, not
+    # its other exemptions.
+    awk)
+      if pr_awk=$(awk_program_without_regex "$pr_text"); then
+        case "$pr_awk" in
+          *getline*|*system*|*ARGV*|*ARGC*|*SYMTAB*|*FUNCTAB*|*ENVIRON*|*FILENAME*|*close*|*'|'*|*@*|*'`'*) ;;
+          *) pr_text=$pr_awk ;;
+        esac
+      fi
+      ;;
   esac
   PT_TEXT=$pr_text LC_ALL=C awk -v kind="$1" -v suffixes="$3" '
     function chains(t,   out, n, i, c, q, p) {
