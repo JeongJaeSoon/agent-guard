@@ -1,3 +1,19 @@
+## v3.16.8 - 2026-12-02
+
+- refactor(cli): 출력 redaction과 마스킹 함수를 bin/lib/masking.sh로 옮긴다 (#759)
+- chore(native): 검토한 CLI 고정값을 #753·#755·#756 뒤로 갱신하고 aarch64 Linux의 O_NOFOLLOW 값을 고친다 (#757)
+- refactor(cli): gitleaks 연동 함수를 bin/lib/gitleaks.sh로 옮긴다 (#758)
+- refactor(cli): UserPromptSubmit hook을 bin/lib/prompt.sh로 옮긴다 (#756)
+- refactor(cli): setup과 setup-shell 명령을 bin/lib/setup.sh로 옮긴다 (#755)
+- fix(gitleaks): 보고서의 tree·digest id와 API request id UUID를 Write 내용에서 막지 않는다 (#754)
+- fix(hooks): 프로세스가 signal로 죽은 결과를 "검사할 것 없음"으로 읽지 않는다 (#753)
+- feat(native): AGENT_GUARD_NATIVE_HOOKS=on이면 Claude Read를 네이티브 코어가 먼저 판정한다 (#751)
+- test(ci): partition 3에서 가장 느린 스위트 둘을 partition 7과 8로 옮긴다 (#752)
+- fix(gate): Bash 검사 단계의 앞쪽 프로세스가 signal로 죽으면 검사를 한 번 다시 한다 (#750)
+- refactor(cli): 표 6개를 bin/lib 데이터 파일로 옮기고 로더를 둔다 (#747)
+- feat(launcher): AGENT_GUARD_HOOK_TIMING=on이면 hook 실행 시간을 기록한다 (#748)
+- fix(scan): 스캐너 입력을 파일로 넘기고, signal로 죽은 스캔은 한 번 다시 실행한다 (#746)
+
 ## v3.16.7 - 2026-11-29
 
 - perf(post-tool): JWT·bearer 토큰 기록을 jq 한 번으로 만든다 (#742)
