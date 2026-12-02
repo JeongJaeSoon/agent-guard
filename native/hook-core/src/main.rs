@@ -47,6 +47,18 @@ const CLI_LIB: &[(&str, &[u8])] = &[
         include_bytes!("../../../plugins/agent-guard/bin/lib/data-shell-names.sh"),
     ),
     (
+        "bash-paths.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/bash-paths.sh"),
+    ),
+    (
+        "shell-words.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/shell-words.sh"),
+    ),
+    (
+        "git-gate.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/git-gate.sh"),
+    ),
+    (
         "setup.sh",
         include_bytes!("../../../plugins/agent-guard/bin/lib/setup.sh"),
     ),
@@ -61,18 +73,6 @@ const CLI_LIB: &[(&str, &[u8])] = &[
     (
         "masking.sh",
         include_bytes!("../../../plugins/agent-guard/bin/lib/masking.sh"),
-    ),
-    (
-        "bash-paths.sh",
-        include_bytes!("../../../plugins/agent-guard/bin/lib/bash-paths.sh"),
-    ),
-    (
-        "shell-words.sh",
-        include_bytes!("../../../plugins/agent-guard/bin/lib/shell-words.sh"),
-    ),
-    (
-        "git-gate.sh",
-        include_bytes!("../../../plugins/agent-guard/bin/lib/git-gate.sh"),
     ),
 ];
 const GITLEAKS_MIN_VERSION: &str = "8.30.0";

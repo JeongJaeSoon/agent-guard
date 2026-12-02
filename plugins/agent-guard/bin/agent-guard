@@ -69,11 +69,13 @@ fi
 
 PROGRAM=agent-guard
 VERSION=3.17.0
-AG_LIB_FILES='data-lockfiles.sh data-doctor-settings.sh data-inert-commands.sh data-shell-names.sh setup.sh prompt.sh gitleaks.sh masking.sh bash-paths.sh shell-words.sh git-gate.sh'
+AG_LIB_FILES='data-lockfiles.sh data-doctor-settings.sh data-inert-commands.sh data-shell-names.sh bash-paths.sh shell-words.sh git-gate.sh setup.sh prompt.sh gitleaks.sh masking.sh'
 # The files of bin/lib that this script sources, in this order, and no other.
 # hooks/launch.sh and plugin_cache_root_usable read the line right after
 # VERSION to tell a complete installation, and tests/lib-files.sh keeps it
-# there.
+# there. Data files come first. dash looks a function up along a hash chain in
+# definition order, so the modules the Bash hook calls most come next: a
+# function defined later costs more on every call.
 
 # Where releases are published and what the host plugin managers call them.
 AG_REPO=JeongJaeSoon/agent-guard
