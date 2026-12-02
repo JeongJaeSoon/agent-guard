@@ -8696,9 +8696,10 @@ else
 fi
 
 fi # end of part 1, first span
-# The scanner groups below are self-contained suites; parts 2 and 3 split them
-# so the native redactor jobs stay well under their time limit.
-if in_part 2; then
+# The scanner groups below are self-contained suites; parts 2 (the readiness
+# cache, over 9 minutes alone) and 3 split them so the native redactor jobs stay
+# well under their time limit.
+if in_part 3; then
 run_expect 0 "direct scan dependency statuses and recovery" \
   "$REAL_SH" "$ROOT/tests/direct-scan-status.sh"
 run_expect 0 "regular and linked executable paths select the same payload" \
@@ -8713,6 +8714,8 @@ run_expect 0 "completed scanner probes retain their status after parent scheduli
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-completion.sh"
 run_expect 0 "unreaped completed scanner probes retain their exit status" \
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-zombie.sh"
+fi # end of part 3, first span
+if in_part 2; then
 run_expect 0 "gitleaks readiness cache reuses only a fresh verdict for the same binary" \
   env AGENT_GUARD_TEST_REAL_GITLEAKS="$REAL_GITLEAKS" \
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-cache.sh"
@@ -8731,7 +8734,7 @@ run_expect 0 "the opt-in warm-helper client gets every scan only when enabled, a
   "$REAL_SH" "$ROOT/tests/gitleaks-helper-routing.sh"
 run_expect 0 "setup and manifest hook outcome contracts" \
   "$REAL_SH" "$ROOT/tests/hook-outcome-contract.sh"
-fi # end of part 3
+fi # end of part 3, second span
 if in_part 1; then
 
 # Reuse NO_GITLEAKS_BIN: jq must remain reachable so setup can report jq ok
