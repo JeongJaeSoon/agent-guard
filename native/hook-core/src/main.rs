@@ -25,7 +25,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 // The CLI this core was reviewed against, byte for byte, and the bundled deny
 // list it reads. A different bin/agent-guard or deny list defers every call.
 const CLI_BIN: &[u8] = include_bytes!("../../../plugins/agent-guard/bin/agent-guard");
-const CLI_VERSION: &str = "3.16.7";
+const CLI_VERSION: &str = release_named_in(CLI_BIN);
 // The files of bin/lib the CLI sources (its AG_LIB_FILES, in order): they
 // decide its checks as much as bin/agent-guard does.
 const CLI_LIB: &[(&str, &[u8])] = &[
@@ -49,10 +49,56 @@ const CLI_LIB: &[(&str, &[u8])] = &[
         "setup.sh",
         include_bytes!("../../../plugins/agent-guard/bin/lib/setup.sh"),
     ),
+    (
+        "prompt.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/prompt.sh"),
+    ),
+    (
+        "gitleaks.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/gitleaks.sh"),
+    ),
+    (
+        "masking.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/masking.sh"),
+    ),
 ];
 const GITLEAKS_MIN_VERSION: &str = "8.30.0";
 const DENY_READ_PATHS: &[u8] =
     include_bytes!("../../../plugins/agent-guard/config/deny-read-paths.txt");
+
+// The release the embedded CLI names on its first VERSION= line: the release
+// bump rewrites that line, so audit events name the same release as the CLI's.
+// A missing or unusual value fails the build: it goes into JSON unescaped.
+const fn release_named_in(bin: &[u8]) -> &str {
+    const KEY: &[u8] = b"VERSION=";
+    let mut start = 0;
+    while start < bin.len() {
+        let mut end = start;
+        while end < bin.len() && bin[end] != b'\n' {
+            end += 1;
+        }
+        let mut k = 0;
+        while k < KEY.len() && start + k < end && bin[start + k] == KEY[k] {
+            k += 1;
+        }
+        if k == KEY.len() {
+            let (_, value) = bin.split_at(end).0.split_at(start + k);
+            let mut i = 0;
+            while i < value.len() {
+                if !value[i].is_ascii_digit() && value[i] != b'.' {
+                    panic!("VERSION= in bin/agent-guard is not digits and dots");
+                }
+                i += 1;
+            }
+            match std::str::from_utf8(value) {
+                Ok(v) if !v.is_empty() => return v,
+                _ => panic!("VERSION= in bin/agent-guard is empty"),
+            }
+        }
+        start = end + 1;
+    }
+    panic!("bin/agent-guard has no VERSION= line");
+}
 
 const INPUT_LIMIT: usize = 262_144;
 const DEADLINE: Duration = Duration::from_secs(2);
@@ -73,6 +119,24 @@ extern "C" {
 }
 
 type Step<T> = Result<T, &'static str>;
+
+// O_NOFOLLOW | O_NONBLOCK as each kernel numbers them: on aarch64 Linux the
+// x86_64 value of O_NOFOLLOW is O_LARGEFILE, which follows a link. Any other
+// platform does not build rather than guess.
+#[cfg(target_os = "macos")]
+const O_NOFOLLOW_NONBLOCK: i32 = 0x0100 | 0x0004;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const O_NOFOLLOW_NONBLOCK: i32 = 0o400000 | 0o4000;
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const O_NOFOLLOW_NONBLOCK: i32 = 0o100000 | 0o4000;
+#[cfg(not(any(
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+)))]
+compile_error!("no O_NOFOLLOW and O_NONBLOCK values for this platform");
 
 // committed: the audit event is written, so the deadline no longer defers.
 static COMMIT: Mutex<bool> = Mutex::new(false);
@@ -383,11 +447,11 @@ fn plugin_root(arg: &OsStr) -> Step<PathBuf> {
 // followed, and the type and the bytes come from the same file. Non-blocking,
 // so a FIFO in its place is refused instead of holding the call.
 fn lib_matches(path: &Path, bytes: &[u8]) -> bool {
-    #[cfg(target_os = "macos")]
-    const FLAGS: i32 = 0x0100 | 0x0004;
-    #[cfg(not(target_os = "macos"))]
-    const FLAGS: i32 = 0o400000 | 0o4000;
-    let Ok(mut file) = OpenOptions::new().read(true).custom_flags(FLAGS).open(path) else {
+    let Ok(mut file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW_NONBLOCK)
+        .open(path)
+    else {
         return false;
     };
     let mut text = Vec::new();
@@ -1133,6 +1197,31 @@ mod tests {
             .split(|b| *b == b'\n')
             .find_map(|line| line.strip_prefix(b"VERSION="));
         assert_eq!(version, Some(CLI_VERSION.as_bytes()));
+    }
+
+    #[test]
+    fn the_release_is_read_from_the_first_unindented_version_line() {
+        let bin = b"#!/bin/sh\n  VERSION=0\nMY_VERSION=1\nVERSION=1.2.3\nVERSION=9\n";
+        assert_eq!(release_named_in(bin), "1.2.3");
+        assert_eq!(release_named_in(b"VERSION=4.5.6"), "4.5.6");
+    }
+
+    #[test]
+    #[should_panic(expected = "not digits and dots")]
+    fn a_quoted_release_is_refused() {
+        release_named_in(b"VERSION=\"1.2.3\"\n");
+    }
+
+    #[test]
+    #[should_panic(expected = "is empty")]
+    fn an_empty_release_is_refused() {
+        release_named_in(b"VERSION=\nVERSION=1.2.3\n");
+    }
+
+    #[test]
+    #[should_panic(expected = "no VERSION= line")]
+    fn a_cli_without_a_release_is_refused() {
+        release_named_in(b"#!/bin/sh\nAG_LIB_VERSION=1.2.3\n");
     }
 
     #[test]

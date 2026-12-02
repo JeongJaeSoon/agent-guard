@@ -128,7 +128,7 @@ pub fn latency(args: &Args) -> Result<()> {
     )?;
     let mut hashes = json!({});
     for (label, path) in &binaries {
-        hashes[label] = json!(hash(path)?);
+        hashes[label] = json!(cli_digest(Path::new(path))?);
     }
     let mut report = json!({"platform":version(&["uname","-a"])?,"runs":runs,"host":host,"native_core_sha256":core.as_ref().map(hash).transpose()?,"scanner_version":version(&[&scanner,"version"])?,"binary_sha256":hashes,"scanner_sha256":hash(&scanner)?,"config_sha256":hash(&env["AGENT_GUARD_GITLEAKS_CONFIG"])?,"jq_version":version(&["jq","--version"])?,"driver":"agent-guard-devtools (Rust)","logical_cpu_count":unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) },"readiness_cache":"disabled with audit logging","cases":[],"resources":if args.flag("--resources") {Some("CPU includes waited-for descendants; RSS is the maximum individual child peak, not simultaneous tree memory")} else {None}});
     let directory = tempfile::tempdir()?;

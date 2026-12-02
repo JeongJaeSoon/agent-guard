@@ -7,6 +7,7 @@ on:
       - 'bench/native/**'
       - 'scripts/devtools.sh'
       - 'scripts/build-hook-core.sh'
+      - 'scripts/bump-release-version.sh'
       - 'plugins/agent-guard/bin/agent-guard'
       - 'plugins/agent-guard/hooks/launch.sh'
       - 'plugins/agent-guard/bin/lib/**'
@@ -20,6 +21,7 @@ on:
       - 'bench/native/**'
       - 'scripts/devtools.sh'
       - 'scripts/build-hook-core.sh'
+      - 'scripts/bump-release-version.sh'
       - 'plugins/agent-guard/bin/agent-guard'
       - 'plugins/agent-guard/hooks/launch.sh'
       - 'plugins/agent-guard/bin/lib/**'
@@ -137,6 +139,28 @@ jobs:
           export AGENT_GUARD_RUST_CORE_BIN="$PWD/native/redaction-core/target/release/agent-guard-redact"
           sh tests/native-suite.sh
           sh tests/native-suite.sh audit
+
+  hook-core-linux-arm:
+    # The core's open flags differ by kernel and architecture; ubuntu-latest
+    # covers x86_64 in the contracts job, this covers aarch64.
+    name: Native hook core tests (aarch64 Linux)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Pinned compiler
+        run: rustup toolchain install 1.85.1 --profile minimal
+      - name: Unit tests
+        run: cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
+      # The core embeds bin/agent-guard and bin/lib, which every release bump
+      # edits; release verification does not run these tests.
+      - name: Unit tests after a release bump
+        run: |
+          sh scripts/bump-release-version.sh 99.0.0
+          [ "$(plugins/agent-guard/bin/agent-guard version)" = 'agent-guard 99.0.0' ]
+          cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
 
   developer-tools:
     name: Developer tools (${{ matrix.os }})

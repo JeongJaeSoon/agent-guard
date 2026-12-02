@@ -459,6 +459,16 @@ pub fn differential(args: &Args) -> Result<()> {
                 .map(|root| root.join(CORPUS).display().to_string()),
         );
         inputs.extend(version(&["sh", "-c", "command -v gitleaks"]).ok());
+        // The code modules either CLI sources are read too.
+        for option in ["--baseline", "--candidate"] {
+            if let Some(sources) = args
+                .get(option)
+                .ok()
+                .and_then(|cli| cli_sources(Path::new(&cli)).ok())
+            {
+                inputs.extend(sources.iter().map(|path| path.display().to_string()));
+            }
+        }
         ensure(
             !inputs
                 .iter()
@@ -922,7 +932,10 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     }
     let describe = |side: &Side| -> Result<Value> {
         let settings: Vec<&String> = side.env.iter().map(|(name, _)| name).collect();
-        Ok(json!({"sha256": hash(&side.cli)?, "shell": side.shell, "settings": settings}))
+        // A module that cannot be read is named in the report, not a lost report.
+        let sha256 =
+            cli_digest(Path::new(&side.cli)).unwrap_or_else(|error| format!("unreadable: {error}"));
+        Ok(json!({"sha256": sha256, "shell": side.shell, "settings": settings}))
     };
     let report = json!({
         "tool": "cli-differential",

@@ -7,7 +7,16 @@ pub fn verify(args: &Args) -> Result<()> {
     std::fs::create_dir_all(&out)?;
     let out = std::fs::canonicalize(out)?;
     let core = absolute(args.get("--native-core")?)?;
-    let before = hash(cli()?)?;
+    // The CLI and its modules: a module changed during the run is not stable,
+    // and one that cannot be read at the start fails the run before it runs.
+    let before = match cli_digest(Path::new(&cli()?)) {
+        Ok(digest) => digest,
+        Err(error) => {
+            let report = json!({"before_sha256": format!("unreadable: {error}"), "stable": false, "results": []});
+            write_json(out.join("verification.json"), &report)?;
+            return Err(error);
+        }
+    };
     let shards: Vec<usize> = if let Some(index) = args.values.iter().rposition(|s| s == "--shards")
     {
         args.values[index + 1..]
@@ -49,7 +58,9 @@ pub fn verify(args: &Args) -> Result<()> {
         })?;
         rows.extend(result);
     }
-    let after = hash(cli()?)?;
+    // A module that cannot be read any more is a change: the report says so.
+    let after =
+        cli_digest(Path::new(&cli()?)).unwrap_or_else(|error| format!("unreadable: {error}"));
     let report = json!({"before_sha256":before,"after_sha256":after,"stable":before==after,"requested_shell_shards":shards,"results":rows});
     write_json(out.join("verification.json"), &report)?;
     emit(&report)?;
@@ -70,7 +81,8 @@ fn selected_functions(
         root.join("tests/helpers/extract-functions.sh")
             .display()
             .to_string(),
-        root.join("plugins/agent-guard/bin/agent-guard")
+        // The resolved CLI, beside which the extractor finds lib/.
+        std::fs::canonicalize(root.join("plugins/agent-guard/bin/agent-guard"))?
             .display()
             .to_string(),
         functions.display().to_string(),
@@ -114,11 +126,18 @@ pub fn refresh_selected_bash(_args: &Args) -> Result<()> {
 
 pub fn selected_bash(_args: &Args) -> Result<()> {
     let root = root()?;
-    let source = Path::new(&root).join("plugins/agent-guard/bin/agent-guard");
+    let source =
+        std::fs::canonicalize(Path::new(&root).join("plugins/agent-guard/bin/agent-guard"))?;
     let manifest = read_json(root.join("tests/selected-bash-locations.json"))?;
     let manifest = manifest.as_object().ok_or("invalid manifest")?;
-    let source_text = std::fs::read_to_string(&source)?;
-    let source_lines: Vec<_> = source_text.lines().collect();
+    // Source lines are counted in the file that defines the function.
+    let base = std::fs::canonicalize(&root)?;
+    let mut source_texts = Vec::new();
+    for path in cli_sources(&source)? {
+        let text = std::fs::read_to_string(&path)?;
+        source_texts.push((path, text));
+    }
+    let mut defined_in = std::collections::BTreeMap::new();
     let dir = selected_functions(&root, manifest)?;
     let functions = dir.path().join("functions");
     let mut locations = Vec::new();
@@ -127,11 +146,22 @@ pub fn selected_bash(_args: &Args) -> Result<()> {
             json!(hash(functions.join(format!("{name}.sh")))?) == entry["body_sha256"],
             format!("selected function changed; review denominator: {name}; then run: sh scripts/devtools.sh refresh-selected-bash"),
         )?;
-        let start = source_lines
+        let header = format!("{name}() {{");
+        let (path, start) = source_texts
             .iter()
-            .position(|line| *line == format!("{name}() {{"))
-            .ok_or("function not found")?
-            + 1;
+            .find_map(|(path, text)| {
+                text.lines()
+                    .position(|line| line == header)
+                    .map(|index| (path, index + 1))
+            })
+            .ok_or("function not found")?;
+        defined_in.insert(
+            name.clone(),
+            path.strip_prefix(&base)
+                .unwrap_or(path)
+                .display()
+                .to_string(),
+        );
         let lines: Vec<_> = entry["relative_lines"]
             .as_array()
             .ok_or("invalid lines")?
@@ -212,9 +242,9 @@ pub fn selected_bash(_args: &Args) -> Result<()> {
     }
     std::fs::write(&control, definitions)?;
     let (_, controls) = collect(&control)?;
-    let rows:Vec<_>=locations.iter().map(|(name,lines)|json!({"function":name,"eligible_source_lines":lines.iter().map(|(_,src)|src).collect::<Vec<_>>(),"observed_source_lines":lines.iter().filter(|(rel,_)|observed.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>(),"missing_source_lines":lines.iter().filter(|(rel,_)|!observed.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>(),"definition_only_source_lines":lines.iter().filter(|(rel,_)|controls.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>()})).collect();
+    let rows:Vec<_>=locations.iter().map(|(name,lines)|json!({"function":name,"source":defined_in[name],"eligible_source_lines":lines.iter().map(|(_,src)|src).collect::<Vec<_>>(),"observed_source_lines":lines.iter().filter(|(rel,_)|observed.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>(),"missing_source_lines":lines.iter().filter(|(rel,_)|!observed.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>(),"definition_only_source_lines":lines.iter().filter(|(rel,_)|controls.contains(&(name.clone(),*rel))).map(|(_,src)|src).collect::<Vec<_>>()})).collect();
     emit(
-        &json!({"source_sha256":hash(source)?,"bash":version(&["/bin/bash","--version"])?.lines().next().unwrap(),"denominator":locations.iter().map(|(_,lines)|lines.len()).sum::<usize>(),"observed":observed.len(),"definition_only_observed":controls.len(),"suites":suites,"functions":rows}),
+        &json!({"source_sha256":cli_digest(&source)?,"bash":version(&["/bin/bash","--version"])?.lines().next().unwrap(),"denominator":locations.iter().map(|(_,lines)|lines.len()).sum::<usize>(),"observed":observed.len(),"definition_only_observed":controls.len(),"suites":suites,"functions":rows}),
     )?;
     ensure(
         controls.is_empty(),
