@@ -666,6 +666,274 @@ conservatively, so some harmless commands are refused as well, such as any
 variable on a container `exec` line or a database client named anywhere in a
 call that has a container `exec`.
 
+## Policy packs
+
+Policy packs are opt-in rules kept as data: a tool call can be refused, warned
+about or recorded depending on what it is and who makes it. With no pack
+installed nothing changes and the engine does not run. This release
+implements the input side (`PreToolUse`); output effects come later and are
+listed below as reserved.
+
+### Where packs are read from
+
+Every file in these directories whose name ends in `.json` and does not start
+with a dot is one pack. Other names, such as a `README.md` or an editor's
+`.#publish.json` lock, are ignored.
+
+| Layer | Directory | Who can change it |
+| --- | --- | --- |
+| organization | `/Library/Application Support/agent-guard/policies/` and `/etc/agent-guard/policies/` (both are read when present) | root, for example a device-management profile |
+| personal | `$HOME/.config/agent-guard/policies/` | the user |
+
+No variable turns a layer on or points it elsewhere, `XDG_CONFIG_HOME`
+included: a host's project settings, which a repository can commit, can set
+the variables a hook runs with. The personal directory follows `HOME`, so
+project settings that change `HOME` leave the personal layer unread. Put a
+policy that must be enforced in the organization layer.
+
+A pack is used only when where it comes from checks out:
+
+- organization: the file is a regular file (not a symlink); the file and its
+  directory belong to root and neither is writable by group or others; every
+  directory above belongs to root and one that group or others can write is
+  sticky; no access control list lets anyone else in (on macOS any `allow`
+  entry, elsewhere any POSIX ACL). Every directory on the path as written,
+  before its symlinks are followed, and on the way to each link's target in
+  turn, gets the checks of a directory above, so a link that others could
+  remove or replace does not carry a pack. More than 16 links stops the call.
+- personal: the checks of [`mask-allow-keys.txt`](#values-to-show-allow-list)
+  with one difference. The file must be outside every git work tree, owned by
+  the current user and not writable by group or others, with the same rules
+  for the directories above and for access control lists, and a symlink is
+  followed first. Unlike `mask-allow-keys.txt`, a session working in `HOME`
+  itself (not a work tree) may still use it.
+
+A directory may hold at most 32 packs; more stops the call.
+
+### Pack format
+
+```json
+{
+  "id": "publish-guard",
+  "version": 1,
+  "description": "Keep document publishing in the main session",
+  "classifiers": {
+    "tool.kind=publish": [
+      { "tool_name": "^mcp__example__publish$" },
+      { "tool_input_matches": "\"visibility\":\"public\"" }
+    ]
+  },
+  "rules": [
+    {
+      "id": "no-subagent-publish",
+      "events": ["PreToolUse"],
+      "when": { "all": [
+        { "fact": "tool.kind", "eq": "publish" },
+        { "fact": "agent.is_subagent", "eq": true }
+      ] },
+      "effect": "deny",
+      "message": "publish from the main session"
+    },
+    {
+      "id": "blocked-docs",
+      "events": ["PreToolUse"],
+      "when": { "fact": "tool.input.doc", "in_param": "blocked_docs" },
+      "effect": "warn"
+    }
+  ],
+  "params": { "blocked_docs": ["launch-plan"] }
+}
+```
+
+- `id` (pack, rule, classifier name and param name) is 1 to 64 characters of
+  `a-z`, `0-9`, `.`, `_` and `-`, starting with a letter or digit. Pack ids
+  are unique within a layer, rule ids within a pack.
+- `version` is the pack's own revision, a positive integer. It is recorded
+  with each audit record.
+- `mode` is `enforce` (the default) or `count`; see
+  [Count mode](#count-mode).
+- `classifiers` maps `tool.kind=<name>` to a list of conditions; a tool is of
+  that kind when any of them holds. A classifier cannot test `tool.kind`.
+- `rules` lists 1 to 128 rules. A rule has `id`, `events`, `when` and
+  `effect`, and may have `message` (up to 200 characters, no control
+  characters), `on_unknown`, `mode` and `description`. `events` lists
+  `PreToolUse` or `PostToolUse`; a `deny`, `warn` or `audit` rule lists only
+  `PreToolUse`.
+- `params` holds values a pack shares between rules, such as an
+  organization's own ids, so the rest of the pack can be shared as it is.
+
+A condition is one of:
+
+| Form | Meaning |
+| --- | --- |
+| `{"all": [...]}`, `{"any": [...]}`, `{"not": {...}}` | 1 to 64 conditions; at most 16 levels deep |
+| `{"fact": F, "eq": V}`, `"ne"` | equal or not; `V` is a string, number or boolean |
+| `{"fact": F, "in": [...]}`, `"not_in"` | one of a list of 1 to 256 such values, or none |
+| `{"fact": F, "matches": RE}` | a jq (Oniguruma) regular expression of up to 512 characters; a value that is not a string is matched as JSON text |
+| `{"fact": F, "in_param": P}`, `"not_in_param"` | one of the list `params.P`, or none |
+| `{"tool_name": RE}`, `{"tool_input_matches": RE}` | short for `matches` on `tool.name` and `tool.input` |
+
+Facts:
+
+| Fact | Value |
+| --- | --- |
+| `event` | `PreToolUse` |
+| `tool.name` | the tool name the host sends |
+| `tool.input` | the tool input as compact JSON text |
+| `tool.input.<a>.<b>` | a value inside the tool input, by object keys; a key that is not there reads as `null` |
+| `tool.kind` | the classifiers that hold for the call; compare with `eq`, `ne`, `in` or `not_in` and a kind the pack defines |
+| `agent.is_subagent` | `true` when the input carries an `agent_id` (a subagent). Without one: `false` on Claude Code when the hook sees `AI_AGENT` (Claude Code sends `agent_id` since 2.1.69, and `AI_AGENT` since 2.1.120); unknown on an older Claude Code, which a hook cannot tell from a main session, and on Codex |
+| `agent.type` | the input's `agent_type`, or unknown |
+| `host.name` | `claude` or `codex` |
+| `host.os` | the lower-case kernel name, such as `darwin` or `linux` |
+| `account.*`, `env.*`, `value.*` | reserved: always unknown in this release |
+
+Any other fact name makes the pack invalid, so a typo does not read as unknown.
+
+A condition is true, false or unknown. `all` is false when any part is false,
+otherwise unknown when any part is unknown; `any` is true when any part is
+true, otherwise unknown when any part is unknown; `not` leaves unknown as it
+is. A rule whose `when` is unknown applies its `on_unknown` (`deny`, `warn`,
+`audit` or `skip`); without one it applies its own effect, so a fact that
+cannot be read leads to the stricter outcome.
+
+### Effects
+
+| Effect | Event | What happens |
+| --- | --- | --- |
+| `deny` | `PreToolUse` | The call is refused (exit status 2) with `agent-guard: blocked by policy pack <pack> rule <rule> (<layer> layer)` and the rule's message |
+| `warn` | `PreToolUse` | The call goes on; the warning reaches the model in `additionalContext` and, on Claude Code, the user as `systemMessage`, in the hook's one response |
+| `audit` | `PreToolUse` | The call goes on and is recorded |
+| `mask`, `show`, `pass-by-ref` | reserved | Accepted and skipped: default masking applies. `sinks` and `ttl` are accepted on `pass-by-ref` only |
+
+Rules from both layers are evaluated together and the strictest effect of an
+enforced rule wins: `deny`, then `warn`, then `audit`. A personal pack can add to the
+organization's rules but cannot lift an organization `deny`. The packs are
+evaluated before the existing checks (secret scans, protected paths, deny
+patterns): a pack `deny` refuses the call at once, and after a `warn` or
+`audit` the existing checks run as before. Their block wins over a pack
+warning, which is then not shown. When the hook already answered the call
+with an infrastructure notice under the open policy, the warning goes to the
+hook's standard error only.
+
+With `AGENT_GUARD_NATIVE_HOOKS=on`, the hook launcher does not offer a call
+to the native core while a `*.json` name is in a policy directory (or one
+cannot be listed): the binary, which reads the packs, answers it.
+
+Packs see only the tools a host sends to the hook. Claude Code sends the tools
+in the plugin's `PreToolUse` matcher (file, search, shell, web, delegation and
+`mcp__` tools); Codex sends `Bash`, `apply_patch`, `Agent`, `Task` and `mcp__`
+tools. A rule about any other tool name never applies. A subagent's tool calls
+and the delegation call (`Agent`, or `Task` on older hosts) go through the
+same rules.
+
+### Count mode
+
+To try a rule before it takes effect, like a web application firewall rule
+in count mode, set `"mode": "count"` on the rule, or on the pack for every
+rule in it:
+
+```json
+{
+  "id": "publish-guard",
+  "version": 2,
+  "mode": "count",
+  "rules": [
+    {
+      "id": "no-publish",
+      "events": ["PreToolUse"],
+      "when": { "tool_name": "^mcp__example__publish$" },
+      "effect": "deny"
+    },
+    {
+      "id": "no-subagent-publish",
+      "events": ["PreToolUse"],
+      "when": { "all": [
+        { "tool_name": "^mcp__example__publish$" },
+        { "fact": "agent.is_subagent", "eq": true }
+      ] },
+      "effect": "deny",
+      "mode": "enforce"
+    }
+  ]
+}
+```
+
+- `mode` is `enforce` or `count`; any other value, `null` included, makes the
+  pack invalid. A rule's own `mode` wins over its pack's, so here
+  `no-publish` is counted and `no-subagent-publish` is enforced. Without
+  either, a rule is enforced.
+- A counted rule is evaluated as usual, `on_unknown` included, and the effect
+  it would have applied is recorded in the [audit records](#audit-records)
+  with `"mode":"count"`. Nothing else happens: the call goes on as if the
+  rule were not there, with no block and no warning, and the rule takes no
+  part in the call's `decision`.
+- `mode` belongs to the pack that holds the rule. A pack in one layer cannot
+  change another pack's mode, even with the same pack and rule ids, so a
+  personal pack can neither enforce nor lift an organization pack in count
+  mode, and a personal count rule leaves an organization `deny` as it is.
+- Count mode does not relax the checks below: a counted pack that cannot be
+  used still refuses every call.
+- With `AGENT_GUARD_LOG_MODE=off` nothing is recorded, so a counted rule
+  leaves no trace.
+
+### A pack that cannot be used
+
+When any `*.json` name is in a policy directory, every call the hook checks is
+refused until the problem is fixed if:
+
+- a pack is not one JSON object or breaks the format above, including an
+  unknown key, effect, event, fact or operator, or a regular expression that
+  does not compile;
+- a pack fails the checks of its layer, cannot be read, or is a link that
+  points nowhere; a policy directory cannot be listed, or the nearest
+  directory above it that exists cannot be searched;
+- jq is missing, the hook input is empty or not one JSON object, or
+  evaluating the packs takes more than 5 seconds (a regular expression that
+  backtracks without end);
+- a `PreToolUse` call reaches no check of the packs: the hook launcher finds
+  no installed binary, the binary does not start or ends without an answer,
+  it cannot load its own files, or it cannot create its private temporary
+  directory.
+
+The reason names the layer, the file and the problem, never pack text:
+
+```text
+agent-guard: policy packs could not be used: personal pack publish.json is not a valid policy pack: rule no-subagent-publish: unknown effect; blocking because a policy pack is installed
+```
+
+Dropping a pack that cannot be used would silently remove a protection that
+someone turned on, so the call is refused instead, whatever
+`AGENT_GUARD_INFRA_FAILURE_MODE` says. Remove or fix the file to recover.
+Under `AGENT_GUARD_INFRA_FAILURE_MODE=open`, a plugin installation with no
+hook launcher at all still lets the call through: the host's hook entry
+answers without reading the policy directories. Packs apply only when a
+binary of the release that added them, or a later one, answers the call: an
+older binary, after a downgrade or a rollback, ignores them.
+
+### Audit records
+
+While the [metadata log](../PRIVACY.md#local-support-log) is on, each rule
+that applied adds one line to `policy-audit.jsonl` in the same private state
+directory (`${XDG_STATE_HOME:-~/.local/state}/agent-guard`, mode 0600). When
+the file grows past 1 MiB it is moved to `policy-audit.jsonl.1`, replacing
+the previous one; one hook at a time moves it, and the others keep appending.
+A file that cannot be moved stops taking records at 2 MiB.
+
+```json
+{"schema":1,"time":1796000000,"run_id":"1796000000-Ab3dE6","host":"claude","event":"PreToolUse","tool":"mcp__example__publish","subagent":true,"layer":"personal","pack":"publish-guard","pack_version":1,"rule":"no-subagent-publish","effect":"deny","mode":"enforce","unknown":false,"decision":"deny"}
+{"schema":1,"time":1796000000,"run_id":"1796000000-Ab3dE6","host":"claude","event":"PreToolUse","tool":"mcp__example__publish","subagent":true,"layer":"personal","pack":"publish-guard","pack_version":2,"rule":"no-publish","effect":"deny","mode":"count","unknown":false,"decision":"deny"}
+```
+
+`effect` is what the rule applied, or for a counted rule what it would have
+applied; `mode` is `enforce` or `count`; `decision` is what the enforced rules
+decided for the call (`deny`, `warn`, `audit`, or `none` when only counted
+rules applied); and `unknown` says whether the rule's condition could not be
+read. A tool name outside `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-` is recorded as
+`other`. No tool input or value is recorded. With
+`AGENT_GUARD_LOG_MODE=off` nothing is written; deny and warn still apply.
+`agent-guard logs export` does not include these records.
+
 ## Environment reference
 
 The settings are grouped by purpose. Most users need only the hook modes. What
@@ -703,7 +971,7 @@ Other settings:
 | `AGENT_GUARD_SCAN_INPUT_MAX_BYTES` | Positive integer `>= 10485760`; default `10485760` (10 MiB, split into thirds per producer, so `scan-staged` and each `scan-working-tree` component get 3495253 bytes by default). It can only raise the budget: smaller, non-numeric, or overlong (19+ digit) values keep the default. A larger budget scans more input; it never excludes anything from scanning. |
 | `AGENT_GUARD_RELEASE_CHECK` | `on` (default) or `off`; `doctor`, `plugin status`, and the `plugin update` no-op skip the latest-release lookup when off. |
 | `AGENT_GUARD_HOOK_TIMING` | Unset (default): off. `on` makes the hook launcher append one line per hook call to `hook-timing.log` in the private state directory ([PRIVACY.md](../PRIVACY.md)): a format number, the end time, the host, the hook, which path ran (`shell`, or `none` when no binary ran), the exit status the host sees, and the wall milliseconds from the launcher's policy decision until the background writer reads the clock (the host's own process start and the launcher's argument checks are not included; the writer's start adds about a fork, more on a saturated CPU). It never records command text, tool input, prompts, file paths or session identifiers, and it does not depend on `AGENT_GUARD_LOG_MODE`. Only a hook that blocks when its check cannot run is timed (`PreToolUse`, `UserPromptSubmit`, `PostToolUse` and `PostToolUseFailure` under the default or `closed` policy): the launcher stays to see it end. Every other call (`Stop`, `SessionStart`, every hook under `AGENT_GUARD_INFRA_FAILURE_MODE=open`, and a call with an unsupported host or hook name) reads no clock and writes nothing, so timing never changes how such a hook ends. |
-| `AGENT_GUARD_NATIVE_HOOKS` | Unset (default): off. `on` is an experimental fast path for a Claude `PreToolUse` call that blocks when its check cannot run: the hook launcher first offers the call to the native core `libexec/agent-guard-hook` packaged in the plugin, when its `.sha256` file matches (checked with `sha256sum`, or `shasum -a 256` without it, on every call). The core answers only with the exact `bin/agent-guard`, `bin/lib` files and deny list it was built from, and only a `Read` it can show the CLI would allow with no output, writing the same audit event; for anything else it exits without output or state change and the CLI runs as usual, as it does when the core is missing, does not match, crashes or has not ended within 3 seconds. The input is saved for that hand-over in a private run directory ([PRIVACY.md](../PRIVACY.md)). With `AGENT_GUARD_HOOK_TIMING=on` a call the core answered is recorded with the path `native`. Only macOS arm64 has a core, and no release ships it yet: build it with `scripts/build-hook-core.sh aarch64-apple-darwin <plugin root>/libexec`, which writes `agent-guard-hook` and its `.sha256` there, and refuses to build while `bin/agent-guard` or `bin/lib` differs from the release the core was reviewed against (`native/hook-core/reviewed-cli.sha256`). Without a core, and while the setting is unset or any value other than `on`, the launcher runs no extra command. |
+| `AGENT_GUARD_NATIVE_HOOKS` | Unset (default): off. `on` is an experimental fast path for a Claude `PreToolUse` call that blocks when its check cannot run: the hook launcher first offers the call to the native core `libexec/agent-guard-hook` packaged in the plugin, when its `.sha256` file matches (checked with `sha256sum`, or `shasum -a 256` without it, on every call). The core answers only with the exact `bin/agent-guard`, `bin/lib` files and deny list it was built from, and only a `Read` it can show the CLI would allow with no output, writing the same audit event, and the launcher does not offer it a call while a [policy pack](#policy-packs) is installed; for anything else it exits without output or state change and the CLI runs as usual, as it does when the core is missing, does not match, crashes or has not ended within 3 seconds. The input is saved for that hand-over in a private run directory ([PRIVACY.md](../PRIVACY.md)). With `AGENT_GUARD_HOOK_TIMING=on` a call the core answered is recorded with the path `native`. Only macOS arm64 has a core, and no release ships it yet: build it with `scripts/build-hook-core.sh aarch64-apple-darwin <plugin root>/libexec`, which writes `agent-guard-hook` and its `.sha256` there, and refuses to build while `bin/agent-guard` or `bin/lib` differs from the release the core was reviewed against (`native/hook-core/reviewed-cli.sha256`). Without a core, and while the setting is unset or any value other than `on`, the launcher runs no extra command. |
 
 PII settings, used with [PII handling](#pii-handling):
 
@@ -814,8 +1082,11 @@ the plugin directory to be readable, even when they are replaced; `check` with
 replacement files does not test that.
 
 The user files `mask-deny-values.txt`, `mask-allow-keys.txt` and
-`protected-containers.txt` are read from `$HOME/.config/agent-guard/`.
-`XDG_CONFIG_HOME` does not move that directory.
+`protected-containers.txt`, and the personal [policy packs](#policy-packs) in
+`policies/`, are read from `$HOME/.config/agent-guard/`.
+`XDG_CONFIG_HOME` does not move that directory. Organization policy packs are
+read only from `/Library/Application Support/agent-guard/policies/` and
+`/etc/agent-guard/policies/`.
 
 ### `.gitleaksignore`
 

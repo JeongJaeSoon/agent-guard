@@ -3722,9 +3722,12 @@ mask_allow_acl() (
 # Prints the resolved path of allow file $1 when it may be used: outside every
 # git work tree, outside workdir $2 (or the current directory) and its work
 # tree, with the file and its directory owned by the current user and
-# writable by no one else. Otherwise prints the reason and returns 1.
+# writable by no one else. Otherwise prints the reason and returns 1. $3 names
+# the file in a reason (default mask-allow-keys.txt). With $4 = tree-only the
+# workdir itself may hold the file; its work tree still may not.
 mask_allow_source() (
-  ma_unchecked='mask-allow-keys.txt could not be checked'
+  ma_label=${3:-mask-allow-keys.txt}
+  ma_unchecked="$ma_label could not be checked"
   # Returns 0 when $1 or a directory above it holds a .git entry.
   ma_git_above() {
     ma_up=$1
@@ -3763,7 +3766,7 @@ mask_allow_source() (
     printf '%s' "$ma_unchecked"
     exit 1
   fi
-  ma_inside='mask-allow-keys.txt is inside the repository or the working directory'
+  ma_inside="$ma_label is inside the repository or the working directory"
   # The agent can run a tool from any directory, so the workdir alone cannot
   # tell a HOME that a project setting moved into a repository.
   if ma_git_above "$ma_dir"; then
@@ -3784,7 +3787,8 @@ mask_allow_source() (
     printf '%s' "$ma_unchecked"
     exit 1
   fi
-  for ma_root in "$ma_work" ${ma_top:+"$ma_top"}; do
+  [ "${4:-}" != tree-only ] || ma_work=
+  for ma_root in ${ma_work:+"$ma_work"} ${ma_top:+"$ma_top"}; do
     case $ma_real in
       "${ma_root%/}"/*)
         printf '%s' "$ma_inside"
@@ -3793,17 +3797,17 @@ mask_allow_source() (
     esac
   done
   ma_uid=$(id -u 2>/dev/null) || { printf '%s' "$ma_unchecked"; exit 1; }
-  ma_acl='an access control list on mask-allow-keys.txt or a directory above it lets others write'
+  ma_acl="an access control list on $ma_label or a directory above it lets others write"
   for ma_node in "$ma_real" "$ma_dir"; do
     ma_node_facts "$ma_node" || exit 1
     [ "$ma_owner" = "$ma_uid" ] || {
-      printf 'mask-allow-keys.txt or its directory is not owned by the current user'
+      printf '%s or its directory is not owned by the current user' "$ma_label"
       exit 1
     }
     case $ma_mode in
       ''|*[!0-7]*) printf '%s' "$ma_unchecked"; exit 1 ;;
       *[2367]|*[2367]?)
-        printf 'mask-allow-keys.txt or its directory is writable by group or others'
+        printf '%s or its directory is writable by group or others' "$ma_label"
         exit 1
         ;;
     esac
@@ -3817,13 +3821,13 @@ mask_allow_source() (
     ma_node=${ma_up:-/}
     ma_node_facts "$ma_node" || exit 1
     if [ "$ma_owner" != "$ma_uid" ] && [ "$ma_owner" != 0 ]; then
-      printf 'a directory above mask-allow-keys.txt belongs to another user'
+      printf 'a directory above %s belongs to another user' "$ma_label"
       exit 1
     fi
     case $ma_mode in
       *[2367]|*[2367]?)
         if [ ! -k "$ma_node" ]; then
-          printf 'a directory above mask-allow-keys.txt is writable by group or others'
+          printf 'a directory above %s is writable by group or others' "$ma_label"
           exit 1
         fi
         ;;
@@ -4185,4 +4189,4 @@ redact_tool_output_response() {
   return 0
 }
 
-AG_LIB_VERSION=3.16.7
+AG_LIB_VERSION=3.16.8
