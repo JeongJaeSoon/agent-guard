@@ -14,13 +14,14 @@ CDPATH= cd -- "$(dirname -- "$0")/.."
 new=
 trap 'rm -f "$new"' EXIT
 # rewrite FILE COMMAND...: replace FILE with what COMMAND prints for it, by a
-# rename from a new file beside it that has FILE's mode.
+# rename from a new file beside it. Git records only 755 or 644, by FILE's
+# executable bit.
 rewrite() {
   f=$1
   shift
   new=$(mktemp "$f.XXXXXX")
-  cp -p "$f" "$new"
   "$@" "$f" >"$new"
+  if [ -x "$f" ]; then chmod 755 "$new"; else chmod 644 "$new"; fi
   mv -f "$new" "$f"
 }
 for f in plugins/agent-guard/.claude-plugin/plugin.json plugins/agent-guard/.codex-plugin/plugin.json; do
