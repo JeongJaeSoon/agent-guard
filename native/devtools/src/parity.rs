@@ -506,15 +506,17 @@ fn decision(status: i32, stdout: &[u8]) -> String {
 }
 
 /// A side's plugin root as a placeholder, its physical spelling first when it
-/// differs; every < already there is doubled, so no text reads as one.
+/// differs; every < already there, in the text and in the roots alike, is
+/// doubled, so no text reads as one.
 fn own_root(bytes: &[u8], root: &str, physical: &str) -> Vec<u8> {
-    let bytes = replace(bytes, b"<", b"<<");
+    let double = |bytes: &[u8]| replace(bytes, b"<", b"<<");
+    let bytes = double(bytes);
     let bytes = if physical.is_empty() || physical == root {
         bytes
     } else {
-        replace(&bytes, physical.as_bytes(), b"<cli-root-p>")
+        replace(&bytes, &double(physical.as_bytes()), b"<cli-root-p>")
     };
-    replace(&bytes, root.as_bytes(), b"<cli-root>")
+    replace(&bytes, &double(root.as_bytes()), b"<cli-root>")
 }
 
 fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
@@ -1464,6 +1466,9 @@ mod tests {
         assert_eq!(own("/p/plugin/config"), b"<cli-root-p>/config");
         assert_ne!(own("<cli-root>/config"), own("/r/plugin/config"));
         assert_ne!(own("<</r/plugin"), own("<<cli-root>"));
+        let own = |text: &str| own_root(text.as_bytes(), "/r<<copy/plugin", "");
+        assert_eq!(own("/r<<copy/plugin/config"), b"<cli-root>/config");
+        assert_ne!(own("/r<copy/plugin/config"), b"<cli-root>/config");
     }
     #[test]
     fn a_step_adds_calls_to_the_record() {
