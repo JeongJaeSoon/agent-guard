@@ -662,7 +662,7 @@
   },
   {
     "id": "bash-last-argument-bare-only",
-    "rule": "bash_uses_last_argument (#624): $_ followed by text or in braces counts",
+    "rule": "bash_reads_as_written (#624): $_ followed by text or in braces counts",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "    *'$_'|*'$_'[!A-Za-z0-9_]*|*'${_'[!A-Za-z0-9_]*) return 0 ;;",
     "new": "    *'$_') return 0 ;;",
@@ -706,11 +706,81 @@
     "id": "bash-data-exemptions-last-argument",
     "rule": "bash_deny_path_scan (#624): a command using $_ gets no data exemption",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "  if ! bash_uses_last_argument \"$deny_cmd\"; then\n    deny_cmd=$(bash_strip_heredoc_bodies \"$deny_cmd\")",
+    "old": "  if ! bash_reads_as_written \"$deny_cmd\"; then\n    deny_cmd=$(bash_strip_heredoc_bodies \"$deny_cmd\")",
     "new": "  if true; then\n    deny_cmd=$(bash_strip_heredoc_bodies \"$deny_cmd\")",
     "tests": [
       "tests/heredoc-body-text.sh",
       "tests/message-value-prose.sh"
+    ]
+  },
+  {
+    "id": "bash-quoting-ansi-c-first-pass",
+    "rule": "shell_quoting_unmodelled: a $'...' string whose text up to its next quote ends in a backslash is read in full",
+    "file": "plugins/agent-guard/bin/lib/shell-words.sh",
+    "old": "          case ${squ_word%%\"'\"*} in *\\\\) squ_maybe=1; break ;; esac\n",
+    "new": "",
+    "tests": [
+      "tests/shell-command-words.sh"
+    ]
+  },
+  {
+    "id": "bash-quoting-ansi-c-escaped-quote",
+    "rule": "shell_quoting_unmodelled: a $'...' string whose first quote follows a backslash counts",
+    "file": "plugins/agent-guard/bin/lib/shell-words.sh",
+    "old": "          if (!j || substr(t, i + j, 1) == \"\\\\\") exit 0\n",
+    "new": "          if (!j) exit 0\n",
+    "tests": [
+      "tests/shell-command-words.sh"
+    ]
+  },
+  {
+    "id": "bash-quoting-brace-quote-first-pass",
+    "rule": "shell_quoting_unmodelled: a quote in a parameter expansion is read in full",
+    "file": "plugins/agent-guard/bin/lib/shell-words.sh",
+    "old": "    case $squ_word in *[\\\"\\'\\\\\\`]*) squ_maybe=1; break ;; esac\n",
+    "new": "",
+    "tests": [
+      "tests/shell-command-words.sh"
+    ]
+  },
+  {
+    "id": "bash-quoting-brace-nested-first-pass",
+    "rule": "shell_quoting_unmodelled: an expansion in braces inside another is read in full",
+    "file": "plugins/agent-guard/bin/lib/shell-words.sh",
+    "old": "      case $squ_word in '{'*) squ_maybe=1; break ;; esac\n",
+    "new": "      :\n",
+    "tests": [
+      "tests/shell-command-words.sh"
+    ]
+  },
+  {
+    "id": "bash-quoting-double-quoted-brace",
+    "rule": "shell_quoting_unmodelled: inside double quotes, a quote, a backslash or a backquote in a parameter expansion counts",
+    "file": "plugins/agent-guard/bin/lib/shell-words.sh",
+    "old": "          if (index(\"\\\"\\047\\\\`\", c)) exit 0\n",
+    "new": "",
+    "tests": [
+      "tests/shell-command-words.sh"
+    ]
+  },
+  {
+    "id": "bash-reads-as-written-quoting",
+    "rule": "bash_reads_as_written: quoting the word readers do not follow gets no data exemption",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "  shell_quoting_unmodelled \"$1\"\n}",
+    "new": "  return 1\n}",
+    "tests": [
+      "tests/shell-command-words.sh"
+    ]
+  },
+  {
+    "id": "gate-quoting-unmodelled",
+    "rule": "check_git_command: quoting the records do not follow leaves the git command to the policy",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "  if shell_quoting_unmodelled \"$1\"; then\n    git_c_records=",
+    "new": "  if false; then\n    git_c_records=",
+    "tests": [
+      "tests/gate-git-words.sh"
     ]
   },
   {
@@ -2898,7 +2968,7 @@
   {
     "id": "bash-container-search-word-last-argument",
     "rule": "container boundary: a search operand run through the last argument is held",
-    "old": "          if bash_uses_last_argument \"$dp_base\" \\\n            || ! cb_view=",
+    "old": "          if bash_reads_as_written \"$dp_base\" \\\n            || ! cb_view=",
     "new": "          if ! cb_view=",
     "tests": [
       "tests/container-session-boundary.sh"

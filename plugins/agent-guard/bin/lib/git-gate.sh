@@ -2883,8 +2883,16 @@ check_git_command() {
   cmd=$(default_words_as_names "$1") || producer_signal_mark "$?"
   [ "$cmd" != "$1" ] || cmd=$(default_words_as_names "$1" heredoc) || producer_signal_mark "$?"
   workdir=${2:-}
-  git_c_records=$(is_git_commit_or_push "$cmd" "$workdir")
-  git_command_status=$?
+  # Quoting the records do not follow (shell_quoting_unmodelled) may hide a
+  # git command anywhere on the line: the policy decides, and the index of
+  # the hook's directory is still scanned.
+  if shell_quoting_unmodelled "$1"; then
+    git_c_records=$(printf 'G\n'; git_unresolved 'quoting the scan does not follow'; printf 'G\n')
+    git_command_status=0
+  else
+    git_c_records=$(is_git_commit_or_push "$cmd" "$workdir")
+    git_command_status=$?
+  fi
   producer_signal_mark "$git_command_status"
   if [ "$git_command_status" -eq 0 ]; then
     if is_git_hook_bypass "$cmd" || text_pipe "$git_c_records" grep -qx N; then
