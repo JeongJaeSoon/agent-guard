@@ -87,6 +87,17 @@ case_run 2 "a comment inside \$(...) with an apostrophe" \
   "x=\$(: #it's${NL}) ; y=') ; rg -g '!;cat secret.pem;y=' '"
 case_run 2 "a comment after ) with an apostrophe" \
   "(:)#it's${NL}:; y=' ; rg -g '!;cat secret.pem;y=' '"
+# Quoting the word readers do not follow, and that shells do not all read
+# alike, gives up every data exemption: text they would take for a quoted
+# search pattern may be code the shell runs.
+case_run 2 "a search pattern after unusual quoting stays in the scan (1)" \
+  "echo \$'\\'' ' ; grep -c ' ;cat .env;echo ' x ' #'"
+case_run 2 "a search pattern after unusual quoting stays in the scan (2)" \
+  "echo \$'a\\'b' ' ; grep -c ' ;cat .env;echo ' x ' #'"
+case_run 2 "a search pattern after unusual quoting stays in the scan (3)" \
+  "echo \"\${x:-\"'\"}\" ' ; grep -c ' ;cat .env;echo ' x ' #'"
+case_run 2 "a search pattern after unusual quoting stays in the scan (4)" \
+  "echo \"\${x:-\${y}\"'\"}\" ' ; grep -c ' ;cat .env;echo ' x ' #'"
 # Brace expansion turns the exclusion value into a second word rg opens.
 case_run 2 "a brace exclusion value names a second operand" "rg MARK -g !{x,secret}.pem"
 # Controls that were blocked before this change and must stay blocked.
@@ -118,6 +129,10 @@ case_run 0 "env template after a tab" "cat${TAB}.env.example"
 case_run 0 "env template after ;" "echo a ;cat .env.example"
 case_run 0 "env template with 2>&1" "cat .env.example 2>&1 | head -1"
 case_run 0 "env template after a quoted assignment" "X='a b' cat .env.example"
+# The same search pattern without that quoting stays exempt, and the quoting
+# alone blocks nothing.
+case_run 0 "a search pattern naming a protected file stays exempt" "grep -c ' ;cat .env;echo ' x"
+case_run 0 "unusual quoting alone" "echo \$'it\\'s' \"\${x:-\"a b\"}\""
 done
 
 [ "$failed" -eq 0 ] || { printf '%s shell word checks, %s failed\n' "$checked" "$failed"; exit 1; }

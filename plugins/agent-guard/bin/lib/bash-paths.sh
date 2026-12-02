@@ -2065,16 +2065,18 @@ message_value_records() {
   '
 }
 
-# Succeed when $1 uses `$_`, the last argument of the command before it. A
-# word an exemption left out as data can come back through it as an operand
-# or a command name (`git commit -m NAME; cat $_`), so such a command gets
-# no data exemption and is read as written. A longer name that starts with an
-# underscore is another variable.
-bash_uses_last_argument() {
+# Succeed when $1 gets no data exemption and is read as written. It uses
+# `$_`, the last argument of the command before it, through which a word an
+# exemption left out as data can come back as an operand or a command name
+# (`git commit -m NAME; cat $_`); a longer name that starts with an
+# underscore is another variable. Or it holds quoting the word readers do not
+# follow (shell_quoting_unmodelled), where text they take for a quoted word
+# may be code the shell runs.
+bash_reads_as_written() {
   case "$1" in
     *'$_'|*'$_'[!A-Za-z0-9_]*|*'${_'[!A-Za-z0-9_]*) return 0 ;;
   esac
-  return 1
+  shell_quoting_unmodelled "$1"
 }
 
 # Print $1 with each word `"${VAR:-name}"`, with or without the quotes, that
@@ -2641,7 +2643,7 @@ bash_strip_message_values() (
   mv_cmd=$1
   # Every message option starts with `-` and follows the command words.
   case "$mv_cmd" in *gh*-*|*git*commit*-*) ;; *) printf '%s' "$mv_cmd"; exit 0 ;; esac
-  if bash_uses_last_argument "$mv_cmd"; then
+  if bash_reads_as_written "$mv_cmd"; then
     printf '%s' "$mv_cmd"
     exit 0
   fi
@@ -5098,7 +5100,7 @@ heredoc_body_rewrite() {
 heredoc_reused_as_body_file() {
   case "$1" in *-file*|*' -F '*) ;; *) return 1 ;; esac
   # `$_` can hand the file on to a later command without naming it.
-  ! bash_uses_last_argument "$1" || return 1
+  ! bash_reads_as_written "$1" || return 1
   hr_view=$(printf '%s\n' "$1" | heredoc_body_rewrite 0 view) || return 1
   hr_names=${hr_view%%"
 "*}
@@ -6255,7 +6257,7 @@ bash_matches_deny_path() {
   # $2 is the hook input. It is read for the event workdir only here, once a
   # block is pending. Without a workdir a relative word cannot be placed (the
   # hook's own directory need not be the shell's), and the block stands.
-  if [ -z "${2-}" ] || ! exception_workdir_is_here "$2" || bash_uses_last_argument "$1"; then
+  if [ -z "${2-}" ] || ! exception_workdir_is_here "$2" || bash_reads_as_written "$1"; then
     deny_path_report_print "$1"
     return 0
   fi
@@ -6282,7 +6284,7 @@ bash_deny_path_scan() {
   esac
   deny_pre_jq=
   # Every step in this branch leaves out text it reads as data.
-  if ! bash_uses_last_argument "$deny_cmd"; then
+  if ! bash_reads_as_written "$deny_cmd"; then
     deny_cmd=$(bash_strip_heredoc_bodies "$deny_cmd") || producer_signal_mark "$?"
     deny_cmd=$(bash_strip_echo_literal_text "$deny_cmd") || producer_signal_mark "$?"
     # A plain cp, mv or mkdir before a search or message command stands aside

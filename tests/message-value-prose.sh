@@ -770,6 +770,23 @@ for gate_word in \
   gate_says closed "${gate_word%%|*}" 2 "$MAY_RUN" '' "${gate_word#*|} push"
   gate_says open "${gate_word%%|*}" 0 "$MAY_RUN" '' "${gate_word#*|} push"
 done
+# git_word_file_name on its own: the line's checks give up on the quoting that
+# splits a closing brace from its expansion before a word reaches it
+# (shell_quoting_unmodelled), so a word whose expansion has no closing brace,
+# or a backslash that may hide one, is checked here. The control's slash
+# follows a closed expansion.
+sh "$ROOT/tests/helpers/extract-functions.sh" "$BIN" "$CASE" git_word_file_name || bad "isolate git_word_file_name"
+for gwf_case in '1|${AGX:-/opt/tools/bin/tool' '1|${AGX/bin/tool' '1|${AGX:-/opt\}/tools/bin/tool}' \
+  '0|${AGX}/opt/tools/bin/tool'; do
+  (. "$CASE/git_word_file_name.sh" && git_word_file_name "${gwf_case#*|}")
+  gwf_status=$?
+  n=$((n + 1))
+  if [ "$gwf_status" -eq "${gwf_case%%|*}" ]; then
+    ok "git_word_file_name returns ${gwf_case%%|*}: ${gwf_case#*|}"
+  else
+    bad "git_word_file_name returns ${gwf_case%%|*}, got $gwf_status: ${gwf_case#*|}"
+  fi
+done
 # With a flag that skips hooks both policies block it, and so they do behind
 # a wrapper or in code a shell is given.
 for gate_word in '"${AGX:=/usr/bin/git}"' '"${AGX-/usr/bin/git}"' '"${AGX:-${AGY:-/usr/bin/git}}"' \

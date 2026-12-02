@@ -6241,7 +6241,7 @@ $joined_cmd"
     case "$pattern_cmd" in
       *docker*|*podman*|*nerdctl*)
         if ! container_session_boundary "$pattern_cmd" "$workdir"; then
-          if bash_uses_last_argument "$dp_base" \
+          if bash_reads_as_written "$dp_base" \
             || ! cb_view=$(bash_neutralize_search_words "$dp_base"); then
             cb_view=
           elif bash_quoting_may_hide_name "$cb_view" \
@@ -6265,7 +6265,7 @@ $joined_cmd"
     # A hit may sit in a quoted word that a search command only reads (a
     # regex alternation ending in `env|`). Only a hit pays for the second
     # look, without those words.
-    if [ "$grep_status" -eq 0 ] && ! bash_uses_last_argument "$dp_base" \
+    if [ "$grep_status" -eq 0 ] && ! bash_reads_as_written "$dp_base" \
       && dp_view=$(bash_neutralize_search_words "$dp_base") \
       && [ -n "$dp_view" ]; then
       pattern_cmd=$dp_view

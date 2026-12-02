@@ -21,6 +21,97 @@ shell_words_marker() {
   case "$1" in *"$SHELL_WORD_NL"*) SHELL_WORD_NL=$(printf '\034') || producer_signal_mark "$?" ;; esac
 }
 
+# Succeed when $1 may hold quoting that git_command_records and the other word
+# readers of the Bash checks do not follow, and that shells do not all read
+# alike: a $'...' string whose text up to its next quote ends in a backslash,
+# or, inside double quotes, a parameter expansion whose text up to its next }
+# holds a quote, a backslash, a backquote or another expansion in braces. A
+# caller then reads no word as quoted data. A first pass looks at each $ once
+# and starts no process; only text it cannot rule out is read in full, and
+# text that read does not follow (a substitution, a here-document) counts.
+shell_quoting_unmodelled() {
+  case $1 in *'$'[\'{]*) ;; *) return 1 ;; esac
+  squ_had_ifs=${IFS+1} squ_ifs=${IFS-} squ_glob=
+  case $- in *f*) ;; *) squ_glob=1; set -f ;; esac
+  squ_text=$1
+  IFS='$'
+  # shellcheck disable=SC2086
+  set -- $1
+  if [ -n "$squ_had_ifs" ]; then IFS=$squ_ifs; else unset IFS; fi
+  [ -z "$squ_glob" ] || set +f
+  # The text before the first $.
+  shift
+  squ_open= squ_maybe=
+  for squ_word do
+    if [ -n "$squ_open" ]; then
+      case $squ_word in '{'*) squ_maybe=1; break ;; esac
+    else
+      case $squ_word in
+        "'"*)
+          squ_word=${squ_word#?}
+          case $squ_word in *"'"*) ;; *) squ_maybe=1; break ;; esac
+          case ${squ_word%%"'"*} in *\\) squ_maybe=1; break ;; esac
+          continue
+          ;;
+        '{'*) squ_word=${squ_word#?} ;;
+        *) continue ;;
+      esac
+    fi
+    # The braces stay open past this word when it holds no }.
+    squ_open=1
+    case $squ_word in *'}'*) squ_open= squ_word=${squ_word%%'}'*} ;; esac
+    case $squ_word in *[\"\'\\\`]*) squ_maybe=1; break ;; esac
+  done
+  [ -n "$squ_maybe" ] || return 1
+  # Unquoted, a parameter expansion holds ordinary quotes, which every reader
+  # follows.
+  printf '%s\n' "$squ_text" | LC_ALL=C awk '
+    { t = (NR == 1) ? $0 : t "\n" $0 }
+    END {
+      # printf writes a line even for an empty value: no line means it died.
+      if (!NR) exit 2
+      n = length(t); q = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(t, i, 1); nx = substr(t, i + 1, 1)
+        if (q == "s") { if (c == "\047") q = ""; continue }
+        # Inside double quotes, a quote, a backslash or a backquote in a
+        # parameter expansion (b: how many braces are open).
+        if (b) {
+          if (index("\"\047\\`", c)) exit 0
+          if (c == "}") b--
+          else if (c == "$" && nx == "{") { b++; i++ }
+          continue
+        }
+        if (c == "\\") { i++; continue }
+        if (c == "`" || c == "$" && nx == "(") exit 0
+        if (q == "d") {
+          if (c == "\"") q = ""
+          else if (c == "$" && nx == "{") { b = 1; i++ }
+          continue
+        }
+        if ((c == "<" || c == ">") && (nx == "(" || c == "<" && nx == "<")) exit 0
+        if (c == "#" && (i == 1 || substr(t, i - 1, 1) ~ /[ \t\n;&|()]/)) {
+          while (i < n && substr(t, i + 1, 1) != "\n") i++
+          continue
+        }
+        if (c == "$" && nx == "$") { i++; continue }
+        if (c == "$" && nx == "\047") {
+          j = index(substr(t, i + 2), "\047")
+          if (!j || substr(t, i + j, 1) == "\\") exit 0
+          i += j + 1
+          continue
+        }
+        if (c == "\047") q = "s"
+        else if (c == "\"") q = "d"
+      }
+      exit 1
+    }'
+  squ_status=$?
+  # A reader that died counts as one that found such quoting.
+  [ "$squ_status" -le 1 ] || producer_signal_mark "$squ_status"
+  [ "$squ_status" -ne 1 ]
+}
+
 # git_command_records and shell_command_words read nothing but their
 # arguments, and one Bash PreToolUse asks for the same text from sibling
 # subshells. These set GCR_OUT or SCW_OUT to what the command substitution
