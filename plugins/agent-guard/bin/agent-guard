@@ -18182,7 +18182,8 @@ policy_packs_present() {
           [ -x "$ag_pp_up" ] || return 0
           break
         fi
-        ag_pp_up=${ag_pp_up%/*}
+        # A relative path ends at its first name, which %/* would keep.
+        case $ag_pp_up in */*) ag_pp_up=${ag_pp_up%/*} ;; *) break ;; esac
       done
     fi
   done
@@ -18400,7 +18401,7 @@ policy_pack_check() {
           [ -x "$pc_up" ] || policy_pack_refuse "the $pc_layer policy directory cannot be read"
           break
         fi
-        pc_up=${pc_up%/*}
+        case $pc_up in */*) pc_up=${pc_up%/*} ;; *) break ;; esac
       done
       continue
     fi
