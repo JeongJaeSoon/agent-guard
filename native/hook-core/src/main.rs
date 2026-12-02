@@ -62,6 +62,10 @@ const CLI_LIB: &[(&str, &[u8])] = &[
         "masking.sh",
         include_bytes!("../../../plugins/agent-guard/bin/lib/masking.sh"),
     ),
+    (
+        "bash-paths.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/bash-paths.sh"),
+    ),
 ];
 const GITLEAKS_MIN_VERSION: &str = "8.30.0";
 // policy_packs_present's directories (bin/agent-guard, and the launcher's
@@ -1521,7 +1525,8 @@ mod tests {
           [ -x "$ag_pp_up" ] || return 0
           break
         fi
-        ag_pp_up=${ag_pp_up%/*}
+        # A relative path ends at its first name, which %/* would keep.
+        case $ag_pp_up in */*) ag_pp_up=${ag_pp_up%/*} ;; *) break ;; esac
       done
     fi
   done

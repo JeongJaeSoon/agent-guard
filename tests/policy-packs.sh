@@ -741,5 +741,57 @@ eq_case 'an empty HOME is not read' no 'mkdir -p "$EQ_P" && : >"$EQ_P/x.json" &&
 eq_case 'a HOME that does not exist' no 'EQ_HOME="$E/gone"'
 check 'control: a check that does not look above the directory misses both unsearchable cases' '[ "$flat_misses" -eq 2 ]'
 
+# --- A HOME that is not an absolute path still ends the pack check ----------------
+# The walk to the nearest directory above once kept a relative name with no slash
+# for ever. A relative HOME is read from the working directory, as elsewhere.
+HOME_READ=$(call Read "{\"file_path\":\"$W/notes.txt\"}")
+# odd_home HOME CMD...: one PreToolUse Read from WORK with that HOME; a call
+# still running after 15 seconds is killed (status 137).
+odd_home() {
+  oh_home=$1
+  shift
+  printf '%s' "$HOME_READ" >"$CASE/in"
+  (cd "$W" && exec env HOME="$oh_home" AGENT_GUARD_WARNING_DIR="$CASE/warn-home" "$@" <"$CASE/in") \
+    >"$CASE/out" 2>"$CASE/err" &
+  oh_pid=$!
+  (
+    oh_sleep=
+    trap '[ -z "$oh_sleep" ] || kill "$oh_sleep" 2>/dev/null; exit 0' TERM
+    sleep 15 &
+    oh_sleep=$!
+    wait "$oh_sleep" 2>/dev/null || exit 0
+    kill -KILL "$oh_pid" 2>/dev/null
+  ) </dev/null >/dev/null 2>&1 &
+  oh_dog=$!
+  wait "$oh_pid"
+  status=$?
+  kill -TERM "$oh_dog" 2>/dev/null
+  wait "$oh_dog" 2>/dev/null
+}
+printf 'plain\n' >"$W/notes.txt"
+clear_packs
+for oh in nohome nohome/ nohome/sub nohome// . .. / ''; do
+  odd_home "$oh" env AGENT_GUARD_HOOK_HOST=claude "$GUARD" hook-pre-tool
+  check "HOME=[$oh], no pack: the binary answers and the call goes on" \
+    '[ "$status" -eq 0 ] && ! err_has "policy pack"'
+  odd_home "$oh" sh "$LAUNCHER" claude hook-pre-tool "$ROOT/plugins/agent-guard"
+  check "HOME=[$oh], no pack: the launcher answers and the call goes on" \
+    '[ "$status" -eq 0 ] && ! err_has "policy pack"'
+done
+mkdir -p "$W/rel/.config/agent-guard/policies"
+printf '%s\n' '{"id":"noread","version":1,"rules":[{"id":"no-read","events":["PreToolUse"],"when":{"tool_name":"^Read$"},"effect":"deny"}]}' \
+  >"$W/rel/.config/agent-guard/policies/noread.json"
+chmod 600 "$W/rel/.config/agent-guard/policies/noread.json"
+odd_home rel env AGENT_GUARD_HOOK_HOST=claude "$GUARD" hook-pre-tool
+check 'HOME=[rel], a pack under the working directory: its deny applies' \
+  '[ "$status" -eq 2 ] && err_has "policy pack noread rule no-read (personal layer)"'
+rm -rf "$W/rel"
+# With an organization pack the check also walks the missing personal directory.
+org_pack noread.json '{"id":"org-noread","version":1,"rules":[{"id":"no-read","events":["PreToolUse"],"when":{"tool_name":"^Read$"},"effect":"deny"}]}'
+odd_home nohome env AGENT_GUARD_HOOK_HOST=claude "$CASE/plugin-own/bin/agent-guard" hook-pre-tool
+check 'HOME=[nohome], an organization pack: its deny applies' \
+  '[ "$status" -eq 2 ] && err_has "policy pack org-noread rule no-read (organization layer)"'
+clear_packs
+
 printf '# passed: %s, failed: %s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
