@@ -10,10 +10,11 @@ use std::path::Path;
 // the comparison. Everything else is compared byte for byte.
 const UNSTABLE: &[&str] = &[
     "audit events: run_id, time and duration_seconds, and the event file's name",
-    "the CLI's cache files in the state directory (gitleaks-probe, gitleaks-clean, deny-path-regex, gitleaks-helper): content, and in their names every run of digits and every run of 8 or more hexadecimal characters (times, file identities, hashes)",
+    "the CLI's cache files in the state directory (gitleaks-probe, gitleaks-clean, deny-path-regex): content, and in their names every run of digits and every run of 8 or more hexadecimal characters (times, file identities, hashes)",
+    "the gitleaks helper's own state, which a call the native core defers after a scan may change too: the directory gitleaks-helper in the state directory and the <key>.sock, <key>.lock, <key>.spawn and <key>.unsupported entries in it (key: 20 lowercase hexadecimal characters); any other entry there is compared",
     "inside the repository's .git: content of the logs and the objects (the logs hold times; an object is named by its content), and the index beyond what git ls-files --stage -v lists (file times and sizes)",
     "the warning directory: the user number in its name, and a line of digits only in a marker (the time it was written)",
-    "each side's own plugin root in output, read as one placeholder",
+    "each side's own plugin root in output and in the helper stand-ins' record of calls, its logical and physical spellings each read as a placeholder; on a step where the candidate's native core started the helper client and then left the call to the CLI, that record holds the baseline's calls twice",
 ];
 
 struct Side {
@@ -34,8 +35,13 @@ struct Outcome {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     state: Vec<Change>,
+    // The same without the helper's own entries (helper_entry), compared
+    // instead when the native core ran a scan and then left the call to the CLI.
+    state_helper_excused: Vec<Change>,
     // The lines the native hook core traced for this step (AGENT_GUARD_NATIVE_TRACE).
     native: Vec<String>,
+    // What the step added to the helper stand-ins' record of calls (appended).
+    calls: Vec<u8>,
 }
 
 /// Replace the corpus placeholders. The text of a case is never echoed.
@@ -124,7 +130,8 @@ fn tree(base: &Path) -> Result<BTreeMap<String, Entry>> {
             let Some(meta) = gone(std::fs::symlink_metadata(entry.path()))? else {
                 continue;
             };
-            let mode = meta.permissions().mode() & 0o7777;
+            // With the type bits: a socket, a FIFO and a file differ.
+            let mode = meta.permissions().mode();
             let kind = meta.file_type();
             if kind.is_dir() {
                 out.insert(format!("{name}/"), (mode, Vec::new()));
@@ -174,11 +181,10 @@ fn scanner_directory(bin: &Path) -> Result<Vec<Listed>> {
 
 /// How one path is compared, and the label the report may show for it.
 fn change(path: &str, entry: &Entry) -> Change {
-    const CACHES: [&str; 4] = [
+    const CACHES: [&str; 3] = [
         "s/agent-guard/gitleaks-probe",
         "s/agent-guard/gitleaks-clean/",
         "s/agent-guard/deny-path-regex-",
-        "s/agent-guard/gitleaks-helper/",
     ];
     // The logs hold times; an object is named by its content.
     const GIT_VOLATILE: [&str; 2] = ["repo/.git/logs/", "repo/.git/objects/"];
@@ -309,14 +315,106 @@ fn clear(base: &Path) -> Result<()> {
     Ok(())
 }
 
-/// What one step changed, in a fixed order.
-fn transition(before: &BTreeMap<String, Entry>, after: &BTreeMap<String, Entry>) -> Vec<Change> {
+/// The gitleaks helper's own state (its socket directory and, per key, the
+/// socket, lock, spawn and unsupported marks): the helper client the native
+/// core runs may change it before the core defers, and the CLI then runs the
+/// client again. Nothing else the helper or a step leaves is excused.
+const HELPER_DIRECTORY: &str = "s/agent-guard/gitleaks-helper/";
+/// The helper stand-ins' record of each call: arguments, environment and input.
+const HELPER_CALLS: &str = "s/agent-guard/helper-calls";
+
+/// What a step added to the record of calls; a record that did not grow from
+/// what it held is marked and given whole.
+fn appended(before: &BTreeMap<String, Entry>, after: &BTreeMap<String, Entry>) -> Vec<u8> {
+    let old = before.get(HELPER_CALLS).map(|entry| entry.1.as_slice());
+    match (old, after.get(HELPER_CALLS)) {
+        (None, None) => Vec::new(),
+        (_, None) => b"removed\n".to_vec(),
+        (old, Some((_, new))) => match new.strip_prefix(old.unwrap_or_default()) {
+            Some(added) => added.to_vec(),
+            None => [b"rewritten\n".as_slice(), new].concat(),
+        },
+    }
+}
+
+fn helper_owned(path: &str) -> bool {
+    match path.strip_prefix("s/agent-guard/gitleaks-helper/") {
+        Some("") => true,
+        Some(name) => name.split_once('.').is_some_and(|(key, kind)| {
+            key.len() == 20
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                && ["sock", "lock", "spawn", "unsupported"].contains(&kind)
+        }),
+        None => false,
+    }
+}
+
+/// A helper-owned entry in the shape the helper leaves it: its directory
+/// private, the socket a socket, each mark a private regular file. Any other
+/// type or mode there is compared.
+fn helper_entry(path: &str, entry: &Entry) -> bool {
+    helper_owned(path)
+        && entry.0
+            == if path.ends_with('/') {
+                DIRECTORY | 0o700
+            } else if path.ends_with(".sock") {
+                SOCKET | 0o600
+            } else {
+                REGULAR | 0o600
+            }
+}
+
+// The type bits of a mode, as POSIX numbers them.
+const DIRECTORY: u32 = 0o040000;
+const REGULAR: u32 = 0o100000;
+const SOCKET: u32 = 0o140000;
+
+/// The candidate's core started the helper client and then left the call to
+/// the CLI, whose scan starts it again: only then may the helper's own
+/// entries differ.
+fn helper_ran(native: &[String]) -> bool {
+    native.iter().any(|line| line == "helper")
+        && native.last().is_some_and(|line| line.starts_with("defer "))
+}
+
+fn compared_state(outcome: &Outcome, helper_ran: bool) -> &Vec<Change> {
+    if helper_ran {
+        &outcome.state_helper_excused
+    } else {
+        &outcome.state
+    }
+}
+
+/// What one step changed, in a fixed order; with excuse, leaving out the
+/// helper's own entries (helper_entry) where the entry before the step, if
+/// any, and after it, if any, both have the helper's shape.
+fn transition(
+    before: &BTreeMap<String, Entry>,
+    after: &BTreeMap<String, Entry>,
+    excuse: bool,
+) -> Vec<Change> {
+    let shaped = |path: &str| {
+        [before.get(path), after.get(path)]
+            .into_iter()
+            .flatten()
+            .all(|entry| helper_entry(path, entry))
+    };
+    // And only while the directory is there after the step with the helper's
+    // shape before and after: the helper uses no other and never removes it.
+    let excused = |path: &str| {
+        excuse && shaped(path) && after.contains_key(HELPER_DIRECTORY) && shaped(HELPER_DIRECTORY)
+    };
     let mut out: Vec<Change> = after
         .iter()
-        .filter(|(path, entry)| before.get(*path) != Some(entry))
+        .filter(|(path, entry)| !excused(path) && before.get(*path) != Some(entry))
         .map(|(path, entry)| change(path, entry))
         .collect();
-    for path in before.keys().filter(|path| !after.contains_key(*path)) {
+    for (path, _) in before
+        .iter()
+        .filter(|(path, _)| !excused(path) && !after.contains_key(*path))
+    {
         out.push(("removed", change(path, &(0, Vec::new())).1, 0, Vec::new()));
     }
     out.sort();
@@ -405,6 +503,20 @@ fn decision(status: i32, stdout: &[u8]) -> String {
     } else {
         labels.join("+")
     }
+}
+
+/// A side's plugin root as a placeholder, its physical spelling first when it
+/// differs; every < already there, in the text and in the roots alike, is
+/// doubled, so no text reads as one.
+fn own_root(bytes: &[u8], root: &str, physical: &str) -> Vec<u8> {
+    let double = |bytes: &[u8]| replace(bytes, b"<", b"<<");
+    let bytes = double(bytes);
+    let bytes = if physical.is_empty() || physical == root {
+        bytes
+    } else {
+        replace(&bytes, &double(physical.as_bytes()), b"<cli-root-p>")
+    };
+    replace(&bytes, &double(root.as_bytes()), b"<cli-root>")
 }
 
 fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
@@ -610,11 +722,46 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     let bin = sandbox.base.join("bin");
     std::fs::create_dir(&bin)?;
     std::fs::copy(&scanner, bin.join("gitleaks"))?;
+    // Stand-ins for the gitleaks helper client a case may name in
+    // AGENT_GUARD_GITLEAKS_HELPER: each records a call in a file of the
+    // helper's state directory, then runs the gitleaks it was given. The
+    // listed one writes a file the helper owns; the unlisted one a file it
+    // does not, which a comparison must show; the last cannot be run.
+    let mut stubs = Vec::new();
+    for (name, file, mode) in [
+        ("helper-listed", "0123456789abcdef0123.spawn", 0o755),
+        ("helper-unlisted", "other", 0o755),
+        ("helper-not-executable", "0123456789abcdef0123.spawn", 0o644),
+    ] {
+        use std::os::unix::fs::PermissionsExt;
+        let path = bin.join(name);
+        let calls = sandbox.base.join(HELPER_CALLS).display().to_string();
+        ensure(
+            !calls.contains(['\'', '\\']),
+            "the sandbox path cannot be written into the helper stand-in",
+        )?;
+        std::fs::write(
+            &path,
+            HELPER_STUB
+                .replace("{FILE}", file)
+                .replace("{CALLS}", &calls),
+        )?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
+        stubs.push(path.display().to_string());
+    }
     let installed = scanner_directory(&bin)?;
     // Asked before any step: a side may leave no repository to ask from.
     let scanner_version =
         sandbox.version(&[&bin.join("gitleaks").display().to_string(), "version"])?;
     let digest = |label: &str| format!("{:x}", Sha256::digest(label));
+    let filler = |length: usize| -> String {
+        "plain words of a long note
+"
+        .chars()
+        .cycle()
+        .take(length)
+        .collect()
+    };
     let vars = [
         ("{{REPO}}", sandbox.repo.clone()),
         ("{{KEY_BLOCK}}", key_block()),
@@ -623,6 +770,14 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             format!("{}{}", "ghp_", &digest("synthetic token")[..36]),
         ),
         ("{{HEX}}", digest("synthetic value")[..40].to_owned()),
+        // Long plain texts of an exact length, for the size limits of a hook input.
+        ("{{TEXT_65536}}", filler(65536)),
+        ("{{TEXT_65537}}", filler(65537)),
+        ("{{TEXT_250000}}", filler(250_000)),
+        ("{{TEXT_270000}}", filler(270_000)),
+        ("{{HELPER_LISTED}}", stubs[0].clone()),
+        ("{{HELPER_UNLISTED}}", stubs[1].clone()),
+        ("{{HELPER_NOT_EXECUTABLE}}", stubs[2].clone()),
     ];
     // The whole corpus is checked before anything runs.
     let mut cases = Vec::new();
@@ -651,6 +806,14 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 }),
                 invalid("deny is true, false or the reason the native core defers"),
             )?;
+            ensure(
+                step.get("native").is_none_or(|native| {
+                    native.as_str().is_some_and(|line| {
+                        !line.is_empty() && line.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+                    })
+                }),
+                invalid("native is the line the native core traces: allow or defer REASON"),
+            )?;
         }
         for (field, key_ok) in [("env", true), ("files", false)] {
             let fields = case.get(field).map(|v| v.as_object().ok_or(()));
@@ -660,7 +823,10 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 Some(Ok(fields)) => fields.iter().all(|(key, value)| {
                     value.is_string()
                         && if key_ok {
-                            setting_ok(key, value.as_str().unwrap_or_default())
+                            let value = value.as_str().unwrap_or_default();
+                            setting_ok(key, value)
+                                || key == "AGENT_GUARD_GITLEAKS_HELPER"
+                                    && stubs.iter().any(|s| s == value)
                         } else {
                             !key.starts_with('/') && !key.split('/').any(|part| part == "..")
                         }
@@ -752,15 +918,28 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 Some(text) => text.as_bytes().to_vec(),
                 None => serde_json::to_vec(&step["input"])?,
             };
-            let before = snapshot(&sandbox)?;
+            let mut before = snapshot(&sandbox)?;
             let (_, out) = invoke_isolated(&command, &input, &env, Some(repo), timeout)?;
-            let state = transition(&before, &snapshot(&sandbox)?);
+            let mut after = snapshot(&sandbox)?;
+            // The record of calls is compared call by call; as state, only
+            // its mode and whether it is there.
+            let calls = appended(&before, &after);
+            for entries in [&mut before, &mut after] {
+                if let Some(entry) = entries.get_mut(HELPER_CALLS) {
+                    entry.1.clear();
+                }
+            }
+            let state = transition(&before, &after, false);
+            let state_helper_excused = transition(&before, &after, true);
             // The scanner is shared by both sides and every case.
             ensure(
                 scanner_directory(&bin)? == installed,
                 "a build changed the scanner directory, which no hook writes to",
             )?;
-            let own = |bytes: &[u8]| replace(bytes, side.root.as_bytes(), b"<cli-root>");
+            let physical = std::fs::canonicalize(&side.root)
+                .map(|path| path.display().to_string())
+                .unwrap_or_default();
+            let own = |bytes: &[u8]| own_root(bytes, &side.root, &physical);
             let native = match &trace {
                 Some(trace) => std::fs::read_to_string(trace)
                     .unwrap_or_default()
@@ -778,7 +957,9 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 stdout: own(&out.stdout),
                 stderr: own(&out.stderr),
                 state,
+                state_helper_excused,
                 native,
+                calls: own(&calls),
             });
         }
         Ok(outcomes)
@@ -802,6 +983,15 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     let mut deny_missed = 0;
     let mut deny_unchecked = 0;
     let mut deny_reasons: BTreeMap<String, usize> = BTreeMap::new();
+    // Steps the corpus marks "native" with the line the core must trace, and
+    // those where it traced another.
+    let mut native_expected = 0;
+    let mut native_unexpected = 0;
+    // Calls the core answered, by tool, and those the baseline did not pass
+    // cleanly (any status but 0, or any output): an answer is only ever a
+    // silent pass.
+    let mut allow_by_tool: BTreeMap<String, usize> = BTreeMap::new();
+    let mut allowed_unclean = 0;
     // A step that cannot run ends the comparison; the report then says it is
     // incomplete instead of leaving an earlier result in place.
     let mut aborted = Value::Null;
@@ -821,17 +1011,33 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         let mut equal = true;
         for (index, (a, b)) in baseline.iter().zip(&candidate).enumerate() {
             let decisions = [decision(a.status, &a.stdout), decision(b.status, &b.stdout)];
+            // The lines that decided, without the mark of a helper start.
+            let decided: Vec<String> = b
+                .native
+                .iter()
+                .filter(|line| *line != "helper")
+                .cloned()
+                .collect();
+            let helper_ran = helper_ran(&b.native);
             let labels = |o: &Outcome| {
                 let mut counts = BTreeMap::new();
-                for (label, _, _, _) in &o.state {
+                for (label, _, _, _) in compared_state(o, helper_ran) {
                     *counts.entry(*label).or_insert(0) += 1;
                 }
                 json!(counts)
             };
-            let same = a.status == b.status
+            // After the candidate's core called the helper, the CLI did too:
+            // its record is the baseline's twice, the core's call the CLI's.
+            let calls_equal = if helper_ran {
+                !a.calls.is_empty() && b.calls == [a.calls.as_slice(), &a.calls].concat()
+            } else {
+                a.calls == b.calls
+            };
+            let same = calls_equal
+                && a.status == b.status
                 && a.stdout == b.stdout
                 && a.stderr == b.stderr
-                && a.state == b.state;
+                && compared_state(a, helper_ran) == compared_state(b, helper_ran);
             equal &= same;
             let matched = a.status == 2 && DENY_MATCH.iter().any(|mark| contains(&a.stderr, mark));
             // true: the native core reaches its protected-path check and
@@ -845,7 +1051,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 expected_deny += 1;
                 deny_missed += usize::from(!matched);
                 if native {
-                    if b.native == [format!("defer {reason}")] {
+                    if decided == [format!("defer {reason}")] {
                         *deny_reasons.entry(reason.to_owned()).or_insert(0) += 1;
                     } else {
                         deny_unchecked += 1;
@@ -854,31 +1060,58 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             }
             if matched {
                 deny_steps += 1;
-                if b.native.is_empty() {
+                if decided.is_empty() {
                     deny_untraced += 1;
-                } else if b.native.iter().all(|line| line.starts_with("defer ")) {
+                } else if decided.iter().all(|line| line.starts_with("defer ")) {
                     deny_deferred += 1;
                 } else {
                     deny_decided += 1;
                 }
             }
-            for line in &b.native {
+            if let Some(line) = case["steps"][index]["native"].as_str() {
+                native_expected += 1;
+                native_unexpected += usize::from(decided != [line]);
+            }
+            if decided.iter().any(|line| line == "allow") {
+                let tool = case["steps"][index]["input"]["tool_name"]
+                    .as_str()
+                    .unwrap_or("other");
+                *allow_by_tool.entry(tool.to_owned()).or_insert(0) += 1;
+                allowed_unclean +=
+                    usize::from(a.status != 0 || !a.stdout.is_empty() || !a.stderr.is_empty());
+            }
+            for line in &decided {
                 match line.strip_prefix("defer ") {
                     Some(reason) => *native_defer.entry(reason.to_owned()).or_insert(0) += 1,
                     None if line == "allow" => native_allow += 1,
                     None => *native_defer.entry(format!("unknown: {line}")).or_insert(0) += 1,
                 }
             }
-            if args.flag("--names") && a.state != b.state {
+            // The changes one side made and the other did not.
+            let only = |own: &Outcome, other: &Outcome| -> Vec<Change> {
+                compared_state(own, helper_ran)
+                    .iter()
+                    .filter(|c| !compared_state(other, helper_ran).contains(c))
+                    .cloned()
+                    .collect()
+            };
+            let only = [only(a, b), only(b, a)];
+            if args.flag("--names") {
                 // Names can hold a session identifier: standard error only,
                 // and only when asked, for a synthetic corpus.
-                for (side, own, other) in [("baseline", a, b), ("candidate", b, a)] {
-                    for (label, name, _, _) in own.state.iter().filter(|c| !other.state.contains(c))
-                    {
+                for (side, changes) in ["baseline", "candidate"].iter().zip(&only) {
+                    for (label, name, _, _) in changes {
                         eprintln!("  only {side}: {label} {name}");
                     }
                 }
             }
+            let count = |changes: &[Change]| {
+                let mut counts = BTreeMap::new();
+                for (label, _, _, _) in changes {
+                    *counts.entry(*label).or_insert(0) += 1;
+                }
+                json!(counts)
+            };
             steps.push(json!({
                 "command": COMMANDS
                     .iter()
@@ -889,7 +1122,21 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 "decision": decisions,
                 "stdout": compared(&a.stdout, &b.stdout),
                 "stderr": compared(&a.stderr, &b.stderr),
-                "state": {"equal": a.state == b.state, "changes": {"baseline": labels(a), "candidate": labels(b)}},
+                "state": {
+                    "equal": compared_state(a, helper_ran) == compared_state(b, helper_ran),
+                    "helper_excused": helper_ran,
+                    "changes": {"baseline": labels(a), "candidate": labels(b)},
+                    // Each side's changes the other lacks, and whether every
+                    // one is in the helper's directory: a fixed name, no session's.
+                    "differing": {
+                        "baseline": count(&only[0]),
+                        "candidate": count(&only[1]),
+                        "in_helper_directory": only.iter().flatten().all(|(_, name, _, _)| {
+                            name.starts_with(HELPER_DIRECTORY)
+                        }),
+                    },
+                },
+                "calls": {"equal": calls_equal},
                 "native": [a.native, b.native],
             }));
         }
@@ -955,7 +1202,8 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         "aborted": aborted,
         "differences": different.len(),
         "different_cases": different,
-        "native": {"allow": native_allow, "defer": native_defer},
+        "native": {"allow": native_allow, "allow_by_tool": allow_by_tool, "allowed_unclean": allowed_unclean, "defer": native_defer},
+        "native_expected": {"steps": native_expected, "unexpected": native_unexpected},
         "native_on_deny_matches": {"steps": deny_steps, "deferred": deny_deferred, "decided": deny_decided, "untraced": deny_untraced},
         "expected_deny": {"steps": expected_deny, "missed": deny_missed, "not_deferred_as_expected": deny_unchecked, "native_reasons": deny_reasons},
     });
@@ -1000,9 +1248,79 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             deny_untraced == 0,
             "a call the baseline blocked on a deny match left no native trace",
         )?;
+        ensure(
+            allowed_unclean == 0,
+            "the native core answered a call the baseline did not pass silently",
+        )?;
+        ensure(
+            native_unexpected == 0,
+            "the native core traced another line than a step marks native",
+        )?;
+        // Each tool named must have been answered at least once: a corpus
+        // where only Read is answered must not pass for Write.
+        for tool in args.all("--native-allow") {
+            ensure(
+                allow_by_tool.get(&tool).is_some_and(|n| *n > 0),
+                format!("the native core answered no {tool} call"),
+            )?;
+        }
     }
     Ok(())
 }
+
+/// The helper client stand-in: each call in the record of calls ({CALLS},
+/// HELPER_CALLS in the sandbox), then a line in {FILE} of the helper's
+/// directory, then the given gitleaks scans. Perl, not a shell: a shell would change the
+/// environment it records before reading it.
+const HELPER_STUB: &str = r#"#!/usr/bin/perl
+# A call is each argument, each environment variable with its value (PWD's,
+# the run directory, a fresh name each run, left out) and the bytes on
+# standard input, one line each with backslash and newline escaped. The
+# harness reads each side's plugin root as a placeholder; the sandbox and the
+# scanner are at the same paths on both sides.
+use strict;
+use warnings;
+sub line {
+    my ($tag, $text) = @_;
+    $text =~ s/\\/\\\\/g;
+    $text =~ s/\n/\\n/g;
+    return "  $tag $text\n";
+}
+sub append {
+    my ($path, @lines) = @_;
+    open(my $out, '>>', $path) or exit 2;
+    chmod 0600, $path or exit 2;
+    binmode $out;
+    print $out @lines or exit 2;
+    close $out or exit 2;
+}
+# Every call is recorded first, one the stand-in then refuses too.
+binmode STDIN;
+my $text = do { local $/; <STDIN> } // '';
+# But the two variables the harness sets for the candidate alone.
+my @names = sort grep { !/^AGENT_GUARD_NATIVE_(?:HOOKS|TRACE)\z/ } keys %ENV;
+append('{CALLS}', "call\n", map(line('arg', $_), @ARGV),
+    map(line('env', $_ eq 'PWD' ? $_ : "$_=$ENV{$_}"), @names), line('stdin', $text));
+my ($bin, $state);
+while (@ARGV) {
+    my $arg = shift @ARGV;
+    if ($arg eq '--gitleaks') { $bin = shift @ARGV }
+    elsif ($arg eq '--gitleaks-version') { shift @ARGV }
+    elsif ($arg eq '--state-dir') { $state = shift @ARGV }
+    elsif ($arg eq '--') { last }
+    else { exit 2 }
+}
+exit 2 unless defined $bin && defined $state;
+# In the shape the helper leaves its own entries.
+my $dir = "$state/gitleaks-helper";
+if (!-d $dir) { mkdir $dir or exit 2; chmod 0700, $dir or exit 2 }
+append("$dir/{FILE}", "call\n");
+open(my $scan, '|-', $bin, @ARGV) or exit 2;
+binmode $scan;
+print $scan $text;
+close $scan;
+exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+"#;
 
 /// What the CLI prints when a deny-read-paths match blocks a call; the tests
 /// of the read path expect the first.
@@ -1026,6 +1344,160 @@ mod tests {
         assert!(!setting_ok("AGENT_GUARD_X", "/nonexistent/../tmp"));
         assert!(!setting_ok("AGENT_GUARD_X", "rel/a"));
         assert!(!setting_ok("HOME", "x"));
+    }
+
+    #[test]
+    fn only_the_helpers_own_entries_are_excused() {
+        for path in [
+            "s/agent-guard/gitleaks-helper/",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef0123.sock",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef0123.lock",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef0123.spawn",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef0123.unsupported",
+        ] {
+            assert!(helper_owned(path), "{path}");
+        }
+        for path in [
+            "s/agent-guard/gitleaks-helper/other",
+            "s/agent-guard/gitleaks-helper/0123456789ABCDEF0123.sock",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef012.sock",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef0123.log",
+            "s/agent-guard/gitleaks-helper/0123456789abcdef0123.sock/x",
+            "s/agent-guard/gitleaks-helper",
+            "s/agent-guard/event-1",
+            "t/gitleaks-helper/0123456789abcdef0123.sock",
+        ] {
+            assert!(!helper_owned(path), "{path}");
+        }
+        // Excused only in the shape the helper leaves them, its type included.
+        let dir = "s/agent-guard/gitleaks-helper/";
+        let sock = "s/agent-guard/gitleaks-helper/0123456789abcdef0123.sock";
+        let mark = "s/agent-guard/gitleaks-helper/0123456789abcdef0123.spawn";
+        let other = b"not a regular file".to_vec();
+        const FIFO: u32 = 0o010000;
+        assert!(helper_entry(dir, &(DIRECTORY | 0o700, Vec::new())));
+        assert!(helper_entry(sock, &(SOCKET | 0o600, other.clone())));
+        assert!(helper_entry(mark, &(REGULAR | 0o600, b"x".to_vec())));
+        assert!(!helper_entry(dir, &(DIRECTORY | 0o755, Vec::new())));
+        assert!(!helper_entry(dir, &(REGULAR | 0o700, Vec::new())));
+        assert!(!helper_entry(sock, &(REGULAR | 0o600, other.clone())));
+        assert!(!helper_entry(sock, &(FIFO | 0o600, other.clone())));
+        assert!(!helper_entry(sock, &(SOCKET | 0o644, other.clone())));
+        assert!(!helper_entry(mark, &(REGULAR | 0o644, b"x".to_vec())));
+        assert!(!helper_entry(mark, &(FIFO | 0o600, other)));
+        let before = BTreeMap::new();
+        let after: BTreeMap<String, Entry> = [
+            (dir.to_owned(), (DIRECTORY | 0o700, Vec::new())),
+            (mark.to_owned(), (REGULAR | 0o600, b"x".to_vec())),
+            (
+                "s/agent-guard/gitleaks-helper/other".to_owned(),
+                (REGULAR | 0o600, b"x".to_vec()),
+            ),
+        ]
+        .into();
+        assert_eq!(transition(&before, &after, false).len(), 3);
+        assert_eq!(transition(&before, &after, true).len(), 1);
+        // A change to an entry another shape held before is compared, and so
+        // is the removal of one; the helper's own replacement is not.
+        let odd: BTreeMap<String, Entry> =
+            [(mark.to_owned(), (REGULAR | 0o644, b"x".to_vec()))].into();
+        let kept: BTreeMap<String, Entry> =
+            [(mark.to_owned(), (REGULAR | 0o600, b"x".to_vec()))].into();
+        let rewritten: BTreeMap<String, Entry> =
+            [(mark.to_owned(), (REGULAR | 0o600, b"y".to_vec()))].into();
+        assert_eq!(transition(&odd, &kept, true).len(), 1);
+        assert_eq!(transition(&kept, &odd, true).len(), 1);
+        assert_eq!(transition(&odd, &BTreeMap::new(), true).len(), 1);
+        let with_dir = |mode: u32, map: &BTreeMap<String, Entry>| {
+            let mut map = map.clone();
+            map.insert(dir.to_owned(), (DIRECTORY | mode, Vec::new()));
+            map
+        };
+        assert_eq!(
+            transition(&with_dir(0o700, &kept), &with_dir(0o700, &rewritten), true).len(),
+            0
+        );
+        assert_eq!(
+            transition(
+                &with_dir(0o700, &kept),
+                &with_dir(0o700, &BTreeMap::new()),
+                true
+            )
+            .len(),
+            0
+        );
+        // The directory's removal is compared.
+        assert_eq!(
+            transition(&with_dir(0o700, &BTreeMap::new()), &BTreeMap::new(), true).len(),
+            1
+        );
+        // Without the directory, or with one the helper would not use, its
+        // entries are compared.
+        assert_eq!(transition(&kept, &rewritten, true).len(), 1);
+        assert_eq!(
+            transition(&with_dir(0o755, &kept), &with_dir(0o755, &rewritten), true).len(),
+            1
+        );
+        assert_eq!(
+            transition(&with_dir(0o700, &kept), &with_dir(0o755, &rewritten), true).len(),
+            2
+        );
+    }
+    #[test]
+    fn the_helper_is_excused_only_after_it_ran_and_the_core_deferred() {
+        let lines = |lines: &[&str]| {
+            lines
+                .iter()
+                .map(|line| line.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert!(helper_ran(&lines(&["helper", "defer scan-finding"])));
+        assert!(helper_ran(&lines(&["helper", "defer late"])));
+        assert!(!helper_ran(&lines(&["defer scan-finding"])));
+        assert!(!helper_ran(&lines(&["helper", "allow"])));
+        assert!(!helper_ran(&lines(&["helper"])));
+        assert!(!helper_ran(&[]));
+    }
+    #[test]
+    fn only_the_plugin_root_reads_as_a_placeholder() {
+        let root = "/r/plugin";
+        let own = |text: &str| own_root(text.as_bytes(), root, "/p/plugin");
+        assert_eq!(own("/r/plugin/config"), b"<cli-root>/config");
+        assert_eq!(own("/p/plugin/config"), b"<cli-root-p>/config");
+        assert_ne!(own("<cli-root>/config"), own("/r/plugin/config"));
+        assert_ne!(own("<</r/plugin"), own("<<cli-root>"));
+        let own = |text: &str| own_root(text.as_bytes(), "/r<<copy/plugin", "");
+        assert_eq!(own("/r<<copy/plugin/config"), b"<cli-root>/config");
+        assert_ne!(own("/r<copy/plugin/config"), b"<cli-root>/config");
+    }
+    #[test]
+    fn a_step_adds_calls_to_the_record() {
+        let record = |text: &str| -> BTreeMap<String, Entry> {
+            [(
+                HELPER_CALLS.to_owned(),
+                (REGULAR | 0o600, text.as_bytes().to_vec()),
+            )]
+            .into()
+        };
+        let none = BTreeMap::new();
+        assert_eq!(appended(&none, &none), b"");
+        assert_eq!(appended(&none, &record("call\n")), b"call\n");
+        assert_eq!(appended(&record("a\n"), &record("a\nb\n")), b"b\n");
+        assert_eq!(appended(&record("a\n"), &record("b\n")), b"rewritten\nb\n");
+        assert_eq!(appended(&record("a\n"), &none), b"removed\n");
+    }
+    #[test]
+    fn a_snapshot_keeps_each_entry_type() {
+        let base = tempfile::tempdir().unwrap();
+        std::fs::write(base.path().join("file"), b"not a regular file").unwrap();
+        let fifo = std::ffi::CString::new(base.path().join("fifo").display().to_string()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let _socket = std::os::unix::net::UnixListener::bind(base.path().join("socket")).unwrap();
+        let entries = tree(base.path()).unwrap();
+        let kind = |name: &str| entries[name].0 & 0o170000;
+        assert_eq!(kind("file"), REGULAR);
+        assert_eq!(kind("socket"), SOCKET);
+        assert_eq!(kind("fifo"), 0o010000);
     }
     #[test]
     fn names_lose_only_what_changes_between_runs() {
@@ -1110,6 +1582,7 @@ mod tests {
                     ("t/agent-guard-warnings-501/infrastructure-s1", marker),
                     ("t/agent-guard-warnings-501/blocked-injection-1", notice),
                 ]),
+                false,
             )
         };
         let a = step(

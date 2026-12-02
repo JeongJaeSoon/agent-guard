@@ -4,7 +4,8 @@
 # the one the core embeds (a release that did not update
 # native/hook-core/reviewed-cli.sha256) is answered by the CLI alone: the core
 # defers at its root check, and the result is the one AGENT_GUARD_NATIVE_HOOKS
-# off gives. macOS arm64 only.
+# off gives. A UNAME_ variable, which changes what uname answers the CLI,
+# defers too, as does a relative PWD. macOS arm64 only.
 set -u
 src=${1:?plugin root with libexec/agent-guard-hook required}
 [ -x "$src/libexec/agent-guard-hook" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
@@ -13,6 +14,7 @@ trap 'rm -rf "$work"' EXIT
 # A path without links, so that the core's later checks would let a clean Read
 # through: only the root check stands between it and an answer.
 work=$(CDPATH= cd -- "$work" && pwd -P) || exit 2
+cp -R "$src" "$work/unchanged"
 cp -R "$src" "$work/bin-changed"
 printf '\n# a later release\n' >>"$work/bin-changed/bin/agent-guard"
 # A comment before the line that names the release: the CLI still loads it.
@@ -59,18 +61,19 @@ mkdir -p "$work/home" "$work/state" "$work/tmp" "$work/repo"
 chmod 700 "$work/state" "$work/tmp"
 printf 'plain\n' >"$work/repo/notes.txt"
 payload=$(printf '{"session_id":"pin","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s/repo/notes.txt"},"cwd":"%s/repo"}' "$work" "$work")
-# run PLUGIN SETTING: status, standard output and standard error of one clean Read.
+# run PLUGIN SETTING [NAME=VALUE]: status, standard output and standard error
+# of one clean Read.
 run() {
   rm -f "$work/trace"
   printf '%s' "$payload" | (cd "$work/repo" && env -i PATH="$PATH" HOME="$work/home" XDG_STATE_HOME="$work/state" TMPDIR="$work/tmp" \
-    AGENT_GUARD_NATIVE_HOOKS="$2" AGENT_GUARD_NATIVE_TRACE="$work/trace" \
+    AGENT_GUARD_NATIVE_HOOKS="$2" AGENT_GUARD_NATIVE_TRACE="$work/trace" ${3:+"$3"} \
     sh "$work/$1/hooks/launch.sh" claude hook-pre-tool "$work/$1") >"$work/out.$2" 2>"$work/err.$2"
   echo $? >"$work/status.$2"
 }
-# check PLUGIN REASON
+# check PLUGIN REASON [NAME=VALUE]
 check() {
-  run "$1" off
-  run "$1" on
+  run "$1" off ${3:+"$3"}
+  run "$1" on ${3:+"$3"}
   case_fail=0
   # A clean Read the CLI could check: an infrastructure failure on both sides
   # would compare equal without showing anything.
@@ -80,12 +83,14 @@ check() {
     cmp -s "$work/$part.off" "$work/$part.on" || { echo "$1: $part differs between off and on" >&2; case_fail=1; }
   done
   if [ "$case_fail" -eq 0 ]; then
-    echo "ok - $1: a CLI the native core was not built from is answered by the CLI alone (status $(cat "$work/status.on"))"
+    echo "ok - $1 ${3:-}: the core defers ($2) and the CLI alone answers (status $(cat "$work/status.on"))"
   else
-    echo "not ok - $1: a CLI the native core was not built from is answered by the CLI alone" >&2
+    echo "not ok - $1 ${3:-}: the core defers ($2) and the CLI alone answers" >&2
     fail=1
   fi
 }
 check bin-changed root-bin
 check lib-changed root-lib
+check unchanged env-uname UNAME_MACHINE=x86_64
+check unchanged env-pwd PWD=.
 exit "$fail"
