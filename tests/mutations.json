@@ -6025,8 +6025,8 @@
   {
     "id": "post-tool-input-file-kept-for-backstop",
     "rule": "hook_post_tool: the hook input file is let go before the changed-file backstops write their own copy",
-    "old": "  if is_mutation_tool \"$tool\"; then\n    hook_input_file_release\n",
-    "new": "  if is_mutation_tool \"$tool\"; then\n",
+    "old": "  if [ -z \"$hpo_unread\" ] && is_mutation_tool \"$tool\"; then\n    hook_input_file_release\n",
+    "new": "  if [ -z \"$hpo_unread\" ] && is_mutation_tool \"$tool\"; then\n",
     "tests": [
       "tests/hook-extract-unit.sh"
     ]
