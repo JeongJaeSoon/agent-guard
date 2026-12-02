@@ -1525,7 +1525,8 @@ mod tests {
           [ -x "$ag_pp_up" ] || return 0
           break
         fi
-        ag_pp_up=${ag_pp_up%/*}
+        # A relative path ends at its first name, which %/* would keep.
+        case $ag_pp_up in */*) ag_pp_up=${ag_pp_up%/*} ;; *) break ;; esac
       done
     fi
   done
