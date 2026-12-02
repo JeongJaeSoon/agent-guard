@@ -1372,21 +1372,45 @@ mod tests {
         assert_eq!(event_time("hook-timing.log"), None);
     }
 
+    // Writes an executable script once and starts it until it starts: on Linux a
+    // child forked by another test thread holds the write descriptor until it
+    // execs, and exec of the script fails with ETXTBSY meanwhile.
+    fn script(path: &Path, body: &str) {
+        fs::write(path, body).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        for _ in 0..400 {
+            match std::process::Command::new(path)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            {
+                Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                Ok(mut child) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return;
+                }
+                Err(_) => return,
+            }
+        }
+        panic!("{} stayed busy", path.display());
+    }
+
     #[test]
     fn a_jq_that_cannot_run_defers() {
         let dir = fresh_dir("hook-test");
         let broken = dir.join("jq");
-        fs::write(&broken, "#!/bin/sh\nexit 126\n").unwrap();
-        fs::set_permissions(&broken, fs::Permissions::from_mode(0o755)).unwrap();
+        script(&broken, "#!/bin/sh\nexit 126\n");
         assert_eq!(jq_accepts(&broken, b"{}"), Err("jq"));
         let working = dir.join("ok");
-        fs::write(&working, "#!/bin/sh\ncat >/dev/null\n").unwrap();
-        fs::set_permissions(&working, fs::Permissions::from_mode(0o755)).unwrap();
+        script(&working, "#!/bin/sh\ncat >/dev/null\n");
         assert_eq!(jq_accepts(&working, b"{}"), Ok(()));
         // Never reads an input larger than a pipe buffer, and never exits.
         let hung = dir.join("hung");
-        fs::write(&hung, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        fs::set_permissions(&hung, fs::Permissions::from_mode(0o755)).unwrap();
+        script(&hung, "#!/bin/sh\nexec sleep 30\n");
         let started = std::time::Instant::now();
         assert_eq!(jq_accepts(&hung, &vec![b' '; 300_000]), Err("jq-timeout"));
         assert!(started.elapsed() < JQ_LIMIT + Duration::from_millis(500));
@@ -1708,10 +1732,13 @@ echo x86_64
             gitleaks_dir: bin.display().to_string(),
         };
         *RUNDIR.lock().unwrap() = Some(run.clone());
+        // The scanner is written once; each case changes the file it sources.
         let scanner = bin.join("gitleaks");
+        let body_file = bin.join("body");
+        fs::write(&body_file, "exit 0\n").unwrap();
+        script(&scanner, &format!("#!/bin/sh\n. {}\n", body_file.display()));
         let verdict = |body: &str| {
-            fs::write(&scanner, format!("#!/bin/sh\n{body}\n")).unwrap();
-            fs::set_permissions(&scanner, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::write(&body_file, format!("{body}\n")).unwrap();
             scan_clean(&env, &root, scanner.to_str().unwrap(), "8.30.1", b"x\n")
         };
         // The scanner reads its input, from the run directory, with the CLI's
@@ -1763,22 +1790,22 @@ echo x86_64
         assert_eq!(shell_pwd(), Ok(here.clone()));
         std::env::set_var("PWD", &link);
         std::env::set_var("_", "/usr/bin/env");
-        fs::write(
-            &scanner,
-            format!(
+        let awk_scanner = bin.join("gitleaks-awk");
+        script(
+            &awk_scanner,
+            &format!(
                 "#!/usr/bin/awk -f
 BEGIN {{ exit (ENVIRON[\"PWD\"] == \"{}\" && ENVIRON[\"OLDPWD\"] == \"{}\" && !(\"_\" in ENVIRON) ? 0 : 2) }}
 ",
                 pwd.display(),
                 link.display()
             ),
-        )
-        .unwrap();
+        );
         assert_eq!(
             scan_clean(
                 &env,
                 &root,
-                scanner.to_str().unwrap(),
+                awk_scanner.to_str().unwrap(),
                 "8.30.1",
                 b"x
 "
