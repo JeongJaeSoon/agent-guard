@@ -6361,4 +6361,219 @@ bash_deny_path_scan() {
   bash_matches_deny_path_mode "$decoded" "shell-expanded"
 }
 
+# A sourced script runs in this shell and may change cwd where no command text
+# shows it (`. ./switch.sh; cat env.py`). Look for `.`/`source` where a command
+# starts, past assignments and the builtin/command/eval/time/! prefixes.
+bash_command_sources_script() (
+  set -f
+  git_command_records_to "$1"
+  source_records=$GCR_OUT
+  old_ifs=$IFS
+  IFS='
+'
+  # shellcheck disable=SC2086
+  set -- $source_records
+  IFS=$old_ifs
+
+  source_command_start=1
+  for source_record in "$@"; do
+    case "$source_record" in
+      3*) source_command_start=1; continue ;;
+    esac
+    case "${source_record#?}" in
+      ';'|'&&'|'||'|'|') source_command_start=1 ;;
+      .|source) [ "$source_command_start" -eq 1 ] && return 0 ;;
+      [A-Za-z_]*=*|builtin|command|eval|time|'!') ;;
+      *) source_command_start=0 ;;
+    esac
+  done
+  return 1
+)
+
+# Classify word $1 of a command whose -C or -D option owner is $2 by how it
+# moves the cwd later relative operands resolve against, in cwd_change:
+#   cd     the next word is the directory (cd, pushd)
+#   next   an option whose next word is the directory
+#   value  an option holding the directory, set in cwd_change_value
+#   owner  a command whose -C or -D option changes directory
+#   any    a change no static word names (popd, chroot, find -execdir)
+#   empty  none
+# Command names match by file name, options as the whole word: the value of
+# `--chdir=/srv/app` or `-C/srv/app` holds a slash. A word that is no option
+# but whose file name looks like one stays an unknown change, as before.
+bash_cwd_change() {
+  cwd_change=
+  cwd_change_value=
+  case "${1##*/}" in
+    cd|pushd) cwd_change=cd; return 0 ;;
+    popd|chroot) cwd_change=any; return 0 ;;
+    env|tar|git|make|ninja|cmake|sudo|find) cwd_change=owner; return 0 ;;
+  esac
+  case "$1" in
+    -execdir|-execdir=*) cwd_change=any ;;
+    --chdir|--directory) cwd_change=next ;;
+    --chdir=*|--directory=*)
+      cwd_change=value
+      cwd_change_value=${1#*=}
+      ;;
+    -C|-C?*|-D|-D?*)
+      case "${1%"${1#-?}"}:$2" in
+        -C:env|-C:tar|-C:git|-C:make|-C:ninja|-C:cmake|-D:sudo) ;;
+        *) return 0 ;;
+      esac
+      case "$1" in
+        -?) cwd_change=next ;;
+        *)
+          cwd_change=value
+          cwd_change_value=${1#-?}
+          ;;
+      esac
+      ;;
+    */*)
+      case "${1##*/}" in
+        -execdir|-execdir=*|--chdir|--chdir=*|--directory|--directory=*) cwd_change=any ;;
+        -C|-C?*) case "$2" in env|tar|git|make|ninja|cmake) cwd_change=any ;; esac ;;
+        -D|-D?*) [ "$2" = sudo ] && cwd_change=any ;;
+      esac
+      ;;
+  esac
+  return 0
+}
+
+# A relative template token can be resolved safely only when the command keeps
+# the event workdir as its path base. Refuse the exception when shell syntax is
+# dynamic or a command can rebase later relative operands (`cd`, `env -C`,
+# `find -execdir`, and common `-C`/directory forms), unless
+# bash_command_rebase_target can name the single static base. Absolute template
+# paths are unaffected because their resolution does not depend on command-local
+# cwd.
+bash_command_may_rebase_relative_paths() (
+  set -f
+  bash_command_sources_script "$1" && return 0
+  git_command_records_to "$1"
+  cwd_records=$GCR_OUT
+  old_ifs=$IFS
+  IFS='
+'
+  # shellcheck disable=SC2086
+  set -- $cwd_records
+  IFS=$old_ifs
+
+  cwd_option_owner=
+  for cwd_record in "$@"; do
+    case "$cwd_record" in
+      4';'|4'&&'|4'||'|4'|') cwd_option_owner=; continue ;;
+      1*|2*|4*) return 0 ;;
+      3*) cwd_option_owner=; continue ;;
+    esac
+    cwd_token=${cwd_record#?}
+    # A quoted word with whitespace may be code that eval or `sh -c` runs
+    # later (`eval "cd sub && cat env.py"`); its cwd changes count too. Only
+    # blanks split shell words: a blank in a token was quoted in $1, so the
+    # token is shorter and the recursion ends. CR, VT and FF split nothing and
+    # would re-parse to the same token forever.
+    case "$cwd_token" in
+      *[' 	']*)
+        [ "$cwd_token" != "$1" ] \
+          && bash_command_may_rebase_relative_paths "$cwd_token" && return 0
+        ;;
+    esac
+    case "${cwd_token##*/}" in
+      ';'|'&&'|'||'|'|') cwd_option_owner=; continue ;;
+    esac
+    bash_cwd_change "$cwd_token" "$cwd_option_owner"
+    case "$cwd_change" in
+      owner) cwd_option_owner=${cwd_token##*/} ;;
+      ?*) return 0 ;;
+    esac
+  done
+  return 1
+)
+
+# Print the one directory a command may rebase relative operands to, for the
+# common `cd /repo && git add pkg/env.py` and `git -C /repo add ...` shapes.
+# Fail, leaving the caller conservative, unless exactly one cwd change names a
+# static target. Callers check a token against the event workdir AND this
+# target, so position within the command does not matter, and a wrong guess
+# (`git commit -C <rev>`) only adds a base that must also be safe.
+bash_command_rebase_target() (
+  set -f
+  bash_command_sources_script "$1" && return 1
+  git_command_records_to "$1"
+  rebase_records=$GCR_OUT
+  old_ifs=$IFS
+  IFS='
+'
+  # shellcheck disable=SC2086
+  set -- $rebase_records
+  IFS=$old_ifs
+
+  rebase_owner=
+  rebase_target=
+  rebase_count=0
+  rebase_expect=
+  for rebase_record in "$@"; do
+    rebase_token=${rebase_record#?}
+    case "$rebase_token" in
+      *[' 	']*)
+        [ "$rebase_token" != "$1" ] \
+          && bash_command_may_rebase_relative_paths "$rebase_token" && return 1
+        ;;
+    esac
+    if [ -n "$rebase_expect" ]; then
+      case "$rebase_record" in 0*) ;; *) return 1 ;; esac
+      # A redirection may sit between the word and its operand (`cd >log sub`).
+      case "$rebase_token" in ';'|'&&'|'||'|'|'|*'<'*|*'>'*) return 1 ;; esac
+      [ "$rebase_expect" = cd ] && rebase_target_kind=cd || rebase_target_kind=option
+      rebase_expect=
+      rebase_target=$rebase_token
+      rebase_count=$((rebase_count + 1))
+      continue
+    fi
+    case "$rebase_record" in
+      4';'|4'&&'|4'||'|4'|') rebase_owner=; continue ;;
+      1*|2*|4*) return 1 ;;
+      3*) rebase_owner=; continue ;;
+    esac
+    case "${rebase_token##*/}" in
+      ';'|'&&'|'||'|'|') rebase_owner=; continue ;;
+    esac
+    bash_cwd_change "$rebase_token" "$rebase_owner"
+    case "$cwd_change" in
+      cd) rebase_expect=cd ;;
+      next) rebase_expect=option ;;
+      value)
+        rebase_target=$cwd_change_value
+        rebase_target_kind=option
+        rebase_count=$((rebase_count + 1))
+        ;;
+      owner) rebase_owner=${rebase_token##*/} ;;
+      any) return 1 ;;
+    esac
+  done
+  [ -z "$rebase_expect" ] && [ "$rebase_count" -eq 1 ] || return 1
+  # Options, tilde and zsh `=` expansion, globs and brace lists are not static.
+  case "$rebase_target" in
+    ''|[-+=]*|'~'*|*[*?[{]*|*'<'*|*'>'*) return 1 ;;
+  esac
+  # A bare cd operand may be redirected by CDPATH or cdable_vars, however they
+  # were set, and cd resolves `..` logically while realpath resolves the joined
+  # token physically. Accept only `/...` or `./...` cd targets without `..`;
+  # directory options use chdir() and need neither restriction.
+  if [ "$rebase_target_kind" = cd ]; then
+    case "$rebase_target" in /*|./*) ;; *) return 1 ;; esac
+    case "/$rebase_target/" in */../*) return 1 ;; esac
+  fi
+  printf '%s' "$rebase_target"
+)
+
+# Transparent wrappers that run the command following them; a git commit/push
+# behind one of these still stages/commits, so the gate must see through it.
+is_noop_wrapper() {
+  case "$1" in
+    env|command|sudo|nice|nohup|time|xargs) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 AG_LIB_VERSION=3.17.1

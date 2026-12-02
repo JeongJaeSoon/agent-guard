@@ -353,6 +353,44 @@ gitleaks_probe_cache_store() {
   return 0
 }
 
+# $1 is the scanned text, fed as printf '%s\n'. Sets GITLEAKS_CLEAN_CACHE_FILE
+# and GITLEAKS_CLEAN_CACHE_CONFIG_SUM, or fails when the scan must not be cached.
+gitleaks_clean_cache_key() {
+  GITLEAKS_CLEAN_CACHE_FILE=
+  GITLEAKS_CLEAN_CACHE_CONFIG_SUM=
+  [ "${AGENT_GUARD_SCAN_CACHE:-on}" = on ] || return 1
+  state_cache_ready || return 1
+  # The probe cache's identity of a native executable; a script shim has none.
+  [ -n "$GITLEAKS_PROBE_CACHE_KEY" ] && [ "$GITLEAKS_PROBE_STATE" = ready ] \
+    && [ -n "$GITLEAKS_READY_BIN" ] || return 1
+  case "$GITLEAKS_PROBE_CACHE_KEY" in *" $GITLEAKS_READY_BIN") ;; *) return 1 ;; esac
+  case "$GITLEAKS_PROBE_VERSION" in ''|*[!0-9.]*) return 1 ;; esac
+  # The scan this verdict stands for runs where no ignore file is.
+  gitleaks_hook_scan_dir || return 1
+  [ -f "$GITLEAKS_CONFIG" ] || return 1
+  gitleaks_clean_cache_hasher || return 1
+  # Length-prefixed fields; the scanned bytes come last, exactly as fed. The
+  # shell builds the key text and writes it itself: a forked writer that died
+  # part way would leave the key of a shorter text.
+  ag_glc_text="agent-guard gitleaks clean $GITLEAKS_CLEAN_CACHE_FORMAT
+"
+  for ag_glc_field in "$VERSION" "$GITLEAKS_STDIN_SCAN_FLAGS" \
+      "$GITLEAKS_PROBE_CACHE_KEY" "$GITLEAKS_PROBE_VERSION" \
+      "${GITLEAKS_CONFIG+set}:${GITLEAKS_CONFIG:-}" \
+      "${GITLEAKS_CONFIG_TOML+set}:${GITLEAKS_CONFIG_TOML:-}"; do
+    ag_glc_text="$ag_glc_text${#ag_glc_field}:$ag_glc_field
+"
+  done
+  # The text ends in a newline, as it always has, so stored keys still match.
+  ag_glc_sums=$(private_input "$ag_glc_text$1
+" gitleaks_clean_cache_hash - "$GITLEAKS_CONFIG" /dev/null 2>/dev/null) \
+    || return 1
+  ag_glc_text=
+  gitleaks_clean_cache_sums "$ag_glc_sums" 3 || return 1
+  GITLEAKS_CLEAN_CACHE_FILE="$AG_STATE_DIR/gitleaks-clean/$ag_glc_sum1"
+  GITLEAKS_CLEAN_CACHE_CONFIG_SUM=$ag_glc_sum2
+}
+
 # The arguments override the candidates for tests only.
 gitleaks_clean_cache_hasher() {
   GITLEAKS_CLEAN_CACHE_HASHER=

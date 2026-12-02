@@ -3882,6 +3882,7 @@
   {
     "id": "bash-gate-word-name-inside-expansion",
     "rule": "commit/push gate: a quoted word is named by the text after its last slash only where that slash ends a directory",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          4:*[\\$\\`]*) git_word_file_name \"$token\" || git_word_name='$' ;;\n",
     "new": "",
     "tests": [
@@ -3891,6 +3892,7 @@
   {
     "id": "bash-gate-word-name-open-brace",
     "rule": "git_word_file_name: an expansion whose closing brace is not in the word may hold the rest of it",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        case \"${gwf_rest%%\\}*}\" in \"$gwf_rest\"|*'\\'*) return 1 ;; esac\n",
     "new": "        case \"${gwf_rest%%\\}*}\" in *'\\'*) return 1 ;; esac\n",
     "tests": [
@@ -3900,6 +3902,7 @@
   {
     "id": "bash-gate-word-name-backslash",
     "rule": "git_word_file_name: a backslash in an expansion may hide a brace",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "in \"$gwf_rest\"|*'\\'*) return 1 ;; esac\n",
     "new": "in \"$gwf_rest\") return 1 ;; esac\n",
     "tests": [
@@ -3909,6 +3912,7 @@
   {
     "id": "bash-gate-word-name-value-marker",
     "rule": "git_word_file_name: an expansion glued to the text after the last slash leaves the name unknown",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "gwf_word=${gwf_word%\"$gwf_open\"*}'$'${gwf_rest#*\\}}",
     "new": "gwf_word=${gwf_word%\"$gwf_open\"*}${gwf_rest#*\\}}",
     "tests": [
@@ -3918,6 +3922,7 @@
   {
     "id": "bash-gate-word-name-zsh-modifier",
     "rule": "git_word_file_name: a colon and a letter behind a parameter name may be a zsh modifier",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": " in :[A-Za-z\\&]*) return 1 ;; esac\n",
     "new": " in :[0-9]*) return 1 ;; esac\n",
     "tests": [
@@ -3927,6 +3932,7 @@
   {
     "id": "bash-gate-word-name-substitution-tail",
     "rule": "git_word_file_name: a slash inside a command substitution ends no directory",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "  case \"$1\" in *'$('*) case \"${gwf_word##*/}\" in *')'*) return 1 ;; esac ;; esac\n",
     "new": "",
     "tests": [
@@ -3946,6 +3952,7 @@
   {
     "id": "bash-gate-fallback-unknown-word",
     "rule": "git_gate_fallback_scan: an argument only run time knows may be git",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    if [ \"$gfb_unknown\" -eq 1 ]; then\n      gfb_git=1\n",
     "new": "    if [ \"$gfb_unknown\" -eq 1 ]; then\n      gfb_git=0\n",
     "tests": [
@@ -3955,6 +3962,7 @@
   {
     "id": "bash-gate-fallback-unknown-word-literal-subcommand",
     "rule": "git_gate_fallback_scan: a word only run time knows is git only before a literal commit or push",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          1[!0]*)\n            git_gate_fallback_hit commit\n",
     "new": "          ?[!0]*)\n            git_gate_fallback_hit commit\n",
     "tests": [
@@ -3964,6 +3972,7 @@
   {
     "id": "bash-gate-fallback-unknown-word-git-options",
     "rule": "git_gate_fallback_scan: behind a word only run time knows, only an option git takes before its subcommand is passed",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "            ! git_runs_past_option \"$gfb_word\" || continue\n            gfb_git=0\n",
     "new": "            continue\n",
     "tests": [
@@ -3973,6 +3982,7 @@
   {
     "id": "bash-gate-fallback-unknown-word-past-option",
     "rule": "git_gate_fallback_scan: an option git takes before its subcommand does not end a word only run time knows",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "            ! git_runs_past_option \"$gfb_word\" || continue\n",
     "new": "",
     "tests": [
@@ -3982,6 +3992,7 @@
   {
     "id": "bash-gate-fallback-unknown-word-option-value",
     "rule": "git_gate_fallback_scan: an option of git that takes a value does not end a word only run time knows",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "            if git_option_takes_value \"$gfb_word\"; then gfb_git=2; gfb_opt=$gfb_word; continue; fi\n",
     "new": "",
     "tests": [
@@ -3991,6 +4002,7 @@
   {
     "id": "bash-gate-fallback-quoted-file-name",
     "rule": "git_gate_fallback_scan: a quoted argument whose file name is git is git",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        elif git_word_file_name \"$gfb_word\"; then\n          gfb_name=${gfb_word##*/}\n",
     "new": "        elif git_word_file_name \"$gfb_word\"; then\n          gfb_name=\n",
     "tests": [
@@ -4000,6 +4012,7 @@
   {
     "id": "bash-gate-fallback-quoted-file-name-other",
     "rule": "git_gate_fallback_scan: a quoted argument that names another file is that file",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        elif git_word_file_name \"$gfb_word\"; then\n",
     "new": "        elif false; then\n",
     "tests": [
@@ -4009,6 +4022,7 @@
   {
     "id": "bash-gate-fallback-default-word",
     "rule": "git_gate_fallback_scan: a default-value argument that runs git is git",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        elif git_default_word_is_git \"$gfb_word\"; then\n",
     "new": "        elif false; then\n",
     "tests": [
@@ -4018,6 +4032,7 @@
   {
     "id": "bash-gate-fallback-default-word-environment",
     "rule": "git_default_word_is_git: the word is read as default_word_mark reads it, with the variable the hook's environment holds",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "  gdw_reading=$(default_word_mark \"\\\"$1\\\"\") || return 1\n",
     "new": "  gdw_reading=${1#*:-}\n  gdw_reading=${gdw_reading%\\}}\n",
     "tests": [
@@ -4027,6 +4042,7 @@
   {
     "id": "bash-gate-fallback-equals-word",
     "rule": "git_gate_fallback_scan: the zsh word =git among the arguments is git",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    *) gfb_name=${1#=} ;;\n",
     "new": "    *) gfb_name=$1 ;;\n",
     "tests": [
@@ -4036,6 +4052,7 @@
   {
     "id": "bash-gate-fallback-git-file",
     "rule": "git_gate_fallback_scan: a git-commit or git-push file among the arguments is git with that subcommand",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        0git-commit|0git-push) git_gate_fallback_hit \"${gfb_name#git-}\" ;;\n",
     "new": "",
     "tests": [
@@ -4045,6 +4062,7 @@
   {
     "id": "bash-gate-equals-git",
     "rule": "is_git_commit_or_push: the zsh command word =git is git",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          0=*) git_word_name=${token#=} ;;\n",
     "new": "",
     "tests": [
@@ -4054,6 +4072,7 @@
   {
     "id": "bash-gate-git-file-command",
     "rule": "is_git_commit_or_push: a git-commit or git-push file as the command is git with that subcommand",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          git-commit|git-push)\n            shift\n            set -- 0git \"0${git_word_name#git-}\" \"$@\"\n            continue\n            ;;\n",
     "new": "",
     "tests": [
@@ -4063,6 +4082,7 @@
   {
     "id": "bash-gate-unknown-name-git-file-argument",
     "rule": "git_unknown_head_args_safe: a git-commit or git-push file is no safe argument of a command name only run time knows",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "git-commit|git-push|*[/=]git-commit|*[/=]git-push|commit|push|",
     "new": "commit|push|",
     "tests": [
@@ -4072,6 +4092,7 @@
   {
     "id": "bash-gate-fallback-brace-default-code",
     "rule": "git_gate_fallback_scan: the default of an unquoted expansion may hold a git command of its own",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          '$:'??*[-=+]*) git_gate_fallback_code \"${gfb_inner%\"${gfb_inner#?}\"}${gfb_inner#??*[-=+]}\" records ;;\n",
     "new": "",
     "tests": [
@@ -4081,6 +4102,7 @@
   {
     "id": "bash-gate-fallback-brace-words-code",
     "rule": "git_gate_fallback_scan: the words behind a dollar sign and a brace that are two words are still code",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        git_gate_fallback_code \"$gfb_inner\" records\n",
     "new": "",
     "tests": [
@@ -4090,6 +4112,7 @@
   {
     "id": "bash-gate-fallback-brace-glued-text",
     "rule": "git_gate_fallback_scan: text behind the closing brace of an unquoted expansion may belong to its word",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          ?0*) [ \"$gfb_glued\" -eq 1 ] || gfb_git=0 ;;\n",
     "new": "          ?0*) gfb_git=0 ;;\n",
     "tests": [
@@ -4099,6 +4122,7 @@
   {
     "id": "bash-gate-fallback-brace-one-word",
     "rule": "git_gate_fallback_scan: an unquoted expansion in braces is one word",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "      1*'$:3{')\n        shift\n        gfb_brace=1\n",
     "new": "      2*'$:3{')\n        shift\n        gfb_brace=1\n",
     "tests": [
@@ -4108,6 +4132,7 @@
   {
     "id": "bash-gate-fallback-code-expansion",
     "rule": "git_gate_fallback_code: code with an expansion and without the letters git is scanned",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "new": "    *[Gg][Ii][Tt]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "tests": [
@@ -4117,6 +4142,7 @@
   {
     "id": "bash-gate-fallback-command-expansion",
     "rule": "is_git_commit_or_push: the arguments of an unknown command with an expansion and without the letters git are scanned",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*) git_fb_want=1 ;;\n",
     "new": "                    *[Gg][Ii][Tt]*|*[\\*\\?\\[\\{]*) git_fb_want=1 ;;\n",
     "tests": [
@@ -4126,6 +4152,7 @@
   {
     "id": "bash-gate-quoted-command-arguments",
     "rule": "is_git_commit_or_push: the arguments of a quoted command word with an expanded directory and a literal file name are scanned as a literal command's are",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                [04]01)\n",
     "new": "                001)\n",
     "tests": [
@@ -4135,6 +4162,7 @@
   {
     "id": "bash-gate-fallback-brace-default-records",
     "rule": "git_gate_fallback_scan: a quoted default of an unquoted expansion is one word, not a command",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    if [ \"${2-}\" = records ]; then gfb_records=$1; else gfb_records=$(git_command_records \"$1\"); fi\n",
     "new": "    if [ \"${2-}\" = records ]; then gfb_records=$(git_command_records \"$(printf '%s\\n' \"$1\" | sed 's/^.//' | tr '\\n' ' ')\"); else gfb_records=$(git_command_records \"$1\"); fi\n",
     "tests": [
@@ -4144,6 +4172,7 @@
   {
     "id": "bash-gate-fallback-commit-stays",
     "rule": "git_gate_fallback_hit: a later git word in the same simple command does not end the flag reading of a commit",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "  [ \"$gfb_hit$gfb_sub\" = 1commit ] || gfb_sub=$1\n",
     "new": "  gfb_sub=$1\n",
     "tests": [
@@ -4153,6 +4182,7 @@
   {
     "id": "bash-gate-fallback-default-word-spelled-once",
     "rule": "git_default_word_is_git: a variable the command spells elsewhere leaves its default-value word to run time",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    *\"$gdw_name\"*\"$gdw_name\"*) return 1 ;;\n",
     "new": "",
     "tests": [
@@ -4162,6 +4192,7 @@
   {
     "id": "bash-gate-fallback-option-word",
     "rule": "git_gate_fallback_scan: a word that starts as an option names no program",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "      [14]-*) ;;\n",
     "new": "",
     "tests": [
@@ -4171,6 +4202,7 @@
   {
     "id": "bash-gate-fallback-assignment-word-quoted",
     "rule": "git_gate_fallback_scan: a quoted word that starts as NAME= names no program",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        if is_assignment_token \"$gfb_word\"; then\n          :\n        elif git_default_word_is_git \"$gfb_word\"; then\n",
     "new": "        if git_default_word_is_git \"$gfb_word\"; then\n",
     "tests": [
@@ -4180,6 +4212,7 @@
   {
     "id": "bash-gate-fallback-assignment-word",
     "rule": "git_gate_fallback_scan: an unquoted word that starts as NAME= names no program",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "      1*) is_assignment_token \"$gfb_word\" || gfb_unknown=1 ;;\n",
     "new": "      1*) gfb_unknown=1 ;;\n",
     "tests": [
@@ -4189,6 +4222,7 @@
   {
     "id": "bash-gate-fallback-unknown-word-option-with-value",
     "rule": "git_gate_fallback_scan: an option of git with a value only run time knows does not end a word only run time knows",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "            if git_runs_past_option \"$gfb_word\"; then continue; fi\n",
     "new": "",
     "tests": [
@@ -4198,6 +4232,7 @@
   {
     "id": "bash-gate-git-option-value-attr-source",
     "rule": "git_option_takes_value: --attr-source takes the next word as its value",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "|--config-env|--attr-source|--shallow-file) return 0 ;;\n",
     "new": "|--config-env|--shallow-file) return 0 ;;\n",
     "tests": [
@@ -4207,6 +4242,7 @@
   {
     "id": "bash-gate-git-option-value-shallow-file",
     "rule": "git_option_takes_value: --shallow-file takes the next word as its value",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "|--attr-source|--shallow-file) return 0 ;;\n",
     "new": "|--attr-source) return 0 ;;\n",
     "tests": [
@@ -4216,6 +4252,7 @@
   {
     "id": "bash-gate-git-option-unlisted",
     "rule": "is_git_commit_or_push: behind an option git does not list the subcommand is unknown",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                  git_option_unlisted=$token\n                  token=commit\n",
     "new": "                  continue\n",
     "tests": [
@@ -4225,6 +4262,7 @@
   {
     "id": "bash-gate-git-option-unlisted-unknown-name",
     "rule": "is_git_commit_or_push: an option behind a command name that only may be git is that command's own",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                  if [ \"$git_head_unknown\" -eq 1 ] || git_runs_past_option \"$token\"; then continue; fi\n",
     "new": "                  if git_runs_past_option \"$token\"; then continue; fi\n",
     "tests": [
@@ -4234,6 +4272,7 @@
   {
     "id": "bash-gate-git-option-unlisted-quoted",
     "rule": "is_git_commit_or_push: a quoted option with a value is read past only when git lists it",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                      git_runs_past_option \"$token\" && continue\n",
     "new": "                      continue\n",
     "tests": [
@@ -4243,6 +4282,7 @@
   {
     "id": "bash-gate-git-option-past",
     "rule": "is_git_commit_or_push: git runs its subcommand past the options it lists for that",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                  if [ \"$git_head_unknown\" -eq 1 ] || git_runs_past_option \"$token\"; then continue; fi\n                  git_stops_at_option",
     "new": "                  if [ \"$git_head_unknown\" -eq 1 ]; then continue; fi\n                  git_stops_at_option",
     "tests": [
@@ -4252,6 +4292,7 @@
   {
     "id": "bash-gate-git-option-stops",
     "rule": "is_git_commit_or_push: behind an option that makes git print and stop no subcommand runs",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                  git_stops_at_option \"$token\" && break\n",
     "new": "",
     "tests": [
@@ -4261,6 +4302,7 @@
   {
     "id": "bash-gate-fallback-brace-glued-text-adjacent",
     "rule": "git_gate_fallback_scan: a word behind a blank is no text of the unquoted expansion before it",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          *\"{$gfb_spelled}\"*) gfb_brace=0 ;;\n",
     "new": "",
     "tests": [
@@ -4270,6 +4312,7 @@
   {
     "id": "bash-gate-fallback-brace-glued-text-quoted-default",
     "rule": "git_gate_fallback_scan: text may follow the closing brace of an expansion with a quoted default",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          *'}'[!\\ \\\t\\;\\&\\|\\)\\<\\>]*) ;;\n",
     "new": "",
     "tests": [
@@ -4279,6 +4322,7 @@
   {
     "id": "bash-gate-fallback-brace-glued-text-none",
     "rule": "git_gate_fallback_scan: a command with no text behind any closing brace has no word of several parts",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          *'}'[!\\ \\\t\\;\\&\\|\\)\\<\\>]*) ;;\n          *) gfb_brace=0 ;;\n",
     "new": "          *'}'[!\\ \\\t\\;\\&\\|\\)\\<\\>]*) ;;\n",
     "tests": [
@@ -4288,6 +4332,7 @@
   {
     "id": "bash-gate-git-option-value-separator",
     "rule": "is_git_commit_or_push: a separator is no value of a git option, and the command behind it is read on its own",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                0';'|0'&&'|0'||'|0'|'|'3&'|'3)') continue ;;\n",
     "new": "                '3)') continue ;;\n",
     "tests": [
@@ -4297,6 +4342,7 @@
   {
     "id": "bash-gate-fallback-brace-prefix-default",
     "rule": "git_gate_fallback_scan: text before the dollar sign is part of the first word of the default",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          '$:'??*[-=+]*) git_gate_fallback_code",
     "new": "          *:??*[-=+]*) git_gate_fallback_code",
     "tests": [
@@ -4336,6 +4382,7 @@
   {
     "id": "bash-gate-text-head-path",
     "rule": "git_gate_text_head: a text command called by a path outside the system directories is a command the gate does not know",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        *) return 1 ;;\n      esac\n      ;;\n  esac\n  git_gate_inert_head \"${1##*/}\"",
     "new": "        *) ;;\n      esac\n      ;;\n  esac\n  git_gate_inert_head \"${1##*/}\"",
     "tests": [
@@ -4345,6 +4392,7 @@
   {
     "id": "bash-gate-text-head-directory-whole",
     "rule": "git_gate_text_head: the directory of a text command is a system directory as a whole, not by its start",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        /bin|/usr/bin|/usr/local/bin|/opt/homebrew/bin|/sbin|/usr/sbin) ;;\n",
     "new": "        /bin*|/usr/bin*|/usr/local/bin|/opt/homebrew/bin|/sbin|/usr/sbin) ;;\n",
     "tests": [
@@ -4354,6 +4402,7 @@
   {
     "id": "bash-gate-text-head-directory-list",
     "rule": "git_gate_text_head: a directory above a system directory is not one",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        /bin|/usr/bin|/usr/local/bin|/opt/homebrew/bin|/sbin|/usr/sbin) ;;\n",
     "new": "        /bin|/usr/bin|/usr/local|/usr/local/bin|/opt/homebrew/bin|/sbin|/usr/sbin) ;;\n",
     "tests": [
@@ -4363,6 +4412,7 @@
   {
     "id": "bash-gate-fallback-run-time-subcommand",
     "rule": "git_gate_fallback_scan: a subcommand only run time knows is read as commit for the flags behind it",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "            git_gate_fallback_hit commit\n",
     "new": "            git_gate_fallback_hit \"$gfb_word\"\n",
     "tests": [
@@ -4372,6 +4422,7 @@
   {
     "id": "bash-gate-fallback-unlisted-option-value",
     "rule": "git_gate_fallback_scan: behind a git word the word after an option git does not list may be its value",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "              gfb_val=1\n",
     "new": "              gfb_val=0\n",
     "tests": [
@@ -4381,6 +4432,7 @@
   {
     "id": "bash-gate-fallback-unlisted-option-again",
     "rule": "git_gate_fallback_scan: past a guessed option value another option git does not list is read the same way",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          [12]0-*)\n",
     "new": "          10-*)\n",
     "tests": [
@@ -4390,6 +4442,7 @@
   {
     "id": "bash-gate-fallback-unlisted-option-quoted",
     "rule": "git_gate_fallback_scan: past a guessed option value a quoted option git takes before its subcommand does not end the git reading",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          [02][14]-*)\n",
     "new": "          0[14]-*)\n",
     "tests": [
@@ -4399,6 +4452,7 @@
   {
     "id": "bash-gate-literal-name-option-value",
     "rule": "git_gate_literal_name: the value of an option written -o=VALUE may be the program it runs",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    -*=*) gfb_name=${1#*=}; gfb_guess=1 ;;\n",
     "new": "",
     "tests": [
@@ -4408,6 +4462,7 @@
   {
     "id": "bash-gate-fallback-pattern-git",
     "rule": "git_gate_fallback_scan: a pattern that can match git is a word only run time knows",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        if git_gate_name_may_be_git \"$gfb_name\"; then\n          gfb_unknown=1\n",
     "new": "        if git_gate_name_may_be_git \"$gfb_name\"; then\n          gfb_unknown=0\n",
     "tests": [
@@ -4417,6 +4472,7 @@
   {
     "id": "bash-gate-fallback-pattern-git-case",
     "rule": "git_gate_name_may_be_git: a pattern matches git in any case",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "  for gnm_name in git Git gIt giT GIt GiT gIT GIT; do\n",
     "new": "  for gnm_name in git; do\n",
     "tests": [
@@ -4426,6 +4482,7 @@
   {
     "id": "bash-gate-fallback-pattern-git-file",
     "rule": "git_gate_fallback_scan: a pattern with no star that matches git-commit or git-push is that file",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                case \"$gfb_file\" in $gfb_name) gfb_name=$gfb_file; break ;; esac\n",
     "new": "                :\n",
     "tests": [
@@ -4435,6 +4492,7 @@
   {
     "id": "bash-gate-fallback-command-pattern",
     "rule": "is_git_commit_or_push: the arguments of an unknown command with a pattern or a brace and without the letters git are scanned",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*) git_fb_want=1 ;;\n",
     "new": "                    *[Gg][Ii][Tt]*|*[\\$\\`]*) git_fb_want=1 ;;\n",
     "tests": [
@@ -4444,6 +4502,7 @@
   {
     "id": "bash-gate-fallback-code-pattern",
     "rule": "git_gate_fallback_code: code with a pattern or a brace and without the letters git is scanned",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "tests": [
@@ -4453,6 +4512,7 @@
   {
     "id": "bash-gate-fallback-braces-end",
     "rule": "git_gate_fallback_scan: the words behind a brace expansion that can yield git may follow that git",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          gfb_git=1\n          gfb_sure=0\n          gfb_val=0\n        fi\n        continue\n",
     "new": "          gfb_git=0\n          gfb_sure=0\n          gfb_val=0\n        fi\n        continue\n",
     "tests": [
@@ -4462,6 +4522,7 @@
   {
     "id": "bash-gate-fallback-braces-end-keeps-git",
     "rule": "git_gate_fallback_scan: the end of a brace expansion leaves a git word it yielded last as it is",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "      '3!')\n        if [ \"$gfb_git\" -eq 0 ]; then\n",
     "new": "      '3!')\n        if :; then\n",
     "tests": [
@@ -4471,6 +4532,7 @@
   {
     "id": "bash-gate-fallback-braces-words",
     "rule": "git_gate_fallback_scan: the words of a brace expansion are read in order",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        set -- $gbr_words ${gbr_git:+'3!'} \"$@\"\n",
     "new": "        set -- ${gbr_git:+'3!'} \"$@\"\n",
     "tests": [
@@ -4480,6 +4542,7 @@
   {
     "id": "bash-gate-fallback-braces-left",
     "rule": "git_gate_fallback_braces: a word of the braces may be git with the text before the brace",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    if git_gate_literal_may_be_git \"$gbr_word\" || git_gate_literal_may_be_git \"$gbr_left$gbr_word\"; then\n",
     "new": "    if git_gate_literal_may_be_git \"$gbr_word\"; then\n",
     "tests": [
@@ -4489,6 +4552,7 @@
   {
     "id": "bash-gate-fallback-braces-right",
     "rule": "git_gate_fallback_braces: a word of the braces may be git with the literal word behind the brace",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    elif [ -n \"$gbr_right\" ] && {",
     "new": "    elif false && {",
     "tests": [
@@ -4498,6 +4562,7 @@
   {
     "id": "bash-gate-fallback-braces-right-taken",
     "rule": "git_gate_fallback_braces: the word behind the brace that makes git with a word of the braces is part of that git",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "      gbr_git=1\n      gbr_count=$((gbr_count + 1))\n",
     "new": "      gbr_git=1\n",
     "tests": [
@@ -4507,6 +4572,7 @@
   {
     "id": "bash-gate-fallback-braces-range",
     "rule": "git_gate_fallback_braces: a letter range alone in its braces is any one character",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "..*) gbr_list=1; gbr_rest='?' ;;\n",
     "new": "..*) gbr_list=1 ;;\n",
     "tests": [
@@ -4516,6 +4582,7 @@
   {
     "id": "bash-gate-fallback-braces-nested",
     "rule": "git_gate_fallback_braces: nested braces are flattened",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "      '3{') gbr_depth=$((gbr_depth + 1)); gbr_seen=0; continue ;;\n",
     "new": "      '3{') return 1 ;;\n",
     "tests": [
@@ -4525,6 +4592,7 @@
   {
     "id": "bash-gate-fallback-braces-expansion-word",
     "rule": "git_gate_fallback_braces: a word of the braces with an expansion keeps the kind of its record",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "        *[\\$\\`]*) gbr_words=\"$gbr_words$gbr_kind$gbr_word\n\" ;;\n",
     "new": "        *[\\$\\`]*) gbr_words=\"${gbr_words}0$gbr_word\n\" ;;\n",
     "tests": [
@@ -4534,6 +4602,7 @@
   {
     "id": "bash-gate-command-braces",
     "rule": "is_git_commit_or_push: a brace expansion where a command starts is scanned as the words it yields",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "            if [ \"$git_fb_skip\" -eq 0 ] && git_gate_fallback_braces '' \"$@\"; then\n",
     "new": "            if false; then\n",
     "tests": [
@@ -4543,6 +4612,7 @@
   {
     "id": "bash-gate-fallback-command-parted-word",
     "rule": "is_git_commit_or_push: a word that reads git without its quotes or backslashes is scanned",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                        *[Gg][Ii][Tt]*|*[\\\\\\'\\\"]*) git_fb_want=1 ;;\n",
     "new": "                        *[\\\\\\'\\\"]*) git_fb_want=1 ;;\n",
     "tests": [
@@ -4552,6 +4622,7 @@
   {
     "id": "bash-gate-fallback-command-parted-code",
     "rule": "is_git_commit_or_push: a word that still holds a quote or a backslash may part the letters again and is scanned",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                        *[Gg][Ii][Tt]*|*[\\\\\\'\\\"]*) git_fb_want=1 ;;\n",
     "new": "                        *[Gg][Ii][Tt]*) git_fb_want=1 ;;\n",
     "tests": [
@@ -4561,6 +4632,7 @@
   {
     "id": "bash-gate-fallback-command-parted-backslash",
     "rule": "is_git_commit_or_push: a backslash may part the letters of git",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                    *[\\\\\\'\\\"]*)\n                      case \"$*\" in\n",
     "new": "                    *[\\'\\\"]*)\n                      case \"$*\" in\n",
     "tests": [
@@ -4570,6 +4642,7 @@
   {
     "id": "bash-gate-fallback-command-parted-single-quote",
     "rule": "is_git_commit_or_push: a single quote may part the letters of git",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                    *[\\\\\\'\\\"]*)\n                      case \"$*\" in\n",
     "new": "                    *[\\\\\\\"]*)\n                      case \"$*\" in\n",
     "tests": [
@@ -4579,6 +4652,7 @@
   {
     "id": "bash-gate-fallback-command-parted-double-quote",
     "rule": "is_git_commit_or_push: a double quote may part the letters of git",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "                    *[\\\\\\'\\\"]*)\n                      case \"$*\" in\n",
     "new": "                    *[\\\\\\']*)\n                      case \"$*\" in\n",
     "tests": [
@@ -4588,6 +4662,7 @@
   {
     "id": "bash-gate-fallback-code-parted",
     "rule": "git_gate_fallback_code: code with a quote or a backslash and without the letters git is scanned",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*) ;;\n    *) return 0 ;;\n",
     "tests": [
@@ -4597,6 +4672,7 @@
   {
     "id": "bash-gate-fallback-code-parted-backslash",
     "rule": "git_gate_fallback_code: a backslash may part the letters of git in code",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "tests": [
@@ -4606,6 +4682,7 @@
   {
     "id": "bash-gate-fallback-code-parted-single-quote",
     "rule": "git_gate_fallback_code: a single quote may part the letters of git in code",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\\"]*) ;;\n    *) return 0 ;;\n",
     "tests": [
@@ -4615,6 +4692,7 @@
   {
     "id": "bash-gate-fallback-code-parted-double-quote",
     "rule": "git_gate_fallback_code: a double quote may part the letters of git in code",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\']*) ;;\n    *) return 0 ;;\n",
     "tests": [
@@ -4624,6 +4702,7 @@
   {
     "id": "bash-gate-fallback-quoted-option-word",
     "rule": "git_gate_fallback_scan: only a quoted word that starts as an option is an option of git; an unquoted one may hold the subcommand too",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "          14-*)\n",
     "new": "          1[14]-*)\n",
     "tests": [
@@ -4633,6 +4712,7 @@
   {
     "id": "bash-gate-fallback-quoted-option-subcommand",
     "rule": "git_gate_fallback_scan: the subcommand may still follow a quoted option of git",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
     "old": "            git_gate_fallback_hit \"$gfb_word\"\n            gfb_git=1\n",
     "new": "            git_gate_fallback_hit \"$gfb_word\"\n",
     "tests": [
@@ -5543,6 +5623,7 @@
   {
     "id": "producer-signal-words-empty-input",
     "rule": "shell_command_words: no input line from printf means its writer died",
+    "file": "plugins/agent-guard/bin/lib/shell-words.sh",
     "old": "    # printf writes a line even for an empty value: no line means it died.\n    END { if (!NR) exit 200 }\n    function flush() { if (w != \"\") print w; w = \"\" }\n",
     "new": "    function flush() { if (w != \"\") print w; w = \"\" }\n",
     "tests": [
@@ -5912,6 +5993,7 @@
   {
     "id": "prompt-assign-frame-pipe",
     "rule": "prompt_has_secretish_assignment: the prompt is framed from a private file, never through a pipe whose writer could die unseen",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
     "old": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null) || continue\n",
     "new": "    prompt_assignment_framed=$(printf '%s' \"$1\" | frame_plaintext_leaf 2>/dev/null) || continue\n",
     "tests": [
@@ -5921,6 +6003,7 @@
   {
     "id": "prompt-assign-probe-pipe",
     "rule": "prompt_has_secretish_assignment: the framed prompt is probed from a private file, never through a pipe whose writer could die unseen",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
     "old": "    prompt_assignment_result=$(private_input \"$prompt_assignment_framed\" secretish_env_values probe) || continue\n",
     "new": "    prompt_assignment_result=$(printf '%s' \"$prompt_assignment_framed\" | secretish_env_values probe) || continue\n",
     "tests": [
@@ -5930,6 +6013,7 @@
   {
     "id": "prompt-assign-frame-unchecked",
     "rule": "prompt_has_secretish_assignment: a framing that could not run is never probed as an empty prompt",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
     "old": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null) || continue\n",
     "new": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null)\n",
     "tests": [
@@ -5939,6 +6023,7 @@
   {
     "id": "prompt-assign-probe-unchecked",
     "rule": "prompt_has_secretish_assignment: a probe that could not run is never no assignment",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
     "old": "    prompt_assignment_result=$(private_input \"$prompt_assignment_framed\" secretish_env_values probe) || continue\n",
     "new": "    prompt_assignment_result=$(private_input \"$prompt_assignment_framed\" secretish_env_values probe)\n",
     "tests": [
@@ -5957,6 +6042,7 @@
   {
     "id": "redact-tool-output-response-pipe",
     "rule": "redact_tool_output: the tool response is read from a private file",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
     "old": "  if ! resp=$(hook_input_run jq -c '.tool_response // empty' 2>/dev/null); then",
     "new": "  if ! resp=$(printf '%s' \"$input\" | jq -c '.tool_response // empty' 2>/dev/null); then",
     "tests": [
@@ -5966,6 +6052,7 @@
   {
     "id": "gitleaks-clean-key-pipe",
     "rule": "gitleaks_clean_cache_key: the key text is hashed from a private file, never through a pipe whose writer could die part way",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null) \\\n    || return 1\n",
     "new": "  ag_glc_sums=$(text_pipe \"$ag_glc_text$1\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null) \\\n    || return 1\n",
     "tests": [
@@ -5975,6 +6062,7 @@
   {
     "id": "gitleaks-clean-key-unchecked",
     "rule": "gitleaks_clean_cache_key: a key text that could not be hashed in full gives no key",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
     "old": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null) \\\n    || return 1\n",
     "new": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null)\n",
     "tests": [
@@ -6193,6 +6281,7 @@
   {
     "id": "post-tool-input-file-not-rewritten",
     "rule": "redact_tool_output: the hook input file is written again for the output reads after the backstops let it go",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
     "old": "  # The backstops let the input file go; the output reads below use it again.\n  [ -n \"$HOOK_INPUT_FILE\" ] || hook_input_file_write\n",
     "new": "  # The backstops let the input file go; the output reads below use it again.\n",
     "tests": [
@@ -6202,6 +6291,7 @@
   {
     "id": "redact-input-file-kept-when-unmasked",
     "rule": "redact_tool_output: with nothing to mask, the hook input file is let go instead of kept until exit",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
     "old": "  [ \"$secrets_on\" -eq 1 ] || [ \"$pii_on\" -eq 1 ] || { hook_input_file_release; return 0; }\n",
     "new": "  [ \"$secrets_on\" -eq 1 ] || [ \"$pii_on\" -eq 1 ] || return 0\n",
     "tests": [
