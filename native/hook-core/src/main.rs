@@ -66,6 +66,14 @@ const CLI_LIB: &[(&str, &[u8])] = &[
         "bash-paths.sh",
         include_bytes!("../../../plugins/agent-guard/bin/lib/bash-paths.sh"),
     ),
+    (
+        "shell-words.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/shell-words.sh"),
+    ),
+    (
+        "git-gate.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/git-gate.sh"),
+    ),
 ];
 const GITLEAKS_MIN_VERSION: &str = "8.30.0";
 // policy_packs_present's directories (bin/agent-guard, and the launcher's
