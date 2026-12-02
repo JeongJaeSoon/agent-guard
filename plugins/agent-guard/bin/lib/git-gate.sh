@@ -2330,7 +2330,17 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
             producer_signal_mark "$shell_code_status"
             # xargs may append -c and a script, or replace text in one.
             [ "$xargs_wrapped" -eq 0 ] || shell_code_status=1
+            # Quoting the records do not follow (shell_quoting_unmodelled) may
+            # hide a git command in that code: the policy decides, and the
+            # index of the hook's directory is still scanned.
+            [ "$shell_code_status" -ne 0 ] || ! shell_quoting_unmodelled "${shell_code#*:}" || shell_code_status=quoting
             case "$shell_code_status" in
+              quoting)
+                printf 'G\n'
+                git_unresolved "quoting the scan does not follow"
+                printf 'G\n'
+                matched=0
+                ;;
               0)
                 shift "${shell_code%%:*}"
                 shell_code_records=$(git_gate_records "${shell_code#*:}") || producer_signal_mark "$?"
@@ -2883,8 +2893,16 @@ check_git_command() {
   cmd=$(default_words_as_names "$1") || producer_signal_mark "$?"
   [ "$cmd" != "$1" ] || cmd=$(default_words_as_names "$1" heredoc) || producer_signal_mark "$?"
   workdir=${2:-}
-  git_c_records=$(is_git_commit_or_push "$cmd" "$workdir")
-  git_command_status=$?
+  # Quoting the records do not follow (shell_quoting_unmodelled) may hide a
+  # git command anywhere on the line: the policy decides, and the index of
+  # the hook's directory is still scanned.
+  if shell_quoting_unmodelled "$1"; then
+    git_c_records=$(printf 'G\n'; git_unresolved 'quoting the scan does not follow'; printf 'G\n')
+    git_command_status=0
+  else
+    git_c_records=$(is_git_commit_or_push "$cmd" "$workdir")
+    git_command_status=$?
+  fi
   producer_signal_mark "$git_command_status"
   if [ "$git_command_status" -eq 0 ]; then
     if is_git_hook_bypass "$cmd" || text_pipe "$git_c_records" grep -qx N; then
