@@ -2600,8 +2600,8 @@
     "id": "bash-message-value-backslash-refused",
     "rule": "message value (#502): a double-quoted value with a backslash before an ordinary character is one literal",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "if (flat == v && !(q == \"\\\"\" && body ~ /[$`]/) && ++seen == want) {",
-    "new": "if (flat == v && !(q == \"\\\"\" && body ~ /[$`\\\\]/) && ++seen == want) {",
+    "old": "if (c != \"$\" && c != \"\\140\" && c != \"\\\"\" && c != \"\\\\\") out = out \"\\\\\"",
+    "new": "if (0) out = out \"\\\\\"",
     "tests": [
       "tests/message-value-prose.sh"
     ]
@@ -2610,8 +2610,8 @@
     "id": "bash-message-value-dollar-accepted",
     "rule": "message value (#409): a double-quoted value with a dollar sign stays in the scan",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "if (flat == v && !(q == \"\\\"\" && body ~ /[$`]/) && ++seen == want) {",
-    "new": "if (flat == v && !(q == \"\\\"\" && body ~ /[`]/) && ++seen == want) {",
+    "old": "if (c == \"$\" || c == \"\\140\") return \"\\001\"",
+    "new": "if (c == \"\\140\") return \"\\001\"",
     "tests": [
       "tests/message-value-prose.sh"
     ]
@@ -6458,6 +6458,78 @@
     "new": ":L${LC_CTYPE:-${LANG:-}}\"",
     "tests": [
       "tests/deny-path-regex-cache.sh"
+    ]
+  },
+  {
+    "id": "bash-awk-regex-revert",
+    "rule": "awk program text (2026-12-02): the regex literals of an awk program are not path operands",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          *) pr_text=$pr_awk ;;",
+    "new": "          *) ;;",
+    "tests": [
+      "tests/bash-path-text-data.sh"
+    ]
+  },
+  {
+    "id": "bash-awk-regex-any-slash",
+    "rule": "awk program text: a slash after an operand may be a division, not a regex",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (c == \"/\" && (prev == \"\" || index(\"(,{};\\n!~&|?:=\", prev))) {",
+    "new": "if (c == \"/\") {",
+    "tests": [
+      "tests/unit-deny-path.sh",
+      "tests/bash-path-text-data.sh"
+    ]
+  },
+  {
+    "id": "bash-awk-regex-bracket-slash",
+    "rule": "awk program text: a slash in a bracket expression is refused",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (c == \"/\" || c == \"\\n\" || substr(t, j, 2) == \"\\\\]\") exit 1",
+    "new": "if (c == \"\\n\" || substr(t, j, 2) == \"\\\\]\") exit 1",
+    "tests": [
+      "tests/unit-deny-path.sh"
+    ]
+  },
+  {
+    "id": "bash-awk-regex-string-kept",
+    "rule": "awk program text: a string literal keeps its text",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "out = out substr(t, i, j - i + 1); i = j; prev = c",
+    "new": "out = out c; prev = c",
+    "tests": [
+      "tests/unit-deny-path.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-variable-chain-revert",
+    "rule": "jq filter (2026-12-02): the field chain of a variable is not a path operand",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          out = out substr(t, i, j - i)\n          i = j - 1\n          chain = 1",
+    "new": "          out = out substr(t, i, j - i)\n          i = j - 1\n          chain = 0",
+    "tests": [
+      "tests/unit-deny-path.sh",
+      "tests/bash-path-text-data.sh"
+    ]
+  },
+  {
+    "id": "bash-message-value-escape-revert",
+    "rule": "message value (2026-12-02): an escaped $, backquote or quote in a double-quoted value is text",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "flat = q == \"\\\"\" ? dq_text(body) : body; gsub(/\\n/, \" \", flat)",
+    "new": "flat = body; gsub(/\\n/, \" \", flat)",
+    "tests": [
+      "tests/message-value-prose.sh"
+    ]
+  },
+  {
+    "id": "bash-awk-regex-any-program",
+    "rule": "awk program text: only a program that can neither open a file nor run a command loses its regexes",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          *getline*|*system*|*ARGV*|*ARGC*|*SYMTAB*|*FUNCTAB*|*ENVIRON*|*FILENAME*|*close*|*'|'*|*@*|*'`'*) ;;",
+    "new": "          *agent-guard-never*) ;;",
+    "tests": [
+      "tests/bash-path-text-data.sh"
     ]
   }
 ]

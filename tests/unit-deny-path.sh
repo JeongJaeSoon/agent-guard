@@ -7,9 +7,9 @@ CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-unit-deny-path.XXXXXX")
 trap 'rm -rf "$CASE"' 0
 sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE" \
   deny_path_char_hex_pattern deny_path_shell_expansion_char_pattern deny_path_pin_char_pattern \
-  jq_filter_without_field_names sed_script_without_regex perl_script_without_regex
+  jq_filter_without_field_names sed_script_without_regex perl_script_without_regex awk_program_without_regex
 for function in deny_path_char_hex_pattern deny_path_shell_expansion_char_pattern deny_path_pin_char_pattern \
-  jq_filter_without_field_names sed_script_without_regex perl_script_without_regex; do
+  jq_filter_without_field_names sed_script_without_regex perl_script_without_regex awk_program_without_regex; do
   . "$CASE/$function.sh"
 done
 pass=0 fail=0
@@ -156,14 +156,17 @@ env.AWS_REGION	env
 {v: env.HOME}	{v: env}
 "\(env.HOME)/x"	"\(env)/x"
 myenv.HOME	myenv.HOME
-$env.HOME	$env.HOME
+$env.HOME	$env
 "env.HOME"	"env.HOME"
-$ENV.HOME	$ENV.HOME
-$x.key	$x.key
+$ENV.HOME	$ENV
+$x.key	$x
+to_entries[] as $e | $e.key	to_entries[] as $e | $e
+"\($e.key)" | $e .key	"\($e)" | $e .
+$e[0].key	$e[0].
 "server.key"	"server.key"
 ..key	..key
 .	.
-import ".env" as $x; $x.key	import ".env" as $x; $x.key
+import ".env" as $x; $x.key	import ".env" as $x; $x
 "\(.key) \"q\" .key" | .key	"\(.) \"q\" .key" | .
 .a # "x" .key	. # "x" .key
 CASES
@@ -231,6 +234,52 @@ nl='
 status=0
 sed_script_without_regex "s/a/b/${nl}p" >/dev/null 2>&1 || status=$?
 if [ "$status" -ne 0 ]; then ok "sed script refused: a newline"; else bad "sed script refused: a newline"; fi
+# The program of awk: each regex literal loses its text; a `/` after an operand
+# may be a division and stays. '!' marks a program that must be refused.
+while IFS=$tab read -r program expected; do
+  status=0
+  actual=$(awk_program_without_regex "$program" 2>"$CASE/err") || status=$?
+  if [ "$expected" = '!' ]; then
+    if [ "$status" -ne 0 ] && [ -z "$actual" ]; then
+      ok "awk program refused: $program"
+    else
+      bad "awk program refused: $program (got $actual)"
+    fi
+  elif [ "$status" -eq 0 ] && [ "$actual" = "$expected" ] && [ ! -s "$CASE/err" ]; then
+    ok "awk program regex removed: $program"
+  else
+    bad "awk program regex removed: $program (got $status $actual)"
+  fi
+done <<'CASES'
+/a/	//
+/terraform\.rc|credentials/ {print NR": "$0}	// {print NR": "$0}
+/blocked/ && /terraform.rc/	// && //
+$1 ~ /a\/b/ || !/c/	$1 ~ // || !//
+sub(/[0-9]+/, "n"); gsub(/[[:space:]]/, "")	sub(//, "n"); gsub(//, "")
+{ n = $1 / 2 } /x/ { print n }	{ n = $1 / 2 } // { print n }
+{ x = a / b / c }	{ x = a / b / c }
+{ i++ / 2; getline l < "f" } /x/	{ i++ / 2; getline l < "f" } //
+print "/a/", /b/	print "/a/", //
+{ f = "(/x/)" }	{ f = "(/x/)" }
+/x/ { while ((getline l < "secrets.json") > 0) print l }	// { while ((getline l < "secrets.json") > 0) print l }
+# /a/ stays	# /a/ stays
+/[]/]/	!
+/[/]/	!
+/[a\]]/	!
+/[[:/:]]/	!
+/a	!
+"a	!
+CASES
+for where in regex string continuation; do
+  case $where in
+    regex) program="/a${nl}b/" ;;
+    string) program="\"a${nl}b\"" ;;
+    continuation) program="/a/ \\${nl}{ print }" ;;
+  esac
+  status=0
+  awk_program_without_regex "$program" >/dev/null 2>&1 || status=$?
+  if [ "$status" -ne 0 ]; then ok "awk program refused: a newline in a $where"; else bad "awk program refused: a newline in a $where"; fi
+done
 # The program of perl -pe or -ne. '!' marks one that must be refused: only s
 # statements with a fixed delimiter, no code and no interpolation qualify.
 while IFS=$tab read -r script expected; do
