@@ -230,8 +230,51 @@ jobs:
             exit 0
           fi
           [ "$status" -eq 0 ]
+          # The corpora are generated; a stale fixture fails here.
+          python3 -I native/hook-core/corpus.py tests/fixtures/cli-differential.json \
+            "$RUNNER_TEMP/native-hook-corpus.json" plugins/agent-guard/config/deny-read-paths.txt \
+            "$RUNNER_TEMP/native-hook-control-corpus.json" "$RUNNER_TEMP/native-hook-policy-pack-corpus.json"
+          cmp "$RUNNER_TEMP/native-hook-corpus.json" tests/fixtures/native-hook-differential.json
+          cmp "$RUNNER_TEMP/native-hook-control-corpus.json" tests/fixtures/native-hook-helper-control.json
+          cmp "$RUNNER_TEMP/native-hook-policy-pack-corpus.json" tests/fixtures/native-hook-policy-pack.json
           native/devtools/target/release/agent-guard-devtools cli-differential \
             --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
             --scanner "$RUNNER_TEMP/native-bin/gitleaks" --entry manifest --candidate-native \
+            --native-allow Read --native-allow Write --native-allow Edit \
             --corpus tests/fixtures/native-hook-differential.json --out "$RUNNER_TEMP/native-hook-differential.json"
+          # The control: a helper stand-in that records its calls outside the
+          # helper allowlist must make the comparison fail, on that case alone.
+          if native/devtools/target/release/agent-guard-devtools cli-differential \
+            --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
+            --scanner "$RUNNER_TEMP/native-bin/gitleaks" --entry manifest --candidate-native \
+            --corpus tests/fixtures/native-hook-helper-control.json --out "$RUNNER_TEMP/native-hook-helper-control.json"; then
+            echo '::error::the helper control found no difference: helper state outside the allowlist is no longer compared'
+            exit 1
+          fi
+          # It fails for the reason it exists: the core started the helper, deferred,
+          # and the same answer reached the host, so only the helper's record
+          # mark differs, one file on each side; the rest of the state, the core's
+          # call to the helper (the same as the CLI's) and every earlier step match.
+          "$RUNNER_TEMP/native-bin/jq" -e '.complete == true and .different_cases == ["helper-unlisted-finding"]
+            and (.cases[0].steps | .[:-1] | all(.equal)) and (.cases[0].steps[-1] | .native[1] == ["helper", "defer scan-finding"] and .status[0] == .status[1]
+              and .stdout.equal and .stderr.equal and (.state.equal | not) and .state.helper_excused
+              and .state.differing == {"baseline": {"state-file": 1}, "candidate": {"state-file": 1}, "in_helper_directory": true}
+              and .calls.equal)' \
+            "$RUNNER_TEMP/native-hook-helper-control.json"
+          # Policy packs: through a copy of the plugin whose launcher offers the
+          # core every call, the core itself must leave each call to the CLI
+          # while a pack may be installed (the launcher's own check is the
+          # other defense).
+          cp -R plugins/agent-guard "$RUNNER_TEMP/pack-plugin"
+          sed 's/^  on:claude:hook-pre-tool) policy_packs_present || native_run ;;$/  on:claude:hook-pre-tool) native_run ;;/' \
+            plugins/agent-guard/hooks/launch.sh >"$RUNNER_TEMP/pack-plugin/hooks/launch.sh"
+          if cmp -s plugins/agent-guard/hooks/launch.sh "$RUNNER_TEMP/pack-plugin/hooks/launch.sh"; then
+            echo '::error::the launcher no longer has the pack check this step removes'
+            exit 1
+          fi
+          native/devtools/target/release/agent-guard-devtools cli-differential \
+            --baseline plugins/agent-guard/bin/agent-guard --candidate "$RUNNER_TEMP/pack-plugin/bin/agent-guard" \
+            --scanner "$RUNNER_TEMP/native-bin/gitleaks" --entry manifest --candidate-native \
+            --native-allow Read --native-allow Write --native-allow Edit \
+            --corpus tests/fixtures/native-hook-policy-pack.json --out "$RUNNER_TEMP/native-hook-policy-pack.json"
           sh tests/native-hook-pin.sh "$PWD/plugins/agent-guard"
