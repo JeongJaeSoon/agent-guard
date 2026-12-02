@@ -772,10 +772,12 @@ for gate_word in \
 done
 # git_word_file_name on its own: the line's checks give up on the quoting that
 # splits a closing brace from its expansion before a word reaches it
-# (shell_quoting_unmodelled), so a word whose expansion has no closing brace
-# is checked here. The control's slash follows a closed expansion.
+# (shell_quoting_unmodelled), so a word whose expansion has no closing brace,
+# or a backslash that may hide one, is checked here. The control's slash
+# follows a closed expansion.
 sh "$ROOT/tests/helpers/extract-functions.sh" "$BIN" "$CASE" git_word_file_name || bad "isolate git_word_file_name"
-for gwf_case in '1|${AGX:-/opt/tools/bin/tool' '1|${AGX/bin/tool' '0|${AGX}/opt/tools/bin/tool'; do
+for gwf_case in '1|${AGX:-/opt/tools/bin/tool' '1|${AGX/bin/tool' '1|${AGX:-/opt\}/tools/bin/tool}' \
+  '0|${AGX}/opt/tools/bin/tool'; do
   (. "$CASE/git_word_file_name.sh" && git_word_file_name "${gwf_case#*|}")
   gwf_status=$?
   n=$((n + 1))
