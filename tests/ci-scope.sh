@@ -570,7 +570,12 @@ for gated in native-redaction legacy-tools; do
 done
 [ "$(grep -c "needs.evidence.outputs.reuse != 'true'" "$ROOT/.github/workflows/native-redaction.yml")" -eq 1 ] || fail 'only the native contracts job is reused'
 [ "$(grep -c "needs.evidence.outputs.reuse != 'true'" "$ROOT/.github/workflows/legacy-tools.yml")" -eq 3 ] || fail 'every legacy job is reused'
-pass=$((pass + 3))
+# The release PR and the native core test after a bump run the same script.
+grep -Fxq '        run: sh scripts/bump-release-version.sh "$RELEASE_VERSION"' "$ROOT/.github/workflows/release.yml" \
+  || fail 'release bumps the version with scripts/bump-release-version.sh'
+grep -Fxq '          sh scripts/bump-release-version.sh 99.0.0' "$ROOT/.github/workflows/native-redaction.yml" \
+  || fail 'the native core is tested after a release bump'
+pass=$((pass + 5))
 mutation_listed=$(mktemp)
 jq -r '[.[].tests[]] | unique | .[]' "$ROOT/tests/mutations.json" > "$mutation_listed"
 # The rule mutation check runs on a pull request that changes the rules, the
