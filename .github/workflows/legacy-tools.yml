@@ -6,6 +6,7 @@ on:
       - 'plugins/agent-guard/bin/lib/**'
       - 'tests/unit-nul-redaction.sh'
       - 'tests/printenv-argument-contract.sh'
+      - 'tests/policy-packs.sh'
       - 'tests/unit-audit-retention.sh'
       - 'tests/post-tool-serialization-recovery.sh'
       - 'tests/redaction-wrapped-values.sh'
@@ -23,6 +24,7 @@ on:
       - 'plugins/agent-guard/bin/lib/**'
       - 'tests/unit-nul-redaction.sh'
       - 'tests/printenv-argument-contract.sh'
+      - 'tests/policy-packs.sh'
       - 'tests/unit-audit-retention.sh'
       - 'tests/post-tool-serialization-recovery.sh'
       - 'tests/redaction-wrapped-values.sh'
@@ -97,6 +99,8 @@ jobs:
           /usr/bin/mawk -W version
           sh tests/unit-nul-redaction.sh
           sh tests/printenv-argument-contract.sh
+          # The policy pack engine is one jq program; prove it on jq 1.6.
+          sh tests/policy-packs.sh
           AGENT_GUARD_TEST_AWK=/usr/bin/mawk sh tests/unit-audit-retention.sh
           sh tests/post-tool-serialization-recovery.sh
           # The detector calls `awk` from PATH; pin it to mawk for this contract.
