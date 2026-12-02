@@ -939,4 +939,4 @@ ${path_line:+$path_line
   info "$PROGRAM: restart your shell and any sessions launched from it to apply"
 }
 
-AG_LIB_VERSION=3.17.0
+AG_LIB_VERSION=3.17.1
