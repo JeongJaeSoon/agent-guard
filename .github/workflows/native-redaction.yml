@@ -84,8 +84,8 @@ jobs:
     # A failed lookup leaves reuse empty and runs the contracts.
     if: ${{ !cancelled() && needs.evidence.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
-    # tests/hook-extract-signal.sh kills each forked process of 34 hook calls in
-    # turn: about 12 of these minutes, beside about 25 for everything else.
+    # Everything else takes about 25 minutes on main; tests/hook-extract-signal.sh,
+    # which kills each forked process of 34 hook calls in turn, adds a few more.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
