@@ -329,4 +329,4 @@ hook_user_prompt() {
   esac
 }
 
-AG_LIB_VERSION=3.17.3
+AG_LIB_VERSION=3.17.4
