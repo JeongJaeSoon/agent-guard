@@ -68,7 +68,7 @@ else
 fi
 
 PROGRAM=agent-guard
-VERSION=3.17.1
+VERSION=3.17.2
 AG_LIB_FILES='data-lockfiles.sh data-doctor-settings.sh data-inert-commands.sh data-shell-names.sh bash-paths.sh shell-words.sh git-gate.sh setup.sh prompt.sh gitleaks.sh masking.sh'
 # The files of bin/lib that this script sources, in this order, and no other.
 # hooks/launch.sh and plugin_cache_root_usable read the line right after
@@ -2656,9 +2656,40 @@ handle_hook_infrastructure_failure() {
 # PreToolUse or Stop exit can prevent the unsafe boundary action; PostToolUse
 # runs after the tool, so its exit is only an explicit diagnostic after the
 # valid-envelope recovery path has failed. Do not deduplicate the diagnostic.
+#
+# hook_input_object TEXT asks jq whether TEXT is one JSON object and sets
+# hio_status to the answer. jq reads the text from a private file
+# (private_input): the forked writer of a pipe that died before it wrote would
+# leave jq no input, which reads as "not an object". With no private file (255)
+# the text goes through a pipe, as it did before there was one. A status above
+# 128 is a process killed by a signal before it gave an answer (a forked shell
+# has been seen to die by SIGSEGV on macOS before running anything), so jq is
+# asked once more. A second such status is a check that did not run, never a
+# malformed input.
+hook_input_object() {
+  for hio_try in 1 2; do
+    private_input "$1" jq -e 'type == "object"' >/dev/null 2>&1
+    hio_status=$?
+    if [ "$hio_status" -eq 255 ]; then
+      printf '%s' "$1" | jq -e 'type == "object"' >/dev/null 2>&1
+      hio_status=$?
+    fi
+    [ "$hio_status" -gt 128 ] || break
+  done
+  return "$hio_status"
+}
+
 validate_hook_object() {
-  if printf '%s' "${2:-}" | jq -e 'type == "object"' >/dev/null 2>&1; then
-    return 0
+  hook_input_object "${2:-}" && return 0
+  if [ "$hio_status" -gt 128 ]; then
+    # Stop continues by default, as it does for its other reads of the input;
+    # the other events carry text across the agent's boundary.
+    vho_scan=scan
+    [ "$1" != Stop ] || vho_scan=
+    handle_hook_infrastructure_failure "$1" "${2:-}" \
+      "$PROGRAM: a process checking the $1 hook input died by a signal twice, so the input could not be checked;" \
+      "$vho_scan"
+    return 1
   fi
   audit_note blocked
   case "$1" in
@@ -9208,7 +9239,7 @@ hook_post_tool() {
     # Only a primed cache is asked: the call copies the input, and an input
     # over the priming limit is never primed.
     if { [ "${JV_CACHE_OBJECT:-}" != 1 ] || ! json_input_is_primed_object "$input"; } \
-      && ! printf '%s' "$input" | jq -e 'type == "object"' >/dev/null 2>&1; then
+      && ! hook_input_object "$input"; then
       if recover_post_tool_validation_failure "$input"; then
         return 0
       fi

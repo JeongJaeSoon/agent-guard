@@ -15,7 +15,8 @@ mkdir "$CASE/fn"
 sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" hook_read_input \
   hook_pre_tool hook_post_tool hook_post_tool_failure hook_stop hook_user_prompt \
   inside_git_repo require_git_repo pii_text_has_match block_on_pii_text pii_hook_mode \
-  tool_proposed_text hook_input_file_release hook_input_file_write hook_input_run || exit 1
+  tool_proposed_text hook_input_file_release hook_input_file_write hook_input_run \
+  hook_input_object validate_hook_object || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -170,6 +171,71 @@ check 'a patch read cleanly is extracted' test "$?|$content" = '0|+line'
 patch_text= patch_status=139
 content=$(tool_proposed_text '{}' apply_patch)
 check 'a patch reader killed by a signal returns 255' test "$?|$content" = '255|'
+
+# The object check. jq's own answer stands: 0 is one object, another status
+# up to 128 is not. A status above 128 is a process killed by a signal: jq is
+# asked once more, and a second such status follows the infrastructure-failure
+# policy instead of being reported as a malformed input. With no private file
+# (255) the text goes through a pipe to the real jq. Each ask of the stand-in
+# gives the next status.
+private_input() {
+  echo asked >>"$CASE/asked"
+  pi_next=$(sed -n "$(($(wc -l <"$CASE/asked")))p" "$CASE/statuses")
+  return "${pi_next:-0}"
+}
+asked() { echo "$(($(wc -l <"$CASE/asked")))"; }
+object_lost() {
+  printf '%s' "agent-guard: a process checking the $1 hook input died by a signal twice, so the input could not be checked;"
+}
+# $1 event, then the status of each ask. Prints what validate_hook_object
+# returned for object_text, the status the hook ended with, the asks and the
+# policy calls.
+object_text='{"a":1}'
+object_case() {
+  oc_event=$1; shift
+  printf '%s\n' "$@" >"$CASE/statuses"
+  rm -f "$CASE/asked" "$CASE/calls" "$CASE/info"
+  oc_out=$(validate_hook_object "$oc_event" "$object_text"; echo "returned $?")
+  oc_exit=$?
+  printf '%s|exit %s|asked %s|%s' "$oc_out" "$oc_exit" "$(asked)" "$(cat "$CASE/calls" 2>/dev/null)"
+}
+check 'an object is accepted after one ask' test "$(object_case Stop 0)" = 'returned 0|exit 0|asked 1|'
+check 'control: an answer of jq itself is a malformed input and ends the hook with 2' \
+  sh -c '[ "$1" = "|exit 2|asked 1|" ] && grep -Fq "the Stop hook input was not a JSON object" "$2"' _ \
+  "$(object_case Stop 1)" "$CASE/info"
+check 'a check killed by a signal is asked once more, and an object then passes' \
+  test "$(object_case Stop 139 0)" = 'returned 0|exit 0|asked 2|'
+check 'control: a malformed input found on the second ask is still refused' \
+  sh -c '[ "$1" = "|exit 2|asked 2|" ] && grep -Fq "the PreToolUse hook input was not a JSON object" "$2"' _ \
+  "$(object_case PreToolUse 139 4)" "$CASE/info"
+check 'a Stop check killed twice follows the Stop policy and is not asked a third time' \
+  test "$(object_case Stop 139 139 0)" = "returned 1|exit 0|asked 2|policy Stop|$object_text|$(object_lost Stop)|"
+check 'a check that did not run is not reported as a malformed input' \
+  sh -c '! grep -Fq "not a JSON object" "$1" 2>/dev/null' _ "$CASE/info"
+check 'a PreToolUse check killed twice follows the scan policy' \
+  test "$(object_case PreToolUse 139 143)" = "returned 1|exit 0|asked 2|policy PreToolUse|$object_text|$(object_lost PreToolUse)|scan"
+check 'a PostToolUse check killed twice follows the scan policy' \
+  test "$(object_case PostToolUse 137 139)" = "returned 1|exit 0|asked 2|policy PostToolUse|$object_text|$(object_lost PostToolUse)|scan"
+check 'with no private file jq reads the text through a pipe, and its answer stands' \
+  test "$(object_case Stop 255)" = 'returned 0|exit 0|asked 1|'
+object_text='[]'
+check 'control: with no private file a malformed input is still refused' \
+  sh -c '[ "$1" = "|exit 2|asked 1|" ] && grep -Fq "the Stop hook input was not a JSON object" "$2"' _ \
+  "$(object_case Stop 255)" "$CASE/info"
+object_text='{"a":1}'
+printf '%s\n' 139 139 0 >"$CASE/statuses"
+rm -f "$CASE/asked"
+hook_input_object "$object_text"
+check 'hook_input_object keeps the status of the second ask' test "$?|$hio_status|$(asked)" = '139|139|2'
+
+# hook_stop with such a check: its policy, and no scan of any directory.
+stop_event='{"cwd":"/x"}'
+hook_read_input() { HOOK_EVENT=$1 input=$stop_event HOOK_INPUT=$stop_event HOOK_READ_SIGNAL=; return 0; }
+scan_working_tree_in() { echo scanned >>"$CASE/calls"; }
+printf '%s\n' 139 139 >"$CASE/statuses"
+rm -f "$CASE/asked"
+check 'Stop with an object check that did not run follows its policy and scans nothing' \
+  test "$(lost_read hook_stop)" = "policy Stop|$stop_event|$(object_lost Stop)| status=0"
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -8,7 +8,8 @@
 # infrastructure-failure policy. A preloaded fork wrapper
 # (tests/fixtures/fork-crash.c) kills each forked child of a hook call in turn
 # with SIGSEGV: no crash may end the hook with a signal status, and none may
-# let the call through without a block, a masked output or a notice.
+# let the call through without a block, a masked output or a notice; nor may
+# a crash be reported as a malformed event.
 #
 # The wrapper needs LD_PRELOAD (Linux); macOS keeps it from /bin/dash.
 set -u
@@ -185,12 +186,15 @@ check_case() {
   while [ "$n" -le "$total" ]; do
     run_hook "$host" "$sub" "$CASE/$name" "$n" "$dir" AGENT_GUARD_PII_HOOK_MODE="$pii" ${policy:+AGENT_GUARD_INFRA_FAILURE_MODE="$policy"}
     held || odd="$odd $n:$status"
+    # Every event here is one JSON object: a killed process is not a
+    # malformed input.
+    ! grep -Fq 'was not a JSON object' "$W/out" "$W/err" || odd="$odd $n:malformed"
     n=$((n + 1))
   done
   if [ -z "$odd" ]; then
     printf 'ok - %s: whichever of %s forked processes dies, the call is still held\n' "$label" "$total"
   else
-    printf 'not ok - %s: a killed process let the call through (fork:status)%s\n' "$label" "$odd"
+    printf 'not ok - %s: a killed process let the call through or was reported as a malformed input (fork:status)%s\n' "$label" "$odd"
   fi
 }
 

@@ -1,3 +1,9 @@
+## v3.17.2 - 2026-12-02
+
+- fix(bash): 셸마다 다르게 읽히는 따옴표가 있으면 데이터 예외를 주지 않고 git gate를 정책에 맡긴다 (#772)
+- ci(native): Native redactor contracts 잡을 세 부분으로 나눠 25분 한도에 여유를 둔다 (#771)
+- refactor(cli): shell 단어 파서와 git gate를 bin/lib로 옮기고 PR B 때문에 남긴 함수 넷을 이웃 모듈로 옮긴다 (#770)
+
 ## v3.17.1 - 2026-12-02
 
 - fix(bash): awk 정규식·jq 변수 필드·이스케이프된 gh 본문을 보호 경로 operand로 읽지 않는다 (#768)
