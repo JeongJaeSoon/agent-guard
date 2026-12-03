@@ -5765,6 +5765,42 @@
     ]
   },
   {
+    "id": "hook-object-check-pipe",
+    "rule": "hook_input_object: jq reads the hook input from a private file, so a pipe writer that died is not an input that is no object",
+    "old": "    private_input \"$1\" jq -e 'type == \"object\"' >/dev/null 2>&1\n    hio_status=$?\n    if [ \"$hio_status\" -eq 255 ]; then\n",
+    "new": "    printf '%s' \"$1\" | jq -e 'type == \"object\"' >/dev/null 2>&1\n    hio_status=$?\n    if [ \"$hio_status\" -eq 255 ]; then\n",
+    "tests": [
+      "tests/hook-extract-signal.sh"
+    ]
+  },
+  {
+    "id": "hook-object-check-no-retry",
+    "rule": "hook_input_object: a check killed by a signal is asked once more",
+    "old": "  for hio_try in 1 2; do\n",
+    "new": "  for hio_try in 1; do\n",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "validate-hook-object-signal-malformed",
+    "rule": "validate_hook_object: a check that did not run follows the infrastructure-failure policy, not the malformed-input block",
+    "old": "  if [ \"$hio_status\" -gt 128 ]; then\n    # Stop continues by default",
+    "new": "  if false; then\n    # Stop continues by default",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "validate-hook-object-signal-accepted",
+    "rule": "validate_hook_object: a check that did not run is not an object",
+    "old": "  hook_input_object \"${2:-}\" && return 0\n",
+    "new": "  hook_input_object \"${2:-}\" && return 0\n  [ \"$hio_status\" -le 128 ] || return 0\n",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
     "id": "scan-working-tree-in-unknown-clean",
     "rule": "scan_working_tree_in: an unknown repository answer is a scan that did not run",
     "old": "    1) exit 0 ;;\n    *) exit \"$SCAN_STATUS_UNAVAILABLE\" ;;\n  esac\n  scan_working_tree\n",

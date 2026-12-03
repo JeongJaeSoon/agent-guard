@@ -2616,6 +2616,105 @@ for malformed_case in \
   fi
 done
 
+# A process of that object check killed by a signal is not malformed input:
+# jq is asked once more, and a second death follows the event's
+# infrastructure-failure policy. The stand-in jq dies by SIGSEGV, for the
+# object check only, as many times as its count file says. The inputs are over
+# the field cache limit, so every hook reaches the check.
+CRASH_JQ_DIR="$TESTTMP/crash-jq"
+mkdir -p "$CRASH_JQ_DIR/bin" "$CRASH_JQ_DIR/cwd"
+{
+  printf '%s\n' '#!/bin/sh'
+  printf '%s\n' 'case "$*" in'
+  printf '%s\n' '  *"type == \"object\""*)'
+  printf '%s\n' '    left=0'
+  printf '%s\n' '    IFS= read -r left <"${CRASH_JQ_LEFT:?}" || :'
+  printf '%s\n' '    if [ "$left" -gt 0 ]; then'
+  printf '%s\n' '      echo $((left - 1)) >"$CRASH_JQ_LEFT"'
+  printf '%s\n' '      kill -s SEGV $$'
+  printf '%s\n' '    fi ;;'
+  printf '%s\n' 'esac'
+  printf '%s\n' 'exec "${AGENT_GUARD_TEST_REAL_JQ:?}" "$@"'
+} >"$CRASH_JQ_DIR/bin/jq"
+chmod +x "$CRASH_JQ_DIR/bin/jq"
+LC_ALL=C awk 'BEGIN {
+  for (i = 0; i < 4500; i++)
+    printf "plain words of an ordinary reply, nothing to find here in line %d\n", i
+}' >"$CRASH_JQ_DIR/pad"
+crash_jq_input() {
+  jq -nc --arg d "$CRASH_JQ_DIR/cwd" --rawfile p "$CRASH_JQ_DIR/pad" "$2" >"$CRASH_JQ_DIR/$1"
+}
+crash_jq_input stop '{session_id:"crash-jq",transcript_path:($d + "/transcript.jsonl"),cwd:$d,
+  permission_mode:"default",hook_event_name:"Stop",stop_hook_active:false,last_assistant_message:$p}'
+crash_jq_input pre '{session_id:"crash-jq",cwd:$d,hook_event_name:"PreToolUse",tool_name:"Read",
+  tool_input:{file_path:($d + "/notes.txt"),note:$p}}'
+crash_jq_input post '{session_id:"crash-jq",cwd:$d,hook_event_name:"PostToolUse",tool_name:"Read",
+  tool_input:{file_path:($d + "/notes.txt")},
+  tool_response:{type:"text",file:{filePath:($d + "/notes.txt"),content:$p}}}'
+printf '%s' '[]' >"$CRASH_JQ_DIR/array"
+# $1 hook command, $2 input, $3 deaths, $4 policy (empty: unset). Sets
+# crash_jq_status and crash_jq_left, the deaths the stand-in still owes.
+crash_jq_run() {
+  echo "$3" >"$CRASH_JQ_DIR/left"
+  rm -rf "$CRASH_JQ_DIR/warn"
+  (
+    unset AGENT_GUARD_INFRA_FAILURE_MODE
+    [ -z "$4" ] || export AGENT_GUARD_INFRA_FAILURE_MODE="$4"
+    cd "$CRASH_JQ_DIR/cwd" || exit 97
+    PATH="$CRASH_JQ_DIR/bin:$PATH" AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
+      CRASH_JQ_LEFT="$CRASH_JQ_DIR/left" AGENT_GUARD_HOOK_HOST=claude \
+      AGENT_GUARD_WARNING_DIR="$CRASH_JQ_DIR/warn" \
+      "$PLUGIN_ROOT/bin/agent-guard" "$1" <"$CRASH_JQ_DIR/$2" >"$OUT" 2>"$ERR"
+  )
+  crash_jq_status=$?
+  IFS= read -r crash_jq_left <"$CRASH_JQ_DIR/left"
+}
+# $1 label, $2 status, $3 what stderr says after the reason ('' for no
+# reason at all), $4 the event of that reason.
+crash_jq_check() {
+  cj_reason="a process checking the ${4:-} hook input died by a signal twice, so the input could not be checked;"
+  if [ "$crash_jq_status" -eq "$2" ] && [ "$crash_jq_left" = 0 ] \
+     && ! grep -Fq 'was not a JSON object' "$OUT" "$ERR" \
+     && ! grep -Fq 'replaced the complete tool output' "$ERR" \
+     && if [ -n "$3" ]; then grep -Fq "$cj_reason $3" "$ERR"; else ! grep -Fq 'could not be checked' "$OUT" "$ERR"; fi; then
+    ok "$1"
+  else
+    not_ok "$1 (status $crash_jq_status, deaths left $crash_jq_left)"
+    cut -c1-400 "$OUT" | sed 's/^/  stdout: /'
+    cut -c1-400 "$ERR" | sed 's/^/  stderr: /'
+  fi
+}
+crash_jq_run hook-stop stop 1 ''
+crash_jq_check 'hook-stop asks jq again after an object check killed by a signal and stops as with no crash' 0 ''
+crash_jq_run hook-stop stop 2 ''
+crash_jq_check 'hook-stop continues with a notice after an object check killed twice (open by default for Stop)' 0 \
+  'continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default for this check).' Stop
+crash_jq_run hook-stop stop 2 closed
+crash_jq_check 'hook-stop closed policy blocks after an object check killed twice, naming the crash' 2 \
+  'Blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed.' Stop
+crash_jq_run hook-pre-tool pre 1 ''
+crash_jq_check 'hook-pre-tool asks jq again after an object check killed by a signal and allows as with no crash' 0 ''
+crash_jq_run hook-pre-tool pre 2 ''
+crash_jq_check 'hook-pre-tool blocks by default after an object check killed twice, naming the crash' 2 \
+  'Blocking because the secret scan did not run (the default when AGENT_GUARD_INFRA_FAILURE_MODE is unset).' PreToolUse
+crash_jq_run hook-pre-tool pre 2 open
+crash_jq_check 'hook-pre-tool open policy continues with a notice after an object check killed twice' 0 \
+  'continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open.' PreToolUse
+crash_jq_run hook-post-tool post 1 ''
+crash_jq_check 'hook-post-tool asks jq again after an object check killed by a signal and keeps the output' 0 ''
+# Control: the stand-in does not hide a real malformed input, with no death
+# and after one.
+for crash_jq_deaths in 0 1; do
+  crash_jq_run hook-stop array "$crash_jq_deaths" ''
+  if [ "$crash_jq_status" -eq 2 ] && [ "$crash_jq_left" = 0 ] \
+     && grep -Fq 'Stop hook input was not a JSON object' "$ERR"; then
+    ok "hook-stop still blocks a non-object JSON payload after $crash_jq_deaths killed object checks"
+  else
+    not_ok "hook-stop still blocks a non-object JSON payload after $crash_jq_deaths killed object checks (status $crash_jq_status, deaths left $crash_jq_left)"
+    sed 's/^/  stderr: /' "$ERR"
+  fi
+done
+
 make_deep_post_tool_input() {
   deep_count=$1
   printf '%s' '{"session_id":"deep-repeat","tool_name":"Read","tool_input":{},"tool_response":'
