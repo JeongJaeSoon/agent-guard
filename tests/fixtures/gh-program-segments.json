@@ -443,9 +443,9 @@
   },
   {
     "id": "report-assign-quoted-endpoint",
-    "expected_status": 2,
-    "classification": "residual",
-    "description": "report case: a gh call after an assignment, the endpoint a quoted expansion, piped to head (an expansion in the command keeps the program in the scan for now)",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "report case: a gh call after an assignment, the endpoint a quoted expansion of it, piped to head",
     "command": "R=o/r; gh api \"repos/$R/actions/runs/1/pending_deployments\" --jq '.[]|\"\\(.environment.name) \\(.environment.id)\"' 2>&1 | head -5"
   },
   {
@@ -454,6 +454,120 @@
     "classification": "residual",
     "description": "a gh --jq filter alone with an expansion in the endpoint (an expansion in the command keeps the program in the scan for now)",
     "command": "gh api \"repos/$R/environments\" --jq '.environments[].name'"
+  },
+  {
+    "id": "report-assign-endpoint-interpolation",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "report case: an assignment, then a gh --jq filter with string interpolation and an endpoint that expands the assigned variable",
+    "command": "R=o/r; gh api repos/$R/actions/runs/1/pending_deployments --jq '.[]|\"\\(.environment.id) \\(.environment.name) \\(.current_user_can_approve)\"'"
+  },
+  {
+    "id": "assign-endpoint-short-q",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a -q filter with an endpoint that expands a variable the line set",
+    "command": "R=o/r; gh api repos/$R/actions/runs/1/pending_deployments -q '.[].environment.name'"
+  },
+  {
+    "id": "assign-endpoint-jq-equals",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a --jq= filter with an endpoint that expands a variable the line set",
+    "command": "R=o/r; gh api repos/$R/actions/runs/1/pending_deployments --jq='.[].environment.name'"
+  },
+  {
+    "id": "assign-two-vars-endpoint",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "an endpoint that expands two variables the line set",
+    "command": "R=o/r; I=1; gh api repos/$R/actions/runs/$I/pending_deployments --jq '.[].environment.name'"
+  },
+  {
+    "id": "assign-repo-option-value",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "gh run view with -R given a variable the line set",
+    "command": "R=o/r; gh run view 1 -R $R --json jobs --jq '.jobs[].environment'"
+  },
+  {
+    "id": "assign-endpoint-then-jq",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a gh --jq filter with an expanded endpoint before a jq that reads the same field",
+    "command": "R=o/r; gh api repos/$R/deployments --jq '.[]' | jq -r '.environment'"
+  },
+  {
+    "id": "ctl-assign-endpoint-input-file",
+    "both_hosts": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an expanded endpoint does not hide an --input file named by protected text",
+    "command": "R=o/r; gh api repos/$R/x --input .env --jq '.environment'"
+  },
+  {
+    "id": "ctl-assign-endpoint-field-file",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an expanded endpoint does not hide a -F field=@file value",
+    "command": "R=o/r; gh api repos/$R/x -F f=@.env --jq '.a'"
+  },
+  {
+    "id": "ctl-assign-endpoint-extra-operand",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "protected text after the filter stays in the scan",
+    "command": "R=o/r; gh api repos/$R/x --jq '.a' .env"
+  },
+  {
+    "id": "ctl-assign-protected-value",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "the assigned value itself names a protected file",
+    "command": "R=.env; gh api $R --jq '.a'"
+  },
+  {
+    "id": "ctl-assign-skipped",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an assignment behind || may not run, so the endpoint holds an inherited value",
+    "command": "true || R=o/r; gh api repos/$R/x --jq '.environment'"
+  },
+  {
+    "id": "ctl-assign-piped",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an assignment that feeds a pipe runs in a subshell, so the endpoint holds an inherited value",
+    "command": "R=o/r | gh api repos/$R/x --jq '.environment'"
+  },
+  {
+    "id": "ctl-assign-endpoint-xargs",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a filter whose output feeds xargs cat",
+    "command": "R=o/r; gh api repos/$R/x --jq '.environment' | xargs cat"
+  },
+  {
+    "id": "assign-twice-endpoint",
+    "expected_status": 2,
+    "classification": "residual",
+    "description": "a variable assigned twice (only a value the line sets once is put in place, so the filter stays in the scan)",
+    "command": "R=o/r; R=o/s; gh api repos/$R/x --jq '.environment'"
+  },
+  {
+    "id": "assign-endpoint-zsh-modifier",
+    "expected_status": 2,
+    "classification": "residual",
+    "description": "a colon after the reference is a zsh modifier (the filter stays in the scan)",
+    "command": "R=o/r; gh api repos/$R:h/x --jq '.environment'"
+  },
+  {
+    "id": "assign-endpoint-then-other-jq",
+    "expected_status": 2,
+    "classification": "residual",
+    "description": "a gh query with an expanded endpoint and no filter before a jq program (the program stays in the scan)",
+    "command": "R=o/r; gh api repos/$R/x; jq '.environment' data.json"
   },
   {
     "id": "for-body-short-q",

@@ -3042,7 +3042,7 @@ search_operand_spans() {
       for (k = a; k <= b; k++) {
         if (wv[k] ~ /^(2>&1|[12]?>\/dev\/null)$/ && !wdyn[k] && k > a) continue
         pvar[k] = k > a && h ~ /^(sed|jq)$/ && plain_var(k)
-        if (bad(k) && !pvar[k]) return ""
+        if (bad(k) && !pvar[k] && !(h == "gh" && k > a + 1 && gh_own_word(k))) return ""
         pw[++pn] = k
       }
       # The command name as written, with no quoting or escape in it.
@@ -3135,18 +3135,38 @@ search_operand_spans() {
       for (k = a + 2; k <= b; k++) {
         if (wv[k] == "--") return 0
         if (!(substr(raw(k), 1, 5) == "--jq=" && length(wv[k]) > 5) && (k == b || wv[k] != "--jq" && wv[k] != "-q")) continue
+        if (bad(k) || wv[k] !~ /^--jq=/ && bad(k + 1)) return 0
         prev = wv[k - 1]
         if (substr(prev, 1, 1) == "-" && prev !~ /^(--paginate|--slurp|--include|-i|--silent|--verbose)$/) return 0
         return k
       }
       return 0
     }
+    # An operand of a gh query that expands only variables this command set
+    # once, before it, to one plain word starting with no dash, and is not
+    # written with a dash itself: it stays one word that no option takes, as
+    # a literal one would (repos/$R/pulls). gov is that word with the values
+    # in place, for the V record the scan after the rewrite reads.
+    function gh_own_word(k,   t, name) {
+      if (!wdyn[k] || wred[k] || var_word(k) != "own" || raw(k) ~ /^"?-/) return 0
+      t = raw(k)
+      if (t ~ /^".*"$/) t = substr(t, 2, length(t) - 2)
+      if (t !~ /^([A-Za-z0-9_.\/@%+,=:-]|\$[A-Za-z_][A-Za-z0-9_]*)+$/) return 0
+      gov = ""
+      while (match(t, /\$[A-Za-z_][A-Za-z0-9_]*/)) {
+        name = substr(t, RSTART + 1, RLENGTH - 1)
+        if (vcnt[name] != 1 || !(name in vfrom) || vfrom[name] >= k) return 0
+        gov = gov substr(t, 1, RSTART - 1) vval[name]; t = substr(t, RSTART + RLENGTH)
+      }
+      gov = gov t
+      return 1
+    }
     # A gh subcommand that only queries: it writes no file and changes no
     # shell state, and gh accepts no alias or extension named after a
     # built-in. With jq set, the built-ins that take --jq instead.
     function gh_query(a, b, jq,   k, sub1) {
       if (wv[a] != "gh" || a + 1 > b) return 0
-      for (k = a; k <= b; k++) if (bad(k) && !quiet(k)) return 0
+      for (k = a; k <= b; k++) if (bad(k) && !quiet(k) && !(jq && k > a + 1 && gh_own_word(k))) return 0
       sub1 = wv[a + 1]
       if (sub1 != "api") sub1 = sub1 " " (a + 2 <= b ? wv[a + 2] : "")
       if (sub1 == "cache list" && gh_cache != "1") return 0
@@ -3545,6 +3565,7 @@ search_operand_spans() {
               # value`: the scan after the rewrite reads the value there.
               for (r = k; got != "" && r <= e; r++)
                 if (plain_var(r)) { name = raw(r); gsub(/["$]/, "", name); got = got "V " ws[r] " " we[r] " " vval[name] "\n" }
+                else if (wv[k] == "gh" && r > k + 1 && gh_own_word(r)) got = got "V " ws[r] " " we[r] " " gov "\n"
             }
           }
           # A pattern selects the lines a later command receives, so what the
