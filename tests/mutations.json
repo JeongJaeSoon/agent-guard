@@ -1116,6 +1116,26 @@
     ]
   },
   {
+    "id": "bash-gh-own-word-assigned-twice",
+    "rule": "gh_own_word (item 1044): only a variable the line assigns once is put in place in a gh query operand",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (vcnt[name] != 1 || !(name in vfrom) || vfrom[name] >= k) return 0\n",
+    "new": "        if (!(name in vfrom) || vfrom[name] >= k) return 0\n",
+    "tests": [
+      "tests/gh-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-gh-own-word-any-reference",
+    "rule": "gh_own_word (item 1044): a gh query operand may expand only what var_word calls own",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      if (!wdyn[k] || wred[k] || var_word(k) != \"own\" || raw(k) ~ /^\"?-/) return 0\n",
+    "new": "      if (!wdyn[k] || wred[k] || raw(k) ~ /^\"?-/) return 0\n",
+    "tests": [
+      "tests/gh-program-segments.sh"
+    ]
+  },
+  {
     "id": "bash-secret-write-heredoc-unscanned",
     "rule": "bash_file_write_env_names: an unquoted here-document body is read for expansions",
     "old": "          hd_expand[hd_n] = (w !~ /[\\047\"\\\\]/)\n",

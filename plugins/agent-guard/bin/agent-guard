@@ -5221,7 +5221,9 @@ MESSAGE_HEREDOC_PLACEHOLDER=agent_guard_heredoc_message
 # glob or a redirection before the pattern leaves the segment alone, and so
 # does an option after it that gives a pattern. A later operand may expand a
 # variable the line sets itself only while every value it can take is one
-# plain word that starts with no dash (var_word). The whole line is left
+# plain word that starts with no dash (var_word); in a gh query given a
+# --jq filter, any operand may (gh_own_word), its value put in place for
+# the scan after the rewrite. The whole line is left
 # alone when it may hide a segment boundary: a newline, a substitution, a
 # here-document, a group or a comment. Segments after one whose command is
 # not on the inert list below are left alone too, and so is every segment of

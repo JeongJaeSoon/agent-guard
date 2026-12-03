@@ -2,7 +2,8 @@
 # Synthetic hook inputs only: none of the fixture commands is executed.
 # The --jq, -q, --template and -t value of a gh query at a command position
 # in any segment, or in a loop or condition body, is read as program text, as
-# long as nothing in the command can change which gh runs. --input files,
+# long as nothing in the command can change which gh runs. An operand may
+# expand a variable the line set once to one plain word. --input files,
 # -F field=@file values, path arguments and redirects stay in the
 # protected-path scan. A row may set path_prefix, a relative PATH entry put in
 # front of PATH for that row.
