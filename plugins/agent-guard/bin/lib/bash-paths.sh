@@ -2914,6 +2914,12 @@ search_operand_spans() {
             if (opnd || wuns[k]) return ""
             out = out span(k); sawe = 1; continue
           }
+          # rg also takes the value of a name filter as the next word, as it
+          # does for -g. The value stays in the scan.
+          if (rg == 1 && (v == "--glob" || v == "--iglob")) {
+            if (++k > b || bad(k)) return ""
+            continue
+          }
           # The value of a name filter may be an unquoted glob: whatever it
           # expands to still starts with the option. A filter that leaves
           # names out makes grep open none of them.
@@ -3194,11 +3200,13 @@ search_operand_spans() {
     # `git grep` written as those two bare words: git has no alias or
     # option between them that could make it another command.
     function git_grep(a, b) { return a < b && raw(a) == "git" && raw(a + 1) == "grep" }
-    # Every word after the command name is literal, a quiet redirection or
-    # an expansion of variables this command set.
+    # Every word after the command name is literal, a quiet redirection, an
+    # expansion of variables this command set, or an unquoted glob that
+    # starts with a name character: each name it expands to starts the same
+    # way, so none reads as an option.
     function plain_words(a, b,   k) {
       for (k = a + 1; k <= b; k++)
-        if (!quiet(k) && (wred[k] || (wdyn[k] ? var_word(k) != "own" : wuns[k]))) return 0
+        if (!quiet(k) && (wred[k] || (wdyn[k] ? var_word(k) != "own" : wuns[k] && raw(k) !~ /^[A-Za-z0-9_.\/]/))) return 0
       return 1
     }
     # sort or uniq given literal words that name no output: no long option,
@@ -3270,6 +3278,11 @@ search_operand_spans() {
         } else if (wv[f] == "awk") {
           for (g = f; g < nw && wseg[g + 1] == wseg[f]; g++) ;
           if (!awk_filters_lines(f, g)) return 0
+        } else if (wv[f] == "rg") {
+          # rg searches the text it is fed and opens no name in it, under
+          # the options and environment grep_scan reads its pattern by.
+          for (g = f; g < nw && wseg[g + 1] == wseg[f]; g++) ;
+          if (grep_scan(f, g, 1) == "") return 0
         } else if (wv[f] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat|jq)$/) return 0
         # A long option or sort -o can make a filter open a list of files it
         # reads (--files0-from) or write one; every word must be literal.
@@ -3370,10 +3383,14 @@ search_operand_spans() {
       named = s; gsub(/[\047"\\]/, "", named)
       env_named["rg"] = index(named, "RIPGREP_CONFIG_PATH") > 0
       env_named["grep"] = index(named, "GREP_OPTIONS") > 0
-      if (index(s, "`") || index(s, "$(") || index(s, "<<") || index(s, "<(") || index(s, ">(")) bail()
+      if (index(s, "$(") || index(s, "<<") || index(s, "<(") || index(s, ">(")) bail()
       for (i = 1; i <= n; i++) {
         c = substr(s, i, 1)
         if (q == "s") { if (c == "\047") q = ""; else val = val c; continue }
+        # A backquote outside single quotes may start a command substitution.
+        # bash_reads_as_written has already ruled out quoting this loop does
+        # not follow.
+        if (c == "`") bail()
         if (q == "d") {
           if (c == "\"") { q = ""; continue }
           if (c == "\\" && i < n && index("$`\"\\", substr(s, i + 1, 1))) { i++; val = val substr(s, i, 1); continue }

@@ -143,6 +143,24 @@ read rg .env -f list.txt
 read A=-e; rg .env $A VALUE
 held rg -n VALUE --glob '.env*' .
 held rg -n VALUE --iglob '.env*' .
+allow rg -n 'runtime_config.env|process.env' src --glob '!*.test.ts' | head -25
+allow rg -n --glob '!*.test.ts' 'process\.env' src
+allow rg -n 'process\.env' src --iglob '*.ts'
+read rg -n 'VALUE|runtime_config.env' .env --glob '!*.test.ts'
+read rg -n --hidden VALUE . --glob '.env'
+held rg -n --pre cat 'runtime_config.env' src --glob '!*.test.ts'
+held rg -n -f .env src --glob '!*.test.ts'
+held rg -n 'runtime_config.env' src --glob $L
+allow rg -n "process" src/a.ts | rg -i "env|port" | cut -c1-300; rg -n "[가-힣].*process|process.*[가-힣]" src | cut -c1-200
+allow sed -n 1,5p src/a.ts; rg -n "process" src/*.ts | head; rg -n "UPDATE_|Bun.env|process.env" src/a*.ts src/*.ts | head
+read sed -n 1,5p src/a.ts; rg -n "process" src/*.ts | head; rg -n "UPDATE_|VALUE|process.env" src/*.ts .env | head
+read rg -n "process" src/*.ts | head; rg -n VALUE ./.env* | head
+held rg -n "process" *.ts | head; rg -n "UPDATE_|Bun.env|process.env" src | head
+read rg -n VALUE list.txt | rg -i VALUE .env
+read rg -n VALUE .env | rg -i VALUE
+held rg -n '\.env' list.txt | rg -f list.txt
+held rg -n '\.env' list.txt | rg --pre cat x
+held rg -n '\.env' list.txt | rg -i x | xargs cat
 held rg -f .env list.txt
 held rg --file=.env list.txt
 held rg --type-add x:*.ts '\.env' src/a.ts notes.txt
@@ -168,6 +186,12 @@ allow LC_ALL=C cat list.txt | grep -c -- '\.env'
 allow echo x; grep -E '\.env'
 allow rg --no-config -n 'process\.env\.PORT' src
 allow rg --no-config -n -g '*.ts' 'process\.env' src
+allow grep -oE '`[a-z][^` ]*\.env[^`]*`' notes.txt | tr -d '`' | sort -u
+allow grep -c '`' notes.txt
+read grep -oE '`x`|VALUE.*' .env | tr -d '`'
+held grep -c '\.env' "`echo list.txt`"
+held grep -oE '`[a-z][^` ]*\.env[^`]*`' notes.txt | tr -d '`' | sort -u | while read f; do grep -qxF "$f" list.txt; done
+held ls > out.txt && grep -oE '`[a-z][^` ]*\.env[^`]*`' notes.txt | tr -d '`' | sort -u
 allow cd ./sub && openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=t -keyout tls-up.key -out tls-up.crt
 allow openssl genrsa -out fresh.key 2048
 allow sed 's/^d2-gate\t[^\t]*\t//' notes.txt

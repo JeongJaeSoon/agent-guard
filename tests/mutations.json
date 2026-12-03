@@ -2514,6 +2514,56 @@
     ]
   },
   {
+    "id": "bash-search-rg-glob-value-stays",
+    "rule": "search_operand_spans: the value of rg --glob or --iglob given as the next word stays in the scan",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          if (rg == 1 && (v == \"--glob\" || v == \"--iglob\")) {\n            if (++k > b || bad(k)) return \"\"\n            continue\n",
+    "new": "          if (rg == 1 && (v == \"--glob\" || v == \"--iglob\")) {\n            if (++k > b || bad(k)) return \"\"\n            out = out span(k)\n            continue\n",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-search-rg-glob-value-literal",
+    "rule": "search_operand_spans: an rg --glob value that expands keeps the pattern in the scan",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          if (rg == 1 && (v == \"--glob\" || v == \"--iglob\")) {\n            if (++k > b || bad(k)) return \"\"\n            continue\n",
+    "new": "          if (rg == 1 && (v == \"--glob\" || v == \"--iglob\")) {\n            if (++k > b) return \"\"\n            continue\n",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-search-backquote-outside-single-quotes",
+    "rule": "search_operand_spans: a backquote outside single quotes gives up",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (c == \"`\") bail()\n",
+    "new": "",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-search-rg-sink-read-by-grep-scan",
+    "rule": "search_operand_spans: rg fed by a pipe is a text filter only when grep_scan reads it",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          if (grep_scan(f, g, 1) == \"\") return 0\n",
+    "new": "          ;\n",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-search-rg-glob-operand-any-start",
+    "rule": "search_operand_spans: an unquoted rg operand glob counts as plain only when it starts with a name character",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "wuns[k] && raw(k) !~ /^[A-Za-z0-9_.\\/]/",
+    "new": "wuns[k] && raw(k) !~ /^./",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
     "id": "bash-search-grep-options-env-ignored",
     "rule": "search pattern (grep): GREP_OPTIONS set for the hook keeps the pattern",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
