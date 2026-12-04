@@ -104,6 +104,10 @@ check 2 "python edits a source file whose text names a protected file" \
   "python3 - <<'EOF'${NL}from pathlib import Path${NL}p = Path('src/app.py')${NL}p.write_text(p.read_text().replace('secrets.json', 'config.json'))${NL}EOF"
 says "a path block suggests the Edit tool" "use the Read, Edit or Write tool"
 says "a path block names the matched entry" "matched deny-read-paths entry 'secrets.json'"
+# A name that matches only once quotes are removed has no word number, and
+# the block says why instead of leaving the place out.
+check 2 "cat reads a protected file spelled with quotes" "cat secrets.\"json\""
+says "a path block without a word number says why" "matched deny-read-paths entry 'secrets.json'; no word number: the match was not found in the command as written"
 check 2 "cat reads a protected file after two other words" "ls docs; cat secrets.json"
 says "a path block says which word matched" "matched deny-read-paths entry 'secrets.json' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)"
 # A path block names the tool for each job and never asks for a reworded
