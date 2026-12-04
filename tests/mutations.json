@@ -6807,5 +6807,45 @@
     "tests": [
       "tests/bash-path-text-data.sh"
     ]
+  },
+  {
+    "id": "bash-dequote-escaped-bracket-kept",
+    "rule": "shell_dequote_escaped_globs_for_policy: an escaped [ with no ] after it in its command reads as a literal",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          out = substr(out, 1, cand[k] - 1) \"\\001\" substr(out, cand[k] + 1)",
+    "new": "          out = out",
+    "tests": [
+      "tests/bash-path-text-data.sh"
+    ]
+  },
+  {
+    "id": "bash-dequote-escaped-bracket-any-close",
+    "rule": "shell_dequote_escaped_globs_for_policy: a ] later in the same command keeps the escaped [",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (!(candcmd[k] in last) || last[candcmd[k]] < cand[k])",
+    "new": "        if (1)",
+    "tests": [
+      "tests/bash-path-text-data.sh"
+    ]
+  },
+  {
+    "id": "bash-dequote-escaped-bracket-one-command",
+    "rule": "shell_dequote_escaped_globs_for_policy: |, ;, &, ( and ) end a simple command",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          if (index(\"|;&()\", c)) cmd++",
+    "new": "          if (index(\"\", c)) cmd++",
+    "tests": [
+      "tests/bash-path-text-data.sh"
+    ]
+  },
+  {
+    "id": "bash-deny-report-no-word-reason",
+    "rule": "deny_path_report_print: a report without a word number says why",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    deny_path_report=\"$deny_path_report; no word number:",
+    "new": "    deny_path_report_x=\"$deny_path_report; no word number:",
+    "tests": [
+      "tests/bash-path-text-data.sh"
+    ]
   }
 ]

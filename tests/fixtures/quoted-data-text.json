@@ -735,5 +735,109 @@
     "classification": "must-still-block",
     "description": "an awk regex that picks piped names to read with getline",
     "command": "ls | awk '/terraform\\.rc/ { while ((getline l < $0) > 0) print l }'"
+  },
+  {
+    "id": "escaped-bracket-filters-after-test-run",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a test run whose title holds the word read, then grep and sed regexes with an escaped bracket and an awk dedup whose subscript closes a bracket",
+    "command": "bun test app.test.tsx -t 'a refused read shows' > out.txt 2>&1; grep -E '\\[0m' out.txt | sed -E 's/.*\\[0m(.*)\\[0m.*/\\1/' | grep -v -E '^\\s*$' | awk '!seen[$0]++' | tail -40; grep -E '^ *[0-9]+ (pass|fail)$' out.txt"
+  },
+  {
+    "id": "escaped-bracket-filters-then-dotenv-read",
+    "both_hosts": true,
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "the same command followed by a read of the dotenv file",
+    "command": "bun test app.test.tsx -t 'a refused read shows' > out.txt 2>&1; grep -E '\\[0m' out.txt | sed -E 's/.*\\[0m(.*)\\[0m.*/\\1/' | grep -v -E '^\\s*$' | awk '!seen[$0]++' | tail -40; grep -E '^ *[0-9]+ (pass|fail)$' out.txt; cat .env"
+  },
+  {
+    "id": "assignment-prefix-escaped-bracket-filters",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "the same command behind a VAR=value prefix",
+    "command": "DEBUG_PRINT_LIMIT=500000 bun test app.test.tsx -t 'a refused read shows' > out.txt 2>&1; grep -E '\\[0m' out.txt | sed -E 's/.*\\[0m(.*)\\[0m.*/\\1/' | grep -v -E '^\\s*$' | awk '!seen[$0]++' | tail -40; grep -E '^ *[0-9]+ (pass|fail)$' out.txt"
+  },
+  {
+    "id": "assignment-prefix-dotenv-read",
+    "both_hosts": true,
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a dotenv read behind a VAR=value prefix",
+    "command": "FOO=1 cat .env"
+  },
+  {
+    "id": "env-prefix-escaped-bracket-filters",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "the same command behind env VAR=value",
+    "command": "env DEBUG_PRINT_LIMIT=500000 bun test app.test.tsx -t 'a refused read shows' > out.txt 2>&1; grep -E '\\[0m' out.txt | sed -E 's/.*\\[0m(.*)\\[0m.*/\\1/' | grep -v -E '^\\s*$' | awk '!seen[$0]++' | tail -40; grep -E '^ *[0-9]+ (pass|fail)$' out.txt"
+  },
+  {
+    "id": "env-prefix-dotenv-read",
+    "both_hosts": true,
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a dotenv read behind env VAR=value",
+    "command": "env FOO=1 cat .env"
+  },
+  {
+    "id": "escaped-bracket-sed-before-awk-dedup",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "an escaped bracket in grep and sed regexes before an awk dedup in one pipeline",
+    "command": "grep -E '\\[0m' out.txt | sed -E 's/.*\\[0m(.*)\\[0m.*/\\1/' | awk '!seen[$0]++'"
+  },
+  {
+    "id": "dotted-dotenv-variant-read",
+    "both_hosts": true,
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a read of a dotted dotenv variant",
+    "command": "cat .env.local"
+  },
+  {
+    "id": "assignment-prefix-plain-command",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a VAR=value prefix before a command with plain arguments",
+    "command": "DEBUG_PRINT_LIMIT=500000 bun test app.test.tsx"
+  },
+  {
+    "id": "dotenv-glob-read",
+    "both_hosts": true,
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a glob that can expand to the dotenv file",
+    "command": "cat .e*"
+  },
+  {
+    "id": "env-prefix-plain-command",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "env VAR=value before a command with plain arguments",
+    "command": "env DEBUG_PRINT_LIMIT=500000 bun test app.test.tsx"
+  },
+  {
+    "id": "escaped-bracket-closed-in-the-same-command",
+    "both_hosts": true,
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "an escaped bracket closed by a later script of the same sed, whose e flag runs the text it builds",
+    "command": "sed -e 's/^/cat .e\\[/' -e 's/$/n]v/e' notes.txt"
+  },
+  {
+    "id": "escaped-bracket-filters-then-dotenv-operand",
+    "both_hosts": true,
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "an escaped bracket filter whose sed reads the dotenv file",
+    "command": "grep -E '\\[0m' out.txt | sed -E 's/.*\\[0m//' .env | awk '!seen[$0]++'"
   }
 ]

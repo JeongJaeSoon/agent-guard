@@ -1091,6 +1091,64 @@ shell_dequote_for_policy() {
   '
 }
 
+# shell_dequote_for_policy for the shell-expanded pass over the one-line
+# command $1, with one difference: a backslash-escaped [ becomes \001 when no
+# ] follows it in the same simple command. With no ] after it, no word that
+# command receives can hold a bracket expression opened there, whatever
+# removes the backslash, so the [ cannot stand for a letter of a protected
+# name. The coarse copy turns it into an active [ that can pair with a ] in a
+# later command of the line (grep '\[0m' f | sed 's/.*\[0m//' | awk '!s[$0]++').
+# A ] anywhere later in the same command, quoted or escaped, keeps the [.
+# Returns 1, and the caller keeps the coarse copy, when the quotes cannot be
+# followed without parsing nested code: more than one line, a comment, a
+# here-document, a backquote, a $( ${ <( or >( substitution, or an
+# unterminated quote.
+shell_dequote_escaped_globs_for_policy() {
+  printf '%s\n' "$1" | LC_ALL=C awk '
+    NR > 1 { exit 1 }
+    {
+      out = ""; st = 0; cmd = 0; nc = 0; n = length($0)
+      for (i = 1; i <= n; i++) {
+        c = substr($0, i, 1); nx = substr($0, i + 1, 1)
+        if (c == "`") exit 1
+        if (c == "\\") {
+          i++
+          if (nx == "]") last[cmd] = length(out) + 1
+          if (nx == "[") { cand[++nc] = length(out) + 1; candcmd[nc] = cmd }
+          out = out nx
+          # A backslash inside single quotes escapes nothing.
+          if (st == 1 && nx == "\047") st = 0
+          continue
+        }
+        if (c == "]") last[cmd] = length(out) + 1
+        if (st == 0) {
+          if (c == "#" && (i == 1 || substr($0, i - 1, 1) ~ /[ \t;&|()<>]/)) exit 1
+          if (c == "<" && nx == "<") exit 1
+          if ((c == "$" || c == "<" || c == ">") && nx == "(") exit 1
+          if (c == "$" && nx == "{") exit 1
+          if (c == "$" && (nx == "\047" || nx == "\"")) { out = out c; st = (nx == "\047") ? 3 : 2; i++; continue }
+          if (c == "\047") { st = 1; continue }
+          if (c == "\"") { st = 2; continue }
+          if (index("|;&()", c)) cmd++
+        } else if (st == 2) {
+          if (c == "$" && (nx == "(" || nx == "{")) exit 1
+          if (c == "\"") { st = 0; continue }
+        } else if (c == "\047") {
+          st = 0
+          continue
+        }
+        if (c == "\047" || c == "\"") continue
+        out = out c
+      }
+      if (st) exit 1
+      for (k = 1; k <= nc; k++)
+        if (!(candcmd[k] in last) || last[candcmd[k]] < cand[k])
+          out = substr(out, 1, cand[k] - 1) "\001" substr(out, cand[k] + 1)
+      print out
+    }
+  '
+}
+
 # Replace the brackets of a quoted subscript with \001. shell_dequote_for_policy
 # drops the quotes, so a program such as python3 -c 'a["x"]["y"]' would
 # otherwise read as the bracket glob a[x][y] in the shell-expanded passes; the
@@ -6123,6 +6181,10 @@ deny_path_report_print() {
   [ -n "$deny_path_report" ] || return 0
   if [ -n "${deny_path_regex-}" ] && deny_path_where=$(bash_match_words "$1" "$deny_path_regex"); then
     deny_path_report="$deny_path_report at $deny_path_where of the command (counted over the full command text; operators such as && and ; count as words)"
+  else
+    # The match may sit only in a rewritten reading (quotes and escapes
+    # removed), where it can run across several of the words as written.
+    deny_path_report="$deny_path_report; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word"
   fi
   printf '%s\n' "$deny_path_report"
 }
@@ -6389,10 +6451,17 @@ bash_deny_path_scan() {
   dequoted=$(shell_dequote_for_policy "$deny_cmd")
   [ "$dequoted" = "$deny_cmd" ] && return 1
   bash_matches_deny_path_mode "$dequoted" "literal" && return 0
-  dequoted_sx=$dequoted
-  if [ "$neutral_cmd" != "$deny_cmd" ]; then
-    dequoted_sx=$(shell_dequote_for_policy "$neutral_cmd") || dequoted_sx=
-    [ -n "$dequoted_sx" ] || dequoted_sx=$dequoted
+  dequoted_sx=
+  # Only a command with a backslash can hold an escaped glob character.
+  case "$neutral_cmd" in
+    *\\*) dequoted_sx=$(shell_dequote_escaped_globs_for_policy "$neutral_cmd") || dequoted_sx= ;;
+  esac
+  if [ -z "$dequoted_sx" ]; then
+    dequoted_sx=$dequoted
+    if [ "$neutral_cmd" != "$deny_cmd" ]; then
+      dequoted_sx=$(shell_dequote_for_policy "$neutral_cmd") || dequoted_sx=
+      [ -n "$dequoted_sx" ] || dequoted_sx=$dequoted
+    fi
   fi
   bash_matches_deny_path_mode "$dequoted_sx" "shell-expanded" && return 0
   case "$deny_cmd" in *"\$'"*) ;; *) return 1 ;; esac
