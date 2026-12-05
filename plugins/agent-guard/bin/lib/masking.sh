@@ -820,23 +820,18 @@ secretish_env_values() {
       return 1
     }
     # An angle-bracketed value with whitespace inside (`<set in deployment>`)
-    # is a placeholder, as long as every word inside it is a word of letters,
-    # not joined by a hyphen, an underscore or a dot, and note_marked finds
-    # it marked, as prose_sentence asks. A passphrase of dictionary words in
-    # angle brackets (`<correct horse battery>`) is not marked and keeps
-    # masking. Only a quoted value can hold Korean here; the unquoted span is
-    # ASCII.
-    function spaced_angle(v, n, words, i, inner) {
+    # is a placeholder: brackets with a space inside stand for a phrase, not a
+    # value. Accepted trade-off: a passphrase of plain words in angle brackets
+    # (`<correct horse battery>`) passes. A word that could itself be a value
+    # (prose_words: credential shaped, ten digits) keeps the value reading, as
+    # does any angle value without a space. Only a quoted value can hold
+    # Korean here; the unquoted span is ASCII.
+    function spaced_angle(v) {
       if (main_reading) return 0
       if (v !~ /^<[A-Za-z\352-\355][A-Za-z0-9_ \t.\200-\277\352-\355-]*>$/ \
           || v !~ /[ \t]/)
         return 0
-      inner = substr(v, 2, length(v) - 2)
-      if (prose_words(inner) < 0) return 0
-      n = split(tolower(inner), words, /[ \t]+/)
-      for (i = 1; i <= n; i++)
-        if (words[i] != "" && words[i] !~ ("^([a-z]|" hangul ")+$")) return 0
-      return note_marked(inner)
+      return prose_words(substr(v, 2, length(v) - 2)) >= 0
     }
     # A markdown label such as `**Repo secret**: **cannot verify**` has a
     # secret-bearing key and a status word for a value. Whole core only, after
