@@ -6907,5 +6907,115 @@
     "tests": [
       "tests/deny-pattern-data-words.sh"
     ]
+  },
+  {
+    "id": "git-gate-split-c-value",
+    "rule": "an unquoted -C value only known at run time gets the split refusal",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "                -C:1*) git_split_c=1 ;;\n",
+    "new": "                -C:1*) ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-split-c-literal-commit",
+    "rule": "a literal commit behind an unquoted -C value keeps the hooks/signing refusal",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "                -C:1*:0commit) ;;\n",
+    "new": "                -C:1*:0commit-never) ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-split-c-reset",
+    "rule": "each git command starts without the split reading of an earlier one",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "          git_split_c=0\n",
+    "new": "          :\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-split-hooks-record",
+    "rule": "a commit-only short flag behind a split -C value is the S record, not N",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "                      10-[!-]*) git_split_hooks=1 ;;\n",
+    "new": "                      10-[!-]*) git_hooks_off=1 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-split-refusal-blocks",
+    "rule": "the S record blocks under both policies",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "or write the path out\"\n        exit 2\n",
+    "new": "or write the path out\"\n        :\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-spec-value",
+    "rule": "git options behind an unquoted value of a git option are read for hooks",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "              effective_c_dynamic=1\n              git_spec=1\n            else\n",
+    "new": "              effective_c_dynamic=1\n            else\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-spec-subcommand",
+    "rule": "git options behind a subcommand or option only run time knows are read for hooks",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "                effective_c_dynamic=1\n                git_spec=1\n              fi\n",
+    "new": "                effective_c_dynamic=1\n              fi\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-spec-config-value",
+    "rule": "a -c or --config-env value behind a speculative commit that moves hooks is refused",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "                        -c|--config-env) git_config_skips_hooks \"${git_arg#?}\" && git_hooks_off=1 ;;\n",
+    "new": "                        -c|--config-env) : ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-spec-config-env-glued",
+    "rule": "--config-env=KEY=VAR behind a speculative commit that moves hooks is refused",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "                        [04]--config-env=*) git_config_skips_hooks \"${git_arg#?--config-env=}\" && git_hooks_off=1 ;;\n",
+    "new": "                        [04]--config-env=*) ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-spec-stop",
+    "rule": "git options end at the first literal word that may be the subcommand",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "                        0[A-Za-z]*) git_spec=0 ;;\n",
+    "new": "                        0[A-Za-z]*) ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-spec-redirect-target",
+    "rule": "a redirection target is no subcommand",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "                        0*[\\<\\>]) git_cfg_prev='>' ;;\n",
+    "new": "                        0*[\\<\\>]) ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
   }
 ]
