@@ -6867,5 +6867,16 @@
     "tests": [
       "tests/deny-pattern-data-words.sh"
     ]
+  },
+  {
+    "id": "bash-search-words-echo-any-line",
+    "rule": "deny-pattern data words: echo words are data only when every command on the line is inert",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        ok = w[s] != \"echo\" || lone\n",
+    "new": "        ok = 1\n",
+    "tests": [
+      "tests/deny-pattern-data-words.sh",
+      "tests/literal-substitution-text.sh"
+    ]
   }
 ]

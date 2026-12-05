@@ -274,5 +274,12 @@
     "classification": "must-fail",
     "description": "a dot command after an assignment prefix before rg",
     "command": "X=1 . ./defs.sh; rg 'true; set | grep TOKEN' ."
+  },
+  {
+    "id": "echo-beside-shell",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "echo text on a line that also runs a shell is read as written",
+    "command": "echo 'keep set|x'; sh x.sh"
   }
 ]

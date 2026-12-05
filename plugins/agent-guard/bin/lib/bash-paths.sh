@@ -5977,6 +5977,15 @@ bash_neutralize_search_words() {
       # is not inert, and the loop below rewrites nothing past such a segment.
       for (k = 1; k <= n; k++)
         if (w[k] ~ /^(eval|alias|function|trap|source|export|hash|enable|command|builtin|exec)$/ || w[k] ~ /\(\)/ || w[k] ~ /^PATH=/) exit 1
+      # echo prints its words, so they are data only on a line where every
+      # command is inert as written, as the literal-substitution reading
+      # requires: nothing else on it runs, substitutes or writes.
+      lone = 1
+      for (s = 1; s <= n; s = e + 2) {
+        for (e = s; e <= n && !sep(w[e]); e++) ;
+        e--
+        if (e >= s && !inert_segment(s, e)) lone = 0
+      }
       for (s = 1; s <= n; s = e + 2) {
         for (e = s; e <= n && !sep(w[e]); e++) ;
         e--
@@ -5988,7 +5997,7 @@ bash_neutralize_search_words() {
         # The output may not reach a file or another process: no word of
         # the segment redirects anything but stderr, and each command down
         # the pipeline is a plain text filter given plain words only.
-        ok = 1
+        ok = w[s] != "echo" || lone
         for (k = s; k <= e; k++) if (w[k] ~ /[<>]/ && !literal(w[k]) && w[k] !~ /^2>(&1|\/dev\/null)$/) ok = 0
         for (j = e + 1; ok && j <= n && w[j] == "|"; j = f) {
           if (j + 1 > n || w[j + 1] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat)$/) { ok = 0; break }
