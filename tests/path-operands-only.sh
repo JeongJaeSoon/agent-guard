@@ -25,6 +25,10 @@ trap 'rm -rf "$CASE_ROOT"' EXIT HUP INT TERM
 export HOME="$CASE_ROOT/home" AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 unset AGENT_GUARD_TRACKED_FILE_EXCEPTION AGENT_GUARD_DENY_READ_MODE GREP_OPTIONS
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE_ROOT"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 REPO=$CASE_ROOT/repo
 SUFFIXDIR=$CASE_ROOT/suffix
 mkdir -p "$HOME" "$REPO/tests/fixtures" "$SUFFIXDIR"

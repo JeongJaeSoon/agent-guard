@@ -21,6 +21,10 @@ export FAKE_GITLEAKS_CALLS="$CASE/calls"
 unset AI_AGENT AGENT_GUARD_SCAN_CACHE AGENT_GUARD_INFRA_FAILURE_MODE GITLEAKS_CONFIG_TOML \
   FAKE_GITLEAKS_STDIN_EXIT FAKE_GITLEAKS_STDIN_NOISE FAKE_GITLEAKS_STDIN_SEGV_ONCE \
   FAKE_GITLEAKS_STDIN_SAVE AGENT_GUARD_GITLEAKS_HELPER
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 STORE="$XDG_STATE_HOME/agent-guard/gitleaks-clean"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }

@@ -35,6 +35,10 @@ esac
 exit 9
 SCANNER
 chmod +x "$CASE/scanner/gitleaks"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export HOME="$CASE/home" AG_TEST_CLI="$CASE/plugin/bin/agent-guard" AG_TEST_HOME_ROOT="$CASE"
+mkdir -p "$HOME"
 pass=0
 fail=0
 for mode in ready failed slow; do
@@ -42,7 +46,7 @@ for mode in ready failed slow; do
   env AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off \
     AGENT_GUARD_GITLEAKS_BIN="$CASE/scanner/gitleaks" \
     PROBE_COMPLETION_MODE="$mode" \
-    "$CASE/plugin/bin/agent-guard" check >"$CASE/out" 2>"$CASE/err" || status=$?
+    "$ROOT/tests/helpers/agent-guard-personal" check >"$CASE/out" 2>"$CASE/err" || status=$?
   valid=0
   case "$mode" in
     ready)

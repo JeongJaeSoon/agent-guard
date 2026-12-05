@@ -292,6 +292,10 @@ trap 'rm -rf "$CASE"' 0 HUP INT TERM
 REPO=$CASE/repo BOX=$CASE/box-é
 mkdir -p "$CASE/home" "$CASE/fn" "$REPO" "$BOX"
 export HOME="$CASE/home" XDG_STATE_HOME="$CASE/state" AGENT_GUARD_WARNING_DIR="$CASE/warnings"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_PII_HOOK_MODE=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks" AGENT_GUARD_HOOK_HOST=claude
 unset AI_AGENT AGENT_GUARD_DENY_READ_MODE AGENT_GUARD_TRACKED_FILE_EXCEPTION
