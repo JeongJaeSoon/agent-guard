@@ -280,11 +280,23 @@
     ]
   },
   {
-    "id": "handback-angle-unmarked",
-    "rule": "spaced_angle (#607): the words inside must be marked as prose",
+    "id": "handback-angle-value-word",
+    "rule": "spaced_angle (94S-1827): a word that could itself be a value keeps the value reading",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      return note_marked(inner)\n    }\n    # A markdown label",
-    "new": "      return 1\n    }\n    # A markdown label",
+    "old": "      return prose_words(substr(v, 2, length(v) - 2)) >= 0\n",
+    "new": "      return 1\n",
+    "tests": [
+      "tests/prompt-prose-placeholder.sh",
+      "tests/prompt-prose-reference.sh",
+      "tests/handback-values.sh"
+    ]
+  },
+  {
+    "id": "handback-angle-needs-space",
+    "rule": "spaced_angle (94S-1827): an angle value without a space stays a value",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "          || v !~ /[ \\t]/)\n        return 0\n      return prose_words(",
+    "new": "          || 0)\n        return 0\n      return prose_words(",
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
