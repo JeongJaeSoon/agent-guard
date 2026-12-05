@@ -1,0 +1,188 @@
+[
+  {
+    "id": "report-eval-call",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "the reported browser eval: an empty method call named like a certificate extension inside quoted code",
+    "command": "agent-browser eval 'const v = T.sec.@E@(); return v.length'"
+  },
+  {
+    "id": "report-eval-double-quoted",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "the same call as the whole double-quoted code word",
+    "command": "agent-browser eval \"T.sec.@E@()\""
+  },
+  {
+    "id": "node-eval-call",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "the same call inside node -e, which the program-text reading already handled",
+    "command": "node -e 'console.log(T.sec.@E@())'"
+  },
+  {
+    "id": "other-extension-call",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "an empty call named like another protected extension",
+    "command": "agent-browser eval 'w.cfg.key().length'"
+  },
+  {
+    "id": "two-calls",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "two empty calls in one quoted word",
+    "command": "agent-browser eval 'a.@E@(); b.c.@E@()'"
+  },
+  {
+    "id": "call-then-pipe",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "an empty call piped to a plain filter",
+    "command": "agent-browser eval 'T.sec.@E@()' | head -5"
+  },
+  {
+    "id": "cat-file",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "cat of a protected file",
+    "command": "cat server.@E@"
+  },
+  {
+    "id": "node-read-file",
+    "both_hosts": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "readFileSync with a quoted protected file name",
+    "command": "node -e 'require(\"fs\").readFileSync(\"server.@E@\")'"
+  },
+  {
+    "id": "eval-read-file",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a quoted protected file name in the same browser eval code",
+    "command": "agent-browser eval 'fs.readFileSync(\"server.@E@\")'"
+  },
+  {
+    "id": "input-redirect",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an input redirect from a protected file after an empty call",
+    "command": "agent-browser eval 'T.sec.@E@()' < server.@E@"
+  },
+  {
+    "id": "output-redirect",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an output redirect to a protected file name after an empty call",
+    "command": "agent-browser eval 'T.sec.@E@()' > out.@E@"
+  },
+  {
+    "id": "glob",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a glob of protected files",
+    "command": "cat *.@E@"
+  },
+  {
+    "id": "glob-after-call",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a glob of protected files after an empty call",
+    "command": "agent-browser eval 'T.sec.@E@()' *.@E@"
+  },
+  {
+    "id": "space-before-parens",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a blank between the name and the parentheses",
+    "command": "agent-browser eval 'T.sec.@E@ ()'"
+  },
+  {
+    "id": "open-paren-at-end",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an opening parenthesis that ends the quoted word",
+    "command": "agent-browser eval 'T.sec.@E@('"
+  },
+  {
+    "id": "call-with-argument",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a call with an argument, which zsh can read as a glob qualifier",
+    "command": "agent-browser eval 'T.sec.@E@(N)'"
+  },
+  {
+    "id": "zsh-qualifier",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a zsh glob qualifier on a protected file name",
+    "command": "zsh -c 'cat x.@E@(N)'"
+  },
+  {
+    "id": "unquoted-call",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "the call text outside quotes",
+    "command": "echo x.@E@()"
+  },
+  {
+    "id": "env-object-call",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an empty call on a runtime environment object, which returns every variable",
+    "command": "agent-browser eval 'Deno.env.toObject()'"
+  },
+  {
+    "id": "env-member-call",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an empty call whose last member is env",
+    "command": "agent-browser eval 'T.env()'"
+  },
+  {
+    "id": "path-before-name",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a directory before the dotted name",
+    "command": "agent-browser eval 'dir/x.@E@()'"
+  },
+  {
+    "id": "existing-name",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "the dotted name is an existing file",
+    "command": "agent-browser eval 'x.@E@()'",
+    "files": [
+      "x.@E@"
+    ]
+  },
+  {
+    "id": "existing-quoted-word",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "cat of an existing file named with the parentheses",
+    "command": "cat 'y.@E@()'",
+    "files": [
+      "y.@E@()"
+    ]
+  },
+  {
+    "id": "existing-after-cd",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "the dotted name is an existing file in the directory the command changes to",
+    "command": "cd ./sub && agent-browser eval 'x.@E@()'",
+    "files": [
+      "sub/x.@E@"
+    ]
+  },
+  {
+    "id": "unknown-directory",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a change to a directory the guard cannot name",
+    "command": "cd \"$D\" && agent-browser eval 'T.sec.@E@()'"
+  }
+]
