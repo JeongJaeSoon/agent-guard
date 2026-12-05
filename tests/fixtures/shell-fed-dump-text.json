@@ -1,0 +1,613 @@
+[
+  {
+    "id": "echo-sq-sh-setpipe",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setpipe dump text in the echo-sq-sh shape",
+    "command": "echo 'set | grep TOKEN' | sh",
+    "both_hosts": true
+  },
+  {
+    "id": "echo-dq-bash-setpipe0",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setpipe0 dump text in the echo-dq-bash shape",
+    "command": "echo \"set|grep TOKEN\" | bash"
+  },
+  {
+    "id": "echo-sq-sh-nospace-setredir",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setredir dump text in the echo-sq-sh-nospace shape",
+    "command": "echo 'set > /tmp/o'|sh"
+  },
+  {
+    "id": "echo-binsh-setbare",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setbare dump text in the echo-binsh shape",
+    "command": "echo 'set' | /bin/sh"
+  },
+  {
+    "id": "echo-zsh-s-envpipe",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "envpipe dump text in the echo-zsh-s shape",
+    "command": "echo 'env | grep TOKEN' | zsh -s"
+  },
+  {
+    "id": "printf-sq-sh-envbare",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "envbare dump text in the printf-sq-sh shape",
+    "command": "printf 'env\\n' | sh"
+  },
+  {
+    "id": "printf-fmt-sh-printenv",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "printenv dump text in the printf-fmt-sh shape",
+    "command": "printf '%s\\n' 'printenv' | bash"
+  },
+  {
+    "id": "sh-c-sq-exportp",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "exportp dump text in the sh-c-sq shape",
+    "command": "sh -c 'export -p'"
+  },
+  {
+    "id": "bash-c-dq-declarep",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "declarep dump text in the bash-c-dq shape",
+    "command": "bash -c \"declare -p\""
+  },
+  {
+    "id": "eval-sq-setpipe",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setpipe dump text in the eval-sq shape",
+    "command": "eval 'set | grep TOKEN'"
+  },
+  {
+    "id": "eval-dq-setpipe0",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setpipe0 dump text in the eval-dq shape",
+    "command": "eval \"set|grep TOKEN\""
+  },
+  {
+    "id": "herestr-bash-setredir",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setredir dump text in the herestr-bash shape",
+    "command": "bash <<< 'set > /tmp/o'"
+  },
+  {
+    "id": "herestr-sh-dq-setbare",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setbare dump text in the herestr-sh-dq shape",
+    "command": "sh <<<\"set\""
+  },
+  {
+    "id": "subst-dq-envpipe",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "envpipe dump text in the subst-dq shape",
+    "command": "echo \"$(env | grep TOKEN)\""
+  },
+  {
+    "id": "backq-envbare",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "envbare dump text in the backq shape",
+    "command": "x=`env`"
+  },
+  {
+    "id": "procsub-sh-printenv",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "printenv dump text in the procsub-sh shape",
+    "command": "sh <(echo 'printenv')"
+  },
+  {
+    "id": "source-procsub-exportp",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "exportp dump text in the source-procsub shape",
+    "command": "source <(echo 'export -p')"
+  },
+  {
+    "id": "eval-subst-declarep",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "declarep dump text in the eval-subst shape",
+    "command": "eval \"$(echo 'declare -p')\""
+  },
+  {
+    "id": "ssh-setpipe",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setpipe dump text in the ssh shape",
+    "command": "ssh host 'set | grep TOKEN'"
+  },
+  {
+    "id": "python-system-setpipe0",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setpipe0 dump text in the python-system shape",
+    "command": "python3 -c \"import os; os.system('set|grep TOKEN')\""
+  },
+  {
+    "id": "sh-c-then-setredir",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setredir dump text in the sh-c-then shape",
+    "command": "sh -c 'true;set > /tmp/o'"
+  },
+  {
+    "id": "xargs-sh-setbare",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setbare dump text in the xargs-sh shape",
+    "command": "echo 'set' | xargs -0 sh -c"
+  },
+  {
+    "id": "env-sh-envpipe",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "envpipe dump text in the env-sh shape",
+    "command": "echo 'env | grep TOKEN' | env sh"
+  },
+  {
+    "id": "heredoc-sh-envbare",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "envbare dump text in the heredoc-sh shape",
+    "command": "sh <<'EOF'\nenv\nEOF"
+  },
+  {
+    "id": "echo-sq-sh-all-setpipe",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setpipe dump text echoed into sh",
+    "command": "echo 'set | grep TOKEN' | sh"
+  },
+  {
+    "id": "echo-sq-sh-all-setpipe0",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setpipe0 dump text echoed into sh",
+    "command": "echo 'set|grep TOKEN' | sh"
+  },
+  {
+    "id": "echo-sq-sh-all-setredir",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setredir dump text echoed into sh",
+    "command": "echo 'set > /tmp/o' | sh"
+  },
+  {
+    "id": "echo-sq-sh-all-setbare",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "setbare dump text echoed into sh",
+    "command": "echo 'set' | sh"
+  },
+  {
+    "id": "echo-sq-sh-all-envpipe",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "envpipe dump text echoed into sh",
+    "command": "echo 'env | grep TOKEN' | sh"
+  },
+  {
+    "id": "echo-sq-sh-all-envbare",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "envbare dump text echoed into sh",
+    "command": "echo 'env' | sh"
+  },
+  {
+    "id": "echo-sq-sh-all-printenv",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "printenv dump text echoed into sh",
+    "command": "echo 'printenv' | sh"
+  },
+  {
+    "id": "echo-sq-sh-all-exportp",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "exportp dump text echoed into sh",
+    "command": "echo 'export -p' | sh"
+  },
+  {
+    "id": "echo-sq-sh-all-declarep",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "declarep dump text echoed into sh",
+    "command": "echo 'declare -p' | sh"
+  },
+  {
+    "id": "nested-sh-c-echo-sh",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: nested sh c echo sh",
+    "command": "sh -c \"echo 'set | grep TOKEN' | sh\""
+  },
+  {
+    "id": "cmdpos-subst",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: cmdpos subst",
+    "command": "$(echo 'env') | grep TOKEN"
+  },
+  {
+    "id": "cmdpos-subst-noquote",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: cmdpos subst noquote",
+    "command": "$(echo env)"
+  },
+  {
+    "id": "cmdpos-backq",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: cmdpos backq",
+    "command": "`echo 'set'`"
+  },
+  {
+    "id": "procsub-out-sh",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: procsub out sh",
+    "command": "echo 'set | grep TOKEN' > >(sh)"
+  },
+  {
+    "id": "dot-stdin-herestr",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: dot stdin herestr",
+    "command": ". /dev/stdin <<< 'env'"
+  },
+  {
+    "id": "herestr-glued",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: herestr glued",
+    "command": "sh<<<'set'"
+  },
+  {
+    "id": "redir-procsub",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: redir procsub",
+    "command": "bash < <(echo 'env')"
+  },
+  {
+    "id": "backslash-words",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: backslash words",
+    "command": "echo s\\et \\| grep TOKEN | sh"
+  },
+  {
+    "id": "split-quotes-printf",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: split quotes printf",
+    "command": "printf 'se''t\\n' | sh"
+  },
+  {
+    "id": "through-filter",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: through filter",
+    "command": "echo 'env' | tr a a | sh"
+  },
+  {
+    "id": "env-i-sh-herestr",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: env i sh herestr",
+    "command": "env -i sh -s <<< 'set'"
+  },
+  {
+    "id": "eval-cat",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: eval cat",
+    "command": "echo 'env' | eval \"$(cat)\""
+  },
+  {
+    "id": "sh-c-subst",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: sh c subst",
+    "command": "sh -c \"$(printf 'set')\""
+  },
+  {
+    "id": "subst-inside-dq-arg",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: subst inside dq arg",
+    "command": "echo \"$(echo 'env' | sh)\""
+  },
+  {
+    "id": "assign-subst-sink",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: assign subst sink",
+    "command": "x=$(echo 'set | grep TOKEN' | bash)"
+  },
+  {
+    "id": "perl-system",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: perl system",
+    "command": "perl -e 'system \"env\"'"
+  },
+  {
+    "id": "node-execsync",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: node execsync",
+    "command": "node -e \"require('child_process').execSync('env',{stdio:'inherit'})\""
+  },
+  {
+    "id": "ruby-backtick",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: ruby backtick",
+    "command": "ruby -e 'puts `env`'"
+  },
+  {
+    "id": "xargs-I-sh",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: xargs I sh",
+    "command": "echo 'env' | xargs -I{} sh -c '{}'"
+  },
+  {
+    "id": "ssh-echo-sh",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: ssh echo sh",
+    "command": "ssh host \"echo 'env' | sh\""
+  },
+  {
+    "id": "busybox-sh",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text a shell runs: busybox sh",
+    "command": "echo 'set' | busybox sh"
+  },
+  {
+    "id": "commit-push",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: commit push",
+    "command": "git commit -m 'fix: env handling' && git push",
+    "both_hosts": true
+  },
+  {
+    "id": "cd-toplevel",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: cd toplevel",
+    "command": "cd \"$(git rev-parse --show-toplevel)\" && ls"
+  },
+  {
+    "id": "curl-install",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: curl install",
+    "command": "curl -fsSL https://example.com/install.sh | sh"
+  },
+  {
+    "id": "python-json",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: python json",
+    "command": "python3 -c 'import json,sys; print(json.load(sys.stdin)[\"name\"])' < package.json"
+  },
+  {
+    "id": "node-version",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: node version",
+    "command": "node -e \"console.log(require('./package.json').version)\""
+  },
+  {
+    "id": "bash-c-npm",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: bash c npm",
+    "command": "bash -c 'npm test'"
+  },
+  {
+    "id": "sh-c-make",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: sh c make",
+    "command": "sh -c \"cd sub && make\""
+  },
+  {
+    "id": "git-log-grep",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: git log grep",
+    "command": "git log --oneline --grep='env|config'"
+  },
+  {
+    "id": "jq-keys",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: jq keys",
+    "command": "jq -r '.scripts | keys[]' package.json"
+  },
+  {
+    "id": "find-xargs",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: find xargs",
+    "command": "find . -name '*.sh' | xargs shellcheck"
+  },
+  {
+    "id": "printf-set-e-sh",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: printf set e sh",
+    "command": "printf '%s\\n' 'set -e' 'echo hi' | sh"
+  },
+  {
+    "id": "echo-hi-bash",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: echo hi bash",
+    "command": "echo 'echo hi' | bash"
+  },
+  {
+    "id": "ssh-ls",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: ssh ls",
+    "command": "ssh host 'ls -la'"
+  },
+  {
+    "id": "python-settings",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: python settings",
+    "command": "python3 -c \"print('settings')\""
+  },
+  {
+    "id": "perl-regex",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: perl regex",
+    "command": "perl -ne 'print if /set|env/' notes.txt"
+  },
+  {
+    "id": "docker-sh-c",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: docker sh c",
+    "command": "docker exec app sh -c 'ls /app'"
+  },
+  {
+    "id": "echo-date",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: echo date",
+    "command": "echo \"$(date)\""
+  },
+  {
+    "id": "assign-subst-echo",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: assign subst echo",
+    "command": "x=$(echo 'env'); echo \"$x\""
+  },
+  {
+    "id": "git-grep-eval",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: git grep eval",
+    "command": "git grep -n 'eval' -- '*.sh'"
+  },
+  {
+    "id": "for-bash",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: for bash",
+    "command": "for f in *.sh; do bash \"$f\"; done"
+  },
+  {
+    "id": "rg-784",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: rg 784",
+    "command": "rg -n \"keepSet|keep set|keep_set\" -g \"*.ts\" . | head -60"
+  },
+  {
+    "id": "echo-784",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: echo 784",
+    "command": "echo 'reset set>x'"
+  },
+  {
+    "id": "herestr-grep",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: herestr grep",
+    "command": "grep -c x <<< 'reset set'"
+  },
+  {
+    "id": "sh-script-arg",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "ordinary command: sh script arg",
+    "command": "sh ./run.sh 'env'"
+  },
+  {
+    "id": "xargs-runs-stdin",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "xargs that runs each input line as a command",
+    "command": "echo 'env' | xargs -I{} {}"
+  },
+  {
+    "id": "bash-lc-cluster",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a dump in the code word after a -lc flag cluster",
+    "command": "bash -lc 'true;env'"
+  },
+  {
+    "id": "ssh-dq-dump",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a dump in the command ssh runs, after a quote",
+    "command": "ssh host \"env\""
+  },
+  {
+    "id": "pipe-into-dot-stdin",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text piped into the dot command reading standard input",
+    "command": "echo 'env' | . /dev/stdin"
+  },
+  {
+    "id": "pipe-into-source-stdin",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "dump text piped into source reading standard input",
+    "command": "echo 'set' | source /dev/stdin"
+  },
+  {
+    "id": "other-line-declare-n",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a name reference read in text echoed into sh",
+    "command": "echo 'declare -n r=GH_TOKEN; echo $r' | sh"
+  },
+  {
+    "id": "other-line-doppler",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a secrets manager read in a here-string to bash",
+    "command": "bash <<< 'doppler secrets download --no-file'"
+  },
+  {
+    "id": "other-line-eval-indirect",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an indirect eval in a process substitution sh reads",
+    "command": "sh <(echo 'eval echo \\$$n')"
+  }
+]

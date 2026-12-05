@@ -6907,5 +6907,141 @@
     "tests": [
       "tests/deny-pattern-data-words.sh"
     ]
+  },
+  {
+    "id": "bash-fed-pipeline-sink",
+    "rule": "shell-fed dump text (1207): a pipeline into a shell, eval, source or xargs runs the words before it",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      if (sink && ptext != \"\") emit(ptext)\n",
+    "new": "\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-herestring",
+    "rule": "shell-fed dump text (1207): a here-string a shell reads is code",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (sink && hs != \"\") emit(dequote(hs))\n",
+    "new": "\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-procsub-code",
+    "rule": "shell-fed dump text (1207): a process substitution a shell reads writes code",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (seg[k] ~ /^<\\(/) ask(sink, inner(seg[k]))\n",
+    "new": "        if (seg[k] ~ /^<\\(/) ask(0, inner(seg[k]))\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-cmdpos-subst",
+    "rule": "shell-fed dump text (1207): a substitution in command position writes code",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "ask(k == i || code, inner(seg[k]))",
+    "new": "ask(code, inner(seg[k]))",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-interp-quote-split",
+    "rule": "shell-fed dump text (1207): an interpreter code word is split at each quote",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "gsub(/[\"\\047`]/, \"\\n\", v); gsub(/\\035/",
+    "new": "gsub(/\\035/",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-procsub-out",
+    "rule": "shell-fed dump text (1207): a segment that writes into >(sh) feeds a shell",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (joined != \"\" && (feeds || code)) emit(joined words)",
+    "new": "if (joined != \"\" && code) emit(joined words)",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-stdin-commands",
+    "rule": "shell-fed dump text (1207): eval, source, . and xargs read standard input as code",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      sink = i <= m && base(seg[i]) ~ /^(eval|source|\\.|xargs)$/\n",
+    "new": "      sink = 0\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-recursion",
+    "rule": "shell-fed dump text (1207): texts a shell runs are read again as command lines",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        [ \"$sc_depth\" -lt 3 ] || continue\n",
+    "new": "        continue\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-gate-trailing-sh",
+    "rule": "shell-fed dump text (1207): the fallback gate admits a command ending in sh",
+    "old": "            *sh|*sh[!A-Za-z0-9_.-]*|",
+    "new": "            *sh[!A-Za-z0-9_.-]*|",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-gate-dot",
+    "rule": "shell-fed dump text (1207): the fallback gate admits the dot command",
+    "old": "|*source*|*'. '*|",
+    "new": "|*source*|",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-gate-subst",
+    "rule": "shell-fed dump text (1207): the fallback gate admits a substitution without quotes",
+    "old": "]*|*'$('*|*'<('*)\n",
+    "new": "]*|*'<('*)\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-ssh-words",
+    "rule": "shell-fed dump text (1207): ssh, eval, trap, watch and su run their words",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      all = i <= m && base(seg[i]) ~ /^(eval|ssh|trap|watch|su)$/\n",
+    "new": "      all = i <= m && base(seg[i]) ~ /^(eval|trap|watch|su)$/\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-dash-lc",
+    "rule": "shell-fed dump text (1207): a -c inside a flag cluster (-lc) counts",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (seg[j] ~ /^-[A-Za-z]*c$/) only = j + 1\n",
+    "new": "if (seg[j] == \"-c\") only = j + 1\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-gate-source",
+    "rule": "shell-fed dump text (1207): the fallback gate admits source",
+    "old": "|*source*|*'. '*|",
+    "new": "|*'. '*|",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
   }
 ]
