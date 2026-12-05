@@ -47,4 +47,4 @@ BIN_DIR deprecated - gitleaks-dir
 GITLEAKS_CHECKSUMS_URL deprecated - outside-tests
 REPO deprecated - outside-tests
 PII_HOOK_REQUEST deprecated - internal'
-AG_LIB_VERSION=3.17.5
+AG_LIB_VERSION=3.17.6
