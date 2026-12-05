@@ -316,6 +316,30 @@ regexes = [
   '''[ \t](?:--filter|-f)[ \t]+name=['"\x60]?[\w.-]+['"\x60]?[ \t\n;]?$'''
 ]
 
+# A search for a key name (`rg -n '"access":' src/i18n`) ends its
+# quoted pattern with the key and a colon or an equals sign, and the next
+# shell word is the path to search. generic-api-key reads past the closing
+# quote and the blank and takes the path as the value, and a lowercase path
+# with digits clears the entropy floor. Anchored to the whole match, spelled
+# as generic-api-key's own grammar: the name and keyword, up to two quotes
+# (a JSON key's own), `:` or `=`, blanks, then exactly one quote that
+# ends the pattern, at least one blank, and a path: lowercase letters and
+# digits in segments joined by `/`, at least one `/`, ended by a blank, `;`,
+# LF or the line end. The regex cannot tell whether that quote ends a word
+# or starts one; either way only a path-shaped value is excused, and a value
+# ended by a quote keeps its finding. A value in the same word as its key
+# (`echo "api_key: <value>"`, `-H "Authorization: Bearer <value>"`), a
+# quoted value (`{"token": "<value>"}`), an assignment (`KEY=<value>`), a
+# value with no `/` or with uppercase, `+`, `=` or an escaped `\n`, and every
+# vendor rule keep their findings.
+[[allowlists]]
+description = "Path operand after a quoted search pattern ending in a key name"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = [
+  '''(?i)^[\w.-]{0,50}?(?:access|auth|api|credential|creds|key|passw(?:or)?d|secret|token)[ \t\w.-]{0,20}['"]{0,2}[ \t]*[:=][ \t]*['"][ \t]+(?-i:[a-z0-9]+(?:/[a-z0-9]*)*/[a-z0-9]*)[ \t\n;]?$'''
+]
+
 # Directory scans skip these exact lockfile names, then agent-guard rescans
 # their non-checksum content through stdin. This avoids checksum false positives
 # without allowing credentials elsewhere in a lockfile.

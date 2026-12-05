@@ -195,6 +195,9 @@ after every scan).
   repository's own files (`scan-staged`, `scan-working-tree`, and the commit
   and changed-file checks). Hook input is scanned from a private directory
   that holds no ignore file, so the helper answers it in any repository.
+- Hook input is scanned with `--ignore-gitleaks-allow`; the client forwards
+  the flag and the helper applies it, so an inline `gitleaks:allow` comment
+  counts the same with and without the helper.
 - Any log event the gitleaks library emits during a scan (the real gitleaks
   would print it), a scan error, or a scan over 2.5 s is answered "fallback".
 - Standard input from a regular file is read in fixed 100 KB chunks by the

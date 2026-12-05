@@ -1141,6 +1141,7 @@ gitleaks_scan() {
       }
       ag_gs_dir=$GITLEAKS_HOOK_CWD
       ag_gs_config=$GITLEAKS_HOOK_CONFIG
+      set -- "$@" "$GITLEAKS_HOOK_INPUT_FLAG"
       ;;
     repo-stdin)
       shift
@@ -1201,4 +1202,4 @@ gitleaks_hook_scan_shim_hint() {
   info "$PROGRAM: hook input is scanned from a private directory, where a gitleaks that takes its version from the project directory (a version manager's shim) finds none; set AGENT_GUARD_GITLEAKS_BIN to the gitleaks executable"
 }
 
-AG_LIB_VERSION=3.17.5
+AG_LIB_VERSION=3.17.6

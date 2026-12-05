@@ -68,7 +68,7 @@ else
 fi
 
 PROGRAM=agent-guard
-VERSION=3.17.5
+VERSION=3.17.6
 AG_LIB_FILES='data-lockfiles.sh data-doctor-settings.sh data-inert-commands.sh data-shell-names.sh bash-paths.sh shell-words.sh git-gate.sh setup.sh prompt.sh gitleaks.sh masking.sh'
 # The files of bin/lib that this script sources, in this order, and no other.
 # hooks/launch.sh and plugin_cache_root_usable read the line right after
@@ -1984,13 +1984,19 @@ audit_prune() (
   # Keep housekeeping off the EXIT/signal path. Bound the directory listing
   # before filtering, so unrelated files cannot force an unbounded traversal.
   # Retention is incremental if the private directory was externally populated.
+  # It removes in batches. Nothing is due while every event is inside the 7
+  # days and at most 999 exist before this run's own. Once something is due,
+  # the events within an hour of the 7 days go too, and all but the newest
+  # 899, so the runs that follow find nothing due. A window that moved on
+  # every run left a full directory due on each one, and the native hook core
+  # (native/hook-core) leaves a call to this CLI while anything is due.
   ag_dir=$1
   ag_cutoff=$((AG_AUDIT_START - 604800))
   find "$ag_dir" -mindepth 1 -maxdepth 1 -print 2>/dev/null \
     | head -n 2000 \
     | LC_ALL=C sort -r \
     | AG_AUDIT_PRUNE_DIR="$ag_dir" LC_ALL=C awk -v cutoff="$ag_cutoff" '
-        BEGIN { prefix=ENVIRON["AG_AUDIT_PRUNE_DIR"] "/" }
+        BEGIN { prefix=ENVIRON["AG_AUDIT_PRUNE_DIR"] "/"; early=cutoff+3600 }
         # A per-line filter, so it keeps the same lines after the sort.
         index($0, prefix) == 1 {
           name=substr($0, length(prefix)+1)
@@ -2000,8 +2006,12 @@ audit_prune() (
               fields[2] ~ /^[0-9]+$/ && length(fields[2]) <= 12 &&
               fields[3] ~ /^[A-Za-z0-9]+$/ && length(fields[3]) == 6) {
             n=split($0, parts, "/"); split(parts[n], event, "-")
-            if (event[2]+0 < cutoff || ++kept > 999) print
+            path[++seen]=$0; at[seen]=event[2]+0
+            if (at[seen] < cutoff || ++fresh > 999) due=1
           }
+        }
+        END {
+          if (due) for (i=1; i<=seen; i++) if (at[i] < early || ++kept > 899) print path[i]
         }
       ' \
     | while IFS= read -r ag_old; do
@@ -2548,7 +2558,12 @@ GITLEAKS_PROBE_CACHE_EXPIRED_VERSION=
 # gitleaks behind one file changes
 # the probed version within that window. AGENT_GUARD_SCAN_CACHE=off opts out.
 GITLEAKS_SCAN_FLAGS='--redact --no-banner --no-color --log-level error'
-GITLEAKS_STDIN_SCAN_FLAGS="stdin $GITLEAKS_SCAN_FLAGS --config CONFIG --exit-code 1"
+# Hook input is text the agent chose, so an inline allow comment in it is not
+# the reviewed exception it is in a repository's own files: every scan of hook
+# input passes this flag, and scans of the repository's content do not, as
+# only they apply its .gitleaksignore.
+GITLEAKS_HOOK_INPUT_FLAG=--ignore-gitleaks-allow
+GITLEAKS_STDIN_SCAN_FLAGS="stdin $GITLEAKS_HOOK_INPUT_FLAG $GITLEAKS_SCAN_FLAGS --config CONFIG --exit-code 1"
 GITLEAKS_CLEAN_CACHE_MAX_ENTRIES=256
 GITLEAKS_CLEAN_CACHE_FORMAT=1
 # Bump when gitleaks_clean_cache_config_cacheable changes, so a config-<hash>

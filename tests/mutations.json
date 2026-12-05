@@ -280,11 +280,23 @@
     ]
   },
   {
-    "id": "handback-angle-unmarked",
-    "rule": "spaced_angle (#607): the words inside must be marked as prose",
+    "id": "handback-angle-value-word",
+    "rule": "spaced_angle (94S-1827): a word that could itself be a value keeps the value reading",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      return note_marked(inner)\n    }\n    # A markdown label",
-    "new": "      return 1\n    }\n    # A markdown label",
+    "old": "      return prose_words(substr(v, 2, length(v) - 2)) >= 0\n",
+    "new": "      return 1\n",
+    "tests": [
+      "tests/prompt-prose-placeholder.sh",
+      "tests/prompt-prose-reference.sh",
+      "tests/handback-values.sh"
+    ]
+  },
+  {
+    "id": "handback-angle-needs-space",
+    "rule": "spaced_angle (94S-1827): an angle value without a space stays a value",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "          || v !~ /[ \\t]/)\n        return 0\n      return prose_words(",
+    "new": "          || 0)\n        return 0\n      return prose_words(",
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
@@ -3249,8 +3261,8 @@
     "id": "scan-tool-output-private-directory",
     "rule": "hook input scan: the output detector's gitleaks runs from the private directory",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          CDPATH= cd -P -- \"$GITLEAKS_HOOK_CWD\" || exit 2\n          [ -O . ] && [ ! -e .gitleaksignore ] && [ ! -L .gitleaksignore ] || exit 2\n          \"$gl\" stdin --report-format json",
-    "new": "          \"$gl\" stdin --report-format json",
+    "old": "          CDPATH= cd -P -- \"$GITLEAKS_HOOK_CWD\" || exit 2\n          [ -O . ] && [ ! -e .gitleaksignore ] && [ ! -L .gitleaksignore ] || exit 2\n          \"$gl\" stdin \"$GITLEAKS_HOOK_INPUT_FLAG\" --report-format json",
+    "new": "          \"$gl\" stdin \"$GITLEAKS_HOOK_INPUT_FLAG\" --report-format json",
     "tests": [
       "tests/gitleaksignore-scope.sh"
     ]
@@ -3549,6 +3561,36 @@
     "new": "    while IFS= read -r ag_gh_line; do\n",
     "tests": [
       "tests/gitleaksignore-scope.sh"
+    ]
+  },
+  {
+    "id": "scan-hook-input-ignore-allow",
+    "rule": "hook input scan: gitleaks stdin is told to ignore the inline allow comment",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
+    "old": "      set -- \"$@\" \"$GITLEAKS_HOOK_INPUT_FLAG\"\n",
+    "new": "",
+    "tests": [
+      "tests/gitleaks-allow-scope.sh"
+    ]
+  },
+  {
+    "id": "output-detector-ignore-allow-client",
+    "rule": "tool output detector: the scan client is told to ignore the inline allow comment",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "gitleaks_exec \"$GITLEAKS_HOOK_CWD\" \"$gl\" stdin \"$GITLEAKS_HOOK_INPUT_FLAG\" --report-format",
+    "new": "gitleaks_exec \"$GITLEAKS_HOOK_CWD\" \"$gl\" stdin --report-format",
+    "tests": [
+      "tests/gitleaks-allow-scope.sh"
+    ]
+  },
+  {
+    "id": "output-detector-ignore-allow",
+    "rule": "tool output detector: gitleaks stdin is told to ignore the inline allow comment",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "          \"$gl\" stdin \"$GITLEAKS_HOOK_INPUT_FLAG\" --report-format",
+    "new": "          \"$gl\" stdin --report-format",
+    "tests": [
+      "tests/gitleaks-allow-scope.sh"
     ]
   },
   {
@@ -6891,6 +6933,36 @@
     "new": "  return 0\n  audit_note blocked\n",
     "tests": [
       "tests/personal-settings.sh"
+    ]
+  },
+  {
+    "id": "bash-search-words-echo-not-data",
+    "rule": "deny-pattern data words: a quoted literal echo prints is data",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "w[s] ~ /^(grep|egrep|fgrep|rg|echo)$/",
+    "new": "w[s] ~ /^(grep|egrep|fgrep|rg)$/",
+    "tests": [
+      "tests/deny-pattern-data-words.sh"
+    ]
+  },
+  {
+    "id": "bash-search-words-dot-operand",
+    "rule": "deny-pattern data words: a . operand (rg x .) does not end the exemption",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "/^(eval|alias|function|trap|source|export|hash|enable|command|builtin|exec)$/",
+    "new": "/^(eval|alias|function|trap|source|\\.|export|hash|enable|command|builtin|exec)$/",
+    "tests": [
+      "tests/deny-pattern-data-words.sh"
+    ]
+  },
+  {
+    "id": "bash-search-words-echo-any-line",
+    "rule": "deny-pattern data words: echo words are data only when every command on the line is inert",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        ok = w[s] != \"echo\" || lone\n",
+    "new": "        ok = 1\n",
+    "tests": [
+      "tests/deny-pattern-data-words.sh"
     ]
   }
 ]

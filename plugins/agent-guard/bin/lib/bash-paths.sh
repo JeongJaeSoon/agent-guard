@@ -5925,9 +5925,9 @@ bash_strip_program_text() (
 # known tools reduced to what can name a file. The rescan reads every other
 # word as written.
 # Print $1 for the deny patterns with each wholly quoted literal word of a
-# grep, egrep, fgrep, rg or `git grep` command replaced by `''`: a search
-# pattern or a file name that such a command is given runs nothing, so an
-# `env|` inside a regex alternation is not a pipeline. A word qualifies only
+# grep, egrep, fgrep, rg, `git grep` or echo command replaced by `''`: a
+# search pattern, a file name or text that such a command is given runs
+# nothing, so an `env|` inside a regex alternation is not a pipeline. A word qualifies only
 # as one single-quoted part, or one double-quoted part holding no unescaped
 # `$` or backquote; the command name must be the first word of its
 # segment, every command before it inert, and everything its pipeline feeds
@@ -5972,20 +5972,32 @@ bash_neutralize_search_words() {
     { w[NR] = $0 }
     END {
       n = NR; changed = 0
+      # A `.` word is most often a directory operand (`rg x .`). As the dot
+      # command (`. f`, `time . f`, `{ . f; }`) it sits in a segment that
+      # is not inert, and the loop below rewrites nothing past such a segment.
       for (k = 1; k <= n; k++)
-        if (w[k] ~ /^(eval|alias|function|trap|source|\.|export|hash|enable|command|builtin|exec)$/ || w[k] ~ /\(\)/ || w[k] ~ /^PATH=/) exit 1
+        if (w[k] ~ /^(eval|alias|function|trap|source|export|hash|enable|command|builtin|exec)$/ || w[k] ~ /\(\)/ || w[k] ~ /^PATH=/) exit 1
+      # echo prints its words, so they are data only on a line where every
+      # command is inert as written, as the literal-substitution reading
+      # requires: nothing else on it runs, substitutes or writes.
+      lone = 1
+      for (s = 1; s <= n; s = e + 2) {
+        for (e = s; e <= n && !sep(w[e]); e++) ;
+        e--
+        if (e >= s && !inert_segment(s, e)) lone = 0
+      }
       for (s = 1; s <= n; s = e + 2) {
         for (e = s; e <= n && !sep(w[e]); e++) ;
         e--
         if (e < s) continue
-        if (!(w[s] ~ /^(grep|egrep|fgrep|rg)$/ || w[s] == "git" && s < e && w[s + 1] == "grep")) {
+        if (!(w[s] ~ /^(grep|egrep|fgrep|rg|echo)$/ || w[s] == "git" && s < e && w[s + 1] == "grep")) {
           if (!inert_segment(s, e)) break
           continue
         }
         # The output may not reach a file or another process: no word of
         # the segment redirects anything but stderr, and each command down
         # the pipeline is a plain text filter given plain words only.
-        ok = 1
+        ok = w[s] != "echo" || lone
         for (k = s; k <= e; k++) if (w[k] ~ /[<>]/ && !literal(w[k]) && w[k] !~ /^2>(&1|\/dev\/null)$/) ok = 0
         for (j = e + 1; ok && j <= n && w[j] == "|"; j = f) {
           if (j + 1 > n || w[j + 1] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat)$/) { ok = 0; break }
@@ -6685,4 +6697,4 @@ is_noop_wrapper() {
   esac
 }
 
-AG_LIB_VERSION=3.17.5
+AG_LIB_VERSION=3.17.6

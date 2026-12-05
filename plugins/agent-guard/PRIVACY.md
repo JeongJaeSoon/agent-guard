@@ -63,7 +63,11 @@ that stopped the call, never the value, path, or rule text.
 
 The default retention target is 1,000 invocations and seven days. Cleanup runs
 once at invocation start, examines at most 2,000 top-level entries, and only
-removes generated event names. Concurrent runs or externally populated storage
+removes generated event names. It removes in batches: nothing is removed
+until a record is older than seven days or more than 1,000 invocations would
+be kept, and then the records within an hour of seven days and all but the
+newest 900 invocations go together, so most invocations remove nothing.
+Concurrent runs or externally populated storage
 can exceed that target; cleanup remains bounded. No cleanup runs
 on the signal/exit path. Logging is best-effort and never changes a guard decision.
 `agent-guard logs status` reports

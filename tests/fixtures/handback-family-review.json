@@ -15,9 +15,9 @@
   },
   {
     "id": "fam-multiword-passphrase-marker",
-    "expected": "block",
-    "classification": "must-fail",
-    "description": "family review (#587): a long passphrase that holds a short English word",
+    "expected": "pass",
+    "classification": "must-pass",
+    "description": "accepted trade-off (94S-1827 4d): a spaced angle value of long words is a placeholder",
     "text": "API_KEY=<qmnrfqxrqd qmnrfqxrqd in qmnrfqxrqd>"
   },
   {
@@ -50,9 +50,9 @@
   },
   {
     "id": "fam-spaced-angle-interior-value",
-    "expected": "block",
-    "classification": "must-fail",
-    "description": "family review (#587): a value inside a spaced angle placeholder",
+    "expected": "pass",
+    "classification": "must-pass",
+    "description": "accepted trade-off (94S-1827 4d): a hyphenated word inside a spaced angle value is not a value on its own",
     "text": "API_KEY=<qmnrfqxrqd-qmnrfqxrqd in deployment>"
   },
   {

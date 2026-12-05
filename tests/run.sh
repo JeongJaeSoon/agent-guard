@@ -283,6 +283,7 @@ for file in \
   "$ROOT/tests/gitleaks-helper.sh" \
   "$ROOT/tests/gitleaks-helper-routing.sh" \
   "$ROOT/tests/gitleaksignore-scope.sh" \
+  "$ROOT/tests/gitleaks-allow-scope.sh" \
   "$ROOT/scripts/build-gitleaks-helper.sh" \
   "$ROOT/tests/post-tool-failure.sh" \
   "$ROOT/tests/lib-files.sh" \
@@ -3942,6 +3943,8 @@ run_expect 0 "cat/tee here-document bodies leave out no protected read" \
   sh "$ROOT/tests/heredoc-body-text.sh"
 run_expect 0 "a gh --jq value is a jq filter and does not stop a later jq rewrite; real reads stay blocked" \
   sh "$ROOT/tests/gh-jq-option.sh"
+run_expect 0 "a quoted word rg, grep or echo only reads is data for the deny patterns; real variable dumps stay blocked" \
+  sh "$ROOT/tests/deny-pattern-data-words.sh"
 run_expect 0 "a jq in any segment or loop body reads its program as jq text while nothing can change which jq runs; real reads stay blocked" \
   sh "$ROOT/tests/jq-program-segments.sh"
 run_expect 0 "a gh query program in any segment or loop body reads as program text while nothing can change which gh runs; real reads stay blocked" \
@@ -8843,6 +8846,9 @@ run_expect 0 "scan input comes from a private file and a scan killed by a signal
 run_expect 0 "hook input is scanned without a repository's .gitleaksignore, and scans of the repository's own files apply it" \
   env AGENT_GUARD_TEST_REAL_GITLEAKS="$REAL_GITLEAKS" \
   "$REAL_SH" "$ROOT/tests/gitleaksignore-scope.sh"
+run_expect 0 "hook input is scanned without the inline allow comment, and scans of the repository's own files honor it" \
+  env AGENT_GUARD_TEST_REAL_GITLEAKS="$REAL_GITLEAKS" \
+  "$REAL_SH" "$ROOT/tests/gitleaks-allow-scope.sh"
 run_expect 0 "logging off writes no state unless AGENT_GUARD_SCAN_CACHE=on, which caches without an event log (#510)" \
   "$REAL_SH" "$ROOT/tests/log-off-state-cache.sh"
 run_expect 0 "the opt-in warm-helper client gets every scan only when enabled, and a failing client is never clean (#537)" \

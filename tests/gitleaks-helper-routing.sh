@@ -69,7 +69,7 @@ rm -rf "$STATE/gitleaks-clean"
 hook hook-pre-tool "$(pre "echo $secret")" AGENT_GUARD_GITLEAKS_HELPER="$CLIENT"
 expect "on: a secret command gets the same deny as off" 'same_as pre-secret'
 expect "on: the stdin scan passes the probed gitleaks, its version and the private state directory" \
-  'grep -qxF -- "--gitleaks|$GL|--gitleaks-version|8.30.1|--state-dir|$STATE|--|stdin|--redact|--no-banner|--no-color|--log-level|error|--config|$CFG|--exit-code|1|" "$CALLS"'
+  'grep -qxF -- "--gitleaks|$GL|--gitleaks-version|8.30.1|--state-dir|$STATE|--|stdin|--ignore-gitleaks-allow|--redact|--no-banner|--no-color|--log-level|error|--config|$CFG|--exit-code|1|" "$CALLS"'
 rm -rf "$STATE/gitleaks-clean"
 hook hook-pre-tool "$(pre 'ls -la src')" AGENT_GUARD_GITLEAKS_HELPER="$CLIENT"
 expect "on: a clean command gets the same allow as off" 'same_as pre-clean'
@@ -77,7 +77,7 @@ expect "on: a clean command gets the same allow as off" 'same_as pre-clean'
 hook hook-post-tool "$(post "token $secret")" AGENT_GUARD_GITLEAKS_HELPER="$CLIENT"
 expect "on: tool output is masked as off" 'same_as post-secret'
 expect "on: the output detector's report scan goes through the client" \
-  'grep -q -- "|--|stdin|--report-format|json|--report-path|.*|--no-banner|--config|$CFG|$" "$CALLS"'
+  'grep -q -- "|--|stdin|--ignore-gitleaks-allow|--report-format|json|--report-path|.*|--no-banner|--config|$CFG|$" "$CALLS"'
 
 # AGENT_GUARD_GITLEAKS_CONFIG reaches the client as --config, so the helper
 # key and request hash follow the custom file.
@@ -160,7 +160,7 @@ done
 hook hook-post-tool "$(post "token $secret")" AG_X=1
 if [ -n "$this_target" ]; then
   expect "default: the output detector's report scan goes through the installed helper" \
-    'grep -q -- "|--|stdin|--report-format|json|--report-path|" "$CALLS" && same_as post-secret'
+    'grep -q -- "|--|stdin|--ignore-gitleaks-allow|--report-format|json|--report-path|" "$CALLS" && same_as post-secret'
 else
   expect "no helper released here: the output detector's report scan runs gitleaks itself" \
     '[ ! -s "$CALLS" ] && same_as post-secret'
