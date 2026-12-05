@@ -6300,10 +6300,10 @@ $joined_cmd"
     # a command line of its own. Only a command that may hold one pays.
     if [ "$grep_status" -eq 1 ]; then
       case "$dp_base" in
-        *[\'\"]*)
+        *[\'\"\\\`]*|*'$('*|*'<('*)
           case "$dp_base" in
-            *sh[[:space:]]*|*eval[[:space:]]*|*trap[[:space:]]*|*watch[[:space:]]*|*su[[:space:]]*)
-              dp_program=$(bash_shell_program_texts "$dp_base") || producer_signal_mark "$?"
+            *sh|*sh[!A-Za-z0-9_.-]*|*eval*|*trap[[:space:]]*|*watch[[:space:]]*|*su[[:space:]]*|*source*|*'. '*|*xargs*|*python*|*perl*|*ruby*|*node*|*php*|*'$('*|*\`*)
+              dp_program=$(bash_shell_code_texts "$dp_base") || producer_signal_mark "$?"
               if [ "$?" -eq 0 ] && [ -n "$dp_program" ]; then
                 text_pipe "$dp_program" grep -E -q -f "$patterns"
                 grep_status=$?
