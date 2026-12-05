@@ -122,7 +122,9 @@ appends one tab-separated line to `hook-timing.log` in the same directory for
 each call of a hook that blocks when its check cannot run, whatever
 `AGENT_GUARD_LOG_MODE` says: a format number, the end time, the host
 (`claude` or `codex`), the hook subcommand, which path ran,
-the exit status, and the wall time in milliseconds. It holds no command text,
+the exit status, the wall time in milliseconds, and the tool name (such as
+`Read`, or the name of an MCP tool) of a call offered to the native core
+below, `-` for every other call. It holds no command text,
 tool input, prompt, file path, or session identifier. At 1 MiB the file is
 renamed to `hook-timing.log.1`, replacing the previous one, so the two stay
 near 2 MiB. It is written with mode 0600 only under the directory checks above

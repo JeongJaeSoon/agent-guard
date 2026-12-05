@@ -689,8 +689,9 @@ done
 # directory; off (unset or any other value) writes nothing and changes nothing.
 # shellcheck disable=SC2016 # expanded by the fake binary, not here
 timing_body='p=$(cat); printf "got=%s\n" "$p"; sleep "${FAKE_SLEEP:-0}"; exit "${FAKE_STATUS:-0}"'
-# timing_last FILE HOST HOOK PATH STATUS: the last record has these fields, a
-# Unix time and a millisecond count, and nothing else.
+# timing_last FILE HOST HOOK PATH STATUS [TOOL]: the last record is format 2
+# with these fields, a Unix time and a millisecond count, and nothing else.
+# Without TOOL the record names no tool (-).
 # Without a millisecond clock (no date +%N and no perl) the duration is -.
 have_ms=0
 case $(date +%s%N 2>/dev/null) in
@@ -699,10 +700,10 @@ case $(date +%s%N 2>/dev/null) in
 esac
 command -v perl >/dev/null 2>&1 && have_ms=1
 timing_last() {
-  [ -f "$1" ] && awk -F '\t' -v h="$2" -v k="$3" -v p="$4" -v s="$5" -v m="$have_ms" '
-    { n = NF; a = $1; b = $2; c = $3; d = $4; e = $5; f = $6; g = $7 }
-    END { exit !(n == 7 && a == "1" && b ~ /^[0-9]+$/ && c == h && d == k \
-      && e == p && f == s && (g ~ /^[0-9]+$/ || (m == 0 && g == "-"))) }' "$1"
+  [ -f "$1" ] && awk -F '\t' -v h="$2" -v k="$3" -v p="$4" -v s="$5" -v t="${6:--}" -v m="$have_ms" '
+    { n = NF; a = $1; b = $2; c = $3; d = $4; e = $5; f = $6; g = $7; i = $8 }
+    END { exit !(n == 8 && a == "2" && b ~ /^[0-9]+$/ && c == h && d == k \
+      && e == p && f == s && (g ~ /^[0-9]+$/ || (m == 0 && g == "-")) && i == t) }' "$1"
 }
 # timed CMD...: runs a launcher with stdout and stderr in OUT and ERR, and
 # returns its status only once a timing writer it left in the background has
@@ -1026,7 +1027,7 @@ for shell in $shells; do
     "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 0 ] && ! PATH="$NC" command -v perl >/dev/null 2>&1 \
-     && awk -F '\t' 'END { exit !(NR == 1 && NF == 7 && $2 ~ /^[0-9]+$/ && $4 == "hook-pre-tool" && $7 == "-") }' \
+     && awk -F '\t' 'END { exit !(NR == 1 && NF == 8 && $1 == "2" && $2 ~ /^[0-9]+$/ && $4 == "hook-pre-tool" && $7 == "-" && $8 == "-") }' \
        "$S4/agent-guard/hook-timing.log"; then
     ok "$shell: timing without a millisecond clock records the duration as -"
   else
@@ -1079,7 +1080,7 @@ for shell in $shells; do
     done
     wait
   ) | cat >/dev/null
-  records=$(cat "$F" "$F.1" 2>/dev/null | grep -c '^1') || records=0
+  records=$(cat "$F" "$F.1" 2>/dev/null | grep -c '^2') || records=0
   if [ "$records" -eq 20 ] && [ "$(lines_of "$F.1")" -ge 16383 ] && [ ! -e "$G/hook-timing.lock" ]; then
     ok "$shell: timing log keeps every record of hooks that rotate together"
   else
@@ -1132,11 +1133,12 @@ done
 # and anything else (3, a crash, a hang) runs the binary on an unread copy of
 # the same input. Off, nothing changes and no extra command runs.
 # shellcheck disable=SC2016 # expanded by the fake binary, not here
-native_bin='IFS= read -r p || :; printf "got=%s\n" "$p"'
+native_bin='IFS= read -r p || :; if (: <&6) 2>/dev/null; then echo fd6-open; fi; printf "got=%s\n" "$p"'
 # Leading parentheses keep each case pattern balanced inside $(...) for bash 3.2.
 native_core=$(cat <<'EOF'
 #!/bin/sh
 IFS= read -r p || :
+if (: <&6) 2>/dev/null; then echo fd6-open >>"$CORE_LOG"; fi
 printf '%s|%s\n' "$*" "$p" >>"$CORE_LOG"
 case "${CORE_MODE:-defer}" in
   (allow) exit 0 ;;
@@ -1219,10 +1221,59 @@ for shell in $shells; do
   status=$?
   if [ "$status" -eq 0 ] && [ ! -s "$OUT" ] && [ ! -s "$ERR" ] \
       && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] && no_leftover \
-      && timing_last "$S/agent-guard/hook-timing.log" claude hook-pre-tool native 0; then
+      && timing_last "$S/agent-guard/hook-timing.log" claude hook-pre-tool native 0 Read; then
     ok "$shell: a native allow answers without the binary and leaves no input file"
   else
     bad "$shell: a native allow answers without the binary and leaves no input file (status $status)"
+  fi
+
+  # The timing record names the tool of a call offered to the core, whether
+  # the core or the binary answered, from the first 4096 bytes of the input
+  # alone; a name it cannot read whole and plain is -. Neither the core nor
+  # the binary inherits the writer's reader (fd 6): both stand-ins report one.
+  # tool_case EXPECTED MODE PAYLOAD
+  tool_case() {
+    tc_keep=$payload
+    payload=$3
+    native "$2" on claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S"
+    tc_status=$?
+    tc_core=$(cat "$CL" 2>/dev/null)
+    payload=$tc_keep
+    case $2 in
+      allow) tc_path=native; [ ! -s "$OUT" ] || return 1 ;;
+      *) tc_path=shell; [ "$(cat "$OUT")" = "got=$3" ] || return 1 ;;
+    esac
+    [ "$tc_status" -eq 0 ] && [ "$tc_core" = "$NC/3.0.9 claude hook-pre-tool|$3" ] \
+      && timing_last "$S/agent-guard/hook-timing.log" claude hook-pre-tool "$tc_path" 0 "$1"
+  }
+  name64=$(printf '%064d' 0)
+  pad=$(printf '%04070d' 0)
+  tool_ok=yes
+  tool_case Read defer "$payload" || tool_ok="no (deferred call)"
+  tool_case mcp__server-a__tool.b allow '{"tool_name":"mcp__server-a__tool.b","tool_input":{}}' || tool_ok="$tool_ok no (mcp name)"
+  tool_case "$name64" allow "{\"tool_name\":\"$name64\"}" || tool_ok="$tool_ok no (64 bytes)"
+  tool_case Outer defer '{"tool_name":"Outer","tool_input":{"tool_name":"Inner"}}' || tool_ok="$tool_ok no (first name)"
+  tool_case Read allow '{"cwd":"a\"tool_name\":\"Quoted\"","tool_name":"Read"}' || tool_ok="$tool_ok no (escaped lookalike)"
+  tool_case - allow "{\"tool_name\":\"${name64}0\"}" || tool_ok="$tool_ok no (65 bytes)"
+  tool_case - allow '{"tool_name":"two words"}' || tool_ok="$tool_ok no (space)"
+  tool_case - defer '{"tool_name":"tab\tname"}' || tool_ok="$tool_ok no (escape)"
+  tool_case - allow '{"tool_name":""}' || tool_ok="$tool_ok no (empty)"
+  tool_case - allow '{"tool_name": "Read"}' || tool_ok="$tool_ok no (spaced JSON)"
+  tool_case - defer '{"tool_input":{}}' || tool_ok="$tool_ok no (no name)"
+  tool_case - allow "{\"cwd\":\"$pad\",\"tool_name\":\"Read\"}" || tool_ok="$tool_ok no (name cut at 4096 bytes)"
+  tool_case - defer "{\"cwd\":\"$pad$pad\",\"tool_name\":\"Read\"}" || tool_ok="$tool_ok no (name past 4096 bytes)"
+  fd_control=$(printf '{}' | CORE_LOG="$CASE/fd-control.log" "$shell" "$NX/agent-guard-hook" 6</dev/null; cat "$CASE/fd-control.log")
+  bin_control=$(printf '{}' | "$shell" "$NC/3.0.9/bin/agent-guard" 6</dev/null)
+  rm -f "$CASE/fd-control.log"
+  case "$fd_control:$bin_control" in
+    fd6-open*:fd6-open*) ;;
+    *) tool_ok="$tool_ok no (the stand-ins do not report an open fd 6)" ;;
+  esac
+  if [ "$tool_ok" = yes ]; then
+    ok "$shell: the timing record names the tool of a call offered to the core, and only a plain whole name"
+  else
+    bad "$shell: the timing record names the tool of a call offered to the core, and only a plain whole name: $tool_ok"
+    sed 's/^/  record: /' "$S/agent-guard/hook-timing.log" 2>/dev/null
   fi
 
   native block on claude hook-pre-tool

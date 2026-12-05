@@ -1,0 +1,63 @@
+#!/bin/sh
+# native-hook-differential.sh DEVTOOLS SCANNER JQ OUT: with a built native hook
+# core in plugins/agent-guard/libexec, a hook call through the launcher with
+# AGENT_GUARD_NATIVE_HOOKS=on ends as the CLI alone ends it, over the generated
+# corpora, and the core answers only a Read, Write or Edit the CLI allows.
+# DEVTOOLS is agent-guard-devtools, SCANNER the pinned gitleaks and JQ the
+# reference jq, all absolute; results go to the existing directory OUT.
+# native-redaction.yml and release-candidate.yml run it. macOS arm64 only.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+devtools=${1:?agent-guard-devtools required}
+scanner=${2:?gitleaks required}
+jq=${3:?jq required}
+out=${4:?output directory required}
+cd "$ROOT"
+# The corpora are generated; a stale fixture fails here.
+python3 -I native/hook-core/corpus.py tests/fixtures/cli-differential.json \
+  "$out/native-hook-corpus.json" plugins/agent-guard/config/deny-read-paths.txt \
+  "$out/native-hook-control-corpus.json" "$out/native-hook-policy-pack-corpus.json"
+cmp "$out/native-hook-corpus.json" tests/fixtures/native-hook-differential.json
+cmp "$out/native-hook-control-corpus.json" tests/fixtures/native-hook-helper-control.json
+cmp "$out/native-hook-policy-pack-corpus.json" tests/fixtures/native-hook-policy-pack.json
+"$devtools" cli-differential \
+  --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
+  --scanner "$scanner" --entry manifest --candidate-native \
+  --native-allow Read --native-allow Write --native-allow Edit \
+  --corpus tests/fixtures/native-hook-differential.json --out "$out/native-hook-differential.json"
+# The control: a helper stand-in that records its calls outside the
+# helper allowlist must make the comparison fail, on that case alone.
+if "$devtools" cli-differential \
+  --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
+  --scanner "$scanner" --entry manifest --candidate-native \
+  --corpus tests/fixtures/native-hook-helper-control.json --out "$out/native-hook-helper-control.json"; then
+  echo '::error::the helper control found no difference: helper state outside the allowlist is no longer compared'
+  exit 1
+fi
+# It fails for the reason it exists: the core started the helper, deferred,
+# and the same answer reached the host, so only the helper's record
+# mark differs, one file on each side; the rest of the state, the core's
+# call to the helper (the same as the CLI's) and every earlier step match.
+"$jq" -e '.complete == true and .different_cases == ["helper-unlisted-finding"]
+  and (.cases[0].steps | .[:-1] | all(.equal)) and (.cases[0].steps[-1] | .native[1] == ["helper", "defer scan-finding"] and .status[0] == .status[1]
+    and .stdout.equal and .stderr.equal and (.state.equal | not) and .state.helper_excused
+    and .state.differing == {"baseline": {"state-file": 1}, "candidate": {"state-file": 1}, "in_helper_directory": true}
+    and .calls.equal)' \
+  "$out/native-hook-helper-control.json"
+# Policy packs: through a copy of the plugin whose launcher offers the
+# core every call, the core itself must leave each call to the CLI
+# while a pack may be installed (the launcher's own check is the
+# other defense).
+cp -R plugins/agent-guard "$out/pack-plugin"
+sed 's/^  on:claude:hook-pre-tool) policy_packs_present || native_run ;;$/  on:claude:hook-pre-tool) native_run ;;/' \
+  plugins/agent-guard/hooks/launch.sh >"$out/pack-plugin/hooks/launch.sh"
+if cmp -s plugins/agent-guard/hooks/launch.sh "$out/pack-plugin/hooks/launch.sh"; then
+  echo '::error::the launcher no longer has the pack check this step removes'
+  exit 1
+fi
+"$devtools" cli-differential \
+  --baseline plugins/agent-guard/bin/agent-guard --candidate "$out/pack-plugin/bin/agent-guard" \
+  --scanner "$scanner" --entry manifest --candidate-native \
+  --native-allow Read --native-allow Write --native-allow Edit \
+  --corpus tests/fixtures/native-hook-policy-pack.json --out "$out/native-hook-policy-pack.json"
+sh tests/native-hook-pin.sh "$ROOT/plugins/agent-guard"

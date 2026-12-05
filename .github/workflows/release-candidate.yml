@@ -1,0 +1,154 @@
+name: release candidate
+# A candidate exists to measure the experimental native hook core
+# (AGENT_GUARD_NATIVE_HOOKS=on) from a real marketplace install before any
+# release ships it. It must not reach a user who did not ask for it:
+# - the tag vX.Y.Z-rc.N is on a commit beside main, so main, its marketplace
+#   catalog and every release tag stay as they are; release.yml and
+#   performance.yml read only X.Y.Z tags reachable from main;
+# - the GitHub release is a prerelease and never the latest one, which is what
+#   bootstrap.sh and "agent-guard update" follow;
+# - it has no archive, installer or formula, and the Homebrew tap is not
+#   touched.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "X.Y.Z the candidate is for; must be after the latest release"
+        required: true
+        type: string
+      candidate:
+        description: "N of the tag vX.Y.Z-rc.N"
+        required: true
+        default: "1"
+        type: string
+      dry_run:
+        description: "Build and check the candidate without pushing the tag or the prerelease"
+        required: false
+        default: false
+        type: boolean
+permissions:
+  contents: read
+# Its own group: a waiting candidate must never replace a waiting release run.
+concurrency:
+  group: release-candidate
+  cancel-in-progress: false
+jobs:
+  candidate:
+    name: Release candidate (aarch64-apple-darwin)
+    # The core is built and executed where it runs: only macOS arm64 has one.
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      # Free-form inputs reach the scripts through the environment, never
+      # interpolated into a script body.
+      RELEASE_VERSION: ${{ inputs.version }}
+      CANDIDATE: ${{ inputs.candidate }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Require current main and a new candidate of an unreleased version
+        env:
+          DISPATCH_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          git fetch origin main --tags
+          if [ "$DRY_RUN" != true ]; then
+            [ "$DISPATCH_REF" = refs/heads/main ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || {
+              echo 'A candidate is cut from current main; a branch dispatch is allowed only for a dry run' >&2
+              exit 1
+            }
+          fi
+          strict='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          printf '%s\n' "$RELEASE_VERSION" | grep -Eq "$strict" || {
+            echo "version must be canonical X.Y.Z without leading zeros (got: $RELEASE_VERSION)" >&2
+            exit 1
+          }
+          printf '%s\n' "$CANDIDATE" | grep -Eq '^[1-9][0-9]*$' || {
+            echo "candidate must be a positive integer (got: $CANDIDATE)" >&2
+            exit 1
+          }
+          latest=$(git tag --list 'v*' | sed 's/^v//' | grep -E "$strict" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
+          newest=$(printf '%s\n%s\n' "$latest" "$RELEASE_VERSION" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
+          [ "$RELEASE_VERSION" != "$latest" ] && [ "$newest" = "$RELEASE_VERSION" ] || {
+            echo "A candidate is for a version after the latest release v$latest (got: $RELEASE_VERSION)" >&2
+            exit 1
+          }
+          tag="v$RELEASE_VERSION-rc.$CANDIDATE"
+          if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists; a candidate is never replaced, use the next number" >&2
+            exit 1
+          fi
+      - name: Install the pinned compiler, scanner and jq
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --target aarch64-apple-darwin
+          sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/native-bin"
+          echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
+      - name: Prepare the candidate tree and build its native hook core
+        run: |
+          set -euo pipefail
+          sh scripts/prepare-release-candidate.sh "$RELEASE_VERSION" "$CANDIDATE"
+          [ "$(plugins/agent-guard/bin/agent-guard version)" = "agent-guard $RELEASE_VERSION" ]
+          # Exit 3 here: bin/agent-guard or bin/lib changed since the core was
+          # reviewed against them, and a candidate without a core has no use.
+          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec
+      - name: The candidate ends every corpus call as its CLI alone does
+        run: |
+          set -euo pipefail
+          cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
+          mkdir "$RUNNER_TEMP/evidence"
+          sh tests/native-hook-differential.sh "$PWD/native/devtools/target/release/agent-guard-devtools" \
+            "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence"
+          rm -rf "$RUNNER_TEMP/evidence/pack-plugin"
+          cp plugins/agent-guard/libexec/agent-guard-hook plugins/agent-guard/libexec/agent-guard-hook.sha256 \
+            "$RUNNER_TEMP/evidence/"
+      - name: Tag the candidate beside main and publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$RELEASE_VERSION-rc.$CANDIDATE"
+          base=$(git rev-parse HEAD)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u
+          # libexec is ignored so that no branch holds a binary; this commit is
+          # reachable from its tag alone.
+          git add -f plugins/agent-guard/libexec/agent-guard-hook plugins/agent-guard/libexec/agent-guard-hook.sha256
+          git commit -m "chore(release): $tag"
+          git tag "$tag"
+          {
+            printf 'Candidate %s: commit %s beside main at %s\n\n' "$tag" "$(git rev-parse HEAD)" "$base"
+            git diff --stat "$base" HEAD | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$DRY_RUN" = true ]; then
+            echo 'Dry run built and checked the candidate; the tag and the prerelease are skipped'
+            exit 0
+          fi
+          notes="$RUNNER_TEMP/candidate-notes.md"
+          {
+            printf 'Release candidate for measuring the experimental native hook core (AGENT_GUARD_NATIVE_HOOKS=on, macOS arm64) from a marketplace install. '
+            printf 'It is not a release: Homebrew, agent-guard update and the default marketplace catalog do not offer it.\n\n'
+            printf -- '- Built from main at %s; the tag is a commit beside main.\n' "$base"
+            printf -- '- The CLI reports %s and the plugin version is %s-rc.%s.\n' "$RELEASE_VERSION" "$RELEASE_VERSION" "$CANDIDATE"
+            printf -- '- libexec/agent-guard-hook in the plugin is the attached core; native-hook-differential.json is its comparison with the CLI alone.\n'
+            printf -- '- setup --install-gitleaks-helper downloads from v%s, which is not published; an installed helper keeps working.\n\n' "$RELEASE_VERSION"
+            printf 'Claude Code:\n\n'
+            printf '    claude plugin marketplace remove agent-guard\n'
+            printf '    claude plugin marketplace add JeongJaeSoon/agent-guard@%s\n' "$tag"
+            printf '    claude plugin install agent-guard@agent-guard\n'
+          } > "$notes"
+          # The tag alone is pushed: no branch, and no moving major tag.
+          git push origin "refs/tags/$tag"
+          gh release create "$tag" --verify-tag --prerelease --latest=false \
+            --title "Agent Guard $tag" --notes-file "$notes" \
+            "$RUNNER_TEMP/evidence/agent-guard-hook" "$RUNNER_TEMP/evidence/agent-guard-hook.sha256" \
+            "$RUNNER_TEMP/evidence/native-hook-differential.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/evidence/

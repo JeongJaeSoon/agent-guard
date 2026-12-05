@@ -14,5 +14,6 @@
 /agent-guard-*.tar.gz.sha256
 /agent-guard.rb
 
-# Qualified binaries are attached to releases, never source commits.
+# Qualified binaries are attached to releases, never committed to a branch.
+# Only a release candidate tag carries the hook core (release-candidate.yml).
 /plugins/agent-guard/libexec/
