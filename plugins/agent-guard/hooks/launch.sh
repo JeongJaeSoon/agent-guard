@@ -47,11 +47,15 @@
 # AGENT_GUARD_HOOK_TIMING=on appends one tab-separated record to
 # hook-timing.log in the agent-guard state directory for each call of a hook
 # that blocks when its check cannot run (this shell stays to see it end); a
-# hook handed over with exec is not timed. The record is format 1, end time
-# in Unix seconds, host, hook subcommand, the path that ran (shell, or none
-# when no binary ran), the exit status the host sees, and wall milliseconds
-# from the policy decision below.
-# Nothing from the payload, the command line or the plugin root is written.
+# hook handed over with exec is not timed. The record is format 2: end time
+# in Unix seconds, host, hook subcommand, the path that ran (shell, native, or
+# none when no binary ran), the exit status the host sees, wall milliseconds
+# from the policy decision below, and the tool name. Format 1 had no tool
+# name. This shell reads the input only for the native core
+# (AGENT_GUARD_NATIVE_HOOKS=on), so the tool is named only for a call offered
+# to that core, and is - for every other call.
+# Nothing else from the payload, and nothing from the command line or the
+# plugin root, is written.
 # The file rotates to hook-timing.log.1 at 1 MiB. A background writer appends
 # the record, so the exit never waits for it; writing is best effort and never
 # changes the exit status. Any other value turns it off.
@@ -65,6 +69,7 @@ now_ms() {
 }
 timing=0
 t0=
+ti=
 case "${AGENT_GUARD_HOOK_TIMING:-}" in
   on) timing=1 ;;
 esac
@@ -82,6 +87,9 @@ timing_write() {
   t1=$(now_ms)
   tp=$1
   ts=$2
+  tt=
+  [ -z "$ti" ] || tt=$(timing_tool)
+  [ -n "$tt" ] || tt=-
   # Both samples come from the real-time clock (sh has no monotonic one); a
   # clock stepped back during the call leaves the duration unknown.
   tw=-
@@ -165,8 +173,28 @@ timing_write() {
       fi
     fi
     [ "$tz" -lt 2097152 ] || exit 0
-    printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$host" "$sub" "$tp" "$ts" "$tw" >>hook-timing.log
+    printf '2\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$host" "$sub" "$tp" "$ts" "$tw" "$tt" >>hook-timing.log
   ) 2>/dev/null || :
+}
+# timing_tool: prints the tool the saved input names, which native_run left
+# open on fd 6: the first "tool_name" in its first 4096 bytes, when the whole
+# value is there and is a plain name of at most 64 bytes, as in the compact
+# JSON the host writes. Prints nothing otherwise. The writer calls it in a
+# command substitution, so the locale is set there alone.
+timing_tool() {
+  LC_ALL=C
+  export LC_ALL
+  th=$(dd bs=4096 count=1 <&6 2>/dev/null) || return 0
+  case "$th" in
+    *\"tool_name\":\"*\"*) ;;
+    *) return 0 ;;
+  esac
+  th=${th#*\"tool_name\":\"}
+  th=${th%%\"*}
+  case "$th" in
+    ""|*[!A-Za-z0-9_.-]*) return 0 ;;
+  esac
+  [ "${#th}" -gt 64 ] || printf %s "$th"
 }
 # timing_ready (inside the state directory, under the lock): hook-timing.log
 # is a private file; sets tz to its size. A missing one is created with an
@@ -501,6 +529,9 @@ native_run() {
     timing_log native 2
     exit 2
   fi
+  # A third reader, for the timing writer alone: every command this shell
+  # starts closes it.
+  if [ "$timing" -eq 1 ] && { command exec 6<"$nd/input"; } 2>/dev/null; then ti=1; fi
   rm -f -d "$nd/input" "$nd" 2>/dev/null
   if [ -e "$nd/input" ] || [ -L "$nd/input" ]; then
     # The input stays on disk: no native answer, and the user is told.
@@ -508,10 +539,10 @@ native_run() {
     echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and unset AGENT_GUARD_NATIVE_HOOKS if this repeats" >&2
     return 0
   fi
-  "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- &
+  "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- 6<&- &
   child=$!
   # KILL: a core that inherited an ignored TERM still stops at the deadline.
-  (sleep 3 && kill -KILL "$child") >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- &
+  (sleep 3 && kill -KILL "$child") >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- 6<&- &
   nw=$!
   [ -z "$got" ] || kill -KILL "$child" 2>/dev/null
   # The shell's report of a core that died by a signal is not for the host.
@@ -533,7 +564,7 @@ native_run() {
 case "${AGENT_GUARD_NATIVE_HOOKS:-}:$host:$sub" in
   on:claude:hook-pre-tool) policy_packs_present || native_run ;;
 esac
-"$x" "$sub" <&3 3<&- &
+"$x" "$sub" <&3 3<&- 6<&- &
 child=$!
 exec 3<&-
 [ -z "$got" ] || kill -TERM "$child" 2>/dev/null

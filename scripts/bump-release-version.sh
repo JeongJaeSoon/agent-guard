@@ -11,6 +11,14 @@ case $v in
 esac
 [ -n "$v" ] || { echo "release version must be X.Y.Z (got: $1)" >&2; exit 2; }
 CDPATH= cd -- "$(dirname -- "$0")/.."
+# The native hook core's pin (scripts/build-hook-core.sh) names bin/agent-guard
+# and bin/lib byte for byte. A pin that names them now is written again after
+# the version lines change, so the core stays reviewed against the same CLI;
+# one that does not is left for the review it is waiting for.
+pin=native/hook-core/reviewed-cli.sha256
+cli_sums() { shasum -a 256 plugins/agent-guard/bin/agent-guard plugins/agent-guard/bin/lib/*; }
+pinned=
+if [ -f "$pin" ] && [ "$(cat "$pin")" = "$(cli_sums)" ]; then pinned=1; fi
 new=
 trap 'rm -f "$new"' EXIT
 # rewrite FILE COMMAND...: replace FILE with what COMMAND prints for it, by a
@@ -52,3 +60,4 @@ rewrite plugins/agent-guard/bin/agent-guard sed -E "s|^VERSION=[0-9]+\.[0-9]+\.[
 for f in plugins/agent-guard/bin/lib/*.sh; do
   rewrite "$f" sed -E "s|^AG_LIB_VERSION=[0-9]+\.[0-9]+\.[0-9]+$|AG_LIB_VERSION=${v}|"
 done
+[ -z "$pinned" ] || rewrite "$pin" cli_sums

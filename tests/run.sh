@@ -410,6 +410,7 @@ else
 fi
 
 run_expect 0 "release flow verifies exact trees, check failures and performance causes" sh "$ROOT/tests/release-flow.sh"
+run_expect 0 "a release candidate changes version lines alone and publishes only an rc tag and a prerelease" sh "$ROOT/tests/release-candidate.sh"
 run_expect 0 "packaged measurement exposes distinct Docker build failures" sh "$ROOT/tests/performance-errors.sh"
 
 if grep -Fq 'types: [closed]' "$ROOT/.github/workflows/release.yml" \
