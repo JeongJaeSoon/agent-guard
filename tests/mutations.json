@@ -6877,5 +6877,85 @@
     "tests": [
       "tests/deny-pattern-data-words.sh"
     ]
+  },
+  {
+    "id": "bash-empty-call-args",
+    "rule": "bash_strip_empty_calls: only empty parentheses are a call",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "(\\.[A-Za-z_][A-Za-z0-9_]*)+\\(\\)/)) {",
+    "new": "(\\.[A-Za-z_][A-Za-z0-9_]*)+\\(/)) {",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-name-exists",
+    "rule": "bash_strip_empty_calls: a call named as an existing path stays",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "kept = hold || (name in keep) || (RSTART",
+    "new": "kept = hold || (RSTART",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-word-exists",
+    "rule": "bash_strip_empty_calls: a quoted part naming an existing path stays",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      hold = t in keep\n",
+    "new": "      hold = 0\n",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-path-before",
+    "rule": "bash_strip_empty_calls: a name glued to a path or name character is no call",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": " || (RSTART > 1 && substr(t, RSTART - 1, 1) ~ /[A-Za-z0-9_$.\\/~-]/)",
+    "new": "",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-rebase-dir",
+    "rule": "bash_strip_empty_calls: names are checked where the command changes directory",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    for ec_dir in . ${ec_rebase:+\"$ec_rebase\"}; do\n",
+    "new": "    for ec_dir in .; do\n",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-rebase-unknown",
+    "rule": "bash_strip_empty_calls: an unknown directory change keeps the text",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    ec_rebase=$(bash_command_rebase_target \"$1\") || { printf '%s' \"$1\"; exit 0; }\n",
+    "new": "    ec_rebase=$(bash_command_rebase_target \"$1\") || :\n",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-quoted-only",
+    "rule": "bash_strip_empty_calls: unquoted text keeps its calls",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (c != \"\\047\" && c != \"\\\"\") { out = out c; continue }\n",
+    "new": "        if (c != \"\\047\" && c != \"\\\"\") { out = out calls(substr(s, i)); break }\n",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-wired",
+    "rule": "bash_matches_deny_path: the second reading drops empty calls",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "  tfx_calls=$(bash_strip_empty_calls \"$tfx_text\") && [ -n \"$tfx_calls\" ] && tfx_text=$tfx_calls\n",
+    "new": "",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
   }
 ]
