@@ -353,8 +353,11 @@ fn read_env() -> Step<Env> {
             let ok = match name {
                 b"HOOK_HOST" => v == b"claude",
                 // Read by the launcher, the gitleaks helper client, or only by
-                // commands other than this hook.
+                // commands other than this hook. The shell integration exports
+                // SHELL_INIT_VERSION into every hook of a session started from
+                // such a shell, and SessionStart alone reads it.
                 b"NATIVE_HOOKS"
+                | b"SHELL_INIT_VERSION"
                 | b"HOOK_TIMING"
                 | b"NATIVE_TRACE"
                 | b"RELEASE_CHECK"
