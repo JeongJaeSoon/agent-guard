@@ -645,8 +645,9 @@ forms included, is refused when:
   container ID, so the stack it reaches cannot be read from the command
   (`reason=bash_container_unresolved_target`).
 
-A quoted word that `grep`, `rg` or `git grep` only reads is not a command, so
-searching for such text stays possible.
+A quoted word that `grep`, `rg` or `git grep` only reads, or that `echo` only
+prints, is not a command, so searching for or printing such text stays
+possible.
 
 ```text
 # $HOME/.config/agent-guard/protected-containers.txt
