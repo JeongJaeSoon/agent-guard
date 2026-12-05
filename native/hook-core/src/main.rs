@@ -95,6 +95,8 @@ const LOCKFILES: [&str; 5] = [
     "Cargo.lock",
     "uv.lock",
 ];
+// GITLEAKS_HOOK_INPUT_FLAG: every scan here is of hook input.
+const GITLEAKS_HOOK_INPUT_FLAG: &str = "--ignore-gitleaks-allow";
 const GITLEAKS_SCAN_FLAGS: [&str; 5] = [
     "--redact",
     "--no-banner",
@@ -783,6 +785,7 @@ fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]
     }
     command
         .arg("stdin")
+        .arg(GITLEAKS_HOOK_INPUT_FLAG)
         .args(GITLEAKS_SCAN_FLAGS)
         .arg("--config")
         .arg(root.join("config/gitleaks.toml"))
@@ -1967,7 +1970,7 @@ echo x86_64
         // The scanner reads its input, from the run directory, with the CLI's
         // arguments.
         let expected = format!(
-            "stdin --redact --no-banner --no-color --log-level error --config {}/config/gitleaks.toml --exit-code 1",
+            "stdin --ignore-gitleaks-allow --redact --no-banner --no-color --log-level error --config {}/config/gitleaks.toml --exit-code 1",
             root.display()
         );
         let check = format!(

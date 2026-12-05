@@ -2204,7 +2204,12 @@ GITLEAKS_PROBE_CACHE_EXPIRED_VERSION=
 # gitleaks behind one file changes
 # the probed version within that window. AGENT_GUARD_SCAN_CACHE=off opts out.
 GITLEAKS_SCAN_FLAGS='--redact --no-banner --no-color --log-level error'
-GITLEAKS_STDIN_SCAN_FLAGS="stdin $GITLEAKS_SCAN_FLAGS --config CONFIG --exit-code 1"
+# Hook input is text the agent chose, so an inline allow comment in it is not
+# the reviewed exception it is in a repository's own files: every scan of hook
+# input passes this flag, and scans of the repository's content do not, as
+# only they apply its .gitleaksignore.
+GITLEAKS_HOOK_INPUT_FLAG=--ignore-gitleaks-allow
+GITLEAKS_STDIN_SCAN_FLAGS="stdin $GITLEAKS_HOOK_INPUT_FLAG $GITLEAKS_SCAN_FLAGS --config CONFIG --exit-code 1"
 GITLEAKS_CLEAN_CACHE_MAX_ENTRIES=256
 GITLEAKS_CLEAN_CACHE_FORMAT=1
 # Bump when gitleaks_clean_cache_config_cacheable changes, so a config-<hash>

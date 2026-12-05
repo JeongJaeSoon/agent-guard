@@ -64,7 +64,7 @@ type scanArgs struct {
 	config, logLevel, reportFormat, reportPath string
 	exitCode                                   int
 	redact                                     uint
-	noColor                                    bool
+	noColor, ignoreAllow                       bool
 }
 
 func main() {
@@ -104,7 +104,8 @@ func parseOptions(argv []string) (options, error) {
 	return o, errors.New("missing --")
 }
 
-// parseScanArgs accepts the two shapes the CLI sends and nothing else:
+// parseScanArgs accepts the two shapes the CLI sends, each with or without
+// --ignore-gitleaks-allow, and nothing else:
 //
 //	stdin --redact --no-banner --no-color --log-level error --config C --exit-code 1
 //	stdin --report-format json --report-path P --no-banner --config C
@@ -143,6 +144,11 @@ func parseScanArgs(args []string) (scanArgs, bool) {
 				}
 				a.redact = uint(n)
 			}
+		case "--ignore-gitleaks-allow":
+			if hasValue {
+				return a, false
+			}
+			a.ignoreAllow = true
 		case "--no-banner", "--no-color":
 			if hasValue {
 				return a, false
@@ -326,6 +332,7 @@ func run(opts options) int {
 		TimeOffset:   offset,
 		LogLevel:     scan.logLevel,
 		ReportFormat: scan.reportFormat,
+		IgnoreAllow:  scan.ignoreAllow,
 	}
 	if err := wire.WriteRequest(uconn, req, c.data); err != nil {
 		return c.real("send")

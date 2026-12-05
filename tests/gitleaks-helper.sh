@@ -69,20 +69,23 @@ printf 'curl -H "Authorization: Bearer %s" https://api.example.test\n' "$(fill 4
 printf 'ls -la src\n' >"$IN/clean-command"
 printf 'The quick brown fox jumps over the lazy dog.\n' >"$IN/clean-prose"
 : >"$IN/empty"
+awk '{ print $0 " # gitleaks" ":allow" }' "$IN/github-pat" >"$IN/github-pat-allowed"
 awk 'BEGIN { for (i = 0; i < 9000; i++) printf "line %d of a large clean log\n", i }' >"$IN/large-clean"
 { cat "$IN/large-clean"; cat "$IN/github-pat"; } >"$IN/large-secret"
 printf '%s\n' "$(fill 60 'cGFzc3dvcmQ9czNjcjN0LXZhbHVlLWZvci10ZXN0')" >"$IN/base64-blob"
 printf 'token=%s\n' "$(printf '%s' "gh""p_$(fill 36 Q1w2E3r4T5y6U7i8O9p0)" | base64 | tr -d '\n')" >"$IN/encoded-pat"
 
 ARGS_A="stdin --redact --no-banner --no-color --log-level error --config $CFG --exit-code 1"
-# Run one gitleaks invocation shape: $1 runner (real|client), $2 shape (A|B),
-# $3 input file, $4 output prefix. Writes .status, .out, .err and, for B, .report.
+# Run one gitleaks invocation shape: $1 runner (real|client), $2 shape (A|B,
+# and C|D: the same for hook input, with --ignore-gitleaks-allow), $3 input
+# file, $4 output prefix. Writes .status, .out, .err and, for B and D, .report.
 run_shape() {
-  if [ "$2" = A ]; then
-    set -- "$1" "$2" "$3" "$4" $ARGS_A
-  else
-    set -- "$1" "$2" "$3" "$4" stdin --report-format json --report-path "$4.report" --no-banner --config "$CFG"
-  fi
+  case "$2" in
+    A) set -- "$1" "$2" "$3" "$4" $ARGS_A ;;
+    C) set -- "$1" "$2" "$3" "$4" $ARGS_A --ignore-gitleaks-allow ;;
+    B) set -- "$1" "$2" "$3" "$4" stdin --report-format json --report-path "$4.report" --no-banner --config "$CFG" ;;
+    D) set -- "$1" "$2" "$3" "$4" stdin --ignore-gitleaks-allow --report-format json --report-path "$4.report" --no-banner --config "$CFG" ;;
+  esac
   runner=$1 input=$3 prefix=$4
   shift 4
   if [ "$runner" = real ]; then
@@ -101,7 +104,7 @@ same_as_real() { # $1 shape, $2 input -> 0 when the client answered exactly as t
   run_shape real "$1" "$2" "$CASE/r"
   run_shape client "$1" "$2" "$CASE/c"
   cmp -s "$CASE/r.status" "$CASE/c.status" && cmp -s "$CASE/r.out" "$CASE/c.out" || return 1
-  if [ "$1" = A ]; then
+  if [ "$1" = A ] || [ "$1" = C ]; then
     cmp -s "$CASE/r.err" "$CASE/c.err"
   else
     [ "$(normal_log "$CASE/r.err")" = "$(normal_log "$CASE/c.err")" ] \
@@ -151,7 +154,7 @@ expect "a helper report fills the CLI's own file: same file, mode kept, finding 
 # --- differential against the official gitleaks ------------------------------
 mismatch=
 for input in "$IN"/*; do
-  for shape in A B; do
+  for shape in A B C D; do
     : >"$TRACE"
     if ! same_as_real "$shape" "$input" || [ "$(cat "$TRACE")" != helper ]; then
       mismatch="$mismatch $(basename "$input")/$shape($(tr '\n' ' ' <"$TRACE"))"
@@ -159,6 +162,13 @@ for input in "$IN"/*; do
   done
 done
 check "helper answers equal the official gitleaks for every synthetic input${mismatch:+ (differ:$mismatch)}" [ -z "$mismatch" ]
+: >"$TRACE"
+run_shape client A "$IN/github-pat-allowed" "$CASE/c"
+allowed=$(cat "$CASE/c.status")
+run_shape client C "$IN/github-pat-allowed" "$CASE/c"
+allowed="$allowed $(cat "$CASE/c.status")"
+expect "the helper honors the inline allow comment, and not with --ignore-gitleaks-allow ($allowed)" \
+  '[ "$allowed" = "0 1" ] && [ "$(sort -u "$TRACE")" = helper ]'
 for f in "$IN/large-clean" "$IN/large-secret"; do
   : >"$TRACE"
   run_shape client A "$f" "$CASE/c"
