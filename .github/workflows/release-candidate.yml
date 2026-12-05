@@ -56,11 +56,10 @@ jobs:
         run: |
           set -euo pipefail
           git fetch origin main --tags
-          if [ "$DRY_RUN" != true ]; then
-            [ "$DISPATCH_REF" = refs/heads/main ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || {
-              echo 'A candidate is cut from current main; a branch dispatch is allowed only for a dry run' >&2
-              exit 1
-            }
+          if [ "$DRY_RUN" != true ] \
+              && ! { [ "$DISPATCH_REF" = refs/heads/main ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; }; then
+            echo 'A candidate is cut from current main; a branch dispatch is allowed only for a dry run' >&2
+            exit 1
           fi
           strict='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           printf '%s\n' "$RELEASE_VERSION" | grep -Eq "$strict" || {
@@ -73,10 +72,10 @@ jobs:
           }
           latest=$(git tag --list 'v*' | sed 's/^v//' | grep -E "$strict" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
           newest=$(printf '%s\n%s\n' "$latest" "$RELEASE_VERSION" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
-          [ "$RELEASE_VERSION" != "$latest" ] && [ "$newest" = "$RELEASE_VERSION" ] || {
+          if [ "$RELEASE_VERSION" = "$latest" ] || [ "$newest" != "$RELEASE_VERSION" ]; then
             echo "A candidate is for a version after the latest release v$latest (got: $RELEASE_VERSION)" >&2
             exit 1
-          }
+          fi
           tag="v$RELEASE_VERSION-rc.$CANDIDATE"
           if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
             echo "$tag already exists; a candidate is never replaced, use the next number" >&2

@@ -1248,31 +1248,31 @@ for shell in $shells; do
   }
   name64=$(printf '%064d' 0)
   pad=$(printf '%04070d' 0)
-  tool_ok=yes
-  tool_case Read defer "$payload" || tool_ok="no (deferred call)"
-  tool_case mcp__server-a__tool.b allow '{"tool_name":"mcp__server-a__tool.b","tool_input":{}}' || tool_ok="$tool_ok no (mcp name)"
-  tool_case "$name64" allow "{\"tool_name\":\"$name64\"}" || tool_ok="$tool_ok no (64 bytes)"
-  tool_case Outer defer '{"tool_name":"Outer","tool_input":{"tool_name":"Inner"}}' || tool_ok="$tool_ok no (first name)"
-  tool_case Read allow '{"cwd":"a\"tool_name\":\"Quoted\"","tool_name":"Read"}' || tool_ok="$tool_ok no (escaped lookalike)"
-  tool_case - allow "{\"tool_name\":\"${name64}0\"}" || tool_ok="$tool_ok no (65 bytes)"
-  tool_case - allow '{"tool_name":"two words"}' || tool_ok="$tool_ok no (space)"
-  tool_case - defer '{"tool_name":"tab\tname"}' || tool_ok="$tool_ok no (escape)"
-  tool_case - allow '{"tool_name":""}' || tool_ok="$tool_ok no (empty)"
-  tool_case - allow '{"tool_name": "Read"}' || tool_ok="$tool_ok no (spaced JSON)"
-  tool_case - defer '{"tool_input":{}}' || tool_ok="$tool_ok no (no name)"
-  tool_case - allow "{\"cwd\":\"$pad\",\"tool_name\":\"Read\"}" || tool_ok="$tool_ok no (name cut at 4096 bytes)"
-  tool_case - defer "{\"cwd\":\"$pad$pad\",\"tool_name\":\"Read\"}" || tool_ok="$tool_ok no (name past 4096 bytes)"
+  tool_bad=
+  tool_case Read defer "$payload" || tool_bad=" (deferred call)"
+  tool_case mcp__server-a__tool.b allow '{"tool_name":"mcp__server-a__tool.b","tool_input":{}}' || tool_bad="$tool_bad (mcp name)"
+  tool_case "$name64" allow "{\"tool_name\":\"$name64\"}" || tool_bad="$tool_bad (64 bytes)"
+  tool_case Outer defer '{"tool_name":"Outer","tool_input":{"tool_name":"Inner"}}' || tool_bad="$tool_bad (first name)"
+  tool_case Read allow '{"cwd":"a\"tool_name\":\"Quoted\"","tool_name":"Read"}' || tool_bad="$tool_bad (escaped lookalike)"
+  tool_case - allow "{\"tool_name\":\"${name64}0\"}" || tool_bad="$tool_bad (65 bytes)"
+  tool_case - allow '{"tool_name":"two words"}' || tool_bad="$tool_bad (space)"
+  tool_case - defer '{"tool_name":"tab\tname"}' || tool_bad="$tool_bad (escape)"
+  tool_case - allow '{"tool_name":""}' || tool_bad="$tool_bad (empty)"
+  tool_case - allow '{"tool_name": "Read"}' || tool_bad="$tool_bad (spaced JSON)"
+  tool_case - defer '{"tool_input":{}}' || tool_bad="$tool_bad (no name)"
+  tool_case - allow "{\"cwd\":\"$pad\",\"tool_name\":\"Read\"}" || tool_bad="$tool_bad (name cut at 4096 bytes)"
+  tool_case - defer "{\"cwd\":\"$pad$pad\",\"tool_name\":\"Read\"}" || tool_bad="$tool_bad (name past 4096 bytes)"
   fd_control=$(printf '{}' | CORE_LOG="$CASE/fd-control.log" "$shell" "$NX/agent-guard-hook" 6</dev/null; cat "$CASE/fd-control.log")
   bin_control=$(printf '{}' | "$shell" "$NC/3.0.9/bin/agent-guard" 6</dev/null)
   rm -f "$CASE/fd-control.log"
   case "$fd_control:$bin_control" in
     fd6-open*:fd6-open*) ;;
-    *) tool_ok="$tool_ok no (the stand-ins do not report an open fd 6)" ;;
+    *) tool_bad="$tool_bad (the stand-ins do not report an open fd 6)" ;;
   esac
-  if [ "$tool_ok" = yes ]; then
+  if [ -z "$tool_bad" ]; then
     ok "$shell: the timing record names the tool of a call offered to the core, and only a plain whole name"
   else
-    bad "$shell: the timing record names the tool of a call offered to the core, and only a plain whole name: $tool_ok"
+    bad "$shell: the timing record names the tool of a call offered to the core, and only a plain whole name:$tool_bad"
     sed 's/^/  record: /' "$S/agent-guard/hook-timing.log" 2>/dev/null
   fi
 
