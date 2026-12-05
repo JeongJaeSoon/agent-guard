@@ -25,7 +25,7 @@ import struct
 import sys
 import time
 
-MAGIC = b"AGGL\x01"
+MAGIC = b"AGGL\x02"
 
 
 def frame(header, *blobs):
