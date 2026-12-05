@@ -6368,7 +6368,8 @@ bash_read_operand_heredoc_view() {
 # file through that text: bash rejects the parentheses, and zsh, where a
 # parenthesized suffix of a word can be a glob qualifier, rejects an empty
 # one. A call with arguments may be such a qualifier (`x.pem(N)` names x.pem in
-# zsh) and stays, and so does unquoted text. A call stays too when its name,
+# zsh) and stays, and so does unquoted text and a call on an environment
+# object. A call stays too when its name,
 # or the whole quoted part, names an existing path where the command reads
 # relative names from, so a program that rewrites the text into a name finds
 # no protected file the scan did not see.
@@ -6387,7 +6388,10 @@ bash_strip_empty_calls() (
       while (match(t, /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+\(\)/)) {
         name = substr(t, RSTART, RLENGTH - 2)
         if (mode == "names") print name
-        kept = hold || (name in keep) || (RSTART > 1 && substr(t, RSTART - 1, 1) ~ /[A-Za-z0-9_$.\/~-]/)
+        # An environment object keeps its name, as in program_text_residual:
+        # `Deno.env.toObject()` returns every variable.
+        kept = hold || (name in keep) || name ~ /(^|\.)(env|environ|ENV)(\.|$)/ \
+          || (RSTART > 1 && substr(t, RSTART - 1, 1) ~ /[A-Za-z0-9_$.\/~-]/)
         out = out substr(t, 1, RSTART - 1) (kept ? substr(t, RSTART, RLENGTH) : "_()")
         t = substr(t, RSTART + RLENGTH)
       }

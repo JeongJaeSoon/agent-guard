@@ -128,6 +128,20 @@
     "command": "echo x.@E@()"
   },
   {
+    "id": "env-object-call",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an empty call on a runtime environment object, which returns every variable",
+    "command": "agent-browser eval 'Deno.env.toObject()'"
+  },
+  {
+    "id": "env-member-call",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an empty call whose last member is env",
+    "command": "agent-browser eval 'T.env()'"
+  },
+  {
     "id": "path-before-name",
     "expected_status": 2,
     "classification": "must-fail",
