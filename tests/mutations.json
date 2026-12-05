@@ -6847,5 +6847,50 @@
     "tests": [
       "tests/bash-path-text-data.sh"
     ]
+  },
+  {
+    "id": "personal-settings-env-rank-always-wins",
+    "rule": "personal_settings_apply: an environment value stands only when it is at least as strict as the file's",
+    "old": "          if [ \"$ps_rank\" -ge \"$sr_rank\" ]; then ps_take_file=0; else ps_ignored=1; fi\n",
+    "new": "          ps_take_file=0\n",
+    "tests": [
+      "tests/personal-settings.sh"
+    ]
+  },
+  {
+    "id": "personal-settings-file-only-from-env",
+    "rule": "personal_settings_apply: the environment never sets a file-only setting",
+    "old": "        [ -z \"$ps_env\" ] || [ \"$ps_env\" = \"$ps_file\" ] || ps_ignored=1\n",
+    "new": "        ps_take_file=0\n",
+    "tests": [
+      "tests/personal-settings.sh"
+    ]
+  },
+  {
+    "id": "personal-settings-output-redact-off-not-loosest",
+    "rule": "settings_rank: OUTPUT_REDACT=off ranks loosest",
+    "old": "    INFRA_FAILURE_MODE:set:open|PROMPT_GUARD_MODE:set:off|OUTPUT_REDACT:set:off) sr_rank=0 ;;\n",
+    "new": "    INFRA_FAILURE_MODE:set:open|PROMPT_GUARD_MODE:set:off) sr_rank=0 ;;\n",
+    "tests": [
+      "tests/personal-settings.sh"
+    ]
+  },
+  {
+    "id": "personal-settings-source-unchecked",
+    "rule": "personal_settings_apply: the settings file passes the personal policy pack checks",
+    "old": "      if ! ps_src=$(mask_allow_source \"$AG_SETTINGS_FILE\" . 'the personal settings file' tree-only); then\n",
+    "new": "      if ! ps_src=$AG_SETTINGS_FILE; then\n",
+    "tests": [
+      "tests/personal-settings.sh"
+    ]
+  },
+  {
+    "id": "personal-settings-unusable-not-refused",
+    "rule": "personal_settings_refuse: an unusable settings file stops every tool call",
+    "old": "  [ -n \"$AG_SETTINGS_UNUSABLE\" ] || return 0\n  audit_note blocked\n",
+    "new": "  return 0\n  audit_note blocked\n",
+    "tests": [
+      "tests/personal-settings.sh"
+    ]
   }
 ]

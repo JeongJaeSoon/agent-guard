@@ -14,6 +14,7 @@ const UNSTABLE: &[&str] = &[
     "the gitleaks helper's own state, which a call the native core defers after a scan may change too: the directory gitleaks-helper in the state directory and the <key>.sock, <key>.lock, <key>.spawn and <key>.unsupported entries in it (key: 20 lowercase hexadecimal characters); any other entry there is compared",
     "inside the repository's .git: content of the logs and the objects (the logs hold times; an object is named by its content), and the index beyond what git ls-files --stage -v lists (file times and sizes)",
     "the warning directory: the user number in its name, and a line of digits only in a marker (the time it was written)",
+    "the scanner's hard link in the private gitleaks directory (home/.agent-guard/bin/gitleaks), checked instead to stay the scanner both sides share",
     "each side's own plugin root in output and in the helper stand-ins' record of calls, its logical and physical spellings each read as a placeholder; on a step where the candidate's native core started the helper client and then left the call to the CLI, that record holds the baseline's calls twice",
 ];
 
@@ -127,6 +128,9 @@ fn tree(base: &Path) -> Result<BTreeMap<String, Entry>> {
             } else {
                 format!("{prefix}/{file_name}")
             };
+            if name == PRIVATE_SCANNER {
+                continue;
+            }
             let Some(meta) = gone(std::fs::symlink_metadata(entry.path()))? else {
                 continue;
             };
@@ -314,6 +318,25 @@ fn clear(base: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+/// The private gitleaks directory where the CLI and the core look without a
+/// personal settings file, which would leave every call to the CLI.
+const PRIVATE_DIRECTORY: &str = "home/.agent-guard/bin";
+/// The scanner there: a hard link to the one both sides share.
+const PRIVATE_SCANNER: &str = "home/.agent-guard/bin/gitleaks";
+/// What a case's helper field installs in PRIVATE_DIRECTORY/gitleaks-helper:
+/// the helper stand-in it names, or with sums-only no client.
+const HELPER_KINDS: [(&str, Option<usize>); 4] = [
+    ("listed", Some(0)),
+    ("unlisted", Some(1)),
+    ("not-executable", Some(2)),
+    ("sums-only", None),
+];
+/// The SHA256SUMS an install records beside the helper client. The copy of the
+/// plugin tests/native-hook-differential.sh runs pins these too
+/// (tests/fixtures/native-hook-helper-pins.sha256). Neither the CLI nor the
+/// core hashes an installed helper again, so they are not the stand-ins' own.
+const HELPER_SUMS: &str = "2658e7f2883e26c06fe55452777e1bd15b1f5a5837e56b5abb9704b3f7127f10  agent-guard-gitleaks-helper\nd6a5269b6ecece749e2cca6539d5d5e28109fcb24f3cd5e3e25f9e94320a44a2  agent-guard-scan\n";
 
 /// The gitleaks helper's own state (its socket directory and, per key, the
 /// socket, lock, spawn and unsupported marks): the helper client the native
@@ -722,8 +745,8 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     let bin = sandbox.base.join("bin");
     std::fs::create_dir(&bin)?;
     std::fs::copy(&scanner, bin.join("gitleaks"))?;
-    // Stand-ins for the gitleaks helper client a case may name in
-    // AGENT_GUARD_GITLEAKS_HELPER: each records a call in a file of the
+    // Stand-ins for the gitleaks helper client a case installs (HELPER_KINDS):
+    // each records a call in a file of the
     // helper's state directory, then runs the gitleaks it was given. The
     // listed one writes a file the helper owns; the unlisted one a file it
     // does not, which a comparison must show; the last cannot be run.
@@ -775,9 +798,6 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         ("{{TEXT_65537}}", filler(65537)),
         ("{{TEXT_250000}}", filler(250_000)),
         ("{{TEXT_270000}}", filler(270_000)),
-        ("{{HELPER_LISTED}}", stubs[0].clone()),
-        ("{{HELPER_UNLISTED}}", stubs[1].clone()),
-        ("{{HELPER_NOT_EXECUTABLE}}", stubs[2].clone()),
     ];
     // The whole corpus is checked before anything runs.
     let mut cases = Vec::new();
@@ -815,7 +835,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 invalid("native is the line the native core traces: allow or defer REASON"),
             )?;
         }
-        for (field, key_ok) in [("env", true), ("files", false)] {
+        for (field, key_ok) in [("env", true), ("settings", true), ("files", false)] {
             let fields = case.get(field).map(|v| v.as_object().ok_or(()));
             let ok = match fields {
                 None => true,
@@ -825,8 +845,6 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                         && if key_ok {
                             let value = value.as_str().unwrap_or_default();
                             setting_ok(key, value)
-                                || key == "AGENT_GUARD_GITLEAKS_HELPER"
-                                    && stubs.iter().any(|s| s == value)
                         } else {
                             !key.starts_with('/') && !key.split('/').any(|part| part == "..")
                         }
@@ -834,6 +852,11 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             };
             ensure(ok, invalid(&format!("invalid {field}")))?;
         }
+        ensure(
+            case.get("helper")
+                .is_none_or(|helper| HELPER_KINDS.iter().any(|(kind, _)| helper == kind)),
+            invalid("helper is listed, unlisted, not-executable or sums-only"),
+        )?;
         if selected.is_empty() || selected.iter().any(|s| s == name) {
             cases.push(case);
         }
@@ -848,6 +871,29 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     let run_case = |case: &Value, side: &Side| -> Result<Vec<Outcome>> {
         clear(&sandbox.base)?;
         sandbox.reset()?;
+        let private = sandbox.base.join(PRIVATE_DIRECTORY);
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&private)?;
+            std::fs::hard_link(bin.join("gitleaks"), sandbox.base.join(PRIVATE_SCANNER))?;
+            if let Some(kind) = case["helper"].as_str() {
+                // Where setup --install-gitleaks-helper puts the warm helper.
+                let helper = private.join("gitleaks-helper");
+                std::fs::DirBuilder::new().mode(0o700).create(&helper)?;
+                std::fs::write(helper.join("SHA256SUMS"), HELPER_SUMS)?;
+                let index = HELPER_KINDS
+                    .iter()
+                    .find(|(name, _)| *name == kind)
+                    .and_then(|k| k.1);
+                if let Some(index) = index {
+                    std::fs::copy(&stubs[index], helper.join("agent-guard-scan"))?;
+                }
+            }
+        }
+        let private_installed = scanner_directory(&private)?;
         let repo = Path::new(&sandbox.repo);
         if let Some(files) = case["files"].as_object() {
             for (path, content) in files {
@@ -875,20 +921,26 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 env.insert("LC_ALL".into(), locale.clone());
             }
             env.insert(
-                "AGENT_GUARD_GITLEAKS_BIN_DIR".into(),
-                bin.display().to_string(),
-            );
-            env.insert(
                 "XDG_STATE_HOME".into(),
                 sandbox.base.join("s").display().to_string(),
             );
-            if let Some(extra) = case["env"].as_object() {
-                for (name, value) in extra {
-                    env.insert(name.clone(), value.as_str().unwrap_or_default().to_owned());
+            // settings are the personal settings file's, and the environment's
+            // too for a CLI from before the file; env is the environment alone.
+            for field in ["settings", "env"] {
+                if let Some(extra) = case[field].as_object() {
+                    for (name, value) in extra {
+                        env.insert(name.clone(), value.as_str().unwrap_or_default().to_owned());
+                    }
                 }
             }
             for (name, value) in &side.env {
                 env.insert(name.clone(), value.clone());
+            }
+            // A case without settings keeps the file a step of its own wrote.
+            if let Some(settings) = case["settings"].as_object() {
+                let mut personal = env.clone();
+                personal.retain(|name, _| settings.contains_key(name));
+                personal_settings(&mut personal, &sandbox.base.join("home"))?;
             }
             let trace = side
                 .env
@@ -935,6 +987,11 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             ensure(
                 scanner_directory(&bin)? == installed,
                 "a build changed the scanner directory, which no hook writes to",
+            )?;
+            ensure(
+                same_file(&bin.join("gitleaks"), &sandbox.base.join(PRIVATE_SCANNER))
+                    && scanner_directory(&private)? == private_installed,
+                "a step changed the private gitleaks directory, which no hook writes to",
             )?;
             let physical = std::fs::canonicalize(&side.root)
                 .map(|path| path.display().to_string())
@@ -1322,6 +1379,14 @@ close $scan;
 exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
 "#;
 
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::symlink_metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
 /// What the CLI prints when a deny-read-paths match blocks a call; the tests
 /// of the read path expect the first.
 const DENY_MATCH: [&[u8]; 2] = [
@@ -1336,6 +1401,15 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_differential_plugin_pins_the_recorded_helper_sums() {
+        let pins = include_str!("../../../tests/fixtures/native-hook-helper-pins.sha256");
+        let wanted: Vec<String> = HELPER_SUMS
+            .lines()
+            .map(|line| line.replacen("  ", "  aarch64-apple-darwin/", 1))
+            .collect();
+        assert_eq!(pins.lines().collect::<Vec<_>>(), wanted);
+    }
     #[test]
     fn settings_name_no_path_outside_the_sandbox() {
         assert!(setting_ok("AGENT_GUARD_NATIVE_HOOKS", "on"));

@@ -23,6 +23,10 @@ export AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_PII_HOOK_MODE=off
 export AGENT_GUARD_WARNING_DIR="$CASE/warnings"
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 unset AI_AGENT AGENT_GUARD_DENY_READ_PATHS
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 STATE="$XDG_STATE_HOME/agent-guard"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -38,16 +42,16 @@ awk '
   skipping { next }
   { print }
   END { if (patched != 1 || skipping) exit 1 }
-' "$(dirname -- "$GUARD")/lib/bash-paths.sh" >"$CASE/ref/bin/lib/bash-paths.sh" || { echo 'not ok - cannot build the reference CLI'; exit 1; }
+' "$(dirname -- "$AG_TEST_CLI")/lib/bash-paths.sh" >"$CASE/ref/bin/lib/bash-paths.sh" || { echo 'not ok - cannot build the reference CLI'; exit 1; }
 REF="$CASE/ref/bin/agent-guard"
 
 # $1 command; LOG (log mode), BIN (CLI) and HOST are the only differences
 # between two runs.
-LOG=on BIN=$GUARD HOST=claude
+LOG=on BIN=$AG_TEST_CLI HOST=claude
 status_of() {
   jq -nc --arg c "$1" --arg d "$CASE/w" --arg s "deny-cache-$$" \
     '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:$s}' \
-    | AGENT_GUARD_LOG_MODE=$LOG AGENT_GUARD_HOOK_HOST=$HOST "$BIN" hook-pre-tool \
+    | AGENT_GUARD_LOG_MODE=$LOG AGENT_GUARD_HOOK_HOST=$HOST "$GUARD" --run "$BIN" hook-pre-tool \
       >/dev/null 2>"$CASE/err${ERR_TAG:-}"
   echo $?
 }
@@ -77,7 +81,7 @@ EOF
 
 LOG=off BIN=$REF
 expected=$(statuses "$CASES")
-LOG=on BIN=$GUARD
+LOG=on BIN=$AG_TEST_CLI
 rm -rf "$STATE"
 cold=$(statuses "$CASES")
 warm=$(statuses "$CASES")
@@ -92,7 +96,7 @@ HOST=codex
 check 'the same holds for Codex' test "$(statuses "$CASES")" = "$expected"
 LOG=off BIN=$REF
 check 'the Codex reference agrees with the Claude one' test "$(statuses "$CASES")" = "$expected"
-LOG=on BIN=$GUARD HOST=claude
+LOG=on BIN=$AG_TEST_CLI HOST=claude
 check 'the plain listing passes' test "$(status_of 'ls -la')" = 0
 check 'a protected file is still blocked with a warm cache' test "$(status_of 'cat ./.env')" = 2
 check 'a wildcard spelling is still blocked with a warm cache' test "$(status_of 'cat .e?v')" = 2
@@ -110,7 +114,7 @@ check 'the cache file mode is 600' test "$fmode" = 600
 compiles() {
   jq -nc --arg c "$1" --arg d "$CASE/w" --arg s "deny-cache-$$" \
     '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:$s}' \
-    | AGENT_GUARD_LOG_MODE=on AGENT_GUARD_HOOK_HOST=claude sh -x "$GUARD" hook-pre-tool 2>&1 >/dev/null \
+    | AGENT_GUARD_LOG_MODE=on AGENT_GUARD_HOOK_HOST=claude "$GUARD" --run sh -x "$AG_TEST_CLI" hook-pre-tool 2>&1 >/dev/null \
     | grep -c '^+* deny_path_regex_fragment '
 }
 check 'a warm scan of a plain command compiles no entry regex' test "$(compiles 'ls -la')" -eq 0
@@ -135,7 +139,7 @@ check 'another locale does not reuse the C locale files' test "$(cache_files)" -
 # file would lack an entry and rule that entry's commands out. The store
 # function runs alone with a printf that fails on the second regex.
 rm -rf "$STATE"
-sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE" deny_path_cache_store deny_path_cache_complete \
+sh "$ROOT/tests/helpers/extract-functions.sh" "$AG_TEST_CLI" "$CASE" deny_path_cache_store deny_path_cache_complete \
   producer_signal_seen
 printf 'alpha\nbeta\n# end\n' >"$CASE/partial-list"
 mkdir -p "$CASE/store"
@@ -250,7 +254,7 @@ export AGENT_GUARD_DENY_READ_PATHS="$CASE/deny2.txt"
 rm -rf "$STATE"
 LOG=off BIN=$REF
 bare=$(status_of 'ls -la')
-LOG=on BIN=$GUARD
+LOG=on BIN=$AG_TEST_CLI
 check 'the broken entry is refused without a cache' test "$bare" = 2
 check 'a broken entry gives the same verdict cold as without a cache' test "$(status_of 'ls -la')" = "$bare"
 check 'a broken entry gives the same verdict warm as without a cache' test "$(status_of 'ls -la')" = "$bare"
@@ -273,7 +277,7 @@ BUILD_CMD='ls -la'
 builds() {
   jq -nc --arg d "$CASE/w" --arg s "deny-cache-$$" \
     --arg c "$BUILD_CMD" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:$s}' \
-    | AGENT_GUARD_LOG_MODE=on AGENT_GUARD_HOOK_HOST=claude sh -x "$KEYED" hook-pre-tool \
+    | AGENT_GUARD_LOG_MODE=on AGENT_GUARD_HOOK_HOST=claude "$GUARD" --run sh -x "$KEYED" hook-pre-tool \
       >/dev/null 2>"$CASE/trace"
   grep -c '^+* deny_path_cache_store ' "$CASE/trace"
 }
@@ -416,7 +420,7 @@ LOG=off
   statuses "$CORPUS" >"$CASE/corpus-expected"
 ) &
 corpus_ref=$!
-BIN=$GUARD
+BIN=$AG_TEST_CLI
 corpus_got=$(statuses "$CORPUS")
 wait "$corpus_ref" || : >"$CASE/corpus-expected"
 corpus_expected=$(cat "$CASE/corpus-expected")
@@ -434,7 +438,7 @@ check 'the fixture corpus has both verdicts' \
 trace_off() {
   jq -nc --arg c "$2" --arg d "$CASE/w" --arg s "deny-cache-$$" \
     '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:$s}' \
-    | AGENT_GUARD_LOG_MODE=off AGENT_GUARD_HOOK_HOST=claude sh -x "$1" hook-pre-tool \
+    | AGENT_GUARD_LOG_MODE=off AGENT_GUARD_HOOK_HOST=claude "$GUARD" --run sh -x "$1" hook-pre-tool \
       >/dev/null 2>"$CASE/trace"
   printf '%s %s\n' "$(grep -c '^+* deny_path_regex_fragment ' "$CASE/trace")" \
     "$(grep -c '^+* deny_path_cache_store ' "$CASE/trace")"
@@ -443,7 +447,7 @@ entries=$(grep -Evc '^(#|$)' "$ROOT/plugins/agent-guard/config/deny-read-paths.t
 got=$(trace_off "$REF" "printf 'build passed' *.log")
 check "without a cache a quoted command compiles every entry in four passes (got $got)" \
   test "$got" = "$((4 * entries)) 0"
-got=$(trace_off "$GUARD" "printf 'build passed' *.log")
+got=$(trace_off "$AG_TEST_CLI" "printf 'build passed' *.log")
 check "with logging off a quoted command builds each mode once and compiles nothing per pass (got $got)" \
   test "$got" = "0 2"
 
@@ -458,7 +462,7 @@ check 'the hook leaves nothing in its temp directory' test -z "$(ls -A "$CASE/tm
 
 # Function level: a run directory the cache cannot trust leaves the per-entry
 # loop in charge (deny_path_cache_rules_out returns 1) and writes nothing.
-sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE" \
+sh "$ROOT/tests/helpers/extract-functions.sh" "$AG_TEST_CLI" "$CASE" \
   deny_path_cache_file deny_path_cache_rules_out producer_signal_mark text_pipe || exit 1
 printf 'alpha\nbeta\n' >"$CASE/two-list"
 mkdir "$CASE/real-run"

@@ -33,7 +33,6 @@ unset AGENT_GUARD_HOOK_TIMING
 # doctor/plugin status look up the latest GitHub release; keep the suite
 # offline and let the release-staleness block opt in with a mock curl.
 export AGENT_GUARD_RELEASE_CHECK=off
-export AGENT_GUARD_GITLEAKS_CONFIG="$PLUGIN_ROOT/config/gitleaks.toml"
 
 # Isolate git from the developer's global config so inherited values like
 # core.hooksPath or init.templateDir cannot leak into freshly-initialised
@@ -101,7 +100,7 @@ run_expect() {
 }
 
 json_to() {
-  printf '%s' "$1" | "$PLUGIN_ROOT/bin/agent-guard" "$2" >"$OUT" 2>"$ERR"
+  printf '%s' "$1" | "$AG_CLI" "$2" >"$OUT" 2>"$ERR"
 }
 
 expect_json_status() {
@@ -124,7 +123,7 @@ prompt_guard_case() { # $1 host, $2 prompt mode ('' = default), $3 pii mode ('' 
   printf '%s' "$4" \
     | AGENT_GUARD_HOOK_HOST="$1" AGENT_GUARD_PROMPT_GUARD_MODE="$2" \
       AGENT_GUARD_PII_HOOK_MODE="$3" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-user-prompt
+      "$AG_CLI" hook-user-prompt
 }
 
 cleanup() {
@@ -133,12 +132,20 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 mkdir -p "$MOCK_BIN"
-# The runtime intentionally prefers its private install over PATH. Keep the
-# suite hermetic so a developer's real private gitleaks cannot shadow the PATH
-# fixture used by tests that do not set an explicit scanner.
-DEFAULT_PRIVATE_GITLEAKS_DIR="$TMP_ROOT/private-gitleaks-empty"
+# Agent-facing commands take a looser setting only from the personal settings
+# file under HOME, so the suite runs in a temporary HOME and calls the CLI
+# through a shim that writes each call's settings there.
+export AG_TEST_HOME_ROOT="$TMP_ROOT:$TESTTMP"
+export HOME="$TMP_ROOT/home"
+mkdir -p "$HOME"
+AG_CLI="$ROOT/tests/helpers/agent-guard-personal"
+# The runtime intentionally prefers its private install over PATH. The
+# temporary HOME keeps the suite hermetic: its private gitleaks directory is
+# empty, so a developer's real one cannot shadow the PATH fixture used by tests
+# that do not set an explicit scanner. Setting the directory instead would put
+# it in the settings file of every call the shim makes.
+DEFAULT_PRIVATE_GITLEAKS_DIR="$HOME/.agent-guard/bin"
 mkdir -p "$DEFAULT_PRIVATE_GITLEAKS_DIR"
-export AGENT_GUARD_GITLEAKS_BIN_DIR="$DEFAULT_PRIVATE_GITLEAKS_DIR"
 cp "$ROOT/tests/fixtures/mock-gitleaks" "$MOCK_BIN/gitleaks"
 chmod +x "$MOCK_BIN/gitleaks"
 
@@ -242,6 +249,8 @@ fi
 
 for file in \
   "$PLUGIN_ROOT/bin/agent-guard" \
+  "$ROOT/tests/helpers/agent-guard-personal" \
+  "$ROOT/tests/personal-settings.sh" \
   "$ROOT/install.sh" \
   "$ROOT/bootstrap.sh" \
   "$ROOT/scripts/build-release-tarball.sh" \
@@ -1128,7 +1137,7 @@ for manifest_host in codex claude; do
   esac
   manifest_command=$(jq -r '.hooks.Stop[0].hooks[0].command' "$manifest_file")
   printf '%s' '{"session_id":"dangling-current"}' \
-    | env "$manifest_root=$HOOK_CACHE/3.0.0" sh -c "$manifest_command" >"$OUT" 2>"$ERR"
+    | env "$manifest_root=$HOOK_CACHE/3.0.0" "$AG_CLI" --run sh -c "$manifest_command" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ] && grep -qx 'selected-3.0.10' "$OUT"; then
     ok "$manifest_host manifest recovers a deleted root past a dangling current to the highest complete sibling"
@@ -1140,7 +1149,7 @@ for manifest_host in codex claude; do
   printf '%s' '{"session_id":"no-launcher-root"}' \
     | env "$manifest_root=$HOOK_CACHE/4.0.1" \
         AGENT_GUARD_WARNING_DIR="$TESTTMP/no-launcher-root-$manifest_host" \
-        sh -c "$manifest_command" >"$OUT" 2>"$ERR"
+        "$AG_CLI" --run sh -c "$manifest_command" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ] && [ ! -s "$OUT" ] \
      && grep -q 'selected root was incomplete' "$ERR"; then
@@ -1167,7 +1176,7 @@ for manifest_host in codex claude; do
   esac
   manifest_command=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$manifest_file")
   printf '%s' "$manifest_payload" \
-    | env "$manifest_root=$HOOK_CACHE/3.0.0" sh -c "$manifest_command" >"$OUT" 2>"$ERR"
+    | env "$manifest_root=$HOOK_CACHE/3.0.0" "$AG_CLI" --run sh -c "$manifest_command" >"$OUT" 2>"$ERR"
   if [ "$(cat "$OUT")" = "$manifest_payload" ]; then
     ok "$manifest_host manifest resolver preserves hook input when a binary exists"
   else
@@ -1203,7 +1212,7 @@ for manifest_host in codex claude; do
       | env "$manifest_root=$TESTTMP/launcher-only/0.0.0" \
           AGENT_GUARD_WARNING_DIR="$manifest_warning_dir" \
           AGENT_GUARD_INFRA_FAILURE_MODE=open \
-          sh -c "$manifest_command; :" >/dev/null 2>>"$ERR"
+          "$AG_CLI" --run sh -c "$manifest_command; :" >/dev/null 2>>"$ERR"
   done
   warning_count=$(grep -c 'no installed binary was found' "$ERR" 2>/dev/null || true)
   if [ "$warning_count" -eq 1 ] && grep -q 'AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
@@ -1221,7 +1230,7 @@ for manifest_host in codex claude; do
           AGENT_GUARD_SESSION_ID=manifest-override \
           AGENT_GUARD_INFRA_FAILURE_MODE=open \
           AGENT_GUARD_WARNING_DIR="$TESTTMP/manifest-override-$manifest_host" \
-          sh -c "$manifest_command; :" >/dev/null 2>>"$ERR"
+          "$AG_CLI" --run sh -c "$manifest_command; :" >/dev/null 2>>"$ERR"
   done
   override_warning_count=$(grep -c 'no installed binary was found' "$ERR" 2>/dev/null || true)
   if [ "$override_warning_count" -eq 1 ]; then
@@ -1239,7 +1248,7 @@ for manifest_host in codex claude; do
           "$manifest_root=$TESTTMP/launcher-only/0.0.0" \
           AGENT_GUARD_WARNING_DIR="$TESTTMP/manifest-no-jq-$manifest_host" \
           AGENT_GUARD_INFRA_FAILURE_MODE=open \
-          /bin/sh -c "$manifest_command; :" >/dev/null 2>>"$ERR"
+          "$AG_CLI" --run /bin/sh -c "$manifest_command; :" >/dev/null 2>>"$ERR"
   done
   no_jq_warning_count=$(grep -c 'no installed binary was found' "$ERR" 2>/dev/null || true)
   if [ "$no_jq_warning_count" -eq 1 ]; then
@@ -1254,7 +1263,7 @@ for manifest_host in codex claude; do
     | env "$manifest_root=$TESTTMP/launcher-only/0.0.0" \
         AGENT_GUARD_WARNING_DIR="$TESTTMP/manifest-closed-$manifest_host" \
         AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-        sh -c "$manifest_command" >"$OUT" 2>"$ERR"
+        "$AG_CLI" --run sh -c "$manifest_command" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ] && grep -q 'blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed' "$ERR"; then
     ok "$manifest_host manifest missing-binary warning reports closed mode"
@@ -1271,7 +1280,7 @@ for manifest_host in codex claude; do
       | env "$manifest_root=$TESTTMP/launcher-only/0.0.0" \
           AGENT_GUARD_WARNING_DIR="$TESTTMP/manifest-closed-repeat-$manifest_host" \
           AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-          sh -c "$manifest_command" >"$OUT" 2>"$ERR"
+          "$AG_CLI" --run sh -c "$manifest_command" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 2 ] && grep -q 'blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed' "$ERR"; then
       ok "$manifest_host manifest explains the $attempt closed missing-binary block in a session"
@@ -1291,7 +1300,7 @@ for manifest_host in codex claude; do
       | env "$manifest_root=$TESTTMP/launcher-only/0.0.0" \
           AGENT_GUARD_WARNING_DIR="$manifest_ro_dir" \
           AGENT_GUARD_INFRA_FAILURE_MODE=open \
-          sh -c "$manifest_command" >"$OUT" 2>"$ERR"
+          "$AG_CLI" --run sh -c "$manifest_command" >"$OUT" 2>"$ERR"
     status=$?
     chmod 0700 "$manifest_ro_dir"
     if [ "$status" -eq 0 ] && grep -q 'continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
@@ -1304,7 +1313,8 @@ for manifest_host in codex claude; do
 done
 
 # With no launcher anywhere (whole cache gone), the command's own inline
-# fallback answers. It keeps no marker: open warns on every call, and closed
+# fallback answers. It keeps no marker and reads no settings file: open, from
+# the environment or the file, still blocks a PreToolUse call, and closed
 # blocks with the reason every time.
 for manifest_host in codex claude; do
   case "$manifest_host" in
@@ -1320,19 +1330,19 @@ for manifest_host in codex claude; do
         | env "$manifest_root=$TESTTMP/missing-plugin/0.0.0" \
             AGENT_GUARD_WARNING_DIR="$TESTTMP/fallback-$manifest_host-$fallback_mode" \
             AGENT_GUARD_INFRA_FAILURE_MODE="$fallback_mode" \
-            sh -c "$manifest_command" >"$OUT" 2>>"$ERR"
+            "$AG_CLI" --run sh -c "$manifest_command" >"$OUT" 2>>"$ERR"
       fallback_statuses="$fallback_statuses$?"
     done
     case "$fallback_mode" in
-      open) expected_statuses=00; fallback_action='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open' ;;
+      open) expected_statuses=22; fallback_action='blocking because AGENT_GUARD_INFRA_FAILURE_MODE=unset' ;;
       *) expected_statuses=22; fallback_action='blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed' ;;
     esac
     if [ "$fallback_statuses" = "$expected_statuses" ] \
        && [ "$(grep -c "agent-guard: $manifest_root env not set or no hook launcher was found; $fallback_action" "$ERR")" -eq 2 ] \
        && [ ! -e "$TESTTMP/fallback-$manifest_host-$fallback_mode" ]; then
-      ok "$manifest_host manifest without any launcher explains every $fallback_mode call"
+      ok "$manifest_host manifest without any launcher blocks and explains every call under $fallback_mode"
     else
-      not_ok "$manifest_host manifest without any launcher explains every $fallback_mode call (statuses $fallback_statuses)"
+      not_ok "$manifest_host manifest without any launcher blocks and explains every call under $fallback_mode (statuses $fallback_statuses)"
       sed 's/^/  stderr: /' "$ERR"
     fi
   done
@@ -1841,7 +1851,7 @@ while IFS= read -r star_stand_in_fixture; do
     esac
     printf '%s' "$star_stand_in_fixture" \
       | jq -c --arg d "$star_stand_in_dir" ".command as \$c | $star_stand_in_shape" \
-      | AGENT_GUARD_HOOK_HOST=$star_stand_in_host "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+      | AGENT_GUARD_HOOK_HOST=$star_stand_in_host "$AG_CLI" hook-pre-tool \
         >"$OUT" 2>"$ERR"
     star_stand_in_status=$?
     if [ "$star_stand_in_status" -eq "$star_stand_in_expected" ] \
@@ -2274,7 +2284,7 @@ injected_case() { # $1 session id, $2 prompt
   jq -nc --arg s "$1" --arg p "$2" '{session_id:$s, prompt:$p}' \
     | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_PROMPT_GUARD_MODE= AGENT_GUARD_PII_HOOK_MODE= \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/injected-warnings" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-user-prompt
+      "$AG_CLI" hook-user-prompt
 }
 injected_handback=$(printf '<agent-message from="a1b2c3d4">\n[Subagent hand-back] The report follows:\n  DB_PASSWORD=%s\n' "$prompt_guard_fake_value")
 injected_case inj-handback "$injected_handback" >"$OUT" 2>"$ERR"
@@ -2357,7 +2367,7 @@ chmod 755 "$TESTTMP/injected-shared"
 printf '%s' "$injected_handback" | jq -Rsc '{session_id:"inj-shared", prompt:.}' \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_PROMPT_GUARD_MODE= AGENT_GUARD_PII_HOOK_MODE= \
     AGENT_GUARD_WARNING_DIR="$TESTTMP/injected-shared" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-user-prompt >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-user-prompt >"$OUT" 2>"$ERR"
 injected_shared_status=$?
 if [ "$injected_shared_status" -eq 2 ] && [ -z "$(ls -A "$TESTTMP/injected-shared")" ]; then
   ok "prompt guard queues nothing in a warnings directory that is not 0700"
@@ -2413,7 +2423,7 @@ for suffixed in 'true비밀' 'none패스워드' 'Enabled!' 'disabled.' 'dummy_pa
   jq -nc --arg t "api_token: $suffixed" \
     '{tool_name:"Bash",tool_input:{command:"x"},tool_response:{stdout:$t,stderr:"",interrupted:false,isImage:false}}' \
     | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=claude \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
   if [ $? -eq 0 ] && grep -q 'REDACTED' "$OUT" && ! grep -qF -- "$suffixed" "$OUT"; then
     ok "post-tool masks a suffixed or non-placeholder value: $suffixed"
   else
@@ -2429,7 +2439,7 @@ malformed_prompt_json=$(printf '{"prompt":"pasted DB_PASSWORD=%s"' "$prompt_guar
 printf '%s' "$malformed_prompt_json" \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=closed \
     AGENT_GUARD_WARNING_DIR="$TESTTMP/prompt-malformed-closed" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-user-prompt >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-user-prompt >"$OUT" 2>"$ERR"
 malformed_prompt_status=$?
 if [ "$malformed_prompt_status" -eq 2 ] && [ ! -s "$OUT" ] \
    && grep -q 'prompt hook input could not be parsed' "$ERR"; then
@@ -2444,7 +2454,7 @@ fi
 printf '%s' "$malformed_prompt_json" \
   | AGENT_GUARD_HOOK_HOST=codex AGENT_GUARD_INFRA_FAILURE_MODE=open \
     AGENT_GUARD_WARNING_DIR="$TESTTMP/prompt-malformed-open" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-user-prompt >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-user-prompt >"$OUT" 2>"$ERR"
 malformed_prompt_status=$?
 if [ "$malformed_prompt_status" -eq 0 ] \
    && [ "$(jq -s 'length' <"$OUT" 2>/dev/null)" = 1 ] \
@@ -2512,7 +2522,7 @@ prompt_infra_case() { # $1 host, $2 warning dir
       AGENT_GUARD_INFRA_FAILURE_MODE=open \
       AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks-broken" \
       AGENT_GUARD_WARNING_DIR="$2" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-user-prompt
+      "$AG_CLI" hook-user-prompt
 }
 
 prompt_infra_case claude "$TESTTMP/prompt-warn-dir" >"$OUT" 2>"$ERR"
@@ -2549,7 +2559,7 @@ printf '%s' "$prompt_guard_env_json" \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks-broken" \
     AGENT_GUARD_INFRA_FAILURE_MODE=open \
     AGENT_GUARD_WARNING_DIR="$TESTTMP/prompt-warn-dir-block" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-user-prompt >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-user-prompt >"$OUT" 2>"$ERR"
 if [ $? -eq 2 ] && [ ! -s "$OUT" ] && grep -q 'scanner failed' "$ERR"; then
   ok "prompt guard block mode writes no stdout response after an infra failure"
 else
@@ -2569,7 +2579,7 @@ big_prompt_start=$(date +%s)
 printf '%s' "$big_prompt_payload" \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_WARNING_DIR="$TESTTMP/prompt-cap-dir" \
     AGENT_GUARD_INFRA_FAILURE_MODE=open \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-user-prompt >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-user-prompt >"$OUT" 2>"$ERR"
 big_prompt_status=$?
 big_prompt_elapsed=$(( $(date +%s) - big_prompt_start ))
 if [ "$big_prompt_status" -eq 0 ] && [ "$big_prompt_elapsed" -le 8 ]; then
@@ -2591,7 +2601,7 @@ for malformed_case in \
   printf '%s' '{not-json' \
     | AGENT_GUARD_INFRA_FAILURE_MODE=closed \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/malformed-$malformed_cmd-closed" \
-      "$PLUGIN_ROOT/bin/agent-guard" "$malformed_cmd" >"$OUT" 2>"$ERR"
+      "$AG_CLI" "$malformed_cmd" >"$OUT" 2>"$ERR"
   malformed_status=$?
   if [ "$malformed_status" -eq 2 ] \
      && grep -q "$malformed_event hook input was not a JSON object" "$ERR"; then
@@ -2605,7 +2615,7 @@ for malformed_case in \
   printf '%s' '[]' \
     | AGENT_GUARD_INFRA_FAILURE_MODE=open \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/malformed-$malformed_cmd-open" \
-      "$PLUGIN_ROOT/bin/agent-guard" "$malformed_cmd" >"$OUT" 2>"$ERR"
+      "$AG_CLI" "$malformed_cmd" >"$OUT" 2>"$ERR"
   malformed_status=$?
   if [ "$malformed_status" -eq 2 ] \
      && grep -q "$malformed_event hook input was not a JSON object" "$ERR"; then
@@ -2665,7 +2675,7 @@ crash_jq_run() {
     PATH="$CRASH_JQ_DIR/bin:$PATH" AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
       CRASH_JQ_LEFT="$CRASH_JQ_DIR/left" AGENT_GUARD_HOOK_HOST=claude \
       AGENT_GUARD_WARNING_DIR="$CRASH_JQ_DIR/warn" \
-      "$PLUGIN_ROOT/bin/agent-guard" "$1" <"$CRASH_JQ_DIR/$2" >"$OUT" 2>"$ERR"
+      "$AG_CLI" "$1" <"$CRASH_JQ_DIR/$2" >"$OUT" 2>"$ERR"
   )
   crash_jq_status=$?
   IFS= read -r crash_jq_left <"$CRASH_JQ_DIR/left"
@@ -2742,7 +2752,7 @@ deep_expected_200="$TESTTMP/deep-expected-200"
 make_deep_post_tool_expected 200 >"$deep_expected_200"
 make_deep_post_tool_input 200 \
   | AGENT_GUARD_INFRA_FAILURE_MODE=open \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 deep_status=$?
 if [ "$deep_status" -eq 0 ] \
    && cmp -s "$deep_expected_200" "$OUT"; then
@@ -2762,7 +2772,7 @@ for deep_count in 2000 20000; do
     | AGENT_GUARD_INFRA_FAILURE_MODE=open \
       AGENT_GUARD_SESSION_ID=deep-repeat \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/deep-repeat-warning" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
   deep_status=$?
   deep_out_bytes=$(wc -c <"$OUT" | tr -d '[:space:]')
   deep_expected_bytes=$(wc -c <"$deep_expected" | tr -d '[:space:]')
@@ -2811,7 +2821,7 @@ for validate_failure_attempt in 1 2; do
       AGENT_GUARD_INFRA_FAILURE_MODE=open \
       AGENT_GUARD_SESSION_ID=forced-validation-repeat \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/forced-validation-repeat" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
   forced_validation_status=$?
   if [ "$forced_validation_status" -eq 0 ] \
      && cmp -s "$forced_validation_expected" "$OUT" \
@@ -2842,7 +2852,7 @@ make_deep_post_tool_expected 2000 '[REDACTED]' >"$formatted_deep_expected"
 make_formatted_deep_post_tool_input 2000 \
   | PATH="$FAIL_VALIDATE_JQ_DIR:$PATH" \
     AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 formatted_deep_status=$?
 if [ "$formatted_deep_status" -eq 0 ] \
    && cmp -s "$formatted_deep_expected" "$OUT"; then
@@ -2873,7 +2883,7 @@ formatted_quote_free_expected="$TESTTMP/formatted-quote-free-expected"
   printf '%s\n' '}'
 } | PATH="$FAIL_VALIDATE_JQ_DIR:$PATH" \
     AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 formatted_quote_free_status=$?
 if [ "$formatted_quote_free_status" -eq 0 ] \
    && cmp -s "$formatted_quote_free_expected" "$OUT" \
@@ -2893,7 +2903,7 @@ fi
   printf '%s\n' '}'
 } | PATH="$FAIL_VALIDATE_JQ_DIR:$PATH" \
     AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 formatted_scalar_status=$?
 if [ "$formatted_scalar_status" -eq 0 ] \
    && jq -e '.hookSpecificOutput.updatedToolOutput == 0' "$OUT" >/dev/null 2>&1 \
@@ -2909,7 +2919,7 @@ make_deep_post_tool_input 0 \
   | PATH="$FAIL_VALIDATE_JQ_DIR:$PATH" \
     AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
     AGENT_GUARD_HOOK_HOST=codex \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 forced_validation_codex_status=$?
 if [ "$forced_validation_codex_status" -eq 0 ] \
    && [ "$(jq -s 'length' <"$OUT" 2>/dev/null)" = 1 ] \
@@ -2930,7 +2940,7 @@ fi
   printf '%s' '"}'
 } | PATH="$FAIL_VALIDATE_JQ_DIR:$PATH" \
     AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 forced_validation_escaped_key_status=$?
 if [ "$forced_validation_escaped_key_status" -eq 0 ] \
    && cmp -s "$forced_validation_expected" "$OUT"; then
@@ -2944,7 +2954,7 @@ fi
 printf '%s' '{broken-json' \
   | PATH="$FAIL_VALIDATE_JQ_DIR:$PATH" \
     AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 forced_validation_malformed_status=$?
 if [ "$forced_validation_malformed_status" -eq 2 ] && [ ! -s "$OUT" ] \
    && grep -q 'PostToolUse hook input was not a JSON object' "$ERR"; then
@@ -2960,7 +2970,7 @@ make_deep_post_tool_input 0 \
     AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
     AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks \
     AGENT_GUARD_INFRA_FAILURE_MODE=open \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 forced_validation_missing_gitleaks_status=$?
 if [ "$forced_validation_missing_gitleaks_status" -eq 0 ] \
    && cmp -s "$forced_validation_expected" "$OUT"; then
@@ -2976,7 +2986,7 @@ make_deep_post_tool_input 0 \
     AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
     AGENT_GUARD_DENY_READ_PATHS="$TESTTMP/missing-validation-policy" \
     AGENT_GUARD_INFRA_FAILURE_MODE=open \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 forced_validation_missing_policy_status=$?
 if [ "$forced_validation_missing_policy_status" -eq 0 ] \
    && cmp -s "$forced_validation_expected" "$OUT"; then
@@ -2990,7 +3000,7 @@ fi
 printf '%s' "$big_prompt_payload" \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=closed \
     AGENT_GUARD_WARNING_DIR="$TESTTMP/prompt-cap-dir-closed" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-user-prompt >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-user-prompt >"$OUT" 2>"$ERR"
 if [ $? -eq 2 ]; then
   ok "closed infra policy blocks a prompt above the scan cap"
 else
@@ -3030,7 +3040,7 @@ expect_json_status 2 "assignment-prefixed git --no-verify is blocked" \
 for nv_command in "bash -c 'git commit --no-verify -m x'" "env -S 'git push --no-verify'"; do
   for nv_host in claude codex; do
     jq -nc --arg c "$nv_command" '{tool_name:"Bash",tool_input:{command:$c}}' \
-      | AGENT_GUARD_HOOK_HOST=$nv_host "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      | AGENT_GUARD_HOOK_HOST=$nv_host "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
     nv_status=$?
     if [ "$nv_status" -eq 2 ] && grep -q 'disables hooks/signing' "$ERR"; then
       ok "[$nv_host] $nv_command is blocked"
@@ -3237,7 +3247,7 @@ for env_example_host in claude codex; do
     env_example_command=${env_example_case#*|}
     jq -nc --arg c "$env_example_command" '{tool_name:"Bash",tool_input:{command:$c}}' \
       | AGENT_GUARD_HOOK_HOST=$env_example_host \
-          "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+          "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
     env_example_status=$?
     if [ "$env_example_status" -eq "$env_example_expected" ]; then
       ok "Bash $env_example_command exits $env_example_expected ($env_example_host)"
@@ -3739,10 +3749,10 @@ cbr_stop_json=$(jq -nc --arg d "$cbr_dir/stop-repo" \
 cbr_run() { # $1 host, $2 AI_AGENT ('' = unset), $3 subcommand, $4 json, $5 output prefix
   if [ -n "$2" ]; then
     printf '%s' "$4" | AI_AGENT="$2" AGENT_GUARD_HOOK_HOST="$1" \
-      "$PLUGIN_ROOT/bin/agent-guard" "$3" >"$5.out" 2>"$5.err"
+      "$AG_CLI" "$3" >"$5.out" 2>"$5.err"
   else
     printf '%s' "$4" | env -u AI_AGENT AGENT_GUARD_HOOK_HOST="$1" \
-      "$PLUGIN_ROOT/bin/agent-guard" "$3" >"$5.out" 2>"$5.err"
+      "$AG_CLI" "$3" >"$5.out" 2>"$5.err"
   fi
 }
 
@@ -3868,7 +3878,7 @@ else
 fi
 
 printf '%s' "$cbr_ups_json" | AI_AGENT="$cbr_new" AGENT_GUARD_HOOK_HOST=claude \
-  AGENT_GUARD_PROMPT_GUARD_MODE=warn "$PLUGIN_ROOT/bin/agent-guard" hook-user-prompt \
+  AGENT_GUARD_PROMPT_GUARD_MODE=warn "$AG_CLI" hook-user-prompt \
   >"$cbr_dir/v.out" 2>"$cbr_dir/v.err"
 if [ $? -eq 0 ] && [ "$(jq -s 'length' <"$cbr_dir/v.out" 2>/dev/null)" = 1 ] \
    && jq -e '.systemMessage and (has("decision") | not)' "$cbr_dir/v.out" >/dev/null 2>&1; then
@@ -3893,7 +3903,7 @@ mkdir -p "$cbr_dir/git-repo"
 git -C "$cbr_dir/git-repo" init -q
 printf 'token = AGENT_GUARD_TEST_SECRET\n' >"$cbr_dir/git-repo/staged.txt"
 git -C "$cbr_dir/git-repo" add staged.txt
-(cd "$cbr_dir/git-repo" && AI_AGENT="$cbr_new" "$PLUGIN_ROOT/bin/agent-guard" scan-staged) \
+(cd "$cbr_dir/git-repo" && AI_AGENT="$cbr_new" "$AG_CLI" scan-staged) \
   >"$cbr_dir/v.out" 2>"$cbr_dir/v.err"
 cbr_status=$?
 if [ "$cbr_status" -ne 0 ] && ! grep -q 'permissionDecision\|"decision"' "$cbr_dir/v.out"; then
@@ -4185,7 +4195,7 @@ bash_cmd_case 2 "security find-generic-password without -w stays blocked" \
 # boundary.
 bash_cmd_host_case() { # $1 host, $2 expected status, $3 name, $4 command
   jq -nc --arg c "$4" '{tool_name:"Bash",tool_input:{command:$c}}' \
-    | AGENT_GUARD_HOOK_HOST="$1" "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | AGENT_GUARD_HOOK_HOST="$1" "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq "$2" ]; then
     ok "$1: $3"
@@ -4518,7 +4528,7 @@ expect_json_status 0 "PII hook mode defaults off" \
   hook-pre-tool
 
 printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"note.txt","content":"email jane@example.com"}}' \
-  | AGENT_GUARD_PII_HOOK_MODE=block "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+  | AGENT_GUARD_PII_HOOK_MODE=block "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -4528,23 +4538,26 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
-printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"note.txt","content":"clean"}}' \
+# A hook takes the provider only from the personal settings file, which holds
+# none but regex, http or pleno: one from the environment is ignored, and the
+# default regex provider still blocks.
+printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"note.txt","content":"email jane@example.com"}}' \
   | AGENT_GUARD_PII_HOOK_MODE=block \
     AGENT_GUARD_PII_PROVIDER=unsupported \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+    "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
-count=$(grep -c 'unsupported provider: unsupported' "$ERR")
-if [ "$status" -eq 2 ] && [ "$count" -eq 1 ] && [ ! -s "$OUT" ]; then
-  ok "PII hook block mode fails closed once for an unknown provider"
+count=$(grep -c 'unsupported provider' "$ERR")
+if [ "$status" -eq 2 ] && [ "$count" -eq 0 ] && grep -q 'PII' "$ERR"; then
+  ok "PII hook block mode ignores an unknown provider from the environment and still blocks"
 else
-  not_ok "PII hook block mode fails closed once for an unknown provider (expected 2, got $status)"
+  not_ok "PII hook block mode ignores an unknown provider from the environment and still blocks (expected 2, got $status)"
   sed 's/^/  stdout: /' "$OUT"
   sed 's/^/  stderr: /' "$ERR"
 fi
 
 printf '%s' '{"tool_name":"NotebookEdit","tool_input":{"notebook_path":"nb.ipynb","new_source":"contact jane@example.com"}}' \
-  | AGENT_GUARD_PII_HOOK_MODE=block "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+  | AGENT_GUARD_PII_HOOK_MODE=block "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -4555,7 +4568,7 @@ else
 fi
 
 printf '%s' '{"tool_name":"WebSearch","tool_input":{"query":"look up 203.0.113.42"}}' \
-  | AGENT_GUARD_PII_HOOK_MODE=block "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+  | AGENT_GUARD_PII_HOOK_MODE=block "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -4566,7 +4579,7 @@ else
 fi
 
 printf '%s' '{"tool_name":"mcp__server__tool","tool_input":{"note":"call 555-123-4567"}}' \
-  | AGENT_GUARD_PII_HOOK_MODE=block "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+  | AGENT_GUARD_PII_HOOK_MODE=block "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -4577,7 +4590,7 @@ else
 fi
 
 printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"note.txt","content":"AGENT_GUARD_TEST_SECRET jane@example.com"}}' \
-  | AGENT_GUARD_PII_HOOK_MODE=block "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+  | AGENT_GUARD_PII_HOOK_MODE=block "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'secret-like' "$ERR"; then
@@ -4589,7 +4602,7 @@ fi
 
 # mask mode: clean input passes through (nothing to block on the way in).
 printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"note.txt","content":"clean"}}' \
-  | AGENT_GUARD_PII_HOOK_MODE=mask "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+  | AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -4601,7 +4614,7 @@ fi
 
 # mask mode: Tier-1 PII (email) is allowed IN — it gets masked on output instead.
 printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"note.txt","content":"contact jane@example.com"}}' \
-  | AGENT_GUARD_PII_HOOK_MODE=mask "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+  | AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -4613,7 +4626,7 @@ fi
 
 # mask mode: Tier-2 PII (KR resident registration number) is hard-blocked on input.
 printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"note.txt","content":"id 900101-1234567"}}' \
-  | AGENT_GUARD_PII_HOOK_MODE=mask "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+  | AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'high-sensitivity PII' "$ERR"; then
@@ -4627,7 +4640,7 @@ fi
 # (Card number assembled at runtime so this test file holds no contiguous PAN.)
 cc="4111 1111 ""1111 1111"
 printf '%s' "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"note.txt\",\"content\":\"card $cc\"}}" \
-  | AGENT_GUARD_PII_HOOK_MODE=mask "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+  | AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'high-sensitivity PII' "$ERR"; then
@@ -4641,7 +4654,7 @@ fi
 # (Assembled at runtime so this test file holds no contiguous PAN.)
 amex="3782 ""822463 ""10005"
 printf '%s' "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"note.txt\",\"content\":\"card $amex\"}}" \
-  | AGENT_GUARD_PII_HOOK_MODE=mask "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+  | AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'high-sensitivity PII' "$ERR"; then
@@ -4653,7 +4666,7 @@ fi
 
 # mask mode: Tier-2 US SSN is hard-blocked on input.
 printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"note.txt","content":"ssn 123-45-6789"}}' \
-  | AGENT_GUARD_PII_HOOK_MODE=mask "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+  | AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'high-sensitivity PII' "$ERR"; then
@@ -4675,7 +4688,7 @@ if [ -x /usr/bin/awk ]; then
   chmod +x "$PII_STUB_BIN/awk"
   printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"note.txt","content":"clean"}}' \
     | PATH="$PII_STUB_BIN:$PATH" AGENT_GUARD_PII_HOOK_MODE=mask \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ] && grep -q 'Tier-2 PII detector failed' "$ERR"; then
     ok "PII mask mode fails closed when the Tier-2 detector errors"
@@ -4698,7 +4711,7 @@ mkdir -p "$TEST_REPO"
 
   printf '%s\n' "AGENT_GUARD_TEST_SECRET" > staged.txt
   git add staged.txt
-  "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -4712,7 +4725,7 @@ fi
   git reset -q
   rm -f staged.txt
   printf '%s\n' "AGENT_GUARD_TEST_SECRET" > untracked.txt
-  "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -4732,7 +4745,7 @@ fi
   sed 's|^++ |++ b/|' plusplus.txt > plusplus.tmp
   mv plusplus.tmp plusplus.txt
   git add plusplus.txt
-  "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -4751,7 +4764,7 @@ fi
   git add plusplus.txt
   git commit -q -m plusplus-baseline
   printf '%s\n' "benign baseline" "++ AGENT_GUARD_TEST_SECRET" > plusplus.txt
-  "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -4768,7 +4781,7 @@ fi
 
 (
   cd "$TEST_REPO" || exit 2
-  printf '%s' '{"stop_hook_active":true}' | "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+  printf '%s' '{"stop_hook_active":true}' | "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -4784,7 +4797,7 @@ fi
   printf '%s\n' "AGENT_GUARD_TEST_SECRET" > leak.txt
   git add leak.txt
   printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git -c user.name=x commit -m leak"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -4797,7 +4810,7 @@ fi
 (
   cd "$TEST_REPO" || exit 2
   printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git -C . push origin main"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -4814,7 +4827,7 @@ fi
   test_repo_rel=${TEST_REPO#"$TMP_ROOT"/}
   jq -nc --arg command "git -C $test_repo_rel commit -m leak" --arg workdir "$TMP_ROOT" \
     '{tool_name:"Bash",tool_input:{command:$command,workdir:$workdir}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'staged changes contain secret-like values' "$ERR"; then
@@ -4829,7 +4842,7 @@ fi
 ln -s "$TEST_REPO" "$TMP_ROOT/git-c target"
 jq -nc --arg command "git -C 'git-c'\\ target commit -m leak" --arg workdir "$TMP_ROOT" \
   '{tool_name:"Bash",tool_input:{command:$command,workdir:$workdir}}' \
-  | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+  | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "git -C preserves quoted and escaped paths while scanning staged changes"
@@ -4847,7 +4860,7 @@ jq -nc \
   --arg command 'env -C env-c-parent env --chdir=base git -C target commit -m leak' \
   --arg workdir "$TMP_ROOT" \
   '{tool_name:"Bash",tool_input:{command:$command,workdir:$workdir}}' \
-  | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+  | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "env cwd options are applied before git -C staged scanning"
@@ -4858,7 +4871,7 @@ fi
 
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git -C \"$REPO\" commit -m leak"}}' \
   | AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'could not be resolved safely' "$ERR"; then
   ok "dynamic git cwd follows the configured infrastructure failure policy"
@@ -4885,7 +4898,7 @@ for compound_case in "$TEST_REPO 2" "$compound_clean 0"; do
     jq -nc --arg command "$shell_cmd" --arg cwd "$TMP_ROOT" \
       '{tool_name:"Bash",cwd:$cwd,tool_input:{command:$command}}' \
       | HOME="$TMP_ROOT" AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-          "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+          "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
     status=$?
     if [ "$compound_want" -eq 2 ]; then
       if [ "$status" -eq 2 ] && grep -q 'secret-like values' "$ERR"; then
@@ -4907,7 +4920,7 @@ done
 jq -nc --arg command "git init -q $TMP_ROOT/later; git -C $TMP_ROOT/later commit -q -m x" \
   '{tool_name:"Bash",tool_input:{command:$command}}' \
   | AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'does not exist or is not a git repository when the hook runs' "$ERR"; then
   ok "a commit in a repository the same command creates says why it is blocked"
@@ -4922,7 +4935,7 @@ fi
   cd "$TMP_ROOT" || exit 2
   jq -nc --arg workdir "$TEST_REPO" \
     '{tool_name:"Bash",tool_input:{command:"git commit -m leak",workdir:$workdir}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'staged changes contain secret-like values' "$ERR"; then
@@ -4936,7 +4949,7 @@ fi
   cd "$TMP_ROOT" || exit 2
   jq -nc --arg cwd "$TEST_REPO" \
     '{tool_name:"Bash",cwd:$cwd,tool_input:{command:"git push origin main"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'staged changes contain secret-like values' "$ERR"; then
@@ -4976,7 +4989,7 @@ git -C "$LINKED_WT" add clean.txt
   cd "$TMP_ROOT" || exit 2
   jq -nc --arg workdir "$LINKED_WT" \
     '{session_id:"linked-session",tool_name:"Bash",tool_input:{command:"git commit -m clean",workdir:$workdir}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] && git -C "$LINKED_WT" commit -q -m clean; then
@@ -4989,7 +5002,7 @@ fi
   cd "$TMP_ROOT" || exit 2
   jq -nc --arg workdir "$LINKED_WT" \
     '{session_id:"linked-session",tool_name:"Bash",tool_input:{command:"git push -u origin linked-clean",workdir:$workdir}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] && git -C "$LINKED_WT" push -q -u origin linked-clean; then
@@ -5002,7 +5015,7 @@ fi
 (
   cd "$TEST_REPO" || exit 2
   printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git status && git -C . push origin main"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -5015,7 +5028,7 @@ fi
 (
   cd "$TEST_REPO" || exit 2
   printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git status&&git -C . push origin main"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -5071,7 +5084,7 @@ expect_json_status 0 "git status followed by echo commit is not a git commit" \
 (
   cd "$TEST_REPO" || exit 2
   printf '%s' '{"tool_name":"Bash","tool_input":{"command":"env git commit -m leak"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -5084,7 +5097,7 @@ fi
 (
   cd "$TEST_REPO" || exit 2
   printf '%s' '{"tool_name":"Bash","tool_input":{"command":"FOO=bar git commit -m leak"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -5097,7 +5110,7 @@ fi
 (
   cd "$TEST_REPO" || exit 2
   printf '%s' '{"tool_name":"Bash","tool_input":{"command":"env -u HOME git commit -m leak"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -5116,7 +5129,7 @@ fi
 (
   cd "$TEST_REPO" || exit 2
   printf '%s' '{"tool_name":"Bash","tool_input":{"command":"env git status"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -5145,7 +5158,7 @@ gate_hook() {
   jq -nc --arg c "$4" --arg d "$3" '{tool_name:"Bash",cwd:$d,tool_input:{command:$c,workdir:$d}}' \
     | (cd "$3" && AGENT_GUARD_HOOK_HOST=$1 AGENT_GUARD_INFRA_FAILURE_MODE=$2 \
         AGENT_GUARD_WARNING_DIR="$TMP_ROOT/gitgate-warn.$gate_n" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool) >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-pre-tool) >"$OUT" 2>"$ERR"
 }
 # The verdicts come from the parser both hosts share, so each row runs once,
 # on claude; the rows after them run on both hosts, one of each verdict.
@@ -5401,13 +5414,13 @@ autostage_case() {
       jq -nc --arg c "$as_command" --arg d "$as_dir" \
         '{tool_name:"Bash",tool_input:{command:$c,workdir:$d}}' \
         | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=codex AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-            "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool) >"$OUT" 2>"$ERR"
+            "$AG_CLI" hook-pre-tool) >"$OUT" 2>"$ERR"
       ;;
     *)
       jq -nc --arg c "$as_command" --arg d "$as_dir" \
         '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' \
         | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-            "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool) >"$OUT" 2>"$ERR"
+            "$AG_CLI" hook-pre-tool) >"$OUT" 2>"$ERR"
       ;;
   esac
   as_status=$?
@@ -5545,7 +5558,7 @@ EOF
   printf '%s\n' "AGENT_GUARD_TEST_SECRET" >> settings.conf
 )
 jq -nc --arg d "$AUTOSTAGE_REPO" '{tool_name:"Bash",tool_input:{command:"git commit $FLAGS -m x"},cwd:$d}' \
-  | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+  | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'would stage contain secret-like values' "$ERR"; then
   ok "auto-stage: a dynamic git commit argument scans every tracked change"
@@ -5560,7 +5573,7 @@ fi
 )
 for as_command in 'git commit $FLAGS -m x' 'git commit --{interactive,} -m x' 'printf x | xargs git commit -m x'; do
   jq -nc --arg c "$as_command" --arg d "$AUTOSTAGE_REPO" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ] && grep -q 'would stage contain secret-like values' "$ERR"; then
     ok "auto-stage: $as_command may be --interactive, so untracked files are scanned"
@@ -5579,7 +5592,7 @@ done
   awk 'BEGIN { for (i = 0; i < 130000; i++) print "oversized-untracked-line-payload" }' >oversized.log
 )
 jq -nc --arg d "$AUTOSTAGE_REPO" '{tool_name:"Bash",tool_input:{command:"git commit --interactive -m x"},cwd:$d}' \
-  | AGENT_GUARD_INFRA_FAILURE_MODE=open "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+  | AGENT_GUARD_INFRA_FAILURE_MODE=open "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'would stage contain secret-like values' "$ERR"; then
   ok "auto-stage: an untracked scan failure does not mask a tracked secret"
@@ -5600,7 +5613,7 @@ mkdir -p "$AUTOSTAGE_UNBORN"
   printf '%s\n' "AGENT_GUARD_TEST_SECRET" >> settings.conf
 )
 jq -nc --arg d "$AUTOSTAGE_UNBORN" '{tool_name:"Bash",tool_input:{command:"git commit -am x"},cwd:$d}' \
-  | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+  | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'would stage contain secret-like values' "$ERR"; then
   ok "auto-stage: git commit -a before the first commit scans unstaged changes"
@@ -5639,7 +5652,7 @@ varcmd_case() {
   shift 3
   jq -nc --arg c "$varcmd_command" --arg d "$VARCMD_REPO" --arg s "varcmd-$$-$varcmd_session" "$varcmd_filter" \
     | (cd "$TMP_ROOT" && "$@" AGENT_GUARD_HOOK_HOST=$varcmd_host AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool) >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-pre-tool) >"$OUT" 2>"$ERR"
   varcmd_status=$?
   case "$varcmd_expected:$varcmd_status" in
     0:0) ok "$varcmd_name" ;;
@@ -5734,7 +5747,7 @@ printf '#!/bin/sh\n[ -z "${GGCV_CMD+x}" ] || exit 2\nexec %s "$@"\n' "$(command 
 chmod +x "$varcmd_awk_dir/awk"
 jq -nc --arg d "$VARCMD_REPO" '{session_id:"varcmd-awk-fail",tool_name:"Bash",tool_input:{command:"T=mytool; $T run"},cwd:$d}' \
   | (cd "$TMP_ROOT" && PATH="$varcmd_awk_dir:$PATH" AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool) >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool) >"$OUT" 2>"$ERR"
 varcmd_status=$?
 if [ "$varcmd_status" -eq 2 ] && grep -q 'awk failed' "$ERR"; then
   ok "a failing command-variable resolver is reported as an awk failure"
@@ -5847,7 +5860,7 @@ alias_case() {
       | (cd "$TMP_ROOT" && GIT_CONFIG_GLOBAL=$ALIAS_GLOBAL AGENT_GUARD_HOOK_HOST=$al_host \
           AGENT_GUARD_INFRA_FAILURE_MODE=$al_policy \
           env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 \
-          "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool) >"$OUT" 2>"$ERR"
+          "$AG_CLI" hook-pre-tool) >"$OUT" 2>"$ERR"
     al_status=$?
     if [ "$al_policy" = open ]; then
       al_open_status=$al_status
@@ -6053,7 +6066,7 @@ shellcd_case() {
     sc_session=$((sc_session + 1))
     jq -nc --arg c "$sc_command" --arg d "$SHELLCD_ROOT/a" --arg s "shellcd-$$-$sc_session" "$sc_filter" \
       | (cd "$TMP_ROOT" && sc_with_home env AGENT_GUARD_HOOK_HOST=$sc_host AGENT_GUARD_INFRA_FAILURE_MODE=$sc_policy \
-          "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool) >"$OUT" 2>"$ERR"
+          "$AG_CLI" hook-pre-tool) >"$OUT" 2>"$ERR"
     sc_status=$?
     if [ "$sc_policy" = open ]; then
       sc_open_status=$sc_status
@@ -6572,7 +6585,7 @@ for sc_alt in claude codex; do
     jq -nc --arg c "$sc_command" --arg d "$SHELLCD_ROOT/a" --arg s "shellcd-$$-$sc_session" \
       '{session_id:$s,tool_name:"Bash",tool_input:{command:$c},cwd:$d}' \
       | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=$sc_alt AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-          "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool) >"$OUT" 2>"$ERR"
+          "$AG_CLI" hook-pre-tool) >"$OUT" 2>"$ERR"
     sc_status=$?
     (cd "$SHELLCD_ROOT/a" && bash -c "$sc_command") >/dev/null 2>&1
     sc_leaks=0
@@ -6628,7 +6641,7 @@ for sc_command in 'cd ../b; git push' 'git -C ../b push'; do
       git add settings.conf
     )
     jq -nc --arg c "$sc_command" --arg d "$SHELLCD_ROOT/a" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' \
-      | (cd "$TMP_ROOT" && AGENT_GUARD_INFRA_FAILURE_MODE=closed "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool) >"$OUT" 2>"$ERR"
+      | (cd "$TMP_ROOT" && AGENT_GUARD_INFRA_FAILURE_MODE=closed "$AG_CLI" hook-pre-tool) >"$OUT" 2>"$ERR"
     status=$?
     case "$sc_mode" in secret) sc_expected=2 ;; *) sc_expected=0 ;; esac
     if [ "$status" -eq "$sc_expected" ]; then
@@ -6670,7 +6683,7 @@ printf '%s\n' 'blocked-target.txt' >"$SYMLINK_DENY"
 if [ -L "$SYMLINK_REPO/safe-link" ]; then
   payload='{"tool_name":"Read","tool_input":{"file_path":"'"$SYMLINK_REPO"'/safe-link"}}'
   printf '%s' "$payload" \
-    | AGENT_GUARD_DENY_READ_PATHS="$SYMLINK_DENY" "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | AGENT_GUARD_DENY_READ_PATHS="$SYMLINK_DENY" "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ]; then
     ok "symlink to a deny-listed target is blocked via realpath resolution"
@@ -6719,7 +6732,7 @@ if [ -L "$TEMPLATE_SYMLINK_REPO/.env.example" ]; then
   # Repro: cat of the template-named symlink must now be BLOCKED (#132).
   payload='{"tool_name":"Bash","tool_input":{"command":"cat '"$TEMPLATE_SYMLINK_REPO"'/.env.example"}}'
   printf '%s' "$payload" \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ]; then
     ok "Bash cat of a template-named symlink to a real secret is blocked (#132)"
@@ -6731,7 +6744,7 @@ if [ -L "$TEMPLATE_SYMLINK_REPO/.env.example" ]; then
   # Control (must-pass): the real name behind the symlink is blocked regardless.
   payload='{"tool_name":"Bash","tool_input":{"command":"cat '"$TEMPLATE_SYMLINK_REPO"'/.env"}}'
   printf '%s' "$payload" \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ]; then
     ok "Bash cat of the real .env behind the symlink is blocked"
@@ -6744,7 +6757,7 @@ if [ -L "$TEMPLATE_SYMLINK_REPO/.env.example" ]; then
   # now matches the Read gate's resolved-target behavior).
   payload='{"tool_name":"Read","tool_input":{"file_path":"'"$TEMPLATE_SYMLINK_REPO"'/.env.example"}}'
   printf '%s' "$payload" \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ]; then
     ok "Read of the template-named symlink is blocked (parity with Bash gate)"
@@ -6757,7 +6770,7 @@ if [ -L "$TEMPLATE_SYMLINK_REPO/.env.example" ]; then
   # the same symlink treatment as `.env.example` on both hook surfaces.
   payload='{"tool_name":"Bash","tool_input":{"command":"cat '"$TEMPLATE_SYMLINK_REPO"'/sample.env"}}'
   printf '%s' "$payload" \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ]; then
     ok "Bash cat of sample.env symlink to a real env file is blocked"
@@ -6768,7 +6781,7 @@ if [ -L "$TEMPLATE_SYMLINK_REPO/.env.example" ]; then
 
   payload='{"tool_name":"Read","tool_input":{"file_path":"'"$TEMPLATE_SYMLINK_REPO"'/sample.env"}}'
   printf '%s' "$payload" \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ]; then
     ok "Read of sample.env symlink to a real env file is blocked"
@@ -6785,7 +6798,7 @@ if [ -L "$TEMPLATE_SYMLINK_REPO/.env.example" ]; then
   # with workdir=<repo> while the hook process cwd is deliberately elsewhere.
   payload='{"tool_name":"Bash","tool_input":{"command":"cat .env.example","workdir":"'"$TEMPLATE_SYMLINK_REPO"'"}}'
   ( cd / && printf '%s' "$payload" \
-      | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR" )
+      | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR" )
   status=$?
   if [ "$status" -eq 2 ]; then
     ok "Bash cat of a relative template symlink is blocked when workdir differs from cwd (#132)"
@@ -6798,7 +6811,7 @@ if [ -L "$TEMPLATE_SYMLINK_REPO/.env.example" ]; then
   # template must stay allowed — the workdir cd must not itself become a block.
   payload='{"tool_name":"Bash","tool_input":{"command":"cat .env.example","workdir":"'"$GENUINE_TEMPLATE_REPO"'"}}'
   ( cd / && printf '%s' "$payload" \
-      | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR" )
+      | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR" )
   status=$?
   if [ "$status" -eq 0 ]; then
     ok "Bash cat of a relative genuine template stays allowed across workdir cd"
@@ -6812,7 +6825,7 @@ if [ -L "$TEMPLATE_SYMLINK_REPO/.env.example" ]; then
   payload=$(jq -nc --arg workdir "$TEMPLATE_SYMLINK_REPO" \
     '{tool_name:"Bash",tool_input:{command:"cd nested && cat template.env",workdir:$workdir}}')
   printf '%s' "$payload" \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ]; then
     ok "Bash inline cwd change cannot hide a relative template symlink"
@@ -6829,7 +6842,7 @@ if [ -L "$TEMPLATE_SYMLINK_REPO/.env.example" ]; then
   payload=$(jq -nc --arg workdir "$GENUINE_TEMPLATE_REPO" \
     '{tool_name:"Bash",tool_input:{command:"cat nested/template.env",workdir:$workdir}}')
   printf '%s' "$payload" \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ]; then
     ok "Bash direct relative genuine template stays allowed"
@@ -6886,7 +6899,7 @@ fi
 # .env.example template is not a symlink to a secret and must keep working.
 payload='{"tool_name":"Bash","tool_input":{"command":"cat '"$GENUINE_TEMPLATE_REPO"'/.env.example"}}'
 printf '%s' "$payload" \
-  | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+  | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ]; then
   ok "Bash cat of a genuine regular-file .env.example template stays allowed"
@@ -6897,7 +6910,7 @@ fi
 
 payload='{"tool_name":"Bash","tool_input":{"command":"cat '"$GENUINE_TEMPLATE_REPO"'/sample.env"}}'
 printf '%s' "$payload" \
-  | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+  | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ]; then
   ok "Bash cat of a genuine regular-file sample.env template stays allowed"
@@ -6930,27 +6943,27 @@ rm -f "$INJECTION_CANARY"
 # --- CLI dispatch ----------------------------------------------------------
 
 run_expect 0 "version subcommand prints program/version" \
-  "$PLUGIN_ROOT/bin/agent-guard" version
+  "$AG_CLI" version
 case "$(cat "$OUT")" in
   agent-guard*) ok "version output starts with program name" ;;
   *) not_ok "version output unexpected: $(cat "$OUT")" ;;
 esac
 
-run_expect 0 "help subcommand exits 0" "$PLUGIN_ROOT/bin/agent-guard" help
-run_expect 0 "no args exits 0 with usage on stderr" "$PLUGIN_ROOT/bin/agent-guard"
-run_expect 2 "unknown subcommand exits 2" "$PLUGIN_ROOT/bin/agent-guard" not-a-command
-if "$PLUGIN_ROOT/bin/agent-guard" help 2>&1 | grep -q 'smoke-test'; then
+run_expect 0 "help subcommand exits 0" "$AG_CLI" help
+run_expect 0 "no args exits 0 with usage on stderr" "$AG_CLI"
+run_expect 2 "unknown subcommand exits 2" "$AG_CLI" not-a-command
+if "$AG_CLI" help 2>&1 | grep -q 'smoke-test'; then
   ok "help lists smoke-test"
 else
   not_ok "help lists smoke-test"
 fi
-if "$PLUGIN_ROOT/bin/agent-guard" help 2>&1 | grep -q 'pii-filter'; then
+if "$AG_CLI" help 2>&1 | grep -q 'pii-filter'; then
   ok "help lists pii-filter"
 else
   not_ok "help lists pii-filter"
 fi
 
-run_expect 0 "check passes when deps and configs exist" "$PLUGIN_ROOT/bin/agent-guard" check
+run_expect 0 "check passes when deps and configs exist" "$AG_CLI" check
 
 OLD_GITLEAKS="$TESTTMP/gitleaks-old"
 cat >"$OLD_GITLEAKS" <<'STUB'
@@ -6963,7 +6976,7 @@ STUB
 chmod +x "$OLD_GITLEAKS"
 run_expect 2 "check rejects an incompatible gitleaks version" \
   env AGENT_GUARD_GITLEAKS_BIN="$OLD_GITLEAKS" \
-  "$PLUGIN_ROOT/bin/agent-guard" check
+  "$AG_CLI" check
 if grep -q 'required >= 8.30.0' "$ERR"; then
   ok "incompatible gitleaks error reports the required version"
 else
@@ -6975,7 +6988,7 @@ fi
 
 PII_SAMPLE='Contact jane@example.com at +1 (415) 555-0199, card 4111 1111 1111 1111, ssn 123-45-6789, ip 203.0.113.42.'
 PII_EXPECTED='Contact [PII:EMAIL] at [PII:PHONE], card [PII:CREDIT_CARD], ssn [PII:SSN], ip [PII:IP_ADDRESS].'
-printf '%s\n' "$PII_SAMPLE" | "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+printf '%s\n' "$PII_SAMPLE" | "$AG_CLI" pii-filter \
   >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "$PII_EXPECTED" ]; then
@@ -6987,7 +7000,7 @@ else
 fi
 
 PII_CLEAN='No identifiers in this line.'
-printf '%s\n' "$PII_CLEAN" | "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+printf '%s\n' "$PII_CLEAN" | "$AG_CLI" pii-filter \
   >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "$PII_CLEAN" ]; then
@@ -6998,7 +7011,7 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
-printf '%s' "$PII_CLEAN" | "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+printf '%s' "$PII_CLEAN" | "$AG_CLI" pii-filter \
   >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "$PII_CLEAN" ]; then
@@ -7009,7 +7022,7 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
-printf '%s' 'Email jane@example.com' | "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+printf '%s' 'Email jane@example.com' | "$AG_CLI" pii-filter \
   >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = 'Email [PII:EMAIL]' ]; then
@@ -7021,13 +7034,13 @@ else
 fi
 
 run_expect 0 "pii-filter --check passes for default regex provider" \
-  "$PLUGIN_ROOT/bin/agent-guard" pii-filter --check
+  "$AG_CLI" pii-filter --check
 
 run_expect 0 "pii-filter --check passes for explicit regex provider" \
-  env AGENT_GUARD_PII_PROVIDER=regex "$PLUGIN_ROOT/bin/agent-guard" pii-filter --check
+  env AGENT_GUARD_PII_PROVIDER=regex "$AG_CLI" pii-filter --check
 
 printf '%s' 'Customer jane@example.com' \
-  | AGENT_GUARD_PII_PROVIDER=bogus "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+  | AGENT_GUARD_PII_PROVIDER=bogus "$AG_CLI" pii-filter \
   >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -7061,7 +7074,7 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
-AGENT_GUARD_PII_PROVIDER=unsupported "$PLUGIN_ROOT/bin/agent-guard" pii-filter --check \
+AGENT_GUARD_PII_PROVIDER=unsupported "$AG_CLI" pii-filter --check \
   >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'unsupported provider: unsupported' "$ERR"; then
@@ -7071,13 +7084,13 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
-if "$PLUGIN_ROOT/bin/agent-guard" pii-filter --help 2>&1 | grep -q 'AGENT_GUARD_PII_PROVIDER=regex|http|pleno'; then
+if "$AG_CLI" pii-filter --help 2>&1 | grep -q 'AGENT_GUARD_PII_PROVIDER=regex|http|pleno'; then
   ok "pii-filter help lists the accepted values"
 else
   not_ok "pii-filter help lists the accepted values"
 fi
 
-if "$PLUGIN_ROOT/bin/agent-guard" pii-filter --help 2>&1 | grep -q 'experimental bring-your-own-endpoint'; then
+if "$AG_CLI" pii-filter --help 2>&1 | grep -q 'experimental bring-your-own-endpoint'; then
   ok "pii-filter help marks the http adapter experimental"
 else
   not_ok "pii-filter help marks the http adapter experimental"
@@ -7143,7 +7156,7 @@ printf '%s' 'x' \
     AGENT_GUARD_PII_PROVIDER=unsupported \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_URL="$PII_URL_FILE" \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && [ ! -s "$OUT" ] && [ ! -e "$PII_URL_FILE" ]; then
@@ -7171,7 +7184,7 @@ printf '%s' 'x' \
     PII_MOCK_CURL_URL="$PII_URL_FILE" \
     AGENT_GUARD_PII_PROVIDER=http \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] \
@@ -7190,7 +7203,7 @@ printf '%s' 'endpoint text jane@example.com' \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_REQUEST="$PII_REQUEST_FILE" \
     PII_MOCK_CURL_URL="$PII_URL_FILE" \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "masked by endpoint" ]; then
@@ -7220,7 +7233,7 @@ printf '%s' 'Contact Alice at alice@example.com' \
     PII_MOCK_CURL_REQUEST="$PII_REQUEST_FILE" \
     PII_MOCK_CURL_TIMEOUT="$PII_TIMEOUT_FILE" \
     PII_MOCK_CURL_MODE=pleno \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = 'masked by pleno' ]; then
@@ -7251,7 +7264,7 @@ printf '%s' '山田太郎のメールはtaro@example.jpです' \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_REQUEST="$PII_REQUEST_FILE" \
     PII_MOCK_CURL_MODE=pleno \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && jq -e '.language == "ja"' "$PII_REQUEST_FILE" >/dev/null 2>&1; then
@@ -7268,7 +7281,7 @@ printf '%s' 'x' \
     AGENT_GUARD_PII_LANGUAGE=ko \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_URL="$PII_URL_FILE" \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && [ ! -s "$OUT" ] && [ ! -e "$PII_URL_FILE" ]; then
@@ -7282,7 +7295,7 @@ printf '%s' 'x' \
     AGENT_GUARD_PII_PROVIDER=pleno \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_MODE=empty \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = '' ]; then
@@ -7296,7 +7309,7 @@ printf '%s' 'x' \
     AGENT_GUARD_PII_PROVIDER=pleno \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_MODE=ok \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && [ ! -s "$OUT" ]; then
@@ -7310,7 +7323,7 @@ printf '%s' 'x' \
     AGENT_GUARD_PII_PROVIDER=pleno \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_MODE=bad-json \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && [ ! -s "$OUT" ]; then
@@ -7326,7 +7339,7 @@ for provider in http pleno; do
         AGENT_GUARD_PII_PROVIDER="$provider" \
         AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
         PII_MOCK_CURL_MODE="$mode" \
-        "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+        "$AG_CLI" pii-filter \
         >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 2 ] && [ ! -s "$OUT" ]; then
@@ -7344,7 +7357,7 @@ printf '%s' 'x' \
     AGENT_GUARD_PII_PROVIDER=http \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_MODE=empty \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = '' ]; then
@@ -7366,7 +7379,7 @@ for provider in http pleno; do
         AGENT_GUARD_PII_PROVIDER="$provider" \
         AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
         PII_MOCK_CURL_MODE="$mode" \
-        "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+        "$AG_CLI" pii-filter \
         >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 0 ] && cmp -s "$OUT" "$PII_EXACT_FILE"; then
@@ -7381,7 +7394,7 @@ PATH="$PII_MOCK_CURL_DIR:$PATH" \
   AGENT_GUARD_PII_PROVIDER=pleno \
   AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
   PII_MOCK_CURL_MODE=pleno \
-  "$PLUGIN_ROOT/bin/agent-guard" pii-filter --check \
+  "$AG_CLI" pii-filter --check \
   >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -7399,7 +7412,7 @@ printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"note.txt","content"
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_TIMEOUT="$PII_TIMEOUT_FILE" \
     PII_MOCK_CURL_MODE=pleno \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+    "$AG_CLI" hook-pre-tool \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'blocked PII' "$ERR"; then
@@ -7421,7 +7434,7 @@ printf '%s' 'x' \
     AGENT_GUARD_PII_TIMEOUT_SECONDS=1 \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_MODE=timeout \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && [ ! -s "$OUT" ]; then
@@ -7435,7 +7448,7 @@ printf '%s' 'x' \
     AGENT_GUARD_PII_PROVIDER=pleno \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_MODE=fail \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && [ ! -s "$OUT" ]; then
@@ -7449,7 +7462,7 @@ printf '%s' 'x' \
     AGENT_GUARD_PII_PROVIDER=pleno \
     AGENT_GUARD_PII_REDACT_URL='https://user:SYNTHETIC_URL_QA_SENTINEL@example.invalid/api/redact?key=SYNTHETIC_URL_QA_SENTINEL' \
     PII_MOCK_CURL_MODE=leak-fail \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] \
@@ -7465,7 +7478,7 @@ fi
 
 printf '%s' 'x' \
   | env -u AGENT_GUARD_PII_REDACT_URL AGENT_GUARD_PII_PROVIDER=pleno \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && [ ! -s "$OUT" ]; then
@@ -7481,7 +7494,7 @@ printf '%s' 'x' \
     AGENT_GUARD_PII_TIMEOUT_SECONDS=0 \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_URL="$PII_URL_FILE" \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && [ ! -s "$OUT" ] && [ ! -e "$PII_URL_FILE" ]; then
@@ -7495,7 +7508,7 @@ PATH="$PII_MOCK_CURL_DIR:$PATH" \
   AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
   PII_MOCK_CURL_REQUEST="$PII_REQUEST_FILE" \
   PII_MOCK_CURL_MODE=data \
-  "$PLUGIN_ROOT/bin/agent-guard" pii-filter --check \
+  "$AG_CLI" pii-filter --check \
   >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -7507,7 +7520,7 @@ fi
 
 printf '%s' 'x' \
   | env -u AGENT_GUARD_PII_REDACT_URL AGENT_GUARD_PII_PROVIDER=http \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -7523,7 +7536,7 @@ printf '%s' 'x' \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_REQUEST="$PII_REQUEST_FILE" \
     PII_MOCK_CURL_MODE=fail \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -7539,7 +7552,7 @@ printf '%s' 'x' \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
     PII_MOCK_CURL_REQUEST="$PII_REQUEST_FILE" \
     PII_MOCK_CURL_MODE=bad-response \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter \
+    "$AG_CLI" pii-filter \
     >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -7558,7 +7571,7 @@ ln -s "$REAL_JQ" "$NO_CURL_BIN/jq"
 PATH="$NO_CURL_BIN" \
   AGENT_GUARD_PII_PROVIDER=http \
   AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
-  "$PLUGIN_ROOT/bin/agent-guard" pii-filter --check \
+  "$AG_CLI" pii-filter --check \
   >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -7578,7 +7591,7 @@ if [ -n "$REAL_CURL" ]; then
   PATH="$NO_JQ_BIN" \
     AGENT_GUARD_PII_PROVIDER=http \
     AGENT_GUARD_PII_REDACT_URL='http://127.0.0.1:8080/api/redact' \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter --check \
+    "$AG_CLI" pii-filter --check \
     >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ]; then
@@ -7593,9 +7606,9 @@ fi
 
 # --- setup -----------------------------------------------------------------
 
-run_expect 0 "setup --help exits 0" "$PLUGIN_ROOT/bin/agent-guard" setup --help
-run_expect 2 "setup unknown flag exits 2" "$PLUGIN_ROOT/bin/agent-guard" setup --bogus
-run_expect 0 "setup with all deps present exits 0" "$PLUGIN_ROOT/bin/agent-guard" setup
+run_expect 0 "setup --help exits 0" "$AG_CLI" setup --help
+run_expect 2 "setup unknown flag exits 2" "$AG_CLI" setup --bogus
+run_expect 0 "setup with all deps present exits 0" "$AG_CLI" setup
 
 # --- doctor reports release staleness --------------------------------------
 
@@ -7610,17 +7623,17 @@ exit "${MOCK_RELEASE_STATUS:-0}"
 EOF
 chmod +x "$RELEASE_BIN/curl"
 export MOCK_RELEASE_LOG="$RELEASE_CURL_LOG"
-INSTALLED_VERSION=$("$PLUGIN_ROOT/bin/agent-guard" version | awk 'NR == 1 { print $2 }')
+INSTALLED_VERSION=$("$AG_CLI" version | awk 'NR == 1 { print $2 }')
 NEWER_VERSION=$(printf '%s\n' "$INSTALLED_VERSION" | awk -F. '{ printf "%s.%s.%s", $1, $2, $3 + 1 }')
 RELEASE_TAG_URL='https://github.com/JeongJaeSoon/agent-guard/releases/tag/v'
 
 run_release_doctor() {
   : >"$RELEASE_CURL_LOG"
   MOCK_RELEASE_URL=$1 MOCK_RELEASE_STATUS=${2:-0} AGENT_GUARD_RELEASE_CHECK=${3:-on} \
-    PATH="$RELEASE_BIN:$PATH" "$PLUGIN_ROOT/bin/agent-guard" doctor >"$OUT" 2>"$ERR"
+    PATH="$RELEASE_BIN:$PATH" "$AG_CLI" doctor >"$OUT" 2>"$ERR"
 }
 
-AGENT_GUARD_RELEASE_CHECK=off "$PLUGIN_ROOT/bin/agent-guard" doctor >"$OUT" 2>"$ERR"
+AGENT_GUARD_RELEASE_CHECK=off "$AG_CLI" doctor >"$OUT" 2>"$ERR"
 doctor_baseline_status=$?
 
 run_release_doctor "$RELEASE_TAG_URL$NEWER_VERSION"
@@ -7663,9 +7676,9 @@ done
 for mock in "$MOCK_BIN"/*; do
   [ -e "$mock" ] && [ "${mock##*/}" != curl ] && ln -sf "$mock" "$NO_CURL_BIN/${mock##*/}"
 done
-AGENT_GUARD_RELEASE_CHECK=off PATH="$NO_CURL_BIN" "$PLUGIN_ROOT/bin/agent-guard" doctor >"$OUT" 2>"$ERR"
+AGENT_GUARD_RELEASE_CHECK=off PATH="$NO_CURL_BIN" "$AG_CLI" doctor >"$OUT" 2>"$ERR"
 no_curl_baseline_status=$?
-AGENT_GUARD_RELEASE_CHECK=on PATH="$NO_CURL_BIN" "$PLUGIN_ROOT/bin/agent-guard" doctor >"$OUT" 2>"$ERR"
+AGENT_GUARD_RELEASE_CHECK=on PATH="$NO_CURL_BIN" "$AG_CLI" doctor >"$OUT" 2>"$ERR"
 status=$?
 if ! PATH="$NO_CURL_BIN" command -v curl >/dev/null 2>&1 \
    && [ "$status" -eq "$no_curl_baseline_status" ] \
@@ -7726,24 +7739,24 @@ CLEAN_DIR="$TMP_ROOT/clean-dir"
 mkdir -p "$CLEAN_DIR"
 printf '%s\n' "ok content" > "$CLEAN_DIR/safe.txt"
 run_expect 0 "scan-path is clean for benign directory" \
-  "$PLUGIN_ROOT/bin/agent-guard" scan-path "$CLEAN_DIR"
+  "$AG_CLI" scan-path "$CLEAN_DIR"
 
 DIRTY_DIR="$TMP_ROOT/dirty-dir"
 mkdir -p "$DIRTY_DIR"
 printf '%s\n' "AGENT_GUARD_TEST_SECRET" > "$DIRTY_DIR/leak.txt"
 run_expect 1 "scan-path detects secret via mock gitleaks" \
-  "$PLUGIN_ROOT/bin/agent-guard" scan-path "$DIRTY_DIR"
+  "$AG_CLI" scan-path "$DIRTY_DIR"
 
 run_expect 1 "scan-path with multiple paths returns 1 if any has a leak" \
-  "$PLUGIN_ROOT/bin/agent-guard" scan-path "$CLEAN_DIR" "$DIRTY_DIR"
+  "$AG_CLI" scan-path "$CLEAN_DIR" "$DIRTY_DIR"
 
 run_expect 0 "scan-path accepts -- arg terminator before paths" \
-  "$PLUGIN_ROOT/bin/agent-guard" scan-path -- "$CLEAN_DIR"
+  "$AG_CLI" scan-path -- "$CLEAN_DIR"
 
 run_expect 2 "scan-path dies when given a missing path" \
-  "$PLUGIN_ROOT/bin/agent-guard" scan-path "$TMP_ROOT/does-not-exist"
+  "$AG_CLI" scan-path "$TMP_ROOT/does-not-exist"
 
-run_expect 2 "scan-path dies with no paths" "$PLUGIN_ROOT/bin/agent-guard" scan-path
+run_expect 2 "scan-path dies with no paths" "$AG_CLI" scan-path
 
 # --- hook_pre_tool routing & passthroughs ---------------------------------
 
@@ -7805,7 +7818,7 @@ mkdir -p "$POST_REPO"
 (
   cd "$POST_REPO" || exit 2
   printf '%s' '{"tool_name":"Read","tool_input":{"file_path":"README.md"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -7819,7 +7832,7 @@ fi
   cd "$POST_REPO" || exit 2
   printf '%s\n' "AGENT_GUARD_TEST_SECRET" > leaked.txt
   printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"leaked.txt"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -7834,7 +7847,7 @@ fi
 (
   cd "$POST_REPO" || exit 2
   rm -f leaked.txt
-  printf '%s' '{"stop_hook_active":false}' | "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+  printf '%s' '{"stop_hook_active":false}' | "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -7847,7 +7860,7 @@ fi
 (
   cd "$POST_REPO" || exit 2
   printf '%s\n' "AGENT_GUARD_TEST_SECRET" > stop-leak.txt
-  printf '%s' '{"stop_hook_active":false}' | "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+  printf '%s' '{"stop_hook_active":false}' | "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -7867,7 +7880,7 @@ mkdir -p "$NO_GIT_DIR"
 (
   cd "$NO_GIT_DIR" || exit 2
   printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"x.txt","content":"x"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] && [ ! -s "$ERR" ]; then
@@ -7880,7 +7893,7 @@ fi
 (
   cd "$NO_GIT_DIR" || exit 2
   printf '%s' '{"stop_hook_active":false}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] && [ ! -s "$ERR" ]; then
@@ -7898,7 +7911,7 @@ printf '%s\n' "AGENT_GUARD_TEST_SECRET" >"$POST_REPO/root-leak.txt"
   cd "$TMP_ROOT" || exit 2
   jq -nc --arg cwd "$POST_REPO/nested/deeper" \
     '{tool_name:"Write",cwd:$cwd,tool_input:{file_path:"clean.txt"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -7910,7 +7923,7 @@ fi
   cd "$TMP_ROOT" || exit 2
   jq -nc --arg workdir "$POST_REPO/nested/deeper" \
     '{stop_hook_active:false,tool_input:{workdir:$workdir}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -7944,7 +7957,7 @@ post_target_status() {  # $1 = session id, $2 = tool JSON, $3 = cwd
   printf '%s' "$2" \
     | jq -c --arg s "$1" --arg d "$3" '. + {session_id:$s, cwd:$d}' \
     | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_WARNING_DIR="$TESTTMP/post-target-warn" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 }
 
 expect_post_target() {  # $1 = expected status, $2 = name, $3 = session, $4 = JSON, $5 = cwd
@@ -8083,7 +8096,7 @@ expect_post_target 2 "hook-post-tool blocks a Write into a different repository"
 (
   cd "$OUTSIDE_DIR" || exit 2
   printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"never-written.txt"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] && [ ! -s "$ERR" ]; then
@@ -8111,7 +8124,7 @@ else
   printf '%s' "$unreadable_json" \
     | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=open \
         AGENT_GUARD_WARNING_DIR="$TESTTMP/post-target-warn" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ] && grep -q 'AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
     ok "hook-post-tool continues on an unscannable written path when the policy is open"
@@ -8123,7 +8136,7 @@ else
     | jq -c '.session_id = "unreadable-closed"' \
     | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=closed \
         AGENT_GUARD_WARNING_DIR="$TESTTMP/post-target-warn" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ]; then
     ok "hook-post-tool blocks an unscannable written path when the policy is closed"
@@ -8163,7 +8176,7 @@ mkdir -p "$DIFF_FAIL_REPO"
 (
   cd "$DIFF_FAIL_REPO" || exit 2
   PATH="$DIFF_FAIL_BIN:$PATH" AGENT_GUARD_TEST_REAL_GIT="$REAL_GIT" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 3 ]; then
@@ -8174,7 +8187,7 @@ fi
 (
   cd "$DIFF_FAIL_REPO" || exit 2
   PATH="$DIFF_FAIL_BIN:$PATH" AGENT_GUARD_TEST_REAL_GIT="$REAL_GIT" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 3 ]; then
@@ -8196,7 +8209,7 @@ cp "$MOCK_BIN/gitleaks" "$NO_GIT_BIN/gitleaks"
 PATH="$NO_GIT_BIN" printf '%s' \
   '{"tool_name":"Write","tool_input":{"content":"AGENT_GUARD_TEST_SECRET"}}' \
   | PATH="$NO_GIT_BIN" AGENT_GUARD_WARNING_DIR="$NO_GIT_WARN_DIR" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "non-git PreTool secret checks remain active when git is unavailable"
@@ -8206,7 +8219,7 @@ fi
 printf '%s' \
   '{"session_id":"pre-git-missing-open","tool_name":"Bash","tool_input":{"command":"git commit -m clean"}}' \
   | PATH="$NO_GIT_BIN" AGENT_GUARD_WARNING_DIR="$NO_GIT_WARN_DIR" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && grep -q 'AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
   ok "git-only PreTool gating follows the default open policy when git is unavailable"
@@ -8217,7 +8230,7 @@ printf '%s' \
   '{"session_id":"pre-git-missing-closed","tool_name":"Bash","tool_input":{"command":"git push"}}' \
   | PATH="$NO_GIT_BIN" AGENT_GUARD_WARNING_DIR="$NO_GIT_WARN_DIR" \
       AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "git-only PreTool gating supports closed policy when git is unavailable"
@@ -8227,7 +8240,7 @@ fi
 printf '%s' \
   '{"session_id":"post-no-git","tool_name":"Write","tool_input":{"file_path":"note.txt"},"tool_response":"AGENT_GUARD_TEST_SECRET"}' \
   | PATH="$NO_GIT_BIN" AGENT_GUARD_WARNING_DIR="$NO_GIT_WARN_DIR" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && grep -q '\[REDACTED\]' "$OUT" \
    && grep -q 'AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
@@ -8268,7 +8281,7 @@ mkdir -p "$FAIL125_REPO"
 # MUST-PASS control: real git + staged secret is caught.
 (
   cd "$FAIL125_REPO" || exit 2
-  "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -8282,7 +8295,7 @@ fi
 # never report clean (0).
 (
   cd "$FAIL125_REPO" || exit 2
-  PATH="$FAIL125_GITDIR:$PATH" "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+  PATH="$FAIL125_GITDIR:$PATH" "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 3 ]; then
@@ -8306,7 +8319,7 @@ fi
 # MUST-PASS control: real git catches the tracked-modification secret.
 (
   cd "$FAIL125_REPO" || exit 2
-  "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -8318,7 +8331,7 @@ fi
 # REGRESSION: git diff fails -> fail closed.
 (
   cd "$FAIL125_REPO" || exit 2
-  PATH="$FAIL125_GITDIR:$PATH" "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+  PATH="$FAIL125_GITDIR:$PATH" "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 3 ]; then
@@ -8332,7 +8345,7 @@ fi
 (
   cd "$FAIL125_REPO" || exit 2
   git checkout -q -- tracked.txt
-  "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -8366,7 +8379,7 @@ mkdir -p "$ROOT126"
 # REGRESSION: scan-staged run from a subdir must catch a secret staged at root.
 (
   cd "$ROOT126/sub" || exit 2
-  "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -8384,7 +8397,7 @@ fi
 )
 (
   cd "$ROOT126/sub" || exit 2
-  "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -8401,7 +8414,7 @@ fi
 )
 (
   cd "$ROOT126/sub" || exit 2
-  "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -8422,7 +8435,7 @@ rm -f "$ROOT126/root-untracked.txt"
 (
   cd "$ROOT126/sub" || exit 2
   printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'staged changes contain secret-like values' "$ERR"; then
@@ -8456,7 +8469,7 @@ mkdir -p "$POST126" "$POST126_OTHER"
   cd "$POST126_OTHER" || exit 2
   jq -nc --arg wd "$POST126" \
     '{tool_name:"Write",tool_input:{file_path:"leaked.txt",workdir:$wd}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'changed files contain secret-like values' "$ERR"; then
@@ -8474,7 +8487,7 @@ fi
   cd "$POST126_OTHER" || exit 2
   jq -nc --arg wd "$POST126" \
     '{tool_name:"Write",tool_input:{file_path:"README.md",workdir:$wd}}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -8494,7 +8507,7 @@ fi
 (
   cd "$ROOT126/sub" || exit 2
   jq -nc --arg cwd "$ROOT126" '{stop_hook_active:false,cwd:$cwd}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'changed files contain secret-like values' "$ERR"; then
@@ -8511,7 +8524,7 @@ fi
 (
   cd "$ROOT126/sub" || exit 2
   jq -nc --arg cwd "$ROOT126" '{stop_hook_active:false,cwd:$cwd}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+    | "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -8536,7 +8549,7 @@ exit 3
 EOSH
 chmod +x "$ERROR_BIN/gitleaks"
 
-PATH="$ERROR_BIN:$PATH" "$PLUGIN_ROOT/bin/agent-guard" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
+PATH="$ERROR_BIN:$PATH" "$AG_CLI" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "scan-path fail-closes when gitleaks itself errors"
@@ -8558,7 +8571,7 @@ exit 0
 EOSH
 chmod +x "$ERROR_ZERO_BIN/gitleaks"
 
-PATH="$ERROR_ZERO_BIN:$PATH" "$PLUGIN_ROOT/bin/agent-guard" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
+PATH="$ERROR_ZERO_BIN:$PATH" "$AG_CLI" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "scan-path fail-closes when gitleaks exits 0 but reports an error"
@@ -8601,7 +8614,7 @@ BAD_PATTERNS_FILE="$TMP_ROOT/bad-deny-bash.txt"
 printf '%s\n' '[unterminated-bracket' >"$BAD_PATTERNS_FILE"
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"echo hi"}}' \
   | AGENT_GUARD_DENY_BASH_PATTERNS="$BAD_PATTERNS_FILE" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "deny-bash-patterns invalid ERE fails closed"
@@ -8618,7 +8631,7 @@ BAD_READ_FILE="$TMP_ROOT/bad-deny-read.txt"
 printf '%s\n' 'x\' >"$BAD_READ_FILE"
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"echo hi"}}' \
   | AGENT_GUARD_DENY_READ_PATHS="$BAD_READ_FILE" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "deny-read-paths invalid generated ERE fails closed in Bash scan"
@@ -8633,7 +8646,7 @@ GOOD_READ_FILE="$TMP_ROOT/good-deny-read.txt"
 printf '%s\n' '.env' >"$GOOD_READ_FILE"
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"echo hi"}}' \
   | AGENT_GUARD_DENY_READ_PATHS="$GOOD_READ_FILE" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >/dev/null 2>&1
+    "$AG_CLI" hook-pre-tool >/dev/null 2>&1
 status=$?
 if [ "$status" -eq 0 ]; then
   ok "valid deny-read file still allows a benign Bash command"
@@ -8642,7 +8655,7 @@ else
 fi
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"cat .env"}}' \
   | AGENT_GUARD_DENY_READ_PATHS="$GOOD_READ_FILE" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >/dev/null 2>&1
+    "$AG_CLI" hook-pre-tool >/dev/null 2>&1
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "valid deny-read file still blocks a deny-listed path in a Bash command"
@@ -8656,7 +8669,7 @@ CUSTOM_TEMPLATE_DENY="$TMP_ROOT/custom-template-deny.txt"
 printf '%s\n' 'sample.env' 'secrets/*' >"$CUSTOM_TEMPLATE_DENY"
 printf '%s' '{"tool_name":"Read","tool_input":{"file_path":"sample.env"}}' \
   | AGENT_GUARD_DENY_READ_PATHS="$CUSTOM_TEMPLATE_DENY" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >/dev/null 2>&1
+    "$AG_CLI" hook-pre-tool >/dev/null 2>&1
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "custom deny-read policy overrides a Read template exception"
@@ -8665,7 +8678,7 @@ else
 fi
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"cat sample.env"}}' \
   | AGENT_GUARD_DENY_READ_PATHS="$CUSTOM_TEMPLATE_DENY" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >/dev/null 2>&1
+    "$AG_CLI" hook-pre-tool >/dev/null 2>&1
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "custom deny-read policy overrides a Bash template exception"
@@ -8674,7 +8687,7 @@ else
 fi
 printf '%s' '{"tool_name":"Read","tool_input":{"file_path":"secrets/sample.env"}}' \
   | AGENT_GUARD_DENY_READ_PATHS="$CUSTOM_TEMPLATE_DENY" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >/dev/null 2>&1
+    "$AG_CLI" hook-pre-tool >/dev/null 2>&1
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "custom directory deny overrides a nested template exception"
@@ -8688,7 +8701,7 @@ CUSTOM_MODULE_DENY="$TMP_ROOT/custom-module-deny.txt"
 printf '%s\n' 'env.d.ts' >"$CUSTOM_MODULE_DENY"
 printf '%s' '{"tool_name":"Read","tool_input":{"file_path":"env.d.ts"}}' \
   | AGENT_GUARD_DENY_READ_PATHS="$CUSTOM_MODULE_DENY" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >/dev/null 2>&1
+    "$AG_CLI" hook-pre-tool >/dev/null 2>&1
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "custom deny-read policy overrides a Read source-module exception"
@@ -8697,7 +8710,7 @@ else
 fi
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"cat env.d.ts"}}' \
   | AGENT_GUARD_DENY_READ_PATHS="$CUSTOM_MODULE_DENY" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >/dev/null 2>&1
+    "$AG_CLI" hook-pre-tool >/dev/null 2>&1
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "custom deny-read policy overrides a Bash source-module exception"
@@ -8714,7 +8727,7 @@ MULTI_READ_FILE="$TMP_ROOT/multi-deny-read.txt"
 printf '%s\n' '.env' 'x\' >"$MULTI_READ_FILE"
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"echo hi"}}' \
   | AGENT_GUARD_DENY_READ_PATHS="$MULTI_READ_FILE" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >/dev/null 2>&1
+    "$AG_CLI" hook-pre-tool >/dev/null 2>&1
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "deny-read-paths loop fails closed when a bad entry follows a valid one"
@@ -8787,7 +8800,7 @@ for no_gitleaks_tool in sleep wc tr rm mkdir rmdir setsid perl; do
     && ln -s "$no_gitleaks_tool_path" "$NO_GITLEAKS_BIN/$no_gitleaks_tool"
 done
 AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks PATH="$NO_GITLEAKS_BIN" \
-  "$PLUGIN_ROOT/bin/agent-guard" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 3 ]; then
   ok "scan-path reports unavailable when gitleaks is missing"
@@ -8810,6 +8823,8 @@ run_expect 0 "AGENT_GUARD_BIN_DIR is read as the gitleaks directory only while d
   "$REAL_SH" "$ROOT/tests/gitleaks-bin-dir-deprecation.sh"
 run_expect 0 "a secret scan that did not run blocks by default and other infrastructure failures stay open" \
   "$REAL_SH" "$ROOT/tests/scan-failure-default.sh"
+run_expect 0 "agent-facing commands take a looser setting only from the personal settings file" \
+  "$REAL_SH" "$ROOT/tests/personal-settings.sh"
 run_expect 0 "completed scanner probes retain their status after parent scheduling delay" \
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-completion.sh"
 run_expect 0 "unreaped completed scanner probes retain their exit status" \
@@ -8846,7 +8861,7 @@ ln -sf "$(command -v command)" "$NO_GITLEAKS_BIN/command" 2>/dev/null || true
 ln -sf "$(command -v uname)" "$NO_GITLEAKS_BIN/uname" 2>/dev/null || true
 
 AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks PATH="$NO_GITLEAKS_BIN" \
-  "$PLUGIN_ROOT/bin/agent-guard" setup >"$OUT" 2>"$ERR"
+  "$AG_CLI" setup >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 1 ]; then
   ok "setup exits 1 when gitleaks missing"
@@ -8856,7 +8871,7 @@ else
 fi
 
 AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks PATH="$NO_GITLEAKS_BIN" \
-  "$PLUGIN_ROOT/bin/agent-guard" setup --install >"$OUT" 2>"$ERR"
+  "$AG_CLI" setup --install >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "setup --install without --gitleaks-checksum exits 2"
@@ -8877,15 +8892,17 @@ for no_git_tool in sh dirname pwd jq head awk mktemp sleep wc tr rm mkdir rmdir 
 done
 run_expect 1 "setup exits 1 when git is missing" \
   env PATH="$NO_GIT_BIN" AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" \
-  "$PLUGIN_ROOT/bin/agent-guard" setup
+  "$AG_CLI" setup
 run_expect 1 "setup --install still exits 1 when git is missing" \
   env PATH="$NO_GIT_BIN" AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" \
-  "$PLUGIN_ROOT/bin/agent-guard" setup --install
+  "$AG_CLI" setup --install
 
 # Without gitleaks, PreToolUse still runs its path and pattern checks (#506),
-# which use the base POSIX tools every supported machine has. Only gitleaks
-# stays missing from this PATH.
-for no_gitleaks_tool in cat cut date grep ls mktemp od sed sort tail uniq; do
+# which use the base POSIX tools every supported machine has, as does the
+# check of the personal settings file the shim writes (it resolves the link in
+# this HOME's path and asks git whether the working directory is in a
+# repository). Only gitleaks stays missing from this PATH.
+for no_gitleaks_tool in cat cut date git grep id ls mktemp od readlink sed sort stat tail uname uniq; do
   no_gitleaks_tool_path=$(command -v "$no_gitleaks_tool" 2>/dev/null || :)
   [ -n "$no_gitleaks_tool_path" ] \
     && ln -sf "$no_gitleaks_tool_path" "$NO_GITLEAKS_BIN/$no_gitleaks_tool"
@@ -8896,7 +8913,7 @@ mkdir -p "$DEGRADED_WARNING_DIR"
 printf '%s' '{"session_id":"degraded-session","tool_name":"Bash","tool_input":{"command":"brew install gitleaks"}}' \
   | AGENT_GUARD_WARNING_DIR="$DEGRADED_WARNING_DIR" AGENT_GUARD_INFRA_FAILURE_MODE=open \
     AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks PATH="$NO_GITLEAKS_BIN" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && grep -q 'DEGRADED' "$ERR" && grep -q 'setup-agent-guard' "$ERR" \
    && grep -q 'AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
@@ -8912,7 +8929,7 @@ claude_setup_ref='/agent-guard:setup-agent-guard'
 
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"brew install gitleaks"}}' \
   | AGENT_GUARD_HOOK_HOST=codex AGENT_GUARD_INFRA_FAILURE_MODE=open AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks PATH="$NO_GITLEAKS_BIN" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] \
    && grep -q 'DEGRADED' "$ERR" \
@@ -8927,7 +8944,7 @@ fi
 
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"brew install gitleaks"}}' \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=open AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks PATH="$NO_GITLEAKS_BIN" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] \
    && grep -q 'DEGRADED' "$ERR" \
@@ -8943,7 +8960,7 @@ fi
 printf '%s' '{"session_id":"degraded-session","tool_name":"Bash","tool_input":{"command":"echo clean"}}' \
   | AGENT_GUARD_WARNING_DIR="$DEGRADED_WARNING_DIR" AGENT_GUARD_INFRA_FAILURE_MODE=open \
     AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks PATH="$NO_GITLEAKS_BIN" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && [ ! -s "$ERR" ] && [ ! -s "$OUT" ]; then
   ok "degraded dependency warning does not repeat within the interval"
@@ -8961,8 +8978,9 @@ fi
 # JSON object the hook writes, and Codex keeps the model-facing channel only.
 INTERVAL_BIN="$TMP_ROOT/interval-no-gitleaks-bin"
 mkdir -p "$INTERVAL_BIN"
+# ls and readlink let the CLI check the personal settings file the shim writes.
 for interval_tool in sh dirname pwd awk jq git date sleep wc tr rm mkdir rmdir \
-    setsid perl cat mktemp head tail id uname stat sed grep od cut sort xargs find chmod; do
+    setsid perl cat mktemp head tail id uname stat sed grep od cut sort xargs find chmod ls readlink; do
   interval_tool_path=$(PATH=$ORIGINAL_PATH command -v "$interval_tool" 2>/dev/null || :)
   [ -n "$interval_tool_path" ] && ln -s "$interval_tool_path" "$INTERVAL_BIN/$interval_tool"
 done
@@ -8983,7 +9001,7 @@ interval_hook() { # $1 host, $2 subcommand, $3 session, $4 log mode
         AGENT_GUARD_LOG_MODE="$4" XDG_STATE_HOME="$INTERVAL_STATE_HOME" \
         AGENT_GUARD_INFRA_FAILURE_MODE=open \
         AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks PATH="$INTERVAL_BIN" \
-        "$PLUGIN_ROOT/bin/agent-guard" "$2" >"$OUT" 2>"$ERR"
+        "$AG_CLI" "$2" >"$OUT" 2>"$ERR"
 }
 # The notice must be exactly one JSON document; on Claude it carries a
 # systemMessage equal to the model-facing context, on Codex none.
@@ -9090,11 +9108,14 @@ mkdir -p "$INTERVAL_NO_GIT_BIN"
 for interval_tool in "$INTERVAL_BIN"/*; do
   [ "${interval_tool##*/}" = git ] || ln -s "$(readlink "$interval_tool")" "$INTERVAL_NO_GIT_BIN/${interval_tool##*/}"
 done
+# The scanner comes from PATH: without git the CLI cannot check a personal
+# settings file inside this repository, so none may name it.
+ln -s "$MOCK_BIN/gitleaks" "$INTERVAL_NO_GIT_BIN/gitleaks"
 for interval_host in claude codex; do
   printf '%s' '{"session_id":"interval-stop-git-'"$interval_host"'"}' \
     | env AGENT_GUARD_WARNING_DIR="$INTERVAL_WARN_DIR" AGENT_GUARD_HOOK_HOST="$interval_host" \
-        AGENT_GUARD_LOG_MODE=off AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" \
-        PATH="$INTERVAL_NO_GIT_BIN" "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+        AGENT_GUARD_LOG_MODE=off \
+        PATH="$INTERVAL_NO_GIT_BIN" "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
   interval_status=$?
   case "$interval_host" in
     claude) jq -e -s 'length == 1 and (.[0] | keys == ["systemMessage"])
@@ -9115,7 +9136,7 @@ printf '%s' '{"session_id":"degraded-closed","tool_name":"Bash","tool_input":{"c
   | AGENT_GUARD_WARNING_DIR="$DEGRADED_WARNING_DIR" \
     AGENT_GUARD_INFRA_FAILURE_MODE=closed \
     AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks PATH="$NO_GITLEAKS_BIN" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "missing hook dependencies follow the opt-in closed infrastructure policy"
@@ -9165,7 +9186,7 @@ while IFS= read -r su_row; do
       AGENT_GUARD_GITLEAKS_BIN="$su_gitleaks" \
       AGENT_GUARD_GITLEAKS_CONFIG="$su_config" \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/scanner-unavailable-warnings" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   su_status=$?
   su_ok=1
   [ "$su_status" -eq "$su_expected" ] || su_ok=0
@@ -9207,7 +9228,7 @@ for malformed_missing_case in \
         AGENT_GUARD_SESSION_ID=malformed-missing-repeat \
         AGENT_GUARD_WARNING_DIR="$TESTTMP/malformed-missing-repeat" \
         PATH="$NO_GITLEAKS_BIN" \
-        "$PLUGIN_ROOT/bin/agent-guard" "$malformed_missing_cmd" >"$OUT" 2>"$ERR"
+        "$AG_CLI" "$malformed_missing_cmd" >"$OUT" 2>"$ERR"
     malformed_missing_status=$?
     if [ "$malformed_missing_status" -eq 2 ] && [ ! -s "$OUT" ] \
        && grep -q "$malformed_missing_event hook input was not a JSON object" "$ERR"; then
@@ -9223,7 +9244,7 @@ done
 printf '%s' '[]' \
   | AGENT_GUARD_DENY_READ_PATHS="$TESTTMP/missing-deny-read-policy" \
     AGENT_GUARD_INFRA_FAILURE_MODE=open \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 missing_policy_malformed_status=$?
 if [ "$missing_policy_malformed_status" -eq 2 ] && [ ! -s "$OUT" ] \
    && grep -q 'PostToolUse hook input was not a JSON object' "$ERR"; then
@@ -9234,24 +9255,29 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
+# A hook takes a deny-read list only from the personal settings file, and one
+# it names that is missing makes the file unusable: PreToolUse refuses every
+# call, whatever the infrastructure policy.
 printf '%s' '{"session_id":"valid-missing-policy","tool_name":"Read","tool_input":{}}' \
   | AGENT_GUARD_DENY_READ_PATHS="$TESTTMP/missing-deny-read-policy" \
     AGENT_GUARD_INFRA_FAILURE_MODE=open \
     AGENT_GUARD_WARNING_DIR="$TESTTMP/valid-missing-policy-warning" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 valid_missing_policy_status=$?
-if [ "$valid_missing_policy_status" -eq 0 ] \
-   && grep -q 'AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
-  ok "valid hook input with a missing policy still follows degraded-open semantics"
+if [ "$valid_missing_policy_status" -eq 2 ] \
+   && grep -q 'AGENT_GUARD_DENY_READ_PATHS names in the personal settings' "$ERR"; then
+  ok "valid hook input with a missing policy named in the personal settings is refused"
 else
-  not_ok "valid hook input with a missing policy changes degraded-open semantics (status $valid_missing_policy_status)"
+  not_ok "valid hook input with a missing policy named in the personal settings is not refused (status $valid_missing_policy_status)"
   sed 's/^/  stdout: /' "$OUT"
   sed 's/^/  stderr: /' "$ERR"
 fi
 
 HOOK_NO_JQ_BIN="$TMP_ROOT/hook-no-jq-bin"
 mkdir -p "$HOOK_NO_JQ_BIN"
-for hook_no_jq_tool in sh awk dirname pwd; do
+# id, ls, stat, uname, readlink and git let the CLI check the personal
+# settings file the shim writes.
+for hook_no_jq_tool in sh awk dirname pwd id ls stat uname readlink git; do
   ln -s "$(command -v "$hook_no_jq_tool")" "$HOOK_NO_JQ_BIN/$hook_no_jq_tool"
 done
 mkdir -p "$TESTTMP/hook-no-jq-open" "$TESTTMP/hook-no-jq-closed"
@@ -9260,7 +9286,7 @@ printf '%s' '{broken-json' \
     AGENT_GUARD_INFRA_FAILURE_MODE=open \
     AGENT_GUARD_SESSION_ID=hook-no-jq-open \
     AGENT_GUARD_WARNING_DIR="$TESTTMP/hook-no-jq-open" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 hook_no_jq_open_status=$?
 if [ "$hook_no_jq_open_status" -eq 0 ] \
    && grep -q 'AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
@@ -9276,7 +9302,7 @@ printf '%s' '{broken-json' \
     AGENT_GUARD_INFRA_FAILURE_MODE=closed \
     AGENT_GUARD_SESSION_ID=hook-no-jq-closed \
     AGENT_GUARD_WARNING_DIR="$TESTTMP/hook-no-jq-closed" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 hook_no_jq_closed_status=$?
 if [ "$hook_no_jq_closed_status" -eq 2 ] \
    && grep -q 'AGENT_GUARD_INFRA_FAILURE_MODE=closed' "$ERR"; then
@@ -9292,14 +9318,15 @@ mkdir -p "$HOOK_NO_AWK_BIN" "$TESTTMP/hook-no-awk-open"
 for hook_no_awk_tool in sh jq dirname pwd; do
   ln -s "$(command -v "$hook_no_awk_tool")" "$HOOK_NO_AWK_BIN/$hook_no_awk_tool"
 done
+# Without awk the CLI cannot check a personal settings file, so the scanner
+# comes from PATH and the call has the default policy: it blocks.
+ln -s "$MOCK_BIN/gitleaks" "$HOOK_NO_AWK_BIN/gitleaks"
 printf '%s' '{"session_id":"hook-no-awk","tool_name":"Read","tool_input":{}}' \
   | PATH="$HOOK_NO_AWK_BIN" \
-    AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" \
-    AGENT_GUARD_INFRA_FAILURE_MODE=open \
     AGENT_GUARD_WARNING_DIR="$TESTTMP/hook-no-awk-open" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 hook_no_awk_status=$?
-if [ "$hook_no_awk_status" -eq 0 ] \
+if [ "$hook_no_awk_status" -eq 2 ] \
    && grep -q 'missing or unusable: awk[,.]' "$ERR"; then
   ok "hook readiness treats the portable fallback awk as a required dependency"
 else
@@ -9314,7 +9341,7 @@ printf '%s' '{"session_id":"inactive-policy","tool_name":"Bash","tool_input":{"c
   | AGENT_GUARD_INFRA_FAILURE_MODE=closed \
     AGENT_GUARD_DENY_READ_PATHS="$INACTIVE_POLICY" \
     AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "hook dependencies reject a policy file with no active rules"
@@ -9325,7 +9352,7 @@ fi
 
 EXEC_NOT_RUN="$TESTTMP/exec-not-run.txt"
 AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks PATH="$NO_GITLEAKS_BIN" \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c 'printf ran >"$1"' _ "$EXEC_NOT_RUN" >"$OUT" 2>"$ERR"
+  "$AG_CLI" exec -- sh -c 'printf ran >"$1"' _ "$EXEC_NOT_RUN" >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && [ ! -e "$EXEC_NOT_RUN" ]; then
   ok "exec fails closed before running a command when masking dependencies are missing"
@@ -9338,7 +9365,7 @@ mkdir -p "$PRIVATE_GL_DIR"
 cp "$ROOT/tests/fixtures/mock-gitleaks" "$PRIVATE_GL_DIR/gitleaks"
 chmod +x "$PRIVATE_GL_DIR/gitleaks"
 AGENT_GUARD_GITLEAKS_BIN_DIR="$PRIVATE_GL_DIR" PATH="$NO_GITLEAKS_BIN" \
-  "$PLUGIN_ROOT/bin/agent-guard" check >"$OUT" 2>"$ERR"
+  "$AG_CLI" check >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && grep -q 'gitleaks 8.30.1' "$ERR"; then
   ok "check discovers gitleaks in Agent Guard's private install directory"
@@ -9383,7 +9410,7 @@ mkdir -p "$TMP_ROOT/not-a-repo"
 NON_REPO_DIR=$(CDPATH= cd -- "$TMP_ROOT/not-a-repo" && pwd)
 (
   cd "$NON_REPO_DIR" || exit 2
-  "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 3 ]; then
@@ -9401,7 +9428,7 @@ CANNOT_SCAN_WARN_DIR="$TESTTMP/cannot-scan-warnings"
   jq -nc --arg cwd "$NON_REPO_DIR" \
     '{session_id:"cannot-scan-session",tool_name:"Bash",tool_input:{command:"git commit -m x"},cwd:$cwd}' \
     | AGENT_GUARD_WARNING_DIR="$CANNOT_SCAN_WARN_DIR" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$CANNOT_SCAN_ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$CANNOT_SCAN_ERR"
 )
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -9454,7 +9481,7 @@ fi
   jq -nc --arg cwd "$NON_REPO_DIR" \
     '{session_id:"cannot-scan-session",tool_name:"Bash",tool_input:{command:"git push origin main"},cwd:$cwd}' \
     | AGENT_GUARD_WARNING_DIR="$CANNOT_SCAN_WARN_DIR" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$CANNOT_SCAN_ERR_SECOND"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$CANNOT_SCAN_ERR_SECOND"
 )
 status=$?
 if [ "$status" -eq 0 ] \
@@ -9471,7 +9498,7 @@ fi
     '{session_id:"cannot-scan-closed",tool_name:"Bash",tool_input:{command:"git commit -m x"},cwd:$cwd}' \
     | AGENT_GUARD_WARNING_DIR="$CANNOT_SCAN_WARN_DIR" \
       AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -9493,7 +9520,7 @@ mkdir -p "$DETECTION_REPO"
   git add leak.txt
   jq -nc --arg cwd "$DETECTION_REPO" \
     '{tool_name:"Bash",tool_input:{command:"git commit -m x"},cwd:$cwd}' \
-    | "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$DETECTION_ERR"
+    | "$AG_CLI" hook-pre-tool >"$OUT" 2>"$DETECTION_ERR"
 )
 status=$?
 if [ "$status" -eq 2 ]; then
@@ -9885,7 +9912,7 @@ mkdir -p "$SHOT_REPO"
     printf 'lorem ipsum %d\n' "$i" > "untracked_$i.txt"
   done
   printf 'AGENT_GUARD_TEST_SECRET\n' >> untracked_3.txt
-  "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -9915,7 +9942,7 @@ mkdir -p "$UTF8_REPO"
   git add README.md
   git commit -q -m init
   printf 'AGENT_GUARD_TEST_SECRET\n' > 'café-secret.txt'
-  "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -9950,7 +9977,7 @@ mkdir -p "$UNTRACKED_LIMIT_REPO"
       >"oversized-input-$limit_i.txt"
   done
   printf '\n%s\n' "$UNTRACKED_LIMIT_MARKER" >>oversized-input-100.txt
-  "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 3 ] \
@@ -9977,7 +10004,7 @@ UNTRACKED_SPECIAL_NAME=$(printf "line\\nbreak; 'quoted name'.txt")
 printf '%s\n' "$UNTRACKED_LIMIT_MARKER" >"$UNTRACKED_LIMIT_REPO/$UNTRACKED_SPECIAL_NAME"
 (
   cd "$UNTRACKED_LIMIT_REPO" || exit 2
-  "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -9993,7 +10020,7 @@ awk 'BEGIN { for (i = 0; i < 3200000; i++) printf "x" }' \
   >"$UNTRACKED_LIMIT_REPO/near-limit-clean.txt"
 (
   cd "$UNTRACKED_LIMIT_REPO" || exit 2
-  "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -10021,7 +10048,7 @@ printf 'clean producer fixture\n' >"$UNTRACKED_LIMIT_REPO/producer-failure.txt"
 (
   cd "$UNTRACKED_LIMIT_REPO" || exit 2
   PATH="$UNTRACKED_FAIL_BIN:$PATH" AGENT_GUARD_TEST_REAL_CAT="$REAL_CAT" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 3 ] \
@@ -10050,7 +10077,7 @@ done
   printf '%s' '{"session_id":"untracked-limit-open","stop_hook_active":false}' \
     | AGENT_GUARD_INFRA_FAILURE_MODE=open \
         AGENT_GUARD_WARNING_DIR="$TESTTMP/untracked-limit-open-warn" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] \
@@ -10066,7 +10093,7 @@ fi
   printf '%s' '{"session_id":"untracked-limit-closed","stop_hook_active":false}' \
     | AGENT_GUARD_INFRA_FAILURE_MODE=closed \
         AGENT_GUARD_WARNING_DIR="$TESTTMP/untracked-limit-closed-warn" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ] \
@@ -10083,7 +10110,7 @@ fi
 (
   cd "$UNTRACKED_LIMIT_REPO" || exit 2
   AGENT_GUARD_SCAN_INPUT_MAX_BYTES=33554432 \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] && ! grep -Fq 'scan input limit' "$ERR"; then
@@ -10111,7 +10138,7 @@ mkdir -p "$DIFF_LIMIT_REPO"
   awk 'BEGIN { for (i = 0; i < 130000; i++) print "oversized-diff-line-payload" }' \
     >oversized.txt
   git add oversized.txt
-  "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 3 ] \
@@ -10125,7 +10152,7 @@ else
 fi
 (
   cd "$DIFF_LIMIT_REPO" || exit 2
-  "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-working-tree >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 3 ] \
@@ -10145,7 +10172,7 @@ fi
 (
   cd "$DIFF_LIMIT_REPO" || exit 2
   PATH="$DIFF_FAIL_BIN:$PATH" AGENT_GUARD_TEST_REAL_GIT="$REAL_GIT" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 3 ] \
@@ -10176,7 +10203,7 @@ chmod +x "$DIFF_NOISY_BIN/git"
 (
   cd "$DIFF_LIMIT_REPO" || exit 2
   PATH="$DIFF_NOISY_BIN:$PATH" AGENT_GUARD_TEST_REAL_GIT="$REAL_GIT" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 git_line=$(grep -F 'agent-guard: git: ' "$ERR")
@@ -10196,7 +10223,7 @@ fi
 (
   cd "$DIFF_LIMIT_REPO" || exit 2
   PATH="$DIFF_FAIL_BIN:$PATH" AGENT_GUARD_TEST_REAL_GIT="$REAL_GIT" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 if ! grep -Fq 'agent-guard: git: ' "$ERR"; then
   ok "silent git diff failure emits no empty git stderr line"
@@ -10206,7 +10233,7 @@ else
 fi
 (
   cd "$UNTRACKED_LIMIT_REPO" || exit 2
-  "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] && ! grep -Fq 'agent-guard: git: ' "$ERR"; then
@@ -10240,7 +10267,7 @@ flood_start=$(date +%s)
 (
   cd "$DIFF_LIMIT_REPO" || exit 2
   PATH="$DIFF_FLOOD_BIN:$PATH" AGENT_GUARD_TEST_REAL_GIT="$REAL_GIT" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 flood_seconds=$(( $(date +%s) - flood_start ))
@@ -10276,7 +10303,7 @@ chmod +x "$DIFF_WARN_BIN/git"
 (
   cd "$DIFF_LIMIT_REPO" || exit 2
   PATH="$DIFF_WARN_BIN:$PATH" AGENT_GUARD_TEST_REAL_GIT="$REAL_GIT" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] && ! grep -Fq 'agent-guard: git: ' "$ERR"; then
@@ -10293,7 +10320,7 @@ fi
   printf '%s' '{"session_id":"diff-limit-open","stop_hook_active":false}' \
     | AGENT_GUARD_INFRA_FAILURE_MODE=open \
         AGENT_GUARD_WARNING_DIR="$TESTTMP/diff-limit-open-warn" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] \
@@ -10309,7 +10336,7 @@ fi
   printf '%s' '{"session_id":"diff-limit-closed","stop_hook_active":false}' \
     | AGENT_GUARD_INFRA_FAILURE_MODE=closed \
         AGENT_GUARD_WARNING_DIR="$TESTTMP/diff-limit-closed-warn" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 2 ] \
@@ -10326,7 +10353,7 @@ fi
 # invalid values keep the default rather than silently changing the budget.
 (
   cd "$DIFF_LIMIT_REPO" || exit 2
-  "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+  "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 if grep -Fq 'or raise AGENT_GUARD_SCAN_INPUT_MAX_BYTES' "$ERR"; then
   ok "over-limit diff diagnostic names AGENT_GUARD_SCAN_INPUT_MAX_BYTES"
@@ -10337,7 +10364,7 @@ fi
 (
   cd "$DIFF_LIMIT_REPO" || exit 2
   AGENT_GUARD_SCAN_INPUT_MAX_BYTES=33554432 \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] && ! grep -Fq 'scan input limit' "$ERR"; then
@@ -10353,7 +10380,7 @@ for bad_limit in abc 0 000 -1 '' 1 10485759 9223372036854775808 1000000000000000
   (
     cd "$DIFF_LIMIT_REPO" || exit 2
     AGENT_GUARD_SCAN_INPUT_MAX_BYTES="$bad_limit" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+      "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
   )
   status=$?
   if [ "$status" -eq 3 ] \
@@ -10367,7 +10394,7 @@ done
 (
   cd "$DIFF_LIMIT_REPO" || exit 2
   AGENT_GUARD_SCAN_INPUT_MAX_BYTES=0033554432 \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] && ! grep -Fq 'scan input limit' "$ERR"; then
@@ -10381,7 +10408,7 @@ fi
 (
   cd "$DIFF_LIMIT_REPO" || exit 2
   AGENT_GUARD_SCAN_INPUT_MAX_BYTES=10485760 \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 3 ] \
@@ -10398,7 +10425,7 @@ fi
   printf 'small clean staged edit\n' >>README.md
   git add README.md
   AGENT_GUARD_SCAN_INPUT_MAX_BYTES=1 \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-staged >"$OUT" 2>"$ERR"
   status=$?
   git reset -q --hard
   exit "$status"
@@ -10416,7 +10443,7 @@ fi
     | AGENT_GUARD_INFRA_FAILURE_MODE=closed \
         AGENT_GUARD_SCAN_INPUT_MAX_BYTES=33554432 \
         AGENT_GUARD_WARNING_DIR="$TESTTMP/diff-limit-closed-raised-warn" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-stop >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-stop >"$OUT" 2>"$ERR"
 )
 status=$?
 if [ "$status" -eq 0 ] && ! grep -Fq 'scan input limit' "$ERR"; then
@@ -10427,7 +10454,7 @@ else
 fi
 
 # --- agent-guard check announces gitleaks version ------------------------
-"$PLUGIN_ROOT/bin/agent-guard" check >"$OUT" 2>"$ERR"
+"$AG_CLI" check >"$OUT" 2>"$ERR"
 if grep -q 'gitleaks' "$ERR"; then
   ok "check prints a gitleaks version line"
 else
@@ -10508,7 +10535,7 @@ mkdir -p "$LOCK_FRAGMENT_REPO"
 (
   cd "$LOCK_FRAGMENT_REPO"
   AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged
+    "$AG_CLI" scan-staged
 ) >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -10553,7 +10580,7 @@ lock_edit_input=$(jq -nc --arg content "$lock_fragment" \
   '{tool_name:"Edit",tool_input:{file_path:"Cargo.lock",new_string:$content}}')
 printf '%s' "$lock_edit_input" \
   | AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "Edit scans a structural TOML-looking fragment conservatively"
@@ -10566,7 +10593,7 @@ lock_uv_edit_input=$(jq -nc --arg content "$lock_uv_fragment" \
   '{tool_name:"Edit",tool_input:{file_path:"uv.lock",new_string:$content}}')
 printf '%s' "$lock_uv_edit_input" \
   | AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "Edit scans a structural uv.lock fragment conservatively"
@@ -10579,7 +10606,7 @@ lock_go_edit_input=$(jq -nc --arg content "$lock_go_fragment" \
   '{tool_name:"Edit",tool_input:{file_path:"go.sum",new_string:$content}}')
 printf '%s' "$lock_go_edit_input" \
   | AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "Edit does not infer a complete go.sum record from a replacement fragment"
@@ -10591,7 +10618,7 @@ lock_multi_edit_input=$(jq -nc --arg content "$lock_fragment" \
   '{tool_name:"MultiEdit",tool_input:{file_path:"Cargo.lock",edits:[{new_string:$content}]}}')
 printf '%s' "$lock_multi_edit_input" \
   | AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "MultiEdit scans structural TOML-looking fragments conservatively"
@@ -10606,7 +10633,7 @@ lock_fragment_patch_input=$(jq -nc --arg patch "$lock_fragment_patch" \
   '{tool_name:"apply_patch",tool_input:{patch:$patch}}')
 printf '%s' "$lock_fragment_patch_input" \
   | AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "apply_patch scans structural TOML-looking fragments conservatively"
@@ -10625,7 +10652,7 @@ lock_package_fragment_patch_input=$(jq -nc \
   '{tool_name:"apply_patch",tool_input:{patch:$patch}}')
 printf '%s' "$lock_package_fragment_patch_input" \
   | AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "apply_patch scans package-lock fragments without guessing JSON depth"
@@ -10639,7 +10666,7 @@ lock_write_input=$(jq -nc --arg content "$lock_full_cargo" \
   '{tool_name:"Write",tool_input:{file_path:"Cargo.lock",content:$content}}')
 printf '%s' "$lock_write_input" \
   | AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "Write preserves Cargo checksum values outside dependency tables"
@@ -10651,7 +10678,7 @@ LOCK_FULL_CONTEXT_DIR="$TMP_ROOT/lockfile-full-context-dir"
 mkdir -p "$LOCK_FULL_CONTEXT_DIR"
 printf '%s\n' "$lock_full_cargo" >"$LOCK_FULL_CONTEXT_DIR/Cargo.lock"
 AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-  "$PLUGIN_ROOT/bin/agent-guard" scan-path "$LOCK_FULL_CONTEXT_DIR" \
+  "$AG_CLI" scan-path "$LOCK_FULL_CONTEXT_DIR" \
   >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -10664,7 +10691,7 @@ lock_uv_write_input=$(jq -nc --arg content "$lock_full_uv" \
   '{tool_name:"Write",tool_input:{file_path:"uv.lock",content:$content}}')
 printf '%s' "$lock_uv_write_input" \
   | AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "Write preserves uv hash values outside artifact records"
@@ -10674,7 +10701,7 @@ fi
 
 printf '%s\n' "$lock_full_uv" >"$LOCK_FULL_CONTEXT_DIR/uv.lock"
 AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-  "$PLUGIN_ROOT/bin/agent-guard" scan-path "$LOCK_FULL_CONTEXT_DIR/uv.lock" \
+  "$AG_CLI" scan-path "$LOCK_FULL_CONTEXT_DIR/uv.lock" \
   >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -10687,7 +10714,7 @@ lock_package_write_input=$(jq -nc --arg content "$lock_full_package" \
   '{tool_name:"Write",tool_input:{file_path:"package-lock.json",content:$content}}')
 printf '%s' "$lock_package_write_input" \
   | AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "Write preserves package-lock integrity values outside package maps"
@@ -10697,7 +10724,7 @@ fi
 
 printf '%s\n' "$lock_full_package" >"$LOCK_FULL_CONTEXT_DIR/package-lock.json"
 AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-  "$PLUGIN_ROOT/bin/agent-guard" scan-path \
+  "$AG_CLI" scan-path \
     "$LOCK_FULL_CONTEXT_DIR/package-lock.json" >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -10710,7 +10737,7 @@ lock_truncated_write_input=$(jq -nc --arg content "$lock_truncated_package" \
   '{tool_name:"Write",tool_input:{file_path:"package-lock.json",content:$content}}')
 printf '%s' "$lock_truncated_write_input" \
   | AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "Write scans malformed package-lock content without early neutralization"
@@ -10738,7 +10765,7 @@ printf '%s' "$lock_snapshot_fail_write_input" \
       AG_TEST_CAT_FAIL_MARKER="$LOCK_SNAPSHOT_FAIL_MARKER" \
       AG_TEST_REAL_CAT="$REAL_CAT" \
       PATH="$LOCK_SNAPSHOT_FAIL_BIN:$PATH" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && [ -e "$LOCK_SNAPSHOT_FAIL_MARKER" ]; then
   ok "Write scans raw package-lock content when snapshot copying fails"
@@ -10749,7 +10776,7 @@ fi
 printf '%s\n' "$lock_truncated_package" \
   >"$LOCK_FULL_CONTEXT_DIR/package-lock.json"
 AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-  "$PLUGIN_ROOT/bin/agent-guard" scan-path \
+  "$AG_CLI" scan-path \
     "$LOCK_FULL_CONTEXT_DIR/package-lock.json" >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -10771,7 +10798,7 @@ mkdir -p "$LOCK_PACKAGE_FRAGMENT_REPO"
   printf '%s\n' "$lock_package_fragment" >package-lock.json
   git add package-lock.json
   AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged
+    "$AG_CLI" scan-staged
 ) >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -10792,7 +10819,7 @@ mkdir -p "$LOCK_FULL_CONTEXT_REPO"
   git commit -q -m init
   printf '%s\n' "$lock_full_cargo" >Cargo.lock
   AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+    "$AG_CLI" scan-working-tree
 ) >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -10813,7 +10840,7 @@ mkdir -p "$LOCK_INVALID_PACKAGE_REPO"
   git commit -q -m init
   printf '%s\n' "$lock_truncated_package" >package-lock.json
   AGENT_GUARD_GITLEAKS_BIN="$LOCK_FRAGMENT_BIN/gitleaks" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+    "$AG_CLI" scan-working-tree
 ) >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -10871,7 +10898,7 @@ for incomplete_toml_dir in "$LOCK_INCOMPLETE_TOML_DIR" \
   for incomplete_toml_name in Cargo.lock uv.lock; do
     incomplete_toml_path="$incomplete_toml_dir/$incomplete_toml_name"
     incomplete_toml_filtered="$incomplete_toml_dir/$incomplete_toml_name.filtered"
-    "$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+    "$AG_CLI" filter-lockfile-hashes \
       "$incomplete_toml_path" "$incomplete_toml_path" >"$incomplete_toml_filtered"
     status=$?
     if [ "$status" -eq 0 ] \
@@ -10899,7 +10926,7 @@ mkdir -p "$LOCK_INVALID_ESCAPE_DIR"
 for invalid_escape_name in Cargo.lock uv.lock; do
   invalid_escape_path="$LOCK_INVALID_ESCAPE_DIR/$invalid_escape_name"
   invalid_escape_filtered="$LOCK_INVALID_ESCAPE_DIR/$invalid_escape_name.filtered"
-  "$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  "$AG_CLI" filter-lockfile-hashes \
     "$invalid_escape_path" "$invalid_escape_path" >"$invalid_escape_filtered"
   status=$?
   if [ "$status" -eq 0 ] \
@@ -10931,7 +10958,7 @@ for incomplete_unicode_escape in u u12 U0001F60; do
   for incomplete_unicode_name in Cargo.lock uv.lock; do
     incomplete_unicode_path="$incomplete_unicode_dir/$incomplete_unicode_name"
     incomplete_unicode_filtered="$incomplete_unicode_path.filtered"
-    "$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+    "$AG_CLI" filter-lockfile-hashes \
       "$incomplete_unicode_path" "$incomplete_unicode_path" \
       >"$incomplete_unicode_filtered"
     status=$?
@@ -10975,7 +11002,7 @@ mkdir -p "$LOCK_CRLF_FOLD_DIR"
 for crlf_fold_name in Cargo.lock uv.lock; do
   crlf_fold_path="$LOCK_CRLF_FOLD_DIR/$crlf_fold_name"
   crlf_fold_filtered="$LOCK_CRLF_FOLD_DIR/$crlf_fold_name.filtered"
-  "$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  "$AG_CLI" filter-lockfile-hashes \
     "$crlf_fold_path" "$crlf_fold_path" >"$crlf_fold_filtered"
   status=$?
   if [ "$status" -eq 0 ] \
@@ -11010,7 +11037,7 @@ for incomplete_toml_dir in "$LOCK_INCOMPLETE_TOML_DIR" \
   incomplete_toml_case=${incomplete_toml_case%-dir}
   for incomplete_toml_name in Cargo.lock uv.lock; do
     AGENT_GUARD_GITLEAKS_BIN="$LOCK_INCOMPLETE_TOML_BIN/gitleaks" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-path \
+      "$AG_CLI" scan-path \
         "$incomplete_toml_dir/$incomplete_toml_name" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 1 ]; then
@@ -11023,7 +11050,7 @@ done
 
 for invalid_escape_name in Cargo.lock uv.lock; do
   AGENT_GUARD_GITLEAKS_BIN="$LOCK_INCOMPLETE_TOML_BIN/gitleaks" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-path \
+    "$AG_CLI" scan-path \
       "$LOCK_INVALID_ESCAPE_DIR/$invalid_escape_name" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -11037,7 +11064,7 @@ for incomplete_unicode_escape in u u12 U0001F60; do
   incomplete_unicode_dir="$LOCK_INCOMPLETE_UNICODE_DIR/$incomplete_unicode_escape"
   for incomplete_unicode_name in Cargo.lock uv.lock; do
     AGENT_GUARD_GITLEAKS_BIN="$LOCK_INCOMPLETE_TOML_BIN/gitleaks" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-path \
+      "$AG_CLI" scan-path \
         "$incomplete_unicode_dir/$incomplete_unicode_name" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 1 ]; then
@@ -11050,7 +11077,7 @@ done
 
 for crlf_fold_name in Cargo.lock uv.lock; do
   AGENT_GUARD_GITLEAKS_BIN="$LOCK_INCOMPLETE_TOML_BIN/gitleaks" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-path \
+    "$AG_CLI" scan-path \
       "$LOCK_CRLF_FOLD_DIR/$crlf_fold_name" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ]; then
@@ -11073,7 +11100,7 @@ printf '  integrity sha512-%s trailing-junk\n' \
 for malformed_tail_name in go.sum yarn.lock Cargo.lock; do
   malformed_tail_path="$LOCK_MALFORMED_TAIL_DIR/$malformed_tail_name"
   malformed_tail_filtered="$LOCK_MALFORMED_TAIL_DIR/$malformed_tail_name.filtered"
-  "$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  "$AG_CLI" filter-lockfile-hashes \
     "$malformed_tail_path" "$malformed_tail_path" >"$malformed_tail_filtered"
   status=$?
   if [ "$status" -eq 0 ] \
@@ -11083,7 +11110,7 @@ for malformed_tail_name in go.sum yarn.lock Cargo.lock; do
     not_ok "$malformed_tail_name filtering must not neutralize before trailing data"
   fi
   AGENT_GUARD_GITLEAKS_BIN="$LOCK_INCOMPLETE_TOML_BIN/gitleaks" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-path "$malformed_tail_path" \
+    "$AG_CLI" scan-path "$malformed_tail_path" \
       >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -11106,7 +11133,7 @@ mkdir -p "$LOCK_SCHEMA_DIR"
   printf '%s\n' 'api_token = "marker"'
   printf 'checksum = "%s"\n' "$LOCK_FRAGMENT_HEX"
 } >"$LOCK_SCHEMA_DIR/Cargo.lock"
-cargo_schema_filtered=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+cargo_schema_filtered=$("$AG_CLI" filter-lockfile-hashes \
   "$LOCK_SCHEMA_DIR/Cargo.lock" "$LOCK_SCHEMA_DIR/Cargo.lock")
 cargo_schema_expected=$(printf '[[package]]\nchecksum = "CHECKSUM"\n[root]\nchecksum = "CHECKSUM"\n[[patch.unused]]\nchecksum = "CHECKSUM"\n[credentials]\napi_token = "marker"\nchecksum = "%s"' \
   "$LOCK_FRAGMENT_HEX")
@@ -11134,7 +11161,7 @@ fi
   printf 'sdist = { url = "https://example.invalid/forged", hash = "sha256:%s" }\n' \
     "$LOCK_FRAGMENT_HEX"
 } >"$LOCK_SCHEMA_DIR/uv.lock"
-uv_schema_filtered=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+uv_schema_filtered=$("$AG_CLI" filter-lockfile-hashes \
   "$LOCK_SCHEMA_DIR/uv.lock" "$LOCK_SCHEMA_DIR/uv.lock")
 uv_schema_expected=$(printf '[[package]]\nsdist = { url = "https://example.invalid/sdist", hash = "sha256:CHECKSUM" }\nwheels = [\n    { url = "https://example.invalid/a", hash = "sha256:CHECKSUM" },\n    { url = "https://example.invalid/b", hash = "sha256:CHECKSUM" },\n]\n[[distribution]]\nsdist = { url = "https://example.invalid/legacy", hash = "sha256:CHECKSUM" }\n[credentials]\napi_token = "marker"\nsdist = { url = "https://example.invalid/forged", hash = "sha256:%s" }' \
   "$LOCK_FRAGMENT_HEX")
@@ -11152,7 +11179,7 @@ LOCK_NUL_FILTERED="$LOCK_SCHEMA_DIR/uv-nul.filtered"
     "$LOCK_FRAGMENT_HEX"
   printf '\000api_token = "%s"\n' "$LOCK_FRAGMENT_HEX"
 } >"$LOCK_NUL_UV"
-"$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+"$AG_CLI" filter-lockfile-hashes \
   uv.lock "$LOCK_NUL_UV" >"$LOCK_NUL_FILTERED"
 if cmp -s "$LOCK_NUL_UV" "$LOCK_NUL_FILTERED"; then
   ok "lockfile filtering preserves NUL-bearing input byte-for-byte"
@@ -11175,7 +11202,7 @@ LOCK_INVALID_UTF8_EXPECTED="$LOCK_SCHEMA_DIR/uv-invalid-utf8.expected"
     'sdist = { url = "https://example.invalid/invalid", hash = "sha256:CHECKSUM" }'
   printf '\377api_token = "%s"\n' "$LOCK_FRAGMENT_HEX"
 } >"$LOCK_INVALID_UTF8_EXPECTED"
-"$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+"$AG_CLI" filter-lockfile-hashes \
   uv.lock "$LOCK_INVALID_UTF8_UV" >"$LOCK_INVALID_UTF8_FILTERED"
 status=$?
 if [ "$status" -eq 0 ] \
@@ -11210,7 +11237,7 @@ fi
   printf '%s\n' '  }'
   printf '%s\n' '}'
 } >"$LOCK_SCHEMA_DIR/package-lock.json"
-package_schema_filtered=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+package_schema_filtered=$("$AG_CLI" filter-lockfile-hashes \
   "$LOCK_SCHEMA_DIR/package-lock.json" "$LOCK_SCHEMA_DIR/package-lock.json")
 package_schema_expected=$(printf '{\n  "packages": {\n    "node_modules/example": {\n      "integrity": "CHECKSUM",\n      "api_token": {\n        "integrity": "sha512-%s"\n      }\n    }\n  },\n  "dependencies": {\n    "example": {\n      "integrity": "CHECKSUM",\n      "dependencies": {\n        "nested": {\n          "integrity": "CHECKSUM"\n        }\n      }\n    }\n  },\n  "api_token": {\n    "integrity": "sha512-%s"\n  }\n}' \
   "$LOCK_FRAGMENT_SHA512" "$LOCK_FRAGMENT_SHA512")
@@ -11227,7 +11254,7 @@ LOCK_JSON_TRUNCATED="$LOCK_SCHEMA_DIR/package-lock-truncated.json"
   printf '%s\n' '    "node_modules/example": {'
   printf '      "integrity": "sha512-%s"\n' "$LOCK_FRAGMENT_SHA512"
 } >"$LOCK_JSON_TRUNCATED"
-truncated_json_filtered=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+truncated_json_filtered=$("$AG_CLI" filter-lockfile-hashes \
   package-lock.json "$LOCK_JSON_TRUNCATED")
 truncated_json_expected=$(cat "$LOCK_JSON_TRUNCATED")
 if [ "$truncated_json_filtered" = "$truncated_json_expected" ]; then
@@ -11256,7 +11283,7 @@ swap_json_filtered=$(AG_TEST_REAL_JQ="$REAL_JQ" \
   AG_TEST_SWAP_SOURCE="$LOCK_JSON_SWAP_SOURCE" \
   AG_TEST_SWAP_REPLACEMENT="$LOCK_JSON_SWAP_REPLACEMENT" \
   PATH="$LOCK_JSON_SWAP_BIN:$PATH" \
-  "$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  "$AG_CLI" filter-lockfile-hashes \
     package-lock.json "$LOCK_JSON_SWAP_SOURCE")
 swap_json_source=$(cat "$LOCK_JSON_SWAP_SOURCE")
 if [ "$swap_json_filtered" = "$package_schema_expected" ] \
@@ -11275,7 +11302,7 @@ LOCK_JSON_DEEP="$LOCK_SCHEMA_DIR/package-lock-deep.json"
   done
   printf '"integrity": "sha512-%s"\n' "$LOCK_FRAGMENT_SHA512"
 } >"$LOCK_JSON_DEEP"
-deep_json_filtered=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+deep_json_filtered=$("$AG_CLI" filter-lockfile-hashes \
   package-lock.json "$LOCK_JSON_DEEP")
 deep_json_lines=$(wc -l <"$LOCK_JSON_DEEP" | tr -d ' ')
 deep_json_filtered_lines=$(printf '%s\n' "$deep_json_filtered" | wc -l | tr -d ' ')
@@ -11305,7 +11332,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     printf '%s\n' "$PEM_BODY"
     printf '%s%s\n' '-----END RSA ' 'PRIVATE KEY-----'
   } > "$RSA_FIXTURE_DIR/rsa-private-key-fixture.txt"
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" scan-path "$RSA_FIXTURE_DIR" >"$OUT" 2>"$ERR"
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" scan-path "$RSA_FIXTURE_DIR" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
     ok "real gitleaks detects an RSA private key through scan-path"
@@ -11321,7 +11348,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     printf '%s\n' "$PEM_BODY"
     printf '%s%s\n' '-----END OPENSSH ' 'PRIVATE KEY-----'
   } > "$OPENSSH_FIXTURE_DIR/openssh-private-key-fixture.txt"
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" scan-path "$OPENSSH_FIXTURE_DIR" >"$OUT" 2>"$ERR"
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" scan-path "$OPENSSH_FIXTURE_DIR" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
     ok "real gitleaks detects an OpenSSH private key through scan-path"
@@ -11342,7 +11369,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
   mkdir -p "$XRUN_FIXTURE_DIR"
   printf 'token = %s%s%s%s\n' "$PAT_HEAD" "$PAT_BODY" "$PAT_XRUN" "$PAT_TAIL" \
     > "$XRUN_FIXTURE_DIR/conf.txt"
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" scan-path "$XRUN_FIXTURE_DIR" >"$OUT" 2>"$ERR"
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" scan-path "$XRUN_FIXTURE_DIR" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
     ok "real gitleaks still flags a PAT containing a 12-x run (anchored allowlist)"
@@ -11360,7 +11387,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
   EMBED_FIXTURE_DIR="$TMP_ROOT/embed-placeholder-dir"
   mkdir -p "$EMBED_FIXTURE_DIR"
   printf 'value = %s\n' "$EMBED_TOKEN" > "$EMBED_FIXTURE_DIR/conf.txt"
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" scan-path "$EMBED_FIXTURE_DIR" >"$OUT" 2>"$ERR"
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" scan-path "$EMBED_FIXTURE_DIR" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
     ok "real gitleaks flags a real token that merely embeds an example_token substring"
@@ -11376,7 +11403,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     printf 'b = %s\n' 'dummy_secret'
     printf 'c = %s\n' 'not-a-real-token'
   } > "$PLACEHOLDER_WORD_DIR/conf.txt"
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" scan-path "$PLACEHOLDER_WORD_DIR" >"$OUT" 2>"$ERR"
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" scan-path "$PLACEHOLDER_WORD_DIR" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ]; then
     ok "bare word placeholders stay exempt (example_token, dummy_secret, not-a-real-token)"
@@ -11428,7 +11455,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     shape_head=${shape_rest%% *}
     shape_body=${shape_rest#* }
     printf 'AGDEMO_VAR=%s%s\n' "$shape_head" "$shape_body" > "$SHAPE_FIXTURE_DIR/conf.txt"
-    PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" scan-path "$SHAPE_FIXTURE_DIR" >"$OUT" 2>"$ERR"
+    PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" scan-path "$SHAPE_FIXTURE_DIR" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 1 ]; then
       ok "shape rule flags a low-entropy $shape_label token under a generic key"
@@ -11440,7 +11467,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
 
   # ...and `exec` masks the same value end-to-end (the shell-escape path the
   # issue was reported against).
-  exec_shape=$(PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" exec -- printf 'AGDEMO_VAR=%s%s\n' "$LOWPAT_HEAD" "$LOWPAT_BODY" 2>/dev/null)
+  exec_shape=$(PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" exec -- printf 'AGDEMO_VAR=%s%s\n' "$LOWPAT_HEAD" "$LOWPAT_BODY" 2>/dev/null)
   if printf '%s' "$exec_shape" | grep -q '\[REDACTED\]' \
      && ! printf '%s' "$exec_shape" | grep -q "$LOWPAT_BODY"; then
     ok "exec masks a low-entropy vendor-prefixed token under a generic key"
@@ -11460,7 +11487,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     printf 'AGDEMO_VAR=%sxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n' "$LOWPAT_HEAD"
     printf 'AGDEMO_AWS=%s%s\n' 'AKIA' 'IOSFODNN7EXAMPLE'
   } > "$PLACEHOLDER_FIXTURE_DIR/conf.txt"
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" scan-path "$PLACEHOLDER_FIXTURE_DIR" >"$OUT" 2>"$ERR"
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" scan-path "$PLACEHOLDER_FIXTURE_DIR" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ]; then
     ok "shape rule leaves x-run and AWS-docs EXAMPLE placeholders alone"
@@ -11497,7 +11524,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     "$LOCK_HEX" >"$LOCKFILE_FIXTURE_DIR/Cargo.lock"
   printf '[[package]]\nsdist = { url = "https://example.invalid/pkg", hash = "sha256:%s" }\n' \
     "$LOCK_HEX" >"$LOCKFILE_FIXTURE_DIR/uv.lock"
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" \
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" \
     scan-path "$LOCKFILE_FIXTURE_DIR" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ]; then
@@ -11513,7 +11540,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
       "$LOCK_HEX"
     printf '\000AGDEMO_VAR=%s\n' "$LOCK_PATH_VALUE"
   } >"$LOCKFILE_FIXTURE_DIR/uv.lock"
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" \
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" \
     scan-path "$LOCKFILE_FIXTURE_DIR/uv.lock" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -11528,7 +11555,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
       "$LOCK_HEX"
     printf '\377AGDEMO_VAR=%s\n' "$LOCK_PATH_VALUE"
   } >"$LOCKFILE_FIXTURE_DIR/uv.lock"
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" \
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" \
     scan-path "$LOCKFILE_FIXTURE_DIR/uv.lock" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -11554,7 +11581,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
       printf '\377AGDEMO_VAR=%s\n' "$LOCK_PATH_VALUE"
     } >uv.lock
     PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+      "$AG_CLI" scan-working-tree
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -11568,7 +11595,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
   LOCK_HARMLESS_BODY=$(awk 'BEGIN { for (i = 0; i < 43; i++) printf "A" }')
   printf 'clientapi-h1:%s= v1.2.3 h1:%s=\n' \
     "$LOCK_B64_BODY" "$LOCK_HARMLESS_BODY" >"$LOCKFILE_FIXTURE_DIR/go.sum"
-  go_field_filtered=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  go_field_filtered=$("$AG_CLI" filter-lockfile-hashes \
     "$LOCKFILE_FIXTURE_DIR/go.sum" "$LOCKFILE_FIXTURE_DIR/go.sum")
   if printf '%s' "$go_field_filtered" | grep -Fq "clientapi-h1:$LOCK_B64_BODY=" \
      && printf '%s' "$go_field_filtered" | grep -Fq 'v1.2.3 h1:CHECKSUM'; then
@@ -11576,7 +11603,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
   else
     not_ok "go.sum filter preserves h1-shaped module text"
   fi
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" \
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" \
     scan-path "$LOCKFILE_FIXTURE_DIR/go.sum" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -11595,11 +11622,11 @@ if [ -n "$REAL_GITLEAKS" ]; then
   printf 'api_checksum = "%s"\n' "$LOCK_HEX" >"$LOCKFILE_FIXTURE_DIR/Cargo.lock"
   printf '[[package]]\napi_hash = "sha256:%s"\n' \
     "$LOCK_HEX" >"$LOCKFILE_FIXTURE_DIR/uv.lock"
-  prefixed_yarn=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  prefixed_yarn=$("$AG_CLI" filter-lockfile-hashes \
     "$LOCKFILE_FIXTURE_DIR/yarn.lock" "$LOCKFILE_FIXTURE_DIR/yarn.lock")
-  prefixed_cargo=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  prefixed_cargo=$("$AG_CLI" filter-lockfile-hashes \
     "$LOCKFILE_FIXTURE_DIR/Cargo.lock" "$LOCKFILE_FIXTURE_DIR/Cargo.lock")
-  prefixed_uv=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  prefixed_uv=$("$AG_CLI" filter-lockfile-hashes \
     "$LOCKFILE_FIXTURE_DIR/uv.lock" "$LOCKFILE_FIXTURE_DIR/uv.lock")
   prefixed_yarn_expected=$(printf 'api_integrity sha512-%s\napi checksum: %s' \
     "$LOCK_SHA512" "$LOCK_HEX")
@@ -11623,11 +11650,11 @@ if [ -n "$REAL_GITLEAKS" ]; then
   quoted_cargo_expected=$(cat "$LOCKFILE_FIXTURE_DIR/Cargo.lock")
   quoted_uv_expected=$(cat "$LOCKFILE_FIXTURE_DIR/uv.lock")
   quoted_yarn_expected=$(cat "$LOCKFILE_FIXTURE_DIR/yarn.lock")
-  quoted_cargo=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  quoted_cargo=$("$AG_CLI" filter-lockfile-hashes \
     "$LOCKFILE_FIXTURE_DIR/Cargo.lock" "$LOCKFILE_FIXTURE_DIR/Cargo.lock")
-  quoted_uv=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  quoted_uv=$("$AG_CLI" filter-lockfile-hashes \
     "$LOCKFILE_FIXTURE_DIR/uv.lock" "$LOCKFILE_FIXTURE_DIR/uv.lock")
-  quoted_yarn=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  quoted_yarn=$("$AG_CLI" filter-lockfile-hashes \
     "$LOCKFILE_FIXTURE_DIR/yarn.lock" "$LOCKFILE_FIXTURE_DIR/yarn.lock")
   if [ "$quoted_cargo" = "$quoted_cargo_expected" ] \
      && [ "$quoted_uv" = "$quoted_uv_expected" ] \
@@ -11645,7 +11672,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
       "$LOCK_SECRET" "$LOCK_HEX"
     printf 'sdist = { url = "quoted%s", hash = "sha256:%s" }\n' "\\\\" "$LOCK_HEX"
   } >"$LOCK_CONTEXT_DIR/uv.lock"
-  context_filtered=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  context_filtered=$("$AG_CLI" filter-lockfile-hashes \
     "$LOCK_CONTEXT_DIR/uv.lock" "$LOCK_CONTEXT_DIR/uv.lock")
   context_expected=$(printf "[[package]]\nsdist = { url = \"https://example.invalid/pkg?api_token=%s\", hash = \"sha256:CHECKSUM\" }\nsdist = { url = \"quoted%s\", hash = \"sha256:CHECKSUM\" }" \
     "$LOCK_SECRET" "\\\\")
@@ -11672,9 +11699,9 @@ if [ -n "$REAL_GITLEAKS" ]; then
     printf 'sdist = { url = "https://example.invalid/pkg", hash = "sha256:%s" }\n' \
       "$LOCK_HEX"
   } >"$LOCK_MULTILINE_DIR/uv.lock"
-  multiline_cargo=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  multiline_cargo=$("$AG_CLI" filter-lockfile-hashes \
     "$LOCK_MULTILINE_DIR/Cargo.lock" "$LOCK_MULTILINE_DIR/Cargo.lock")
-  multiline_uv=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  multiline_uv=$("$AG_CLI" filter-lockfile-hashes \
     "$LOCK_MULTILINE_DIR/uv.lock" "$LOCK_MULTILINE_DIR/uv.lock")
   multiline_cargo_expected=$(printf '[[package]]\nnote = """\napi_token = { checksum = "%s" }\n"""\nchecksum = "CHECKSUM"' \
     "$LOCK_HEX")
@@ -11704,7 +11731,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
         printf 'api_checksum = "%s"\n' "$LOCK_HEX" >"$lock_negative_path"
         ;;
     esac
-    PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" \
+    PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" \
       scan-path "$lock_negative_path" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 1 ]; then
@@ -11720,7 +11747,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     printf 'checksum: %sa\n' "$LOCK_HEX"
     printf 'integrity sha512-%sA\n' "$LOCK_SHA512"
   } >"$LOCKFILE_FIXTURE_DIR/yarn.lock"
-  trailing_yarn=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  trailing_yarn=$("$AG_CLI" filter-lockfile-hashes \
     "$LOCKFILE_FIXTURE_DIR/yarn.lock" "$LOCKFILE_FIXTURE_DIR/yarn.lock")
   trailing_yarn_expected=$(printf 'checksum: %sa\nintegrity sha512-%sA' \
     "$LOCK_HEX" "$LOCK_SHA512")
@@ -11739,7 +11766,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
   # Neutralize every field, not only the first, while preserving both URLs.
   printf '[[package]]\nwheels = [{ url = "https://example.invalid/a", hash = "sha256:%s" }, { url = "https://example.invalid/b", hash = "sha256:%s" }]\n' \
     "$LOCK_HEX" "$LOCK_HEX" >"$LOCKFILE_FIXTURE_DIR/uv.lock"
-  multi_hash_filtered=$("$PLUGIN_ROOT/bin/agent-guard" filter-lockfile-hashes \
+  multi_hash_filtered=$("$AG_CLI" filter-lockfile-hashes \
     "$LOCKFILE_FIXTURE_DIR/uv.lock" "$LOCKFILE_FIXTURE_DIR/uv.lock")
   multi_hash_count=$(printf '%s' "$multi_hash_filtered" \
     | awk -F 'sha256:CHECKSUM' '{ total += NF - 1 } END { print total + 0 }')
@@ -11755,7 +11782,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
 
   printf '[[package]]\nsdist = { url = "https://example.invalid/pkg?api_token=%s", hash = "sha256:%s", size = 1 }\n' \
     "$LOCK_SECRET" "$LOCK_HEX" >"$LOCKFILE_FIXTURE_DIR/uv.lock"
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" \
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" \
     scan-path "$LOCKFILE_FIXTURE_DIR/uv.lock" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -11767,7 +11794,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
 
   cp "$LOCKFILE_FIXTURE_DIR/go.sum" "$TMP_ROOT/safe-go-sum"
   printf 'api_token = "%s"\n' "$LOCK_SECRET" >>"$LOCKFILE_FIXTURE_DIR/go.sum"
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" \
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" \
     scan-path "$LOCKFILE_FIXTURE_DIR/go.sum" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -11778,7 +11805,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
   cp "$TMP_ROOT/safe-go-sum" "$LOCKFILE_FIXTURE_DIR/go.sum"
 
   cp "$LOCKFILE_FIXTURE_DIR/go.sum" "$LOCKFILE_FIXTURE_DIR/not-a-lockfile.txt"
-  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" \
+  PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" \
     scan-path "$LOCKFILE_FIXTURE_DIR/not-a-lockfile.txt" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -11800,7 +11827,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
   (
     cd "$LOCK_GIT_DIR"
     PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-staged
+      "$AG_CLI" scan-staged
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ]; then
@@ -11816,7 +11843,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
   (
     cd "$LOCK_GIT_DIR"
     PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-staged
+      "$AG_CLI" scan-staged
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -11832,7 +11859,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
   (
     cd "$LOCK_GIT_DIR"
     PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-staged
+      "$AG_CLI" scan-staged
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -11846,7 +11873,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     '{tool_name:"Write",tool_input:{file_path:"go.sum",content:$content}}')
   printf '%s' "$lock_write" \
     | AGENT_GUARD_GITLEAKS_BIN="$REAL_GITLEAKS" PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ]; then
     ok "Write scanning preserves go.sum path context for checksum allowlisting"
@@ -11858,7 +11885,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     '{tool_name:"Write",tool_input:{file_path:"go.sum",content:$content}}')
   printf '%s' "$lock_write" \
     | AGENT_GUARD_GITLEAKS_BIN="$REAL_GITLEAKS" PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ]; then
     ok "Write rescans a credential beside a go.sum checksum"
@@ -11872,7 +11899,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     '{tool_name:"apply_patch",tool_input:{patch:$patch}}')
   printf '%s' "$lock_patch_input" \
     | AGENT_GUARD_GITLEAKS_BIN="$REAL_GITLEAKS" PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ]; then
     ok "apply_patch scanning preserves go.sum path context for checksum allowlisting"
@@ -11910,7 +11937,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     fi
     printf '%s' "$payload" \
       | PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" AGENT_GUARD_HOOK_HOST=claude \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool
+        "$AG_CLI" hook-post-tool
   }
 
   # MUST-FAIL: the string form must reach the same verdict as the object form.
@@ -11941,7 +11968,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
       '{tool_name:"Write",tool_input:({file_path:$p}|tostring),cwd:$d}')
     printf '%s' "$payload" \
       | PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" AGENT_GUARD_HOOK_HOST=claude \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool
+        "$AG_CLI" hook-post-tool
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ]; then
@@ -11981,7 +12008,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     git add app.txt
     printf '%s\n' clean >app.txt
     PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+      "$AG_CLI" scan-working-tree
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -12006,7 +12033,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     git add app.txt
     printf 'AGDEMO_VAR=%s\nkeep\n' "$INDEX224_TOKEN" >app.txt
     PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+      "$AG_CLI" scan-working-tree
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ]; then
@@ -12022,7 +12049,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     cd "$INDEX224_REPO" || exit 2
     git reset -q --hard
     PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+      "$AG_CLI" scan-working-tree
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ]; then
@@ -12037,7 +12064,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     cd "$INDEX224_REPO" || exit 2
     printf 'AGDEMO_VAR=%s\n' "$INDEX224_TOKEN" >app.txt
     PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+      "$AG_CLI" scan-working-tree
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -12078,7 +12105,7 @@ EOSH
   printf '%s\n' "$TEXTCONV224_TOKEN" >"$TEXTCONV224_REPO/payload.txt"
   (
     cd "$TEXTCONV224_REPO" || exit 2
-    "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+    "$AG_CLI" scan-working-tree
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ] && [ ! -e "$TEXTCONV224_CALLED" ]; then
@@ -12092,7 +12119,7 @@ EOSH
   (
     cd "$TEXTCONV224_REPO" || exit 2
     git add payload.txt
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged
+    "$AG_CLI" scan-staged
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ] && [ ! -e "$TEXTCONV224_CALLED" ]; then
@@ -12111,7 +12138,7 @@ EOSH
     git config --unset diff.fixture.textconv
     git config color.ui always
     printf '%s\n' "$TEXTCONV224_TOKEN" >payload.txt
-    "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+    "$AG_CLI" scan-working-tree
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -12124,7 +12151,7 @@ EOSH
   (
     cd "$TEXTCONV224_REPO" || exit 2
     git add payload.txt
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged
+    "$AG_CLI" scan-staged
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -12146,7 +12173,7 @@ EOSH
     printf '%s\n' clean >app.txt
     git add app.txt
     PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+      "$AG_CLI" scan-working-tree
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ]; then
@@ -12162,7 +12189,7 @@ EOSH
     git add app.txt
     printf '%s\n' clean >app.txt
     PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+      "$AG_CLI" scan-working-tree
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -12179,7 +12206,7 @@ EOSH
     git add app.txt
     printf 'AGDEMO_VAR=%s\n' "$INDEX224_TOKEN" >app.txt
     PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-      "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+      "$AG_CLI" scan-working-tree
   ) >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 1 ]; then
@@ -12208,7 +12235,7 @@ EOSH
   for mask_real_name in .env secrets.json secrets.yaml .npmrc; do
     jq -nc --arg p "$MASK_REAL_DIR/$mask_real_name" '{tool_name:"Read",tool_input:{file_path:$p}}' \
       | AGENT_GUARD_DENY_READ_MODE=mask AGENT_GUARD_GITLEAKS_BIN="$REAL_GITLEAKS" \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 2 ] && grep -Fq 'agent-guard: masked view follows' "$ERR"; then
       ok "real gitleaks passes the masked view of $mask_real_name"
@@ -12222,7 +12249,7 @@ EOSH
     "$(mask_real_value)" >"$MASK_REAL_DIR/comment/.env"
   jq -nc --arg p "$MASK_REAL_DIR/comment/.env" '{tool_name:"Read",tool_input:{file_path:$p}}' \
     | AGENT_GUARD_DENY_READ_MODE=mask AGENT_GUARD_GITLEAKS_BIN="$REAL_GITLEAKS" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 2 ] && grep -Fqx 'agent-guard: no masked view: the masked view still contains secret-like text' "$ERR" \
      && ! grep -Fq 'ghp_' "$ERR"; then
@@ -12261,7 +12288,7 @@ EOSH
     jq -nc --arg p "$mask_allow_file" --arg d "$MASK_REAL_DIR/allow" \
       '{tool_name:"Read",tool_input:{file_path:$p},cwd:$d}' \
       | HOME="$MASK_ALLOW_HOME" AGENT_GUARD_DENY_READ_MODE=mask AGENT_GUARD_GITLEAKS_BIN="$REAL_GITLEAKS" \
-        AGENT_GUARD_HOOK_HOST=codex "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >"$OUT" 2>"$ERR"
+        AGENT_GUARD_HOOK_HOST=codex "$AG_CLI" hook-pre-tool >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 2 ] && printf '%s\n' "$mask_allow_want" | cmp -s - "$ERR" \
        && ! grep -Fq "$mask_allow_value" "$OUT" "$ERR"; then
@@ -12276,7 +12303,7 @@ else
   say "real gitleaks not available; skipped real-gitleaks integration tests"
 fi
 
-checksum_help_out=$("$PLUGIN_ROOT/bin/agent-guard" checksum --help 2>&1)
+checksum_help_out=$("$AG_CLI" checksum --help 2>&1)
 if printf '%s\n' "$checksum_help_out" | grep -q 'Usage: gitleaks-checksum.sh'; then
   ok "checksum --help prints usage from the helper script"
 else
@@ -12290,7 +12317,7 @@ mock_checksums_url="file://$ROOT/tests/fixtures/gitleaks-checksums-mock.txt"
 CHECKSUM_PATH_BIN="$TMP_ROOT/checksum-path-bin"
 mkdir -p "$CHECKSUM_PATH_BIN"
 ln -sf "$PLUGIN_ROOT/bin/agent-guard" "$CHECKSUM_PATH_BIN/agent-guard"
-checksum_out=$(PATH="$CHECKSUM_PATH_BIN:$PATH" AG_PLUGIN_TEST_MODE=1 AGENT_GUARD_GITLEAKS_CHECKSUMS_URL="$mock_checksums_url" "$PLUGIN_ROOT/bin/agent-guard" checksum 8.30.1 2>&1)
+checksum_out=$(PATH="$CHECKSUM_PATH_BIN:$PATH" AG_PLUGIN_TEST_MODE=1 AGENT_GUARD_GITLEAKS_CHECKSUMS_URL="$mock_checksums_url" "$AG_CLI" checksum 8.30.1 2>&1)
 checksum_status=$?
 if [ "$checksum_status" -eq 0 ] \
    && printf '%s\n' "$checksum_out" | grep -q 'darwin/arm64:' \
@@ -12306,7 +12333,7 @@ else
 fi
 
 missing_url="file://$ROOT/tests/fixtures/does-not-exist-checksums.txt"
-AG_PLUGIN_TEST_MODE=1 AGENT_GUARD_GITLEAKS_CHECKSUMS_URL="$missing_url" "$PLUGIN_ROOT/bin/agent-guard" checksum 8.30.1 \
+AG_PLUGIN_TEST_MODE=1 AGENT_GUARD_GITLEAKS_CHECKSUMS_URL="$missing_url" "$AG_CLI" checksum 8.30.1 \
   >"$OUT" 2>"$ERR"
 checksum_missing_status=$?
 if [ "$checksum_missing_status" -eq 2 ] && grep -q 'failed to fetch' "$ERR"; then
@@ -12326,7 +12353,7 @@ run_expect 0 "redaction plan preserves ordering, context and output budgets" sh 
 # assertions isolate the redaction path. The harness mock gitleaks flags
 # AGENT_GUARD_TEST_SECRET; the env-assignment heuristic catches KEY=value dumps.
 post_tool_out() {
-  printf '%s' "$1" | (cd "$TMP_ROOT" && "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) \
+  printf '%s' "$1" | (cd "$TMP_ROOT" && "$AG_CLI" hook-post-tool) \
     >"$OUT" 2>"$ERR"
 }
 
@@ -12382,7 +12409,7 @@ for combined_host in claude codex; do
       tool_response:{stdout:$stdout,stderr:"",interrupted:false,isImage:false}}' \
     | AGENT_GUARD_HOOK_HOST="$combined_host" \
       AGENT_GUARD_LOG_MODE=on XDG_STATE_HOME="$combined_state" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
   combined_status=$?
   combined_docs=$(jq -s 'length' <"$OUT" 2>/dev/null)
   if [ "$combined_host" = claude ]; then
@@ -12428,7 +12455,7 @@ jq -nc --arg wd "$COMBINED_REPO" --arg stdout "$combined_value" \
   '{tool_name:"Write",tool_input:{file_path:"ignored.txt",workdir:$wd},
     tool_response:{stdout:$stdout,stderr:"",interrupted:false,isImage:false}}' \
   | AGENT_GUARD_LOG_MODE=on XDG_STATE_HOME="$direct_combined_state" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 direct_combined_status=$?
 direct_combined_audit=$(jq -s -e '
   any(.[]; .phase == "finished" and .command == "hook-post-tool"
@@ -12481,7 +12508,7 @@ else
 fi
 
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"loadsecrets"},"tool_response":{"stdout":"token AGENT_GUARD_TEST_SECRET here\n","stderr":"","interrupted":false,"isImage":false}}' \
-  | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=codex "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) \
+  | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=codex "$AG_CLI" hook-post-tool) \
     >"$OUT" 2>"$ERR"
 codex_post_status=$?
 codex_post_out=$(cat "$OUT")
@@ -12523,7 +12550,7 @@ fi
 
 printf '%s' "$placeholder_input" \
   | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=codex \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 placeholder_status=$?
 if [ "$placeholder_status" -eq 0 ] && [ ! -s "$OUT" ]; then
   ok "post-tool leaves exact documentation placeholders visible (Codex)"
@@ -12577,7 +12604,7 @@ for vref_shown in 'v:10' 'v:123' 'v:999999999'; do
   for vref_host in claude codex; do
     printf '%s' "$vref_input" \
       | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=$vref_host \
-          "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+          "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
     vref_status=$?
     if [ "$vref_status" -eq 0 ] && [ ! -s "$OUT" ]; then
       ok "#303 post-tool leaves a $vref_shown version handle visible ($vref_host)"
@@ -12659,7 +12686,7 @@ for snap_host in claude codex; do
       '{tool_name:"mcp__example__getDraft",tool_input:{},tool_response:{content:[{type:"text",text:$t}]}}')
     printf '%s' "$snap_input" \
       | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=$snap_host \
-          "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+          "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
     if [ "$?" -eq 0 ] && [ ! -s "$OUT" ]; then
       ok "post-tool leaves a draft snapshot token visible ($snap_host)"
     else
@@ -12755,7 +12782,7 @@ for bool_host in claude codex; do
     '{tool_name:"Bash",tool_input:{command:"x"},tool_response:{stdout:$t,stderr:"",interrupted:false,isImage:false}}')
   printf '%s' "$bool_input" \
     | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=$bool_host \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
   if [ "$?" -eq 0 ] && [ ! -s "$OUT" ]; then
     ok "post-tool leaves boolean values under secret keys visible ($bool_host)"
   else
@@ -12769,7 +12796,7 @@ Likely false, because the flag is off." \
     '{tool_name:"Agent",tool_input:{},tool_response:{content:[{type:"text",text:$t}]}}')
   printf '%s' "$bool_input" \
     | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=$bool_host \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
   if [ "$?" -eq 0 ] && [ ! -s "$OUT" ]; then
     ok "post-tool keeps a boolean word in prose next to a boolean flag ($bool_host)"
   else
@@ -12786,7 +12813,7 @@ Likely false, because the flag is off." \
       '{tool_name:"mcp__example__search",tool_input:{},tool_response:{content:[{type:"text",text:$t}]}}')
     printf '%s' "$bool_input" \
       | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=$bool_host \
-          "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+          "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
     if [ "$?" -eq 0 ] && [ ! -s "$OUT" ]; then
       ok "post-tool leaves a pagination cursor visible ($bool_host)"
     else
@@ -12804,7 +12831,7 @@ API token = 認証 は一つにする
     '{tool_name:"Read",tool_input:{file_path:"/tmp/notes.md"},tool_response:{type:"text",file:{filePath:"/tmp/notes.md",content:$t}}}')
   printf '%s' "$bool_input" \
     | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=$bool_host \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+        "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
   if [ "$?" -eq 0 ] && [ ! -s "$OUT" ]; then
     ok "post-tool leaves a short multibyte word after a secret key visible ($bool_host)"
   else
@@ -12823,7 +12850,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
   mkdir -p "$BOOL_GL_DIR"
   bool_gl_case() { # $1 expected status, $2 label, $3 file content
     printf '%s\n' "$3" >"$BOOL_GL_DIR/response.json"
-    PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" \
+    PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" \
       scan-path "$BOOL_GL_DIR" >"$OUT" 2>"$ERR"
     bool_gl_status=$?
     if [ "$bool_gl_status" -eq "$1" ]; then
@@ -12864,7 +12891,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
   UUIDK_PRIV=$(printf '%s%s' 'private ' key)
   uuidk_case() { # $1 expected status, $2 label, $3 file content
     printf '%s\n' "$3" >"$UUIDK_DIR/fixtures.json"
-    PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" \
+    PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" "$AG_CLI" \
       scan-path "$UUIDK_DIR" >"$OUT" 2>"$ERR"
     uuidk_status=$?
     if [ "$uuidk_status" -eq "$1" ]; then
@@ -12949,7 +12976,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     git add fixtures.json
   )
   (cd "$UUIDK_REPO" && PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged) >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-staged) >"$OUT" 2>"$ERR"
   uuidk_status=$?
   if [ "$uuidk_status" -eq 0 ]; then
     ok "real gitleaks: scan-staged passes a staged UUID under a bare key field"
@@ -12963,7 +12990,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
     git add config.json
   )
   (cd "$UUIDK_REPO" && PATH="$(dirname "$REAL_GITLEAKS"):$ORIGINAL_PATH" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-staged) >"$OUT" 2>"$ERR"
+    "$AG_CLI" scan-staged) >"$OUT" 2>"$ERR"
   uuidk_status=$?
   if [ "$uuidk_status" -eq 1 ]; then
     ok "real gitleaks: scan-staged still blocks a staged UUID under an api key field"
@@ -13054,7 +13081,7 @@ else
 fi
 
 printf '%s' "$nested_input" \
-  | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=codex "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) \
+  | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=codex "$AG_CLI" hook-post-tool) \
     >"$OUT" 2>"$ERR"
 codex_nested_status=$?
 post_out=$(cat "$OUT")
@@ -14363,7 +14390,7 @@ codex_ref_input=$(jq -nc \
   --arg stdout 'password = os.environ["DB_PASSWORD"]' \
   '{tool_name:"Bash",tool_input:{command:"x"},tool_response:{stdout:$stdout,stderr:"",interrupted:false,isImage:false}}')
 printf '%s' "$codex_ref_input" \
-  | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=codex "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) \
+  | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=codex "$AG_CLI" hook-post-tool) \
     >"$OUT" 2>"$ERR"
 codex_ref_status=$?
 if [ "$codex_ref_status" -eq 0 ] && [ ! -s "$OUT" ]; then
@@ -14376,7 +14403,7 @@ fi
 codex_nested_input=$(jq -nc --arg secret "$DISPLAY_SECRET" \
   '{tool_name:"Bash",tool_input:{command:"x"},tool_response:{stdout:("password = wrap(secret_key=" + $secret + ")"),stderr:"",interrupted:false,isImage:false}}')
 printf '%s' "$codex_nested_input" \
-  | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=codex "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) \
+  | (cd "$TMP_ROOT" && AGENT_GUARD_HOOK_HOST=codex "$AG_CLI" hook-post-tool) \
     >"$OUT" 2>"$ERR"
 codex_nested_status=$?
 codex_nested_out=$(cat "$OUT")
@@ -14491,7 +14518,7 @@ else
 fi
 
 printf '%s' '{"tool_name":"Read","tool_input":{"file_path":"memo.txt"},"tool_response":"API_KEY=supersecretvalue123\n"}' \
-  | (cd "$TMP_ROOT" && AGENT_GUARD_OUTPUT_REDACT=off "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) \
+  | (cd "$TMP_ROOT" && AGENT_GUARD_OUTPUT_REDACT=off "$AG_CLI" hook-post-tool) \
   >"$OUT" 2>"$ERR"
 post_status=$?
 if [ "$post_status" -eq 0 ] && [ ! -s "$OUT" ]; then
@@ -14913,7 +14940,7 @@ printf '%s' "$large_gitleaks_input" \
   | (cd "$TMP_ROOT" \
       && AGENT_GUARD_GITLEAKS_BIN="$BOUNDED_GL" \
          AGENT_GUARD_TEST_GITLEAKS_MARKER="$BOUNDED_GL_MARKER" \
-         "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+         "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 large_gitleaks_status=$?
 large_gitleaks_elapsed=$(($(date +%s) - large_gitleaks_started))
 post_out=$(cat "$OUT")
@@ -14939,7 +14966,7 @@ printf '%s' "$small_gitleaks_input" \
       && AGENT_GUARD_GITLEAKS_BIN="$BOUNDED_GL" \
          AGENT_GUARD_TEST_GITLEAKS_MARKER="$BOUNDED_GL_MARKER" \
          AGENT_GUARD_TEST_GITLEAKS_MODE=huge-report \
-         "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+         "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 small_gitleaks_status=$?
 post_out=$(cat "$OUT")
 if [ "$small_gitleaks_status" -eq 0 ] \
@@ -15046,7 +15073,7 @@ for partial_stage in extract precise nul; do
     | PATH="$FAIL_STAGE_JQ_DIR:$PATH" \
       AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
       AGENT_GUARD_TEST_PARTIAL_STAGE="$partial_stage" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
   partial_stage_status=$?
   if [ "$partial_stage_status" -eq 0 ] \
      && cmp -s "$partial_stage_expected" "$OUT" \
@@ -15075,7 +15102,7 @@ for detector_value in "$detector_pat" "$detector_jwt" "$detector_bearer"; do
     | PATH="$FAIL_STAGE_JQ_DIR:$PATH" \
       AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
       AGENT_GUARD_TEST_PARTIAL_STAGE=detector_leaf \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
   detector_partial_status=$?
   if [ "$detector_partial_status" -eq 0 ] \
      && cmp -s "$detector_partial_expected" "$OUT" \
@@ -15096,7 +15123,7 @@ for detector_stage in detector_report detector_bundle; do
     | PATH="$FAIL_STAGE_JQ_DIR:$PATH" \
       AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
       AGENT_GUARD_TEST_PARTIAL_STAGE="$detector_stage" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
   detector_stage_status=$?
   if [ "$detector_stage_status" -eq 0 ] \
      && cmp -s "$detector_partial_expected" "$OUT" \
@@ -15117,7 +15144,7 @@ printf '%s' "$detector_env_input" \
   | PATH="$FAIL_STAGE_JQ_DIR:$PATH" \
     AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
     AGENT_GUARD_TEST_PARTIAL_STAGE=detector_frame \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 detector_env_status=$?
 if [ "$detector_env_status" -eq 0 ] \
    && cmp -s "$detector_partial_expected" "$OUT" \
@@ -15139,7 +15166,7 @@ jq -nc '
     updatedToolOutput:[range(0; 300) | "[REDACTED]"]}}
 ' >"$bundle_whole_expected"
 printf '%s' "$bundle_whole_input" \
-  | "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+  | "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 bundle_whole_control_status=$?
 if [ "$bundle_whole_control_status" -eq 0 ] \
    && cmp -s "$bundle_whole_expected" "$OUT"; then
@@ -15154,7 +15181,7 @@ printf '%s' "$bundle_whole_input" \
   | PATH="$FAIL_STAGE_JQ_DIR:$PATH" \
     AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
     AGENT_GUARD_TEST_PARTIAL_STAGE=bundle_classify_true \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 bundle_whole_partial_status=$?
 if [ "$bundle_whole_partial_status" -eq 0 ] \
    && cmp -s "$bundle_whole_expected" "$OUT" \
@@ -15177,7 +15204,7 @@ jq -nc '
     updatedToolOutput:{stdout:"prefix PASSWORD=[REDACTED] suffix",clean:"visible"}}}
 ' >"$bundle_secrets_expected"
 printf '%s' "$bundle_secrets_input" \
-  | "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+  | "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 bundle_secrets_status=$?
 if [ "$bundle_secrets_status" -eq 0 ] \
    && cmp -s "$bundle_secrets_expected" "$OUT"; then
@@ -15192,7 +15219,7 @@ exec_bundle_value=$(printf '%s%s' 'PASS' 'WORD=smallopaquevalue')
 PATH="$FAIL_STAGE_JQ_DIR:$PATH" \
   AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
   AGENT_GUARD_TEST_PARTIAL_STAGE=bundle_extract_secrets \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- \
+  "$AG_CLI" exec -- \
     sh -c 'printf "%s\n" "$1"' sh "$exec_bundle_value" >"$OUT" 2>"$ERR"
 exec_bundle_partial_status=$?
 if [ "$exec_bundle_partial_status" -eq 0 ] \
@@ -15205,7 +15232,7 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
-"$PLUGIN_ROOT/bin/agent-guard" exec -- \
+"$AG_CLI" exec -- \
   sh -c 'printf "%s\n" "$1"' sh "$exec_bundle_value" >"$OUT" 2>"$ERR"
 exec_bundle_control_status=$?
 if [ "$exec_bundle_control_status" -eq 0 ] \
@@ -15235,7 +15262,7 @@ printf '%s' "$partial_strip_input" \
   | PATH="$FAIL_STAGE_JQ_DIR:$PATH" \
     AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
     AGENT_GUARD_TEST_PARTIAL_STAGE=strip \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+    "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 partial_strip_status=$?
 if [ "$partial_strip_status" -eq 0 ] \
    && cmp -s "$partial_strip_expected" "$OUT" \
@@ -15251,7 +15278,7 @@ printf '%s' "$large_gitleaks_input" \
   | (cd "$TMP_ROOT" \
       && PATH="$FAIL_WHOLE_JQ_DIR:$PATH" \
          AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
-         "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+         "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 failed_whole_claude_status=$?
 failed_whole_claude_out=$(cat "$OUT")
 if [ "$failed_whole_claude_status" -eq 0 ] \
@@ -15278,7 +15305,7 @@ printf '%s' "$large_gitleaks_input" \
       && PATH="$FAIL_WHOLE_JQ_DIR:$PATH" \
          AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
          AGENT_GUARD_TEST_PARTIAL_PRIMARY=1 \
-         "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+         "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 partial_primary_status=$?
 if [ "$partial_primary_status" -eq 0 ] \
    && cmp -s "$partial_primary_expected" "$OUT"; then
@@ -15306,7 +15333,7 @@ printf '%s' "$large_gitleaks_input" \
          AGENT_GUARD_TEST_REAL_CAT="$REAL_CAT" \
          AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
          AGENT_GUARD_TEST_PARTIAL_PRIMARY=1 \
-         "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+         "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 partial_fallback_status=$?
 if [ "$partial_fallback_status" -eq 0 ] \
    && cmp -s "$partial_fallback_expected" "$OUT"; then
@@ -15326,7 +15353,7 @@ printf '%s' "$large_gitleaks_input" \
          AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
          AGENT_GUARD_TEST_PARTIAL_ENVELOPE=1 \
          AGENT_GUARD_HOOK_HOST=codex \
-         "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+         "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 partial_codex_status=$?
 if [ "$partial_codex_status" -eq 0 ] \
    && cmp -s "$partial_codex_expected" "$OUT"; then
@@ -15342,7 +15369,7 @@ printf '%s' "$large_gitleaks_input" \
       && PATH="$FAIL_WHOLE_JQ_DIR:$PATH" \
          AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
          AGENT_GUARD_HOOK_HOST=codex \
-         "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+         "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 failed_whole_codex_status=$?
 failed_whole_codex_out=$(cat "$OUT")
 if [ "$failed_whole_codex_status" -eq 0 ] \
@@ -15368,7 +15395,7 @@ printf '%s' "$fallback_native_input" \
   | (cd "$TMP_ROOT" \
       && PATH="$FAIL_WHOLE_JQ_DIR:$PATH" \
          AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
-         "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+         "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 fallback_native_status=$?
 if [ "$fallback_native_status" -eq 0 ] \
    && [ "$(jq -s 'length' <"$OUT" 2>/dev/null)" = 1 ] \
@@ -15404,7 +15431,7 @@ printf '%s' '{"tool_name":"Read","tool_input":{},"tool_response":[]}' \
       && PATH="$FAIL_WHOLE_JQ_DIR:$PATH" \
          AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
          AGENT_GUARD_TEST_RESPONSE_FILE="$fallback_escaped_response" \
-         "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+         "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 fallback_escaped_status=$?
 if [ "$fallback_escaped_status" -eq 0 ] \
    && [ "$(jq -s 'length' <"$OUT" 2>/dev/null)" = 1 ] \
@@ -15434,7 +15461,7 @@ printf '%s' "$fallback_binary_input" \
   | (cd "$TMP_ROOT" \
       && PATH="$FAIL_WHOLE_JQ_DIR:$PATH" \
          AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
-         "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+         "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 fallback_binary_status=$?
 if [ "$fallback_binary_status" -eq 0 ] \
    && jq -e --arg binary "$fallback_binary_value" '
@@ -15454,7 +15481,7 @@ printf '%s' "$fallback_binary_input" \
       && PATH="$FAIL_WHOLE_JQ_DIR:$PATH" \
          AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
          AGENT_GUARD_TEST_FAIL_RESTORE=1 \
-         "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+         "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 fallback_restore_failure_status=$?
 if [ "$fallback_restore_failure_status" -eq 0 ] \
    && jq -e '
@@ -15485,7 +15512,7 @@ printf '%s' '{"tool_name":"Read","tool_input":{},"tool_response":[]}' \
       && PATH="$FAIL_WHOLE_JQ_DIR:$PATH" \
          AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
          AGENT_GUARD_TEST_RESPONSE_FILE="$fallback_numeric_response" \
-         "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+         "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
 fallback_numeric_status=$?
 fallback_numeric_elapsed=$(( $(date +%s) - fallback_numeric_started ))
 if [ "$fallback_numeric_status" -eq 0 ] \
@@ -15516,7 +15543,7 @@ while IFS='|' read -r numeric_response numeric_expected; do
              AGENT_GUARD_HOOK_HOST="$numeric_host" \
              AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
              AGENT_GUARD_TEST_RESPONSE_FILE="$fallback_numeric_response" \
-             "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) >"$OUT" 2>"$ERR"
+             "$AG_CLI" hook-post-tool) >"$OUT" 2>"$ERR"
     numeric_status=$?
     if [ "$numeric_status" -eq 0 ] \
        && jq -e --arg host "$numeric_host" --argjson expected "$numeric_expected" '
@@ -15745,7 +15772,7 @@ fi
 # Masks PII in a tool's RESULT (parallel to secret redaction). Run from the
 # non-git TMP_ROOT so the mutation backstop stays inert.
 post_tool_pii() {
-  printf '%s' "$1" | (cd "$TMP_ROOT" && AGENT_GUARD_PII_HOOK_MODE=mask "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool) \
+  printf '%s' "$1" | (cd "$TMP_ROOT" && AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-post-tool) \
     >"$OUT" 2>"$ERR"
 }
 
@@ -15788,7 +15815,7 @@ else
 fi
 
 # CLI pii-filter (regex adapter) masks Korean PII: resident reg. no. and mobile.
-pii_cli=$(printf 'rrn 900101-1234567 mob 010-1234-5678\n' | "$PLUGIN_ROOT/bin/agent-guard" pii-filter 2>/dev/null)
+pii_cli=$(printf 'rrn 900101-1234567 mob 010-1234-5678\n' | "$AG_CLI" pii-filter 2>/dev/null)
 if printf '%s' "$pii_cli" | grep -q '\[PII:KR_RRN\]' \
    && printf '%s' "$pii_cli" | grep -q '\[PII:PHONE\]' \
    && ! printf '%s' "$pii_cli" | grep -q '900101-1234567'; then
@@ -15805,9 +15832,9 @@ fi
 sync_cc="4111 1111 ""1111 1111"
 sync_amex="3782 ""822463 ""10005"
 sync_sample="card $sync_cc amex $sync_amex ssn 123-45-6789 ip 8.8.8.8 mail x@y.io rrn 900101-1234567 mob 010-1234-5678"
-sync_cli=$(printf '%s\n' "$sync_sample" | "$PLUGIN_ROOT/bin/agent-guard" pii-filter 2>/dev/null)
+sync_cli=$(printf '%s\n' "$sync_sample" | "$AG_CLI" pii-filter 2>/dev/null)
 sync_hin=$(printf '{"tool_name":"Read","tool_input":{"file_path":"m"},"tool_response":%s}' "$(printf '%s' "$sync_sample" | jq -Rs .)")
-sync_hook=$(printf '%s' "$sync_hin" | (cd "$TMP_ROOT" && AGENT_GUARD_PII_HOOK_MODE=mask "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool 2>/dev/null) | jq -r '.hookSpecificOutput.updatedToolOutput')
+sync_hook=$(printf '%s' "$sync_hin" | (cd "$TMP_ROOT" && AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-post-tool 2>/dev/null) | jq -r '.hookSpecificOutput.updatedToolOutput')
 if [ -n "$sync_hook" ] && [ "$sync_cli" = "$sync_hook" ] \
    && printf '%s' "$sync_hook" | grep -q '\[PII:CREDIT_CARD\]' \
    && printf '%s' "$sync_hook" | grep -q '\[PII:SSN\]'; then
@@ -15823,19 +15850,19 @@ fi
 # Every case runs through all three mirrored sites — the CLI masker
 # (pii_regex_adapter_filter), the hook output masker (mask_pii_response_json)
 # and the mask-mode input gate (pii_tier2_present) — so a drift in one fails.
-pii_cli_mask() { printf '%s' "$1" | "$PLUGIN_ROOT/bin/agent-guard" pii-filter 2>/dev/null; }
+pii_cli_mask() { printf '%s' "$1" | "$AG_CLI" pii-filter 2>/dev/null; }
 
 pii_hook_mask() { # empty output means the masker left the response unchanged
   printf '{"tool_name":"Read","tool_input":{"file_path":"m"},"tool_response":%s}' \
     "$(printf '%s' "$1" | jq -Rs .)" \
-    | (cd "$TMP_ROOT" && AGENT_GUARD_PII_HOOK_MODE=mask "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool 2>/dev/null) \
+    | (cd "$TMP_ROOT" && AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-post-tool 2>/dev/null) \
     | jq -r '.hookSpecificOutput.updatedToolOutput // empty'
 }
 
 pii_gate_status() { # stderr lands in $ERR so a block can be attributed to the gate
   printf '{"tool_name":"Write","tool_input":{"file_path":"a.ts","content":%s}}' \
     "$(printf '%s' "$1" | jq -Rs .)" \
-    | AGENT_GUARD_PII_HOOK_MODE=mask "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+    | AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-pre-tool \
       >/dev/null 2>"$ERR"
 }
 
@@ -15917,7 +15944,7 @@ awk 'BEGIN { for (i = 0; i < 14700; i++) printf "1234567812345678 " }' > "$PII_B
 printf '{"session_id":"t","tool_name":"Write","tool_input":{"file_path":"a.ts","content":%s}}' \
   "$(jq -Rs . < "$PII_BIG")" > "$TMP_ROOT/pii-big-payload.json"
 pii_big_start=$(date +%s)
-AGENT_GUARD_PII_HOOK_MODE=mask "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool \
+AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-pre-tool \
   < "$TMP_ROOT/pii-big-payload.json" >/dev/null 2>"$ERR"
 status=$?
 pii_big_elapsed=$(( $(date +%s) - pii_big_start ))
@@ -15937,14 +15964,14 @@ run_expect 0 "PII byte windows preserve UTF-8, caller-locale emails, and failure
 # gate is fail-closed and must not be turned off from the environment.
 pii_skip_cli() { # $1 skip set, $2 text
   printf '%s' "$2" \
-    | env AGENT_GUARD_PII_SKIP="$1" "$PLUGIN_ROOT/bin/agent-guard" pii-filter 2>/dev/null
+    | env AGENT_GUARD_PII_SKIP="$1" "$AG_CLI" pii-filter 2>/dev/null
 }
 
 pii_skip_hook() { # $1 skip set, $2 text
   printf '{"tool_name":"Read","tool_input":{"file_path":"m"},"tool_response":%s}' \
     "$(printf '%s' "$2" | jq -Rs .)" \
     | (cd "$TMP_ROOT" && env AGENT_GUARD_PII_SKIP="$1" AGENT_GUARD_PII_HOOK_MODE=mask \
-        "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool 2>/dev/null) \
+        "$AG_CLI" hook-post-tool 2>/dev/null) \
     | jq -r '.hookSpecificOutput.updatedToolOutput // empty'
 }
 
@@ -15952,7 +15979,7 @@ pii_skip_gate() { # $1 skip set, $2 hook mode, $3 content
   printf '{"tool_name":"Write","tool_input":{"file_path":"a.ts","content":%s}}' \
     "$(printf '%s' "$3" | jq -Rs .)" \
     | env AGENT_GUARD_PII_SKIP="$1" AGENT_GUARD_PII_HOOK_MODE="$2" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >/dev/null 2>"$ERR"
+      "$AG_CLI" hook-pre-tool >/dev/null 2>"$ERR"
 }
 
 SKIP_SAMPLE='mail x@y.io ip 8.8.8.8 mob 010-1234-5678'
@@ -16037,7 +16064,7 @@ run_expect 0 "the hook PII request cap is an internal argument; the environment 
 # validation did not start rejecting a configuration that used to work.
 printf '%s' 'x' \
   | env AGENT_GUARD_PII_PROVIDER=http AGENT_GUARD_PII_REDACT_URL=http://127.0.0.1:1 \
-    "$PLUGIN_ROOT/bin/agent-guard" pii-filter >/dev/null 2>"$ERR"
+    "$AG_CLI" pii-filter >/dev/null 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'provider request failed' "$ERR"; then
   ok "an empty PII skip set leaves endpoint providers untouched"
@@ -16059,7 +16086,7 @@ EXEC_LINE="${EXEC_KEY}${EXEC_VAL}"
 EXEC_PLACEHOLDERS=$(printf '%s\n%s\n%s\n%s' \
   'API_KEY=example_token' 'TOKEN="Example-Key"' \
   'CLIENT_SECRET=DUMMY_SECRET' 'PASSWORD=not-a-real-password')
-exec_out=$("$PLUGIN_ROOT/bin/agent-guard" exec -- \
+exec_out=$("$AG_CLI" exec -- \
   printf '%s' "$EXEC_PLACEHOLDERS" 2>/dev/null)
 if [ "$exec_out" = "$EXEC_PLACEHOLDERS" ]; then
   ok "exec leaves exact documentation placeholders visible"
@@ -16069,7 +16096,7 @@ else
 fi
 
 EXEC_PLACEHOLDER_LOOKALIKE='API_KEY=example_token_value_long'
-exec_out=$("$PLUGIN_ROOT/bin/agent-guard" exec -- \
+exec_out=$("$AG_CLI" exec -- \
   printf '%s' "$EXEC_PLACEHOLDER_LOOKALIKE" 2>/dev/null)
 if [ "$exec_out" = 'API_KEY=[REDACTED]' ]; then
   ok "exec still masks a decorated placeholder lookalike"
@@ -16078,7 +16105,7 @@ else
   printf '%s\n' "$exec_out" | sed 's/^/  out: /'
 fi
 
-exec_out=$("$PLUGIN_ROOT/bin/agent-guard" exec -- printf '%s\n' "$EXEC_LINE" 2>/dev/null)
+exec_out=$("$AG_CLI" exec -- printf '%s\n' "$EXEC_LINE" 2>/dev/null)
 if printf '%s' "$exec_out" | grep -q '\[REDACTED\]' \
    && ! printf '%s' "$exec_out" | grep -q "$EXEC_VAL"; then
   ok "exec masks a secret in a command's output"
@@ -16088,7 +16115,7 @@ else
 fi
 
 exec_large_started=$(date +%s)
-exec_out=$("$PLUGIN_ROOT/bin/agent-guard" exec -- \
+exec_out=$("$AG_CLI" exec -- \
   awk 'BEGIN {
     for (i = 0; i < 10000; i++)
       printf "Authorization: Bearer token-unique-%d-abcdefgh\n", i
@@ -16106,7 +16133,7 @@ fi
 
 EXEC_MULTILINE=$(printf 'PASSWORD="%s\n%s" status=ok' \
   "$DISPLAY_QUOTED_HEAD" "$DISPLAY_QUOTED_TAIL")
-exec_out=$("$PLUGIN_ROOT/bin/agent-guard" exec -- printf '%s\n' "$EXEC_MULTILINE" 2>/dev/null)
+exec_out=$("$AG_CLI" exec -- printf '%s\n' "$EXEC_MULTILINE" 2>/dev/null)
 exec_expected='PASSWORD="[REDACTED]" status=ok'
 if [ "$exec_out" = "$exec_expected" ]; then
   ok "exec masks a multiline quoted assignment as one complete value"
@@ -16115,7 +16142,7 @@ else
   printf '%s\n' "  out: $exec_out"
 fi
 
-exec_out=$("$PLUGIN_ROOT/bin/agent-guard" exec -- \
+exec_out=$("$AG_CLI" exec -- \
   printf '%s\n' \
     'PASSWORD=a))) status=available abc ab a ))) PASSWORD=abcdef' 2>/dev/null)
 if [ "$exec_out" = \
@@ -16126,7 +16153,7 @@ else
   printf '%s\n' "  out: $exec_out"
 fi
 
-exec_out=$("$PLUGIN_ROOT/bin/agent-guard" exec -- \
+exec_out=$("$AG_CLI" exec -- \
   printf '%s\n' 'PASSWORD=abc) PASSWORD=abc)evil status=ok' 2>/dev/null)
 if [ "$exec_out" = \
   'PASSWORD=[REDACTED]) PASSWORD=[REDACTED] status=ok' ]; then
@@ -16136,7 +16163,7 @@ else
   printf '%s\n' "  out: $exec_out"
 fi
 
-exec_out=$("$PLUGIN_ROOT/bin/agent-guard" exec -- \
+exec_out=$("$AG_CLI" exec -- \
   printf 'PASSWORD=abc)\nstatus=available\n' 2>/dev/null)
 exec_expected=$(printf 'PASSWORD=[REDACTED])\nstatus=available')
 if [ "$exec_out" = "$exec_expected" ]; then
@@ -16146,7 +16173,7 @@ else
   printf '%s\n' "  out: $exec_out"
 fi
 
-exec_out=$("$PLUGIN_ROOT/bin/agent-guard" exec -- \
+exec_out=$("$AG_CLI" exec -- \
   printf '%s\n' "$DISPLAY_SHARED_LINE" 2>/dev/null)
 if [ "$exec_out" = \
   'PASSWORD=[REDACTED]) API_TOKEN="[REDACTED]" status=ok' ]; then
@@ -16157,7 +16184,7 @@ else
 fi
 
 EXEC_FRAMED_SECRET=$(printf 'abcd\036efgh\037tail')
-exec_out=$("$PLUGIN_ROOT/bin/agent-guard" exec -- \
+exec_out=$("$AG_CLI" exec -- \
   printf 'PASSWORD=%s\n' "$EXEC_FRAMED_SECRET" 2>/dev/null)
 if [ "$exec_out" = 'PASSWORD=[REDACTED]' ]; then
   ok "exec treats framed control bytes as secret data"
@@ -16168,7 +16195,7 @@ fi
 
 # Plaintext replacement must not transcode unrelated non-UTF-8 bytes when a
 # later credential triggers redaction.
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c \
+"$AG_CLI" exec -- sh -c \
   'printf "\377\nPASSWORD=%s\n" "$1"' _ "$EXEC_VAL" >"$OUT" 2>/dev/null
 exec_first_byte=$(LC_ALL=C od -An -tx1 "$OUT" | awk 'NR == 1 { print $1 }')
 if [ "$exec_first_byte" = ff ] \
@@ -16182,7 +16209,7 @@ fi
 
 # Detection must also stay byte-exact when the invalid byte is part of the
 # assignment value rather than unrelated output.
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c \
+"$AG_CLI" exec -- sh -c \
   'printf "PASSWORD=\"abc\377defghijklmnop\" status=ok\n"' >"$OUT" 2>/dev/null
 exec_out=$(LC_ALL=C sed -n '1p' "$OUT")
 if [ "$exec_out" = 'PASSWORD="[REDACTED]" status=ok' ]; then
@@ -16200,7 +16227,7 @@ mkdir -p "$NO_MKTEMP_BIN"
 printf '%s\n' '#!/bin/sh' 'exit 1' >"$NO_MKTEMP_BIN/mktemp"
 chmod +x "$NO_MKTEMP_BIN/mktemp"
 PATH="$NO_MKTEMP_BIN:$PATH" \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c \
+  "$AG_CLI" exec -- sh -c \
     'printf "PASSWORD=abcdefgh\377ijklmnop\n"' >"$OUT" 2>/dev/null
 exec_out=$(LC_ALL=C sed -n '1p' "$OUT")
 if [ "$exec_out" = '[REDACTED]' ]; then
@@ -16210,7 +16237,7 @@ else
   LC_ALL=C od -An -tx1 "$OUT" | sed 's/^/  hex: /'
 fi
 
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c \
+"$AG_CLI" exec -- sh -c \
   'printf "\377\nPASSWORD=)))) benign=))) PASSWORD=off\n"' >"$OUT" 2>/dev/null
 exec_first_byte=$(LC_ALL=C od -An -tx1 "$OUT" | awk 'NR == 1 { print $1 }')
 exec_last_line=$(LC_ALL=C sed -n '2p' "$OUT")
@@ -16223,7 +16250,7 @@ else
   LC_ALL=C od -An -tx1 "$OUT" | sed 's/^/  hex: /'
 fi
 
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c \
+"$AG_CLI" exec -- sh -c \
   'printf "\377\nPASSWORD=abc) PASSWORD=abc)evil status=ok\n"' >"$OUT" 2>/dev/null
 exec_first_byte=$(LC_ALL=C od -An -tx1 "$OUT" | awk 'NR == 1 { print $1 }')
 exec_last_line=$(LC_ALL=C sed -n '2p' "$OUT")
@@ -16240,7 +16267,7 @@ fi
 # the byte cap and held invalid UTF-8. It has to honour the status-label gate
 # like every other termination, or a large prose tail is replaced wholesale.
 exec_raw_prose=$(printf 'error: %s: "authentication is disabled' password)
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c \
+"$AG_CLI" exec -- sh -c \
   'printf "\377\n"; i=0; while [ $i -lt 2200 ]; do printf "filler line %s of ordinary output text here to pad the capture\n" "$i"; i=$((i+1)); done; printf "error: %s: \"authentication is disabled" password' \
   >"$OUT" 2>/dev/null
 exec_raw_tail=$(LC_ALL=C tail -n 1 "$OUT")
@@ -16252,7 +16279,7 @@ else
 fi
 
 exec_raw_secret=$(printf '%s%s' 'hunter2-' 'long-value')
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c \
+"$AG_CLI" exec -- sh -c \
   'printf "\377\n"; i=0; while [ $i -lt 2200 ]; do printf "filler line %s of ordinary output text here to pad the capture\n" "$i"; i=$((i+1)); done; printf "error: %s: \"%s" password "hunter2-long-value"' \
   >"$OUT" 2>/dev/null
 if LC_ALL=C grep -q '\[REDACTED\]' "$OUT" \
@@ -16263,7 +16290,7 @@ else
   LC_ALL=C tail -n 1 "$OUT" | sed 's/^/  tail: /'
 fi
 
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c \
+"$AG_CLI" exec -- sh -c \
   'printf "\377\nPASSWORD=abc)\nstatus=available\n"' >"$OUT" 2>/dev/null
 exec_first_byte=$(LC_ALL=C od -An -tx1 "$OUT" | awk 'NR == 1 { print $1 }')
 exec_second_line=$(LC_ALL=C sed -n '2p' "$OUT")
@@ -16277,7 +16304,7 @@ else
   LC_ALL=C od -An -tx1 "$OUT" | sed 's/^/  hex: /'
 fi
 
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c \
+"$AG_CLI" exec -- sh -c \
   'printf "\377\n%s\n" "$1"' _ "$DISPLAY_SHARED_LINE" >"$OUT" 2>/dev/null
 exec_first_byte=$(LC_ALL=C od -An -tx1 "$OUT" | awk 'NR == 1 { print $1 }')
 exec_last_line=$(LC_ALL=C sed -n '2p' "$OUT")
@@ -16290,7 +16317,7 @@ else
   LC_ALL=C od -An -tx1 "$OUT" | sed 's/^/  hex: /'
 fi
 
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c \
+"$AG_CLI" exec -- sh -c \
   'printf "\377\nPASSWORD=abcd\036efgh\037tail\n"' >"$OUT" 2>/dev/null
 exec_first_byte=$(LC_ALL=C od -An -tx1 "$OUT" | awk 'NR == 1 { print $1 }')
 exec_last_line=$(LC_ALL=C sed -n '2p' "$OUT")
@@ -16302,7 +16329,7 @@ else
   LC_ALL=C od -An -tx1 "$OUT" | sed 's/^/  hex: /'
 fi
 
-exec_out=$("$PLUGIN_ROOT/bin/agent-guard" exec -- \
+exec_out=$("$AG_CLI" exec -- \
   printf '%s\n' 'PASSWORD=[REDACTED]' 2>/dev/null)
 if [ "$exec_out" = 'PASSWORD=[REDACTED]' ]; then
   ok "exec keeps an existing redaction sentinel idempotent"
@@ -16311,7 +16338,7 @@ else
   printf '%s\n' "  out: $exec_out"
 fi
 
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c \
+"$AG_CLI" exec -- sh -c \
   'printf "\377\nPASSWORD=[REDACTED]\n"' >"$OUT" 2>/dev/null
 exec_first_byte=$(LC_ALL=C od -An -tx1 "$OUT" | awk 'NR == 1 { print $1 }')
 exec_last_line=$(LC_ALL=C sed -n '2p' "$OUT")
@@ -16325,7 +16352,7 @@ fi
 
 INVALID_PRINTENV_VAL=$(printf 'abc\377defghijklmnop')
 DEMO_TOKEN="${INVALID_PRINTENV_VAL}" \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- printenv DEMO_TOKEN >"$OUT" 2>/dev/null
+  "$AG_CLI" exec -- printenv DEMO_TOKEN >"$OUT" 2>/dev/null
 if [ "$(cat "$OUT")" = '[REDACTED]' ]; then
   ok "exec masks an invalid-byte printenv value by secret-bearing name"
 else
@@ -16334,7 +16361,7 @@ else
 fi
 
 PRINTENV_PUBLIC='public-value' DEMO_TOKEN="${INVALID_PRINTENV_VAL}" \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- \
+  "$AG_CLI" exec -- \
     printenv DEMO_TOKEN PRINTENV_PUBLIC >"$OUT" 2>/dev/null
 if [ "$(cat "$OUT")" = '[REDACTED]' ]; then
   ok "exec conservatively masks multi-name invalid-byte printenv output"
@@ -16349,7 +16376,7 @@ run_expect 0 "exec raw probe failures preserve fail-closed output and command st
   sh "$ROOT/tests/exec-raw-probe-failure.sh"
 run_expect 0 "exec framing boundary failures preserve fail-closed output and command status" \
   sh "$ROOT/tests/exec-framing-boundary.sh"
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c '
+"$AG_CLI" exec -- sh -c '
   printf "\377\n"
   awk "BEGIN { for (i = 0; i < 5000; i++) print \"PASSWORD=value-1234567890-\" i }"
 ' >"$OUT" 2>/dev/null
@@ -16360,7 +16387,7 @@ else
   LC_ALL=C wc -c "$OUT" | sed 's/^/  bytes: /'
 fi
 
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c '
+"$AG_CLI" exec -- sh -c '
   printf "\377\n"
   awk "BEGIN { for (i = 0; i < 70000; i++) printf \"x\" }"
 ' >"$OUT" 2>/dev/null
@@ -16376,7 +16403,7 @@ fi
 
 # The raw-byte probe follows the same short-value eligibility rule. Preserve
 # the complete invalid-byte capture instead of replacing it with one sentinel.
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c '
+"$AG_CLI" exec -- sh -c '
   printf "\377\nTOKEN=1\n"
   awk "BEGIN { for (i = 0; i < 70000; i++) printf \"y\" }"
 ' >"$OUT" 2>/dev/null
@@ -16393,7 +16420,7 @@ fi
 
 # As above, a structural closer permits an exact assignment-token mapping.
 # The raw probe must keep detecting it so invalid-byte fallback cannot leak it.
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c '
+"$AG_CLI" exec -- sh -c '
   printf "\377\nTOKEN=123}\n"
   awk "BEGIN { for (i = 0; i < 70000; i++) printf \"z\" }"
 ' >"$OUT" 2>/dev/null
@@ -16406,7 +16433,7 @@ fi
 
 # The oversized raw probe must keep one quote state across physical records.
 # A sanitized-looking prefix is not proof that a multiline continuation is safe.
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c '
+"$AG_CLI" exec -- sh -c '
   printf "PASSWORD=\"[REDACTED]\n"
   printf "credential-continuation-should-not-leak"
   awk "BEGIN { for (i = 0; i < 70000; i++) printf \"x\" }"
@@ -16419,7 +16446,7 @@ else
   LC_ALL=C wc -c "$OUT" | sed 's/^/  bytes: /'
 fi
 
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c '
+"$AG_CLI" exec -- sh -c '
   printf "\377\n"
   awk "BEGIN { for (i = 0; i < 5000; i++) print \"PASSWORD=[REDACTED]\" }"
 ' >"$OUT" 2>/dev/null
@@ -16430,7 +16457,7 @@ else
   LC_ALL=C wc -c "$OUT" | sed 's/^/  bytes: /'
 fi
 
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c '
+"$AG_CLI" exec -- sh -c '
   printf "\377\n"
   awk "BEGIN {
     for (i = 0; i < 5000; i++)
@@ -16451,7 +16478,7 @@ PRINTENV_KEY='DEMO_TOKEN'
 # Keep the value deliberately non-vendor-shaped: this regression proves that
 # the variable name supplies the missing secret context for bare printenv output.
 PRINTENV_VAL='documented-fake-printenv-value-123456'
-exec_printenv=$(DEMO_TOKEN="${PRINTENV_VAL}" "$PLUGIN_ROOT/bin/agent-guard" exec -- printenv "$PRINTENV_KEY" 2>/dev/null)
+exec_printenv=$(DEMO_TOKEN="${PRINTENV_VAL}" "$AG_CLI" exec -- printenv "$PRINTENV_KEY" 2>/dev/null)
 if printf '%s' "$exec_printenv" | grep -q '\[REDACTED\]' \
    && ! printf '%s' "$exec_printenv" | grep -q "$PRINTENV_VAL"; then
   ok "exec masks a bare printenv value using its variable-name context"
@@ -16464,7 +16491,7 @@ fi
 # below the plaintext cap while their JSON encoding exceeds Linux MAX_ARG_STRLEN.
 PRINTENV_QUOTE_VAL=$(awk 'BEGIN { for (i = 0; i < 70000; i++) printf "\"" }')
 PASSWORD="${PRINTENV_QUOTE_VAL}" \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- printenv PASSWORD >"$OUT" 2>/dev/null
+  "$AG_CLI" exec -- printenv PASSWORD >"$OUT" 2>/dev/null
 if [ "$(cat "$OUT")" = '[REDACTED]' ]; then
   ok "exec streams a quote-heavy printenv response into jq"
 else
@@ -16477,7 +16504,7 @@ fi
 # and GNU printenv output models stay below the plaintext cap here.
 awk 'BEGIN { for (i = 0; i < 50000; i++) print "PASSWORD" }' \
   | PASSWORD=abcd xargs -s 524288 -n 50000 \
-      "$PLUGIN_ROOT/bin/agent-guard" exec -- printenv >"$OUT" 2>/dev/null
+      "$AG_CLI" exec -- printenv >"$OUT" 2>/dev/null
 if [ "$(cat "$OUT")" = '[REDACTED]' ]; then
   ok "exec streams high-cardinality printenv metadata off argv"
 else
@@ -16505,7 +16532,7 @@ awk 'BEGIN { for (i = 0; i < 10000; i++) print "PASSWORD" }' \
   | REAL_PRINTENV=$(command -v printenv) \
       PASSWORD="${PRINTENV_LARGE_REPEAT_VAL}" \
       xargs -s 262144 -n 10000 \
-        "$PLUGIN_ROOT/bin/agent-guard" exec -- "$BSD_PRINTENV" \
+        "$AG_CLI" exec -- "$BSD_PRINTENV" \
         >"$OUT" 2>/dev/null
 printenv_repeat_status=$?
 printenv_repeat_elapsed=$(($(date +%s) - printenv_repeat_started))
@@ -16537,7 +16564,7 @@ printenv_newline_repeat_started=$(date +%s)
       PASSWORD="${PRINTENV_SHORT_SECRET}" \
       BLANK_LINES="${PRINTENV_NEWLINE_ONLY_VAL}" \
       xargs -s 196608 -n 4001 \
-        "$PLUGIN_ROOT/bin/agent-guard" exec -- "$BSD_PRINTENV" \
+        "$AG_CLI" exec -- "$BSD_PRINTENV" \
         >"$OUT" 2>/dev/null
 printenv_newline_repeat_status=$?
 printenv_newline_repeat_elapsed=$(($(date +%s) - printenv_newline_repeat_started))
@@ -16566,7 +16593,7 @@ mkdir -p "$FAIL_PRINTENV_JQ_DIR"
 chmod +x "$FAIL_PRINTENV_JQ"
 PASSWORD=abcd PATH="$FAIL_PRINTENV_JQ_DIR:$PATH" \
   AGENT_GUARD_TEST_REAL_JQ="$REAL_JQ" \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- printenv PASSWORD >"$OUT" 2>/dev/null
+  "$AG_CLI" exec -- printenv PASSWORD >"$OUT" 2>/dev/null
 if [ "$(cat "$OUT")" = '[REDACTED]' ]; then
   ok "exec fail-closes a printenv detector pipeline failure"
 else
@@ -16575,7 +16602,7 @@ else
 fi
 
 exec_printenv=$(DEMO_TOKEN="${PRINTENV_VAL}" \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- printenv -- "$PRINTENV_KEY" 2>/dev/null)
+  "$AG_CLI" exec -- printenv -- "$PRINTENV_KEY" 2>/dev/null)
 if [ "$exec_printenv" = '[REDACTED]' ]; then
   ok "exec masks a bare printenv value after an option terminator"
 else
@@ -16586,7 +16613,7 @@ fi
 PRINTENV_QUOTED_KEY='TRUNCATED_PASSWORD'
 PRINTENV_QUOTED_VAL="\"${DISPLAY_QUOTED_HEAD}-${DISPLAY_QUOTED_TAIL}"
 exec_printenv=$(TRUNCATED_PASSWORD="${PRINTENV_QUOTED_VAL}" \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- printenv "$PRINTENV_QUOTED_KEY" 2>/dev/null)
+  "$AG_CLI" exec -- printenv "$PRINTENV_QUOTED_KEY" 2>/dev/null)
 if [ "$exec_printenv" = '[REDACTED]' ]; then
   ok "exec masks a complete unterminated quoted printenv value"
 else
@@ -16601,7 +16628,7 @@ PRINTENV_TRAILING_VAL=${PRINTENV_TRAILING_VAL%x}
 for PRINTENV_MULTILINE_VAL in \
   "$PRINTENV_LEADING_VAL" "$PRINTENV_INTERNAL_VAL" "$PRINTENV_TRAILING_VAL"; do
   exec_printenv=$(DEMO_TOKEN="${PRINTENV_MULTILINE_VAL}" \
-    "$PLUGIN_ROOT/bin/agent-guard" exec -- printenv DEMO_TOKEN 2>/dev/null)
+    "$AG_CLI" exec -- printenv DEMO_TOKEN 2>/dev/null)
   if [ "$exec_printenv" = '[REDACTED]' ]; then
     ok "exec masks a newline-bearing printenv value as one complete secret"
   else
@@ -16617,7 +16644,7 @@ printenv_raw=$(DEMO_TOKEN="${PRINTENV_VAL}" SECONDARY_PASSWORD="${PRINTENV_SECON
   2>/dev/null)
 printenv_raw_status=$?
 exec_printenv=$(DEMO_TOKEN="${PRINTENV_VAL}" SECONDARY_PASSWORD="${PRINTENV_SECOND_VAL}" \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- \
+  "$AG_CLI" exec -- \
     printenv "$PRINTENV_KEY" AGENT_GUARD_TEST_UNSET_PASSWORD "$PRINTENV_SECOND_KEY" \
     2>/dev/null)
 exec_printenv_status=$?
@@ -16652,7 +16679,7 @@ PRINTENV_PREFIX_VAL=${PRINTENV_PREFIX_VAL%x}
 PRINTENV_PUBLIC_VAL=$DISPLAY_QUOTED_HEAD
 exec_printenv=$(REAL_PRINTENV=$(command -v printenv) \
   FIRST_TOKEN="${PRINTENV_PREFIX_VAL}" PUBLIC_INFO="${PRINTENV_PUBLIC_VAL}" \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- \
+  "$AG_CLI" exec -- \
     "$printenv_fixture_dir/printenv" FIRST_TOKEN PUBLIC_INFO 2>/dev/null)
 exec_expected=$(printf '[REDACTED]\n%s' "$PRINTENV_PUBLIC_VAL")
 if [ "$exec_printenv" = "$exec_expected" ]; then
@@ -16669,7 +16696,7 @@ PRINTENV_TRAILING_SECRET=$(printf 'abcd\nx')
 PRINTENV_TRAILING_SECRET=${PRINTENV_TRAILING_SECRET%x}
 exec_printenv=$(REAL_PRINTENV=$(command -v printenv) \
   PUBLIC_INFO=x PASSWORD="${PRINTENV_TRAILING_SECRET}" EMPTY='' \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- \
+  "$AG_CLI" exec -- \
     "$printenv_fixture_dir/printenv" PUBLIC_INFO PASSWORD EMPTY 2>/dev/null)
 exec_expected=$(printf 'x\n[REDACTED]')
 if [ "$exec_printenv" = "$exec_expected" ]; then
@@ -16680,7 +16707,7 @@ else
 fi
 
 exec_printenv=$(EMPTY_PASSWORD='' \
-  "$PLUGIN_ROOT/bin/agent-guard" exec -- printenv EMPTY_PASSWORD 2>/dev/null)
+  "$AG_CLI" exec -- printenv EMPTY_PASSWORD 2>/dev/null)
 exec_printenv_status=$?
 if [ "$exec_printenv_status" -eq 0 ] && [ -z "$exec_printenv" ]; then
   ok "exec leaves an empty requested printenv value empty"
@@ -16690,14 +16717,14 @@ else
 fi
 
 # Exit-code passthrough: the wrapped command's status propagates.
-"$PLUGIN_ROOT/bin/agent-guard" exec -- sh -c 'exit 7' >/dev/null 2>&1
+"$AG_CLI" exec -- sh -c 'exit 7' >/dev/null 2>&1
 if [ "$?" -eq 7 ]; then
   ok "exec propagates the wrapped command's exit code (7)"
 else
   not_ok "exec propagates the wrapped command's exit code (7)"
 fi
 
-exec_hi=$("$PLUGIN_ROOT/bin/agent-guard" exec -- printf hi 2>/dev/null)
+exec_hi=$("$AG_CLI" exec -- printf hi 2>/dev/null)
 exec_hi_status=$?
 if [ "$exec_hi_status" -eq 0 ] && [ "$exec_hi" = "hi" ]; then
   ok "exec prints clean output and exits 0"
@@ -16706,7 +16733,7 @@ else
 fi
 
 # A leading `--` is stripped; with no command, usage goes to stderr and exit is 2.
-"$PLUGIN_ROOT/bin/agent-guard" exec >"$OUT" 2>"$ERR"
+"$AG_CLI" exec >"$OUT" 2>"$ERR"
 if [ "$?" -eq 2 ] && grep -q 'Usage:' "$ERR"; then
   ok "exec with no command prints usage to stderr and exits 2"
 else
@@ -16714,7 +16741,7 @@ else
 fi
 
 # AGENT_GUARD_OUTPUT_REDACT=off disables secret redaction (raw passthrough).
-exec_off=$(AGENT_GUARD_OUTPUT_REDACT=off "$PLUGIN_ROOT/bin/agent-guard" exec -- printf '%s\n' "$EXEC_LINE" 2>/dev/null)
+exec_off=$(AGENT_GUARD_OUTPUT_REDACT=off "$AG_CLI" exec -- printf '%s\n' "$EXEC_LINE" 2>/dev/null)
 if printf '%s' "$exec_off" | grep -q "$EXEC_VAL" \
    && ! printf '%s' "$exec_off" | grep -q '\[REDACTED\]'; then
   ok "exec with AGENT_GUARD_OUTPUT_REDACT=off passes the secret through unmasked"
@@ -16724,7 +16751,7 @@ else
 fi
 
 # PII masking composes when AGENT_GUARD_PII_HOOK_MODE=mask.
-exec_pii=$(AGENT_GUARD_PII_HOOK_MODE=mask "$PLUGIN_ROOT/bin/agent-guard" exec -- printf 'ssn 123-45-6789\n' 2>/dev/null)
+exec_pii=$(AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" exec -- printf 'ssn 123-45-6789\n' 2>/dev/null)
 if printf '%s' "$exec_pii" | grep -q '\[PII:SSN\]' \
    && ! printf '%s' "$exec_pii" | grep -q '123-45-6789'; then
   ok "exec masks PII when AGENT_GUARD_PII_HOOK_MODE=mask"
@@ -16735,7 +16762,7 @@ fi
 
 # --- agent-guard shell-init (rc snippet) -------------------------------------
 # The emitted snippet must define `agx` and parse cleanly in the target shell.
-shellinit_bash=$("$PLUGIN_ROOT/bin/agent-guard" shell-init --bash 2>/dev/null)
+shellinit_bash=$("$AG_CLI" shell-init --bash 2>/dev/null)
 if printf '%s' "$shellinit_bash" | grep -q 'agx()'; then
   ok "shell-init --bash defines the agx wrapper"
 else
@@ -16749,7 +16776,7 @@ else
 fi
 
 if command -v zsh >/dev/null 2>&1; then
-  if "$PLUGIN_ROOT/bin/agent-guard" shell-init --zsh 2>/dev/null | zsh -n - 2>"$ERR"; then
+  if "$AG_CLI" shell-init --zsh 2>/dev/null | zsh -n - 2>"$ERR"; then
     ok "shell-init --zsh snippet parses under zsh -n"
   else
     not_ok "shell-init --zsh snippet parses under zsh -n"
@@ -16761,7 +16788,7 @@ fi
 
 # With no flag, shell-init emits an auto snippet that detects the shell at
 # SOURCE time — it must carry BOTH hooks and still parse under sh -n.
-shellinit_auto=$("$PLUGIN_ROOT/bin/agent-guard" shell-init 2>/dev/null)
+shellinit_auto=$("$AG_CLI" shell-init 2>/dev/null)
 if printf '%s' "$shellinit_auto" | grep -q 'ZSH_VERSION' \
    && printf '%s' "$shellinit_auto" | grep -q 'BASH_VERSION'; then
   ok "shell-init (auto) emits a source-time shell detector"
@@ -16859,7 +16886,7 @@ if printf '%s' "$shellinit_wrap" | grep -q '__agentguard_wrap_command'; then
 else
   not_ok "shell-init enables Claude command wrapping by default"
 fi
-shellinit_no_wrap=$("$PLUGIN_ROOT/bin/agent-guard" shell-init --no-command-wrapping 2>/dev/null)
+shellinit_no_wrap=$("$AG_CLI" shell-init --no-command-wrapping 2>/dev/null)
 if printf '%s' "$shellinit_no_wrap" | grep -q '__agentguard_wrap_command'; then
   not_ok "shell-init --no-command-wrapping omits automatic command overrides"
 else
@@ -16872,7 +16899,7 @@ fi
 # still emit the snippet with exit 0. must-pass control below: a supported
 # invocation still emits the wrappers.
 for si_v1_flag in --claude-bang-guard --experimental-bang-guard --definitely-unknown; do
-  si_v1_out=$("$PLUGIN_ROOT/bin/agent-guard" shell-init "$si_v1_flag" 2>"$ERR")
+  si_v1_out=$("$AG_CLI" shell-init "$si_v1_flag" 2>"$ERR")
   si_v1_status=$?
   if [ "$si_v1_status" -eq 2 ] && [ -z "$si_v1_out" ] \
      && grep -q 'unknown argument' "$ERR"; then
@@ -16881,13 +16908,13 @@ for si_v1_flag in --claude-bang-guard --experimental-bang-guard --definitely-unk
     not_ok "shell-init rejects unsupported flag $si_v1_flag with no snippet (status $si_v1_status)"
   fi
 done
-si_ctrl=$("$PLUGIN_ROOT/bin/agent-guard" shell-init --zsh 2>/dev/null)
+si_ctrl=$("$AG_CLI" shell-init --zsh 2>/dev/null)
 if printf '%s' "$si_ctrl" | grep -q '__agentguard_wrap_command'; then
   ok "shell-init control: supported flags still emit the command wrappers"
 else
   not_ok "shell-init control: supported flags still emit the command wrappers"
 fi
-shellinit_help=$("$PLUGIN_ROOT/bin/agent-guard" shell-init --help 2>&1)
+shellinit_help=$("$AG_CLI" shell-init --help 2>&1)
 if printf '%s' "$shellinit_help" | grep -q -- '--no-command-wrapping' \
    && ! printf '%s' "$shellinit_help" | grep -q -- '--claude-bang-guard' \
    && ! printf '%s' "$shellinit_help" | grep -q -- '--experimental-bang-guard'; then
@@ -16921,7 +16948,17 @@ STUB
 chmod +x "$bg_dir/bin/agent-guard"
 printf 'hello-plain\n' >"$bg_dir/file.txt"
 printf '%s\n' "$shellinit_wrap" >"$bg_dir/guard.sh"
-bg_in_cc=$(PATH="$bg_dir/bin:$PATH" CLAUDECODE=1 AGENT_GUARD_BIN="$bg_dir/bin/agent-guard" \
+# Inside Claude Code the resolver runs the binary AGENT_GUARD_BIN names only
+# when the personal settings file under HOME names it too.
+# Under TMP_ROOT, where the shim writes a call's settings.
+bg_home="$TMP_ROOT/bangguard-home"
+bg_bin_setting() {  # $1 = the binary the file names
+  mkdir -p "$bg_home/.config/agent-guard"
+  printf 'AGENT_GUARD_BIN=%s\n' "$1" >"$bg_home/.config/agent-guard/settings"
+  chmod 600 "$bg_home/.config/agent-guard/settings"
+}
+bg_bin_setting "$bg_dir/bin/agent-guard"
+bg_in_cc=$(HOME="$bg_home" PATH="$bg_dir/bin:$PATH" CLAUDECODE=1 AGENT_GUARD_BIN="$bg_dir/bin/agent-guard" \
   sh -c '. "$1"; cat "$2"' _ "$bg_dir/guard.sh" "$bg_dir/file.txt" 2>/dev/null)
 if [ "$bg_in_cc" = ROUTED ]; then
   ok "command wrapping routes dump commands through agent-guard exec inside Claude Code"
@@ -16942,7 +16979,7 @@ else
   not_ok "runtime command-wrapping opt-out (got: $bg_disabled)"
 fi
 
-bg_printenv=$(DEMO_TOKEN="${PRINTENV_VAL}" AGENT_GUARD_BIN="$PLUGIN_ROOT/bin/agent-guard" \
+bg_printenv=$(DEMO_TOKEN="${PRINTENV_VAL}" AGENT_GUARD_BIN="$AG_CLI" \
   CLAUDECODE=1 sh -c '. "$1"; printenv DEMO_TOKEN' _ "$bg_dir/guard.sh" 2>/dev/null)
 if printf '%s' "$bg_printenv" | grep -q '\[REDACTED\]' \
    && ! printf '%s' "$bg_printenv" | grep -q "$PRINTENV_VAL"; then
@@ -16952,7 +16989,9 @@ else
   printf '%s\n' "  out: $bg_printenv"
 fi
 
-AGENT_GUARD_BIN="$PLUGIN_ROOT/bin/agent-guard" \
+# The shim this runs then writes the scanner into the same file.
+bg_bin_setting "$AG_CLI"
+HOME="$bg_home" AGENT_GUARD_BIN="$AG_CLI" \
 AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks \
 CLAUDECODE=1 sh -c '. "$1"; cat "$2"' _ "$bg_dir/guard.sh" "$bg_dir/file.txt" >"$OUT" 2>"$ERR"
 status=$?
@@ -16980,7 +17019,8 @@ for bg_sh in bash zsh; do
   else
     not_ok "command wrapping preserves a pre-existing cat alias under $bg_sh (got: $bg_alias_normal)"
   fi
-  bg_alias_snapshot=$(PATH="$bg_dir/bin:$PATH" CLAUDECODE=1 \
+  bg_bin_setting "$bg_dir/bin/agent-guard"
+  bg_alias_snapshot=$(HOME="$bg_home" PATH="$bg_dir/bin:$PATH" CLAUDECODE=1 \
     AGENT_GUARD_BIN="$bg_dir/bin/agent-guard" "$bg_sh" -c '
     [ -n "$BASH_VERSION" ] && shopt -s expand_aliases
     alias cat="printf ALIASED"
@@ -17028,12 +17068,23 @@ cat >"$bg_dir/bin/ag-override" <<'STUB'
 exit 0
 STUB
 chmod +x "$bg_dir/bin/ag-override"
-bg_env=$(PATH="$bg_dir/bin:$PATH" CLAUDECODE=1 AGENT_GUARD_BIN="$bg_dir/bin/ag-override" \
+bg_bin_setting "$bg_dir/bin/ag-override"
+bg_env=$(HOME="$bg_home" PATH="$bg_dir/bin:$PATH" CLAUDECODE=1 AGENT_GUARD_BIN="$bg_dir/bin/ag-override" \
   sh -c '. "$1"; cat "$2"' _ "$bg_dir/guard.sh" "$bg_dir/file.txt" 2>/dev/null)
 if [ "$bg_env" = ENVROUTED ]; then
   ok "\$AGENT_GUARD_BIN takes priority in the resolver"
 else
   not_ok "\$AGENT_GUARD_BIN priority in the resolver (got: $bg_env)"
+fi
+# Inside Claude Code without the file naming it, the environment's binary does
+# not run: the resolver goes on to the binary on PATH.
+rm -f "$bg_home/.config/agent-guard/settings"
+bg_env=$(HOME="$bg_home" PATH="$bg_dir/bin:$PATH" CLAUDECODE=1 AGENT_GUARD_BIN="$bg_dir/bin/ag-override" \
+  sh -c '. "$1"; cat "$2"' _ "$bg_dir/guard.sh" "$bg_dir/file.txt" 2>/dev/null)
+if [ "$bg_env" != ENVROUTED ]; then
+  ok "inside Claude Code \$AGENT_GUARD_BIN runs only when the personal settings file names it"
+else
+  not_ok "inside Claude Code \$AGENT_GUARD_BIN ran without the personal settings file naming it"
 fi
 
 # When NO binary resolves (stale baked path, nothing on $PATH), the TRANSPARENT
@@ -17104,19 +17155,19 @@ cat >"$ss_login_fish_bin/getent" <<'STUB'
 printf '%s:x:1000:1000:Fixture User:/home/%s:/usr/bin/fish\n' "$2" "$2"
 STUB
 chmod +x "$ss_login_fish_bin/getent"
-HOME="$ss_home_setup" SHELL=/bin/zsh "$PLUGIN_ROOT/bin/agent-guard" setup-shell >/dev/null 2>&1
+HOME="$ss_home_setup" SHELL=/bin/zsh "$AG_CLI" setup-shell >/dev/null 2>&1
 # Reproduce the standard skill path from #139: the account database says fish,
 # while Claude's Bash tool presents zsh in $SHELL. Setup must still recognize
 # the fish host and cover either bash or zsh snapshot.
 HOME="$ss_home_login_fish" SHELL=/bin/zsh PATH="$ss_login_fish_bin:$ORIGINAL_PATH" \
-  "$PLUGIN_ROOT/bin/agent-guard" setup-shell >/dev/null 2>&1
+  "$AG_CLI" setup-shell >/dev/null 2>&1
 
 run_session_start() {  # $1 = marker ('' => unset), $2 = HOME, $3 = $SHELL, $4 = PATH
   sh -c 'unset AGENT_GUARD_SHELL_INIT_VERSION
          [ -n "$1" ] && export AGENT_GUARD_SHELL_INIT_VERSION="$1"
          HOME="$4" SHELL="$5" AGENT_GUARD_GITLEAKS_BIN="$3" PATH="$6" \
            exec "$2" hook-session-start' \
-    _ "$1" "$PLUGIN_ROOT/bin/agent-guard" "$MOCK_BIN/gitleaks" \
+    _ "$1" "$AG_CLI" "$MOCK_BIN/gitleaks" \
     "${2:-$ss_home_bare}" "${3:-/bin/zsh}" "${4:-$MOCK_BIN:$ORIGINAL_PATH}"
 }
 
@@ -17269,7 +17320,7 @@ else
 fi
 
 vd_out=$(AGENT_GUARD_HOOK_HOST=codex AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" \
-  PATH="$MOCK_BIN:$ORIGINAL_PATH" "$PLUGIN_ROOT/bin/agent-guard" hook-session-start 2>"$ERR")
+  PATH="$MOCK_BIN:$ORIGINAL_PATH" "$AG_CLI" hook-session-start 2>"$ERR")
 if [ $? -eq 0 ] && [ -z "$vd_out" ]; then
   ok "Codex SessionStart does not request Claude command-wrapping setup"
 else
@@ -17278,7 +17329,7 @@ fi
 
 vd_out=$(AGENT_GUARD_HOOK_HOST=codex AGENT_GUARD_SHELL_INIT_VERSION=0.0.1 \
   AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" PATH="$MOCK_BIN:$ORIGINAL_PATH" \
-  "$PLUGIN_ROOT/bin/agent-guard" hook-session-start 2>"$ERR")
+  "$AG_CLI" hook-session-start 2>"$ERR")
 if [ $? -eq 0 ] && [ -z "$vd_out" ]; then
   ok "Codex SessionStart ignores Claude shell-integration version drift"
 else
@@ -17305,7 +17356,7 @@ codex_setup_ref="\$setup-agent-guard"
 claude_setup_ref='/agent-guard:setup-agent-guard'
 
 vd_out=$(AGENT_GUARD_HOOK_HOST=codex AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks \
-  PATH="$SESSION_NO_GITLEAKS_BIN" "$PLUGIN_ROOT/bin/agent-guard" hook-session-start 2>"$ERR")
+  PATH="$SESSION_NO_GITLEAKS_BIN" "$AG_CLI" hook-session-start 2>"$ERR")
 if [ $? -eq 0 ] \
    && printf '%s' "$vd_out" | jq -e \
         --arg expected "$codex_setup_ref" \
@@ -17318,7 +17369,7 @@ else
 fi
 
 vd_out=$(AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks \
-  PATH="$SESSION_NO_GITLEAKS_BIN" "$PLUGIN_ROOT/bin/agent-guard" hook-session-start 2>"$ERR")
+  PATH="$SESSION_NO_GITLEAKS_BIN" "$AG_CLI" hook-session-start 2>"$ERR")
 if [ $? -eq 0 ] \
    && printf '%s' "$vd_out" | jq -e \
         --arg expected "$claude_setup_ref" \
@@ -17335,7 +17386,7 @@ fi
 # binary __agentguard_exe actually resolves, across all three paths. Stubs whose
 # `version` subcommand prints a known string stand in for the resolved binary;
 # sourcing the snippet must set the marker to that string.
-shellinit_plain=$("$PLUGIN_ROOT/bin/agent-guard" shell-init 2>/dev/null)
+shellinit_plain=$("$AG_CLI" shell-init 2>/dev/null)
 if printf '%s' "$shellinit_plain" | grep -q 'AGENT_GUARD_SHELL_INIT_VERSION'; then
   ok "shell-init snippet exports the AGENT_GUARD_SHELL_INIT_VERSION marker"
 else
@@ -17428,7 +17479,7 @@ run_expect 0 "shell startup respects selected current before cached versions" \
 ss_fish_home="$TESTTMP/fish-home"
 mkdir -p "$ss_fish_home"
 ss_fish_out=$(HOME="$ss_fish_home" SHELL=/usr/bin/fish \
-  "$PLUGIN_ROOT/bin/agent-guard" setup-shell 2>&1)
+  "$AG_CLI" setup-shell 2>&1)
 if grep -q '>>> agent-guard shell-init >>>' "$ss_fish_home/.bashrc" 2>/dev/null \
    && grep -q '>>> agent-guard shell-init >>>' "$ss_fish_home/.zshrc" 2>/dev/null; then
   ok "setup-shell installs both POSIX rc files for a fish login shell (#139)"
@@ -17439,7 +17490,7 @@ fi
 # misreport what is protected — while staying host-neutral like the rest of the CLI.
 # Substitute only literal fixture paths: a checkout named Codex is not host prose.
 ss_fish_notice=$(printf '%s' "$ss_fish_out" | jq -Rrs \
-  --arg home "$ss_fish_home" --arg executable "$PLUGIN_ROOT/bin/agent-guard" \
+  --arg home "$ss_fish_home" --arg executable "$AG_CLI" \
   'split($home) | join("<fixture-home>") | split($executable) | join("<fixture-executable>")')
 if [ -n "$ss_fish_notice" ] \
    && printf '%s' "$ss_fish_out" | grep -q 'fish' \
@@ -17461,7 +17512,7 @@ for ss_process_shell in zsh bash; do
   mkdir -p "$ss_mismatch_home"
   ss_mismatch_out=$(HOME="$ss_mismatch_home" SHELL="/bin/$ss_process_shell" \
     PATH="$ss_login_fish_bin:$ORIGINAL_PATH" \
-    "$PLUGIN_ROOT/bin/agent-guard" setup-shell 2>&1)
+    "$AG_CLI" setup-shell 2>&1)
   if grep -q '>>> agent-guard shell-init >>>' "$ss_mismatch_home/.bashrc" 2>/dev/null \
      && grep -q '>>> agent-guard shell-init >>>' "$ss_mismatch_home/.zshrc" 2>/dev/null \
      && printf '%s' "$ss_mismatch_out" | grep -q 'fish'; then
@@ -17485,7 +17536,7 @@ printf 'UserShell: /opt/homebrew/bin/fish\n'
 STUB
 chmod +x "$ss_dscl_fish_bin/getent" "$ss_dscl_fish_bin/dscl"
 HOME="$ss_dscl_fish_home" SHELL=/bin/zsh PATH="$ss_dscl_fish_bin:$ORIGINAL_PATH" \
-  "$PLUGIN_ROOT/bin/agent-guard" setup-shell >/dev/null 2>&1
+  "$AG_CLI" setup-shell >/dev/null 2>&1
 if [ -e "$ss_dscl_fish_home/.bashrc" ] && [ -e "$ss_dscl_fish_home/.zshrc" ]; then
   ok "setup-shell detects a macOS dscl fish login shell"
 else
@@ -17494,7 +17545,7 @@ fi
 
 # Dual-write remains idempotent when the standard skill is rerun.
 HOME="$ss_home_login_fish" SHELL=/bin/zsh PATH="$ss_login_fish_bin:$ORIGINAL_PATH" \
-  "$PLUGIN_ROOT/bin/agent-guard" setup-shell >/dev/null 2>&1
+  "$AG_CLI" setup-shell >/dev/null 2>&1
 ss_login_fish_bash_markers=$(grep -c '>>> agent-guard shell-init >>>' \
   "$ss_home_login_fish/.bashrc" 2>/dev/null || :)
 ss_login_fish_zsh_markers=$(grep -c '>>> agent-guard shell-init >>>' \
@@ -17511,11 +17562,11 @@ ss_explicit_zsh_home="$TESTTMP/fish-explicit-zsh"
 ss_explicit_rc_home="$TESTTMP/fish-explicit-rc"
 mkdir -p "$ss_explicit_bash_home" "$ss_explicit_zsh_home" "$ss_explicit_rc_home"
 HOME="$ss_explicit_bash_home" SHELL=/bin/zsh PATH="$ss_login_fish_bin:$ORIGINAL_PATH" \
-  "$PLUGIN_ROOT/bin/agent-guard" setup-shell --bash >/dev/null 2>&1
+  "$AG_CLI" setup-shell --bash >/dev/null 2>&1
 HOME="$ss_explicit_zsh_home" SHELL=/bin/bash PATH="$ss_login_fish_bin:$ORIGINAL_PATH" \
-  "$PLUGIN_ROOT/bin/agent-guard" setup-shell --zsh >/dev/null 2>&1
+  "$AG_CLI" setup-shell --zsh >/dev/null 2>&1
 HOME="$ss_explicit_rc_home" SHELL=/bin/bash PATH="$ss_login_fish_bin:$ORIGINAL_PATH" \
-  "$PLUGIN_ROOT/bin/agent-guard" setup-shell --rc "$ss_explicit_rc_home/custom.rc" >/dev/null 2>&1
+  "$AG_CLI" setup-shell --rc "$ss_explicit_rc_home/custom.rc" >/dev/null 2>&1
 if [ -e "$ss_explicit_bash_home/.bashrc" ] && [ ! -e "$ss_explicit_bash_home/.zshrc" ] \
    && [ -e "$ss_explicit_zsh_home/.zshrc" ] && [ ! -e "$ss_explicit_zsh_home/.bashrc" ] \
    && [ -e "$ss_explicit_rc_home/custom.rc" ] \
@@ -17537,7 +17588,7 @@ done
 ss_no_lookup_home="$TESTTMP/no-login-shell-lookup-home"
 mkdir -p "$ss_no_lookup_home"
 HOME="$ss_no_lookup_home" SHELL=/bin/bash PATH="$ss_no_lookup_bin" \
-  "$PLUGIN_ROOT/bin/agent-guard" setup-shell >/dev/null 2>&1
+  "$AG_CLI" setup-shell >/dev/null 2>&1
 
 ss_failed_lookup_bin="$TESTTMP/failed-login-shell-lookup-bin"
 ss_failed_lookup_home="$TESTTMP/failed-login-shell-lookup-home"
@@ -17553,7 +17604,7 @@ STUB
 chmod +x "$ss_failed_lookup_bin/getent" "$ss_failed_lookup_bin/dscl"
 HOME="$ss_failed_lookup_home" SHELL=/bin/zsh \
   PATH="$ss_failed_lookup_bin:$ORIGINAL_PATH" \
-  "$PLUGIN_ROOT/bin/agent-guard" setup-shell >/dev/null 2>&1
+  "$AG_CLI" setup-shell >/dev/null 2>&1
 if [ -e "$ss_no_lookup_home/.bashrc" ] && [ ! -e "$ss_no_lookup_home/.zshrc" ] \
    && [ -e "$ss_failed_lookup_home/.zshrc" ] && [ ! -e "$ss_failed_lookup_home/.bashrc" ]; then
   ok "setup-shell falls back to process SHELL when login-shell lookup is absent or fails"
@@ -17683,7 +17734,7 @@ chmod +x "$SIG_GL"
 # the new rundir (agent-guard-run.XXXXXX), keeping the assertion version-agnostic.
 printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"x.txt","content":"benign body"}}' \
   | TMPDIR="$SIG_RUN" AGENT_GUARD_GITLEAKS_BIN="$SIG_GL" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >/dev/null 2>&1 &
+    "$AG_CLI" hook-pre-tool >/dev/null 2>&1 &
 sig_pid=$!
 
 sig_i=0
@@ -17728,7 +17779,7 @@ NORM_PARENT=$(mktemp -d "${TMPDIR:-/tmp}/ag-normtest.XXXXXX")
 NORM_RUN="$NORM_PARENT/run"
 mkdir -p "$NORM_RUN"
 printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"x.txt","content":"benign body"}}' \
-  | TMPDIR="$NORM_RUN" "$PLUGIN_ROOT/bin/agent-guard" hook-pre-tool >/dev/null 2>&1
+  | TMPDIR="$NORM_RUN" "$AG_CLI" hook-pre-tool >/dev/null 2>&1
 norm_leftover=$(find "$NORM_RUN" -maxdepth 1 -name 'agent-guard*' 2>/dev/null)
 if [ -z "$norm_leftover" ]; then
   ok "normal hook completion leaves no leftover scan temp"
@@ -17757,7 +17808,7 @@ mkdir -p "$PILOT_REPO/ignored dir"
   git add .gitattributes .gitignore payload.bin
   git commit -q -m init
   printf 'TOKEN=%s\n' "$PILOT_TOKEN" >payload.bin
-  "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+  "$AG_CLI" scan-working-tree
 ) >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -17782,7 +17833,7 @@ chmod +x "$PILOT_FAIL_BIN/git"
 (
   cd "$PILOT_REPO" || exit 2
   PATH="$PILOT_FAIL_BIN:$PATH" AGENT_GUARD_TEST_REAL_GIT="$REAL_GIT" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+    "$AG_CLI" scan-working-tree
 ) >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -17809,7 +17860,7 @@ chmod +x "$PILOT_FAIL_DIFF_BIN/git"
 (
   cd "$PILOT_REPO" || exit 2
   PATH="$PILOT_FAIL_DIFF_BIN:$PATH" AGENT_GUARD_TEST_REAL_GIT="$REAL_GIT" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+    "$AG_CLI" scan-working-tree
 ) >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 1 ]; then
@@ -17828,7 +17879,7 @@ failed_backstop_payload=$(jq -nc --arg d "$PILOT_REPO" \
 printf '%s' "$failed_backstop_payload" \
   | PATH="$PILOT_FAIL_DIFF_BIN:$PATH" AGENT_GUARD_TEST_REAL_GIT="$REAL_GIT" \
       AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_WARNING_DIR="$TESTTMP/post-target-warn" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "hook-post-tool directly scans a tracked target after Git backstop failure"
@@ -17857,7 +17908,7 @@ chmod +x "$PILOT_BIG_BIN/git"
 (
   cd "$PILOT_REPO" || exit 2
   PATH="$PILOT_BIG_BIN:$PATH" AGENT_GUARD_TEST_REAL_GIT="$REAL_GIT" \
-    "$PLUGIN_ROOT/bin/agent-guard" scan-working-tree
+    "$AG_CLI" scan-working-tree
 ) >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 3 ]; then
@@ -17882,7 +17933,7 @@ pilot_payload=$(jq -nc --arg p "$pilot_patch" --arg d "$PILOT_REPO" \
   '{session_id:"pilot-apply-multi",tool_name:"apply_patch",cwd:$d,tool_input:{input:$p}}')
 printf '%s' "$pilot_payload" \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_WARNING_DIR="$TESTTMP/post-target-warn" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "Codex apply_patch directly scans multiple safe relative targets from payload cwd"
@@ -17922,7 +17973,7 @@ large_payload=$(jq -nc --arg p "$large_patch" --arg d "$LARGE_PATCH_REPO" \
 printf '%s' "$large_payload" \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=closed \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/post-target-warn" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ]; then
   ok "apply_patch excludes successfully Git-covered tracked files from direct-scan budget"
@@ -17947,7 +17998,7 @@ large_ignored_payload=$(printf '%s' "$large_payload" | jq -c '.session_id="large
 printf '%s' "$large_ignored_payload" \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=closed \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/post-target-warn" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ] && grep -q 'direct-scan targets exceed the scan input limit' "$ERR"; then
   ok "apply_patch still caps ignored targets that require direct scanning"
@@ -17970,7 +18021,7 @@ printf '%s' "$large_failed_payload" \
   | PATH="$PILOT_FAIL_DIFF_BIN:$PATH" AGENT_GUARD_TEST_REAL_GIT="$REAL_GIT" \
       AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=open \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/large-failed-warn" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ] && grep -q 'direct-scan targets exceed the scan input limit' "$ERR"; then
   ok "apply_patch still caps tracked targets after the Git backstop fails"
@@ -17988,7 +18039,7 @@ malformed_payload=$(jq -nc --arg p "$malformed_patch" --arg d "$PILOT_REPO" \
 printf '%s' "$malformed_payload" \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=closed \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/post-target-warn" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "Codex apply_patch malformed write target follows closed infrastructure policy"
@@ -18012,7 +18063,7 @@ many_payload=$(jq -nc --arg p "$many_patch" --arg d "$PILOT_REPO" \
 printf '%s' "$many_payload" \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=closed \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/post-target-warn" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "Codex apply_patch target count limit follows closed infrastructure policy"
@@ -18026,7 +18077,7 @@ newline_payload=$(jq -nc --arg d "$PILOT_REPO" --arg p "ignored dir/trailing
 printf '%s' "$newline_payload" \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=closed \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/post-target-warn" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "structured Write target with a trailing newline is not silently treated as another path"
@@ -18041,7 +18092,7 @@ normal_payload=$(jq -nc --arg d "$PILOT_REPO" \
 printf '%s' "$normal_payload" \
   | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=closed \
       AGENT_GUARD_WARNING_DIR="$TESTTMP/post-target-warn" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-post-tool >"$OUT" 2>"$ERR"
+      "$AG_CLI" hook-post-tool >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 0 ]; then
   ok "structured Write normal target passes under closed infrastructure policy"

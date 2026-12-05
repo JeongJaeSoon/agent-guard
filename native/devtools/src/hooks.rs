@@ -413,6 +413,7 @@ impl Run<'_> {
         for (name, value) in extra {
             env.insert((*name).into(), (*value).into());
         }
+        personal_settings(&mut env, &self.sandbox.base.join("home"))?;
         let mut command = vec![
             self.exe.clone(),
             "resource-sample".into(),

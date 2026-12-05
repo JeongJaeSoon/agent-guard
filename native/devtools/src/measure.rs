@@ -245,6 +245,7 @@ pub fn latency(args: &Args) -> Result<()> {
                         );
                     }
                 }
+                crate::common::personal_settings(&mut env, &directory.path().join("home"))?;
                 let trace = directory.path().join("processes.trace");
                 if audit_state == "warm" && sample == 0 {
                     let prime = br#"{"tool_name":"Read","tool_response":"public status"}"#;
@@ -476,6 +477,8 @@ pub fn load(args: &Args) -> Result<()> {
             },
         );
     }
+    let home = tempfile::tempdir()?;
+    crate::common::personal_settings(&mut env, home.path())?;
     let fixture = fixtures(false)
         .into_iter()
         .find(|f| f.name == "many-replacement-leaves")

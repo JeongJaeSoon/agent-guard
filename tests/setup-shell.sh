@@ -133,9 +133,9 @@ done
 # SS_BOOTSTRAP_FORMAT: a change to the body (or to shell_init_resolver, which
 # it embeds) without a bump of SHELL_INIT_BOOTSTRAP_FORMAT fails here, because
 # doctor could not tell such a copy from a current one. Bump both together.
-SS_BOOTSTRAP_FORMAT=2
-SS_BOOTSTRAP_BODY_CKSUM='3737060840 7091'
-SS_BOOTSTRAP_OFF_BODY_CKSUM='4236708066 7135'
+SS_BOOTSTRAP_FORMAT=3
+SS_BOOTSTRAP_BODY_CKSUM='1519040785 7869'
+SS_BOOTSTRAP_OFF_BODY_CKSUM='2940596232 7913'
 ss_stamp="# agent-guard shell-init bootstrap v$SS_BOOTSTRAP_FORMAT (managed by agent-guard setup-shell; rerun it to regenerate)"
 bootstrap_body_cksum() {  # the body without its stamp and install-specific paths
   sed -e 1d -e "s/^_agbin=.*/_agbin=X/" -e "s/^_agbase=.*/_agbase=X/" \

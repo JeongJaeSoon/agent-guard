@@ -266,9 +266,28 @@ text=0
 case "$sub" in
   hook-pre-tool|hook-user-prompt|hook-post-tool|hook-post-tool-failure) text=$args_ok ;;
 esac
-case "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" in
+# The open policy counts only when the user's own settings file names it (the
+# binary's personal_settings_apply): a repository's project settings can set
+# the environment. closed from either one stands.
+ifm=${AGENT_GUARD_INFRA_FAILURE_MODE:-}
+case $ifm in
+  closed) ;;
+  *)
+    ifm=
+    s=${HOME:+$HOME/.config/agent-guard/settings}
+    if [ -n "$s" ] && [ -f "$s" ] && [ -O "$s" ] && [ -r "$s" ]; then
+      while IFS= read -r l || [ -n "$l" ]; do
+        case $l in
+          AGENT_GUARD_INFRA_FAILURE_MODE=open) ifm=open ;;
+          AGENT_GUARD_INFRA_FAILURE_MODE=closed) ifm=closed; break ;;
+        esac
+      done <"$s"
+    fi
+    ;;
+esac
+case $ifm in
   open|closed)
-    mode=$AGENT_GUARD_INFRA_FAILURE_MODE
+    mode=$ifm
     because="AGENT_GUARD_INFRA_FAILURE_MODE=$mode"
     ;;
   *)
@@ -371,6 +390,12 @@ policy_packs_present() {
     fi
   done
   return 1
+}
+
+# The native core reads no personal settings file, so one, or a link where it
+# would be, leaves the call to the binary.
+settings_file_present() {
+  [ -e "${HOME:-/}/.config/agent-guard/settings" ] || [ -L "${HOME:-/}/.config/agent-guard/settings" ]
 }
 
 x=
@@ -562,7 +587,7 @@ native_run() {
   exec 3<&5 5<&-
 }
 case "${AGENT_GUARD_NATIVE_HOOKS:-}:$host:$sub" in
-  on:claude:hook-pre-tool) policy_packs_present || native_run ;;
+  on:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;
 esac
 "$x" "$sub" <&3 3<&- 6<&- &
 child=$!
