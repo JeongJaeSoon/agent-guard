@@ -16,9 +16,10 @@ import (
 	"io"
 )
 
-// Magic identifies protocol version 1. A helper and client built from
-// different protocol revisions refuse each other's frames.
-var Magic = [5]byte{'A', 'G', 'G', 'L', 1}
+// Magic identifies protocol version 2. A helper and client built from
+// different protocol revisions refuse each other's frames: a version 1 helper
+// would not read IgnoreAllow.
+var Magic = [5]byte{'A', 'G', 'G', 'L', 2}
 
 const (
 	// MaxHeader bounds the JSON header of either direction.
@@ -50,6 +51,8 @@ type Request struct {
 	// ReportFormat is "" (no report) or "json".
 	ReportFormat string `json:"report_format"`
 	PayloadLen   int64  `json:"payload_len"`
+	// IgnoreAllow is --ignore-gitleaks-allow.
+	IgnoreAllow bool `json:"ignore_allow"`
 }
 
 // Response statuses. Anything but StatusOK makes the client run the real

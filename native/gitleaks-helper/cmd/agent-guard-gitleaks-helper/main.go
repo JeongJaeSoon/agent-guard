@@ -513,6 +513,7 @@ func (s *server) scan(req wire.Request, payload []byte) (wire.Response, []byte, 
 	detector.NoColor = req.NoColor
 	detector.Config.Path = req.ConfigPath
 	detector.Redact = req.Redact
+	detector.IgnoreGitleaksAllow = req.IgnoreAllow
 
 	events := logEvents.Load()
 	findings, err := detector.DetectSource(ctx, &sources.File{

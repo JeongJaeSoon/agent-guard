@@ -42,6 +42,7 @@ exit 2
 EOF
 chmod +x "$CASE/gitleaks"
 GITLEAKS_READY_BIN=$CASE/gitleaks GITLEAKS_CONFIG=$CASE/gitleaks.toml
+GITLEAKS_HOOK_INPUT_FLAG=--ignore-gitleaks-allow
 output_scan_input_exceeds_cap() { return 1; }
 gitleaks_hook_scan_dir() { GITLEAKS_HOOK_CWD=$CASE/scan GITLEAKS_HOOK_CONFIG=$GITLEAKS_CONFIG; }
 gitleaks_hook_scan_refusal() { :; }

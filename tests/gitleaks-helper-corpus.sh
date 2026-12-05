@@ -1,7 +1,9 @@
 #!/bin/sh
 # #537 differential: every input is scanned by the official gitleaks and by
-# the warm helper (through agent-guard-scan) in both invocation shapes the
-# CLI uses, and must give the same exit code, stdout, stderr and findings.
+# the warm helper (through agent-guard-scan) in the invocation shapes the
+# CLI uses (A for the repository's content, A and B with
+# --ignore-gitleaks-allow for hook input), and must give the same exit code,
+# stdout, stderr and findings.
 #
 #   AGENT_GUARD_TEST_HELPER_DIR=/abs/build AGENT_GUARD_TEST_REAL_GITLEAKS=/abs/gitleaks \
 #     sh tests/gitleaks-helper-corpus.sh [--capture-suite] [CORPUS_DIR...]
@@ -92,6 +94,9 @@ A="stdin --redact --no-banner --no-color --log-level error --config $CFG --exit-
 "$gl" $A <"$input" >"$w/ra.out" 2>"$w/ra.err"; ra=$?
 AGENT_GUARD_GITLEAKS_HELPER_TRACE="$w/ta" client $A <"$input" >"$w/ca.out" 2>"$w/ca.err"; ca=$?
 [ "$ra" = "$ca" ] && cmp -s "$w/ra.out" "$w/ca.out" && cmp -s "$w/ra.err" "$w/ca.err" || result="differ-A($ra/$ca)"
+"$gl" $A --ignore-gitleaks-allow <"$input" >"$w/rh.out" 2>"$w/rh.err"; rh=$?
+AGENT_GUARD_GITLEAKS_HELPER_TRACE="$w/th" client $A --ignore-gitleaks-allow <"$input" >"$w/ch.out" 2>"$w/ch.err"; ch=$?
+[ "$rh" = "$ch" ] && cmp -s "$w/rh.out" "$w/ch.out" && cmp -s "$w/rh.err" "$w/ch.err" || result="differ-A-hook($rh/$ch)"
 size=$(wc -c <"$input" | tr -d ' ')
 if [ "$size" -le 65536 ]; then
   # Both read the same bytes from a pipe.
@@ -101,8 +106,8 @@ if [ "$size" -le 65536 ]; then
 else
   printf 'real:large\n' >"$w/tp"
 fi
-"$gl" stdin --report-format json --report-path "$w/rb.json" --no-banner --config "$CFG" <"$input" >"$w/rb.out" 2>"$w/rb.err"; rb=$?
-AGENT_GUARD_GITLEAKS_HELPER_TRACE="$w/tb" client stdin --report-format json --report-path "$w/cb.json" --no-banner --config "$CFG" <"$input" >"$w/cb.out" 2>"$w/cb.err"; cb=$?
+"$gl" stdin --ignore-gitleaks-allow --report-format json --report-path "$w/rb.json" --no-banner --config "$CFG" <"$input" >"$w/rb.out" 2>"$w/rb.err"; rb=$?
+AGENT_GUARD_GITLEAKS_HELPER_TRACE="$w/tb" client stdin --ignore-gitleaks-allow --report-format json --report-path "$w/cb.json" --no-banner --config "$CFG" <"$input" >"$w/cb.out" 2>"$w/cb.err"; cb=$?
 [ "$rb" = "$cb" ] && cmp -s "$w/rb.out" "$w/cb.out" \
   && [ "$(normal_log "$w/rb.err")" = "$(normal_log "$w/cb.err")" ] \
   && [ "$(normal_report "$w/rb.json")" = "$(normal_report "$w/cb.json")" ] || result="differ-B($rb/$cb)"
