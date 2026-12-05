@@ -1100,6 +1100,9 @@ scans of that repository's own files and not to hook input.
 | Hook input: shell command text, tool output, the content a tool is about to write, a file a tool wrote outside those checks, MCP and network input, prompts | Not applied |
 
 Hook input is scanned from a private directory that holds no ignore file.
+gitleaks' inline `gitleaks:allow` comment follows the same split: scans of
+the repository's own files honor it, and hook input is scanned with
+`--ignore-gitleaks-allow`, because the agent wrote that text itself.
 To allow a value in hook input, add a gitleaks allowlist to the configuration
 that `AGENT_GUARD_GITLEAKS_CONFIG` names. `agent-guard doctor` prints one line
 when the current directory has a `.gitleaksignore`.

@@ -2621,7 +2621,8 @@ detect_output_secret_records() (
       # holds the found values unredacted: keep it private even when the
       # temp file had to land outside the run directory (#559).
       # Tool output is hook input: scanned from the private directory, so a
-      # .gitleaksignore in the session's directory cannot drop a record.
+      # .gitleaksignore in the session's directory cannot drop a record, and
+      # with GITLEAKS_HOOK_INPUT_FLAG, so neither can an allow comment in it.
       gitleaks_hook_scan_dir || {
         gitleaks_hook_scan_refusal "$?" "tool output"
         detector_fail
@@ -2630,7 +2631,7 @@ detect_output_secret_records() (
         (
           ulimit -f 128 >/dev/null 2>&1 || exit 2
           umask 077
-          gitleaks_exec "$GITLEAKS_HOOK_CWD" "$gl" stdin --report-format json --report-path "$detector_report" \
+          gitleaks_exec "$GITLEAKS_HOOK_CWD" "$gl" stdin "$GITLEAKS_HOOK_INPUT_FLAG" --report-format json --report-path "$detector_report" \
             --no-banner --config "$GITLEAKS_HOOK_CONFIG" <"$detector_strings"
         ) >/dev/null 2>&1
       else
@@ -2639,7 +2640,7 @@ detect_output_secret_records() (
           umask 077
           CDPATH= cd -P -- "$GITLEAKS_HOOK_CWD" || exit 2
           [ -O . ] && [ ! -e .gitleaksignore ] && [ ! -L .gitleaksignore ] || exit 2
-          "$gl" stdin --report-format json --report-path "$detector_report" \
+          "$gl" stdin "$GITLEAKS_HOOK_INPUT_FLAG" --report-format json --report-path "$detector_report" \
             --no-banner --config "$GITLEAKS_HOOK_CONFIG" <"$detector_strings"
         ) >/dev/null 2>&1
       fi

@@ -10,6 +10,8 @@ func TestParseScanArgs(t *testing.T) {
 		"stdin --redact --no-banner --no-color --log-level error --config C --exit-code 1",
 		"stdin --report-format json --report-path /p --no-banner --config C",
 		"stdin --no-banner --config=C --redact=50 --log-level=warn",
+		"stdin --ignore-gitleaks-allow --redact --no-banner --no-color --log-level error --config C --exit-code 1",
+		"stdin --ignore-gitleaks-allow --report-format json --report-path /p --no-banner --config C",
 	}
 	for _, line := range accepted {
 		if _, ok := parseScanArgs(strings.Fields(line)); !ok {
@@ -37,6 +39,8 @@ func TestParseScanArgs(t *testing.T) {
 		"stdin --no-banner --config C --exit-code -1",
 		"stdin --no-banner --config C --redact=010",
 		"stdin --no-banner --config C extra",
+		"stdin --no-banner --config C --ignore-gitleaks-allow=true",
+		"stdin --no-banner --config C --ignore-gitleaks-allow --ignore-gitleaks-allow",
 	}
 	for _, line := range rejected {
 		if _, ok := parseScanArgs(strings.Fields(line)); ok {
@@ -44,7 +48,11 @@ func TestParseScanArgs(t *testing.T) {
 		}
 	}
 	a, _ := parseScanArgs(strings.Fields("stdin --redact --no-banner --no-color --log-level error --config C --exit-code 7"))
-	if a.redact != 100 || !a.noColor || a.exitCode != 7 || a.config != "C" || a.logLevel != "error" {
+	if a.redact != 100 || !a.noColor || a.exitCode != 7 || a.config != "C" || a.logLevel != "error" || a.ignoreAllow {
+		t.Errorf("parsed %+v", a)
+	}
+	a, _ = parseScanArgs(strings.Fields("stdin --ignore-gitleaks-allow --no-banner --config C"))
+	if !a.ignoreAllow {
 		t.Errorf("parsed %+v", a)
 	}
 }

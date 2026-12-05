@@ -3261,8 +3261,8 @@
     "id": "scan-tool-output-private-directory",
     "rule": "hook input scan: the output detector's gitleaks runs from the private directory",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          CDPATH= cd -P -- \"$GITLEAKS_HOOK_CWD\" || exit 2\n          [ -O . ] && [ ! -e .gitleaksignore ] && [ ! -L .gitleaksignore ] || exit 2\n          \"$gl\" stdin --report-format json",
-    "new": "          \"$gl\" stdin --report-format json",
+    "old": "          CDPATH= cd -P -- \"$GITLEAKS_HOOK_CWD\" || exit 2\n          [ -O . ] && [ ! -e .gitleaksignore ] && [ ! -L .gitleaksignore ] || exit 2\n          \"$gl\" stdin \"$GITLEAKS_HOOK_INPUT_FLAG\" --report-format json",
+    "new": "          \"$gl\" stdin \"$GITLEAKS_HOOK_INPUT_FLAG\" --report-format json",
     "tests": [
       "tests/gitleaksignore-scope.sh"
     ]
@@ -3561,6 +3561,36 @@
     "new": "    while IFS= read -r ag_gh_line; do\n",
     "tests": [
       "tests/gitleaksignore-scope.sh"
+    ]
+  },
+  {
+    "id": "scan-hook-input-ignore-allow",
+    "rule": "hook input scan: gitleaks stdin is told to ignore the inline allow comment",
+    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
+    "old": "      set -- \"$@\" \"$GITLEAKS_HOOK_INPUT_FLAG\"\n",
+    "new": "",
+    "tests": [
+      "tests/gitleaks-allow-scope.sh"
+    ]
+  },
+  {
+    "id": "output-detector-ignore-allow-client",
+    "rule": "tool output detector: the scan client is told to ignore the inline allow comment",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "gitleaks_exec \"$GITLEAKS_HOOK_CWD\" \"$gl\" stdin \"$GITLEAKS_HOOK_INPUT_FLAG\" --report-format",
+    "new": "gitleaks_exec \"$GITLEAKS_HOOK_CWD\" \"$gl\" stdin --report-format",
+    "tests": [
+      "tests/gitleaks-allow-scope.sh"
+    ]
+  },
+  {
+    "id": "output-detector-ignore-allow",
+    "rule": "tool output detector: gitleaks stdin is told to ignore the inline allow comment",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "          \"$gl\" stdin \"$GITLEAKS_HOOK_INPUT_FLAG\" --report-format",
+    "new": "          \"$gl\" stdin --report-format",
+    "tests": [
+      "tests/gitleaks-allow-scope.sh"
     ]
   },
   {
