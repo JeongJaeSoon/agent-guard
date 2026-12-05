@@ -56,7 +56,7 @@ changes.
 | `tests/unit-watchdog.sh` | 2 | 1 | Timer cancellation waits for the child on scanner success and failure |
 | `tests/unit-status-label.sh` | 22 | 1 | Status-label classification |
 | `tests/redaction-plan.sh` | 13 | 4 | Replacement ordering, context and output budgets |
-| `tests/unit-audit-retention.sh` | 10 | 1 | Portable audit filename and retention rules |
+| `tests/unit-audit-retention.sh` | 18 | 1 | Portable audit filename and retention rules, and retention in batches |
 | `tests/unit-nul-redaction.sh` | 3 | 1 | NUL-only masking on supported jq versions |
 | `tests/unit-quoted-words.sh` | 16 | 1 | The shell gate skips the quote-removal pass only for texts the pass returns unchanged |
 | `tests/unit-token-records.sh` | 7 | 1 | Output token records (`detect_output_secret_records`): JWT records, then bearer records, for JWT-only, bearer-only, both, neither, malformed and large output |

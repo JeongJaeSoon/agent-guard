@@ -61,3 +61,4 @@ fi
   --native-allow Read --native-allow Write --native-allow Edit \
   --corpus tests/fixtures/native-hook-policy-pack.json --out "$out/native-hook-policy-pack.json"
 sh tests/native-hook-pin.sh "$ROOT/plugins/agent-guard"
+sh tests/native-hook-prune.sh "$ROOT/plugins/agent-guard"
