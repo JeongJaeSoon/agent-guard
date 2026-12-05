@@ -44,6 +44,10 @@ unset AGENT_GUARD_GITLEAKS_BIN AGENT_GUARD_GITLEAKS_CONFIG AGENT_GUARD_LOG_MODE 
   AGENT_GUARD_GITLEAKS_HELPER AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_SCAN_CACHE \
   AGENT_GUARD_SHELL_INIT_VERSION AGENT_GUARD_DENY_READ_MODE AI_AGENT GITLEAKS_CONFIG_TOML \
   STAND_DROP_FLAG STAND_CALLS
+# Hook calls take settings such as the scan client from the personal settings
+# file, which the shim writes from the environment of each call.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 ALLOW=gitleaks:allow
 
 # --- drivers ------------------------------------------------------------------
