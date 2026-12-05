@@ -529,4 +529,4 @@ git_command_records() {
   '
 }
 
-AG_LIB_VERSION=3.17.5
+AG_LIB_VERSION=3.17.6
