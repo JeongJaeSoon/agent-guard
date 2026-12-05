@@ -1,0 +1,285 @@
+[
+  {
+    "id": "report-rg-code-search",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "the reported rg code search: a quoted pattern with \"keep set|\" searched under . and piped to head",
+    "command": "rg -n \"listCollectable|collectCheckpoint|checkpointGc|checkpoint-gc|keepSet|keep set|keep_set|gcCheckpoints|CHECKPOINT_GC\" -g \"*.ts\" -g \"!*.test.ts\" . | head -60"
+  },
+  {
+    "id": "grep-double-quoted-pattern",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "grep with a quoted pattern that holds \"keep set|\"",
+    "command": "grep -E 'keep set|x' f"
+  },
+  {
+    "id": "rg-single-quoted-dot",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "rg with a single-quoted pattern and the directory operand .",
+    "command": "rg 'a set|b' ."
+  },
+  {
+    "id": "echo-single-quoted-redirect-text",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "echo of a single-quoted word holding \"set>\"",
+    "command": "echo 'reset set>x'"
+  },
+  {
+    "id": "echo-double-quoted-to-head",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "echo of a double-quoted literal into a plain filter",
+    "command": "echo \"keep set|x\" | head -1"
+  },
+  {
+    "id": "git-grep-dot",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "git grep with a quoted pattern and the pathspec .",
+    "command": "git grep -n 'keep set | x' -- ."
+  },
+  {
+    "id": "ls-dot-then-rg",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "an inert ls . before an rg with a quoted pattern",
+    "command": "ls . && rg 'a set > b' src"
+  },
+  {
+    "id": "dump-pipe",
+    "both_hosts": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "set piped at the start",
+    "command": "set | grep TOKEN"
+  },
+  {
+    "id": "dump-redirect",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "set redirected at the start",
+    "command": "set > /tmp/out"
+  },
+  {
+    "id": "dump-after-semicolon",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "set piped after ;",
+    "command": "cd /tmp; set | head"
+  },
+  {
+    "id": "dump-after-and",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "set redirected after &&",
+    "command": "true && set >x"
+  },
+  {
+    "id": "dump-after-or",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "set piped after ||",
+    "command": "false || set | base64"
+  },
+  {
+    "id": "dump-after-pipe",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "set redirected after a pipe",
+    "command": "ls | set > out.txt"
+  },
+  {
+    "id": "dump-after-newline",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "set piped on a second line",
+    "command": "true\nset | grep TOKEN"
+  },
+  {
+    "id": "dump-in-subshell",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "set piped inside a subshell",
+    "command": "(set | grep TOKEN)"
+  },
+  {
+    "id": "dump-in-group",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "set piped inside a brace group",
+    "command": "{ set | grep TOKEN; }"
+  },
+  {
+    "id": "dump-after-then",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "set piped after then",
+    "command": "if true; then set | grep TOKEN; fi"
+  },
+  {
+    "id": "dump-after-assignment",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "set piped after an assignment prefix",
+    "command": "LC_ALL=C set | grep TOKEN"
+  },
+  {
+    "id": "dump-after-time",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "set piped after time",
+    "command": "time set | grep TOKEN"
+  },
+  {
+    "id": "single-quoted-command-word",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a single-quoted set as the command word",
+    "command": "'set' | grep TOKEN"
+  },
+  {
+    "id": "double-quoted-command-word",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a double-quoted set as the command word",
+    "command": "\"set\" > /tmp/out"
+  },
+  {
+    "id": "backslashed-command-word",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a backslashed set as the command word",
+    "command": "\\set | grep TOKEN"
+  },
+  {
+    "id": "split-quoted-command-word",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a set spelled across quotes",
+    "command": "s'e't | grep TOKEN"
+  },
+  {
+    "id": "eval-text",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "eval of a quoted dump",
+    "command": "eval 'set | grep TOKEN'"
+  },
+  {
+    "id": "sh-c-text",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "sh -c of a quoted dump",
+    "command": "sh -c 'set | grep TOKEN'"
+  },
+  {
+    "id": "bash-c-double-quoted",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "bash -c of a double-quoted dump",
+    "command": "bash -c \"set > /tmp/out\""
+  },
+  {
+    "id": "echo-into-sh",
+    "both_hosts": true,
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "echo of a dump piped into sh",
+    "command": "echo 'true; set | grep TOKEN' | sh"
+  },
+  {
+    "id": "echo-into-bash-both-streams",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "echo of a dump piped with |& into bash",
+    "command": "echo 'true; set | grep TOKEN' |& bash"
+  },
+  {
+    "id": "echo-into-file",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "echo of a dump written to a file",
+    "command": "echo 'true; set | grep TOKEN' > run.sh"
+  },
+  {
+    "id": "rg-then-real-dump",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a real dump after an rg with a quoted pattern",
+    "command": "rg 'a set|b' . ; set | grep TOKEN"
+  },
+  {
+    "id": "echo-then-real-dump",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a real dump after an echo of a quoted word",
+    "command": "echo 'set|x' && set > out.txt"
+  },
+  {
+    "id": "dot-source-before-echo",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a sourced file may redefine echo before it gets the dump text",
+    "command": ". ./defs.sh && echo 'true; set | grep TOKEN'"
+  },
+  {
+    "id": "dot-source-in-group-before-rg",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a dot command in a brace group before rg",
+    "command": "{ . ./defs.sh; }; rg 'true; set | grep TOKEN' ."
+  },
+  {
+    "id": "dot-source-after-time",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a dot command after time before echo",
+    "command": "time . ./defs.sh; echo 'true; set | grep TOKEN'"
+  },
+  {
+    "id": "dot-source-after-rg",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a dot command after an rg that searches .",
+    "command": "rg x . ; . ./defs.sh; echo 'true; set | grep TOKEN'"
+  },
+  {
+    "id": "function-redefines-echo",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a function named echo that runs its words",
+    "command": "echo() { eval \"$*\"; }; echo 'true; set | grep TOKEN'"
+  },
+  {
+    "id": "alias-redefines-echo",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "an alias that makes echo eval",
+    "command": "alias echo=eval; echo 'true; set | grep TOKEN'"
+  },
+  {
+    "id": "echo-into-xargs",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "echo of a dump piped into xargs, which is no plain text filter",
+    "command": "echo 'true; set | grep TOKEN' | xargs"
+  },
+  {
+    "id": "dot-source-after-assignment",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a dot command after an assignment prefix before rg",
+    "command": "X=1 . ./defs.sh; rg 'true; set | grep TOKEN' ."
+  },
+  {
+    "id": "echo-beside-shell",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "echo text on a line that also runs a shell is read as written",
+    "command": "echo 'keep set|x'; sh x.sh"
+  }
+]

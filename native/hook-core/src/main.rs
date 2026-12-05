@@ -355,8 +355,11 @@ fn read_env() -> Step<Env> {
             let ok = match name {
                 b"HOOK_HOST" => v == b"claude",
                 // Read by the launcher, the gitleaks helper client, or only by
-                // commands other than this hook.
+                // commands other than this hook. The shell integration exports
+                // SHELL_INIT_VERSION into every hook of a session started from
+                // such a shell, and SessionStart alone reads it.
                 b"NATIVE_HOOKS"
+                | b"SHELL_INIT_VERSION"
                 | b"HOOK_TIMING"
                 | b"NATIVE_TRACE"
                 | b"RELEASE_CHECK"
@@ -1030,7 +1033,9 @@ fn event_time(name: &str) -> Option<u64> {
     b.parse().ok()
 }
 
-// Defers when audit_prune would remove anything this run.
+// Defers when audit_prune would remove anything this run. That run removes a
+// batch (all but the newest 899 events, and those within an hour of the
+// retention), so the calls after it are not due.
 fn audit_prune_idle(dir: &str, start: u64) -> Step<()> {
     let cutoff = start.saturating_sub(AUDIT_RETENTION_SECONDS);
     let mut entries = 0usize;
@@ -1488,6 +1493,31 @@ mod tests {
         assert_eq!(event_time("event-1796090452-AbC12"), None);
         assert_eq!(event_time("event-1-AbC123-x"), None);
         assert_eq!(event_time("hook-timing.log"), None);
+    }
+
+    #[test]
+    fn prune_is_due_only_when_audit_prune_would_remove_an_event() {
+        let dir = fresh_dir("prune");
+        let path = dir.to_str().unwrap();
+        let start = 1_796_000_000;
+        let cutoff = start - AUDIT_RETENTION_SECONDS;
+        let touch = |name: String| fs::write(dir.join(name), b"").unwrap();
+        // The oldest event the retention keeps, in a full directory.
+        touch(format!("event-{cutoff}-AbC123"));
+        for i in 1..AUDIT_KEEP {
+            touch(format!("event-{start}-{i:06}"));
+        }
+        // Names audit_prune does not select.
+        touch("event-1-AbC12".to_string());
+        touch("hook-timing.log".to_string());
+        assert_eq!(audit_prune_idle(path, start), Ok(()));
+        let extra = format!("event-{start}-{AUDIT_KEEP:06}");
+        touch(extra.clone());
+        assert_eq!(audit_prune_idle(path, start), Err("prune-due"));
+        fs::remove_file(dir.join(extra)).unwrap();
+        assert_eq!(audit_prune_idle(path, start), Ok(()));
+        assert_eq!(audit_prune_idle(path, start + 1), Err("prune-due"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     // Writes an executable script once and starts it until it starts: on Linux a

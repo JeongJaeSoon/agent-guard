@@ -5,7 +5,8 @@
 # native/hook-core/reviewed-cli.sha256) is answered by the CLI alone: the core
 # defers at its root check, and the result is the one AGENT_GUARD_NATIVE_HOOKS
 # off gives. A UNAME_ variable, which changes what uname answers the CLI,
-# defers too, as does a relative PWD. macOS arm64 only.
+# defers too, as do a relative PWD and a setting the core does not know; the
+# shell integration's marker does not. macOS arm64 only.
 set -u
 src=${1:?plugin root with libexec/agent-guard-hook required}
 [ -x "$src/libexec/agent-guard-hook" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
@@ -93,4 +94,16 @@ check bin-changed root-bin
 check lib-changed root-lib
 check unchanged env-uname UNAME_MACHINE=x86_64
 check unchanged env-pwd PWD=.
+# A setting the core does not know defers; the marker the shell integration
+# exports into every hook, which only SessionStart reads, does not.
+check unchanged env-setting AGENT_GUARD_UNKNOWN_SETTING=1
+run unchanged off AGENT_GUARD_SHELL_INIT_VERSION=3.0.0
+run unchanged on AGENT_GUARD_SHELL_INIT_VERSION=3.0.0
+if [ "$(cat "$work/status.off")" = 0 ] && [ "$(cat "$work/trace" 2>/dev/null)" = allow ] \
+    && cmp -s "$work/status.off" "$work/status.on" && cmp -s "$work/out.off" "$work/out.on" && cmp -s "$work/err.off" "$work/err.on"; then
+  echo "ok - unchanged AGENT_GUARD_SHELL_INIT_VERSION: the core answers as the CLI alone does"
+else
+  echo "not ok - unchanged AGENT_GUARD_SHELL_INIT_VERSION: the core answers as the CLI alone does (trace: $(cat "$work/trace" 2>/dev/null))" >&2
+  fail=1
+fi
 exit "$fail"
