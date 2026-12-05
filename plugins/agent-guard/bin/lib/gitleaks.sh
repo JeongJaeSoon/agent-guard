@@ -1141,6 +1141,7 @@ gitleaks_scan() {
       }
       ag_gs_dir=$GITLEAKS_HOOK_CWD
       ag_gs_config=$GITLEAKS_HOOK_CONFIG
+      set -- "$@" "$GITLEAKS_HOOK_INPUT_FLAG"
       ;;
     repo-stdin)
       shift

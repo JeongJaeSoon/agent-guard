@@ -698,6 +698,7 @@ pub fn latency(args: &Args) -> Result<()> {
     scan.extend(
         [
             "stdin",
+            "--ignore-gitleaks-allow",
             "--redact",
             "--no-banner",
             "--no-color",
