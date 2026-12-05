@@ -531,14 +531,15 @@
     ]
   },
   {
-    "id": "bash-neutralize-pipe-xargs",
+    "id": "bash-neutralize-pipe-sed",
     "rule": "deny pattern search exemption (#616): the pipeline feeds only plain text filters",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (j + 1 > n || w[j + 1] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat)$/) { ok = 0; break }",
-    "new": "if (j + 1 > n || w[j + 1] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat|xargs)$/) { ok = 0; break }",
+    "new": "if (j + 1 > n || w[j + 1] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat|sed)$/) { ok = 0; break }",
     "tests": [
       "tests/bash-path-text-data.sh",
-      "tests/search-operand-ground-truth.sh"
+      "tests/search-operand-ground-truth.sh",
+      "tests/deny-pattern-data-words.sh"
     ]
   },
   {
@@ -560,18 +561,8 @@
     "new": "if (i <= m && base(seg[i]) ~ /^(eval|trap|watch|su)$/) all = 1",
     "tests": [
       "tests/bash-path-text-data.sh",
-      "tests/search-operand-ground-truth.sh"
-    ]
-  },
-  {
-    "id": "bash-program-dash-lc",
-    "rule": "bash_shell_program_texts (#616): a -c inside a flag cluster (-lc) counts",
-    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "if (seg[j] ~ /^-[A-Za-z]*c$/) { only = j + 1; break }",
-    "new": "if (seg[j] == \"-c\") { only = j + 1; break }",
-    "tests": [
-      "tests/bash-path-text-data.sh",
-      "tests/search-operand-ground-truth.sh"
+      "tests/search-operand-ground-truth.sh",
+      "tests/secret-env-file-write.sh"
     ]
   },
   {

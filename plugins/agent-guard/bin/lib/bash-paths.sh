@@ -6020,12 +6020,11 @@ bash_neutralize_search_words() {
   '
 }
 
-# Print, one per line, the text of each wholly quoted word in a command that
-# hands such a word to a shell: the word after the `-c` of sh, bash, zsh,
-# dash or ksh (`bash -c`, `xargs sh -c`, `find -exec sh -c`), and every
-# word of an eval, ssh, trap, watch or su command. The deny patterns anchor a command at a blank or an operator, so they
-# cannot see one that starts right after a quote. Double-quoted text loses
-# the backslash of an escaped `"`, `$`, backquote or backslash.
+# Print, one per line, the text of each wholly quoted word of an eval, ssh,
+# trap, watch or su command, which runs its words as shell code, for the
+# secret variable write check. That check reads a `sh -c` program in place,
+# so it needs no copy here. Double-quoted text loses the backslash of an
+# escaped `"`, `$`, backquote or backslash.
 bash_shell_program_texts() {
   shell_words_marker "$1"
   pt_words=$(shell_command_words "$1") || { producer_signal_mark "$?"; return 1; }
@@ -6042,19 +6041,13 @@ bash_shell_program_texts() {
       return r
     }
     function base(v) { gsub(/["\047\\]/, "", v); sub(/.*\//, "", v); return v }
-    function flush(   i, j, k, v, only, all) {
+    function flush(   i, k, v, all) {
       # eval, ssh, trap, watch and su run their words when they are the
-      # command of the segment, past assignments and wrappers. A shell name
-      # anywhere (`xargs sh -c`, `find -exec sh -c`) counts only with its
-      # `-c`, and then only the next word is code: the words after it are
-      # positional parameters.
-      only = 0; all = 0
+      # command of the segment, past assignments and wrappers.
+      all = 0
       for (i = 1; i <= m && (seg[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || base(seg[i]) ~ /^(sudo|command|exec|time|nohup|nice|env|builtin)$/); i++) ;
       if (i <= m && base(seg[i]) ~ /^(eval|ssh|trap|watch|su)$/) all = 1
-      for (k = 1; k <= m && !only; k++) if (base(seg[k]) ~ /^(sh|bash|zsh|dash|ksh)$/)
-        for (j = k + 1; j <= m && substr(seg[j], 1, 1) == "-"; j++) if (seg[j] ~ /^-[A-Za-z]*c$/) { only = j + 1; break }
-      if (all || only) for (k = 1; k <= m; k++) {
-        if (!all && k != only) continue
+      if (all) for (k = 1; k <= m; k++) {
         v = seg[k]
         if (v ~ /^\047[^\047]*\047$/) v = substr(v, 2, length(v) - 2)
         else if (v ~ /^"([^"\\]|\\.)*"$/) v = unescape(substr(v, 2, length(v) - 2))
@@ -6074,8 +6067,8 @@ bash_shell_program_texts() {
 
 # Print, one per line, every text a shell runs that the deny patterns cannot
 # anchor in the command as written, because it starts right after a quote or
-# inside a substitution: what bash_shell_program_texts finds (the code word of
-# sh -c, eval, ssh, trap, watch and su), the words of the commands a pipeline
+# inside a substitution: the code word of sh -c, every quoted word of eval,
+# ssh, trap, watch and su, the words of the commands a pipeline
 # feeds into a shell, eval, source, . or xargs, a here-string given to one of
 # them, the text of an interpreter's code word (python -c, perl -e and the
 # like) split at each quote, and the output of a substitution in command

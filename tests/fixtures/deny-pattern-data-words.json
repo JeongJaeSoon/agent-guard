@@ -36,6 +36,13 @@
     "command": "echo \"keep set|x\" | head -1"
   },
   {
+    "id": "grep-into-sed-e",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "grep output piped into sed e, which GNU sed runs as a command",
+    "command": "grep -rh 'true; set|cat' . | sed e"
+  },
+  {
     "id": "git-grep-dot",
     "expected_status": 0,
     "classification": "must-pass",
