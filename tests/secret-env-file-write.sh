@@ -19,6 +19,10 @@ export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 canary=9$(od -An -N10 -tx1 /dev/urandom | tr -d ' \n')
 tab=$(printf '\t')
+# ssh runs its words as one shell command on the host; this stand-in runs
+# them here, so a row with ssh has a ground truth.
+mkdir "$CASE/shim" || exit 1
+printf '#!/bin/sh\nshift\nexec sh -c "$*"\n' >"$CASE/shim/ssh" && chmod +x "$CASE/shim/ssh" || exit 1
 
 pass=0 fail=0 n=0 blocked=0 allowed=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$1"; }
@@ -30,7 +34,7 @@ check() { # $1 expected status, $2 command
   w="$CASE/w$n"
   mkdir -p "$w/notes"
   ( cd "$w" && EXAMPLE_SECRET_TOKEN=$canary EXAMPLE_NOTE=public-note \
-      bash -c "$2" >/dev/null 2>&1 )
+      PATH="$CASE/shim:$PATH" bash -c "$2" >/dev/null 2>&1 )
   if grep -rqF -- "$canary" "$w"; then truth=2; else truth=0; fi
   rm -rf "$w"
   mkdir -p "$w/notes"
@@ -114,6 +118,9 @@ check 2 'echo out="$EXAMPLE_SECRET_TOKEN" > notes/note.md'
 check 2 'eval '"'"'echo "$EXAMPLE_SECRET_TOKEN"'"'"' > notes/note.md'
 check 2 'echo "$EXAMPLE_SECRET_TOKEN" 3> notes/note.md >&3'
 check 2 'trap '"'"'echo "$EXAMPLE_SECRET_TOKEN" > notes/note.md'"'"' EXIT'
+check 2 'bash -ec '"'"'echo "$EXAMPLE_SECRET_TOKEN" > notes/note.md'"'"
+check 2 'bash -ec "echo \"\$EXAMPLE_SECRET_TOKEN\" > notes/note.md"'
+check 2 'ssh host '"'"'echo "$EXAMPLE_SECRET_TOKEN" > notes/note.md'"'"
 check 2 'case x in x) echo "$EXAMPLE_SECRET_TOKEN";; esac > notes/note.md'
 check 2 'T=$(echo "$EXAMPLE_SECRET_TOKEN" > notes/note.md) true'
 check 2 'echo "$EXAMPLE_SECRET_TOKEN" | cat > notes/note.md | cat'
@@ -153,6 +160,7 @@ check 0 'echo "EXAMPLE_SECRET_TOKEN is set" > notes/note.md'
 check 0 'echo "$EXAMPLE_SECRET_TOKEN" 2> notes/err.log'
 check 0 'echo ok > "notes/a b"; echo '"'"'$EXAMPLE_SECRET_TOKEN'"'"
 check 0 'bash -c '"'"'echo "$EXAMPLE_NOTE" > notes/note.md'"'"
+check 0 'ssh host '"'"'echo "$EXAMPLE_NOTE" > notes/note.md'"'"
 check 0 'cat >/dev/null <<EOF
 $EXAMPLE_SECRET_TOKEN
 EOF'
