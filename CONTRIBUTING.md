@@ -377,6 +377,35 @@ Published releases are immutable. `replace_stale_branch` explicitly replaces
 a stale candidate only when no open PR exists and a lease matches the observed
 branch SHA.
 
+## Release candidates
+
+`release-candidate.yml` cuts `vX.Y.Z-rc.N` from current `main`, so that the
+experimental native hook core can be measured from a real marketplace install
+before a release ships it. Dispatch it with the version the candidate is for
+(one after the latest release) and the candidate number. On a macOS arm64
+runner it runs `scripts/prepare-release-candidate.sh`, builds the core into
+`plugins/agent-guard/libexec` with `scripts/build-hook-core.sh` and runs
+`tests/native-hook-differential.sh` on that tree. It then commits the result
+beside `main`, pushes the tag alone and creates a GitHub prerelease that is
+not the latest release.
+
+A candidate reaches only someone who adds the marketplace at its tag. `main`,
+its marketplace catalog, the moving major tag, the release archive, the
+installers and the Homebrew tap are not touched, and `release.yml` and
+`performance.yml` read only `X.Y.Z` tags reachable from `main`. The CLI of a
+candidate reports `X.Y.Z` (its version line holds digits and dots, and the
+core embeds it); the plugin manifests report `X.Y.Z-rc.N`, so a host caches
+the candidate apart from the release. `dry_run` builds and checks without
+pushing anything and may run on a branch. `tests/release-candidate.sh` covers
+the tree change and what the workflow may publish; it cuts no candidate.
+
+`scripts/bump-release-version.sh` writes
+`native/hook-core/reviewed-cli.sha256` again when that pin named
+`bin/agent-guard` and `bin/lib` before the bump, since only their version
+lines change. A pin that did not name them is left alone, and the core build
+keeps refusing until the change is reviewed against
+`native/hook-core/src/main.rs`.
+
 Performance artifacts preserve `verdict.txt`, tool stderr and `source.json`.
 The source records the job's check run ID, workflow run ID, attempt and head
 SHA. The [GitHub job context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)

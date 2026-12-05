@@ -95,7 +95,9 @@ for i, rule in enumerate(rules):
 # The last step of these blocks on a deny match: the differential tool fails
 # when the shell stops blocking one, or the native core does not defer it at
 # its protected-path check.
-deny_cases = {"warm-pre-read-protected-path", "warm-unicode-pre-read-protected-path",
+cases.append({"name": "shell-init-marker-read-protected", "env": {"AGENT_GUARD_SHELL_INIT_VERSION": "3.0.0"},
+              "steps": [warm, {"args": ["hook-pre-tool"], "input": ev({"file_path": "{{REPO}}/.env"})}]})
+deny_cases = {"warm-pre-read-protected-path", "shell-init-marker-read-protected", "warm-unicode-pre-read-protected-path",
               "read-ssh-config", "read-key-file", "read-array-leaf", "read-newline-path",
               "read-parent-dots", "read-under-pem-dir", "read-under-missing-pem-dir",
               "read-twice-then-protected"}
@@ -166,6 +168,13 @@ write_cases = [
     # such a call to the CLI before it scans.
     ("helper-trace", wr("plain"), "defer helper-trace",
      {"AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_LISTED}}", "AGENT_GUARD_GITLEAKS_HELPER_TRACE": "/nonexistent/helper-trace"}),
+    # The marker the shell integration exports reaches every hook of a session
+    # started from such a shell, and only SessionStart reads it: the core
+    # answers as without it. A setting it does not know is left to the CLI.
+    ("shell-init-marker-write", wr("plain"), "allow", {"AGENT_GUARD_SHELL_INIT_VERSION": "3.0.0"}),
+    ("shell-init-marker-read", ev({"file_path": "{{REPO}}/src/lib.js"}), "allow", {"AGENT_GUARD_SHELL_INIT_VERSION": "3.0.0"}),
+    ("shell-init-marker-finding", wr("{{TOKEN}}"), "defer scan-finding", {"AGENT_GUARD_SHELL_INIT_VERSION": "3.0.0"}),
+    ("unknown-setting", wr("plain"), "defer env-setting", {"AGENT_GUARD_UNKNOWN_SETTING": "1"}),
 ]
 # Each case the core answers runs again through a helper stand-in whose file
 # is compared: it holds the scanner's arguments and the bytes it was given,
