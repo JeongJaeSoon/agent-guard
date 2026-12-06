@@ -38,6 +38,10 @@ if [ "$probe" -eq 139 ]; then ok 'the fork wrapper kills the chosen child by SIG
 
 export HOME="$CASE/home" AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file. Each call's settings are written there before the call, so
+# the crash wrapper counts the forks of the hook alone.
+export AG_TEST_HOME_ROOT="$CASE"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 unset AGENT_GUARD_TRACKED_FILE_EXCEPTION AGENT_GUARD_DENY_READ_MODE AGENT_GUARD_INFRA_FAILURE_MODE GREP_OPTIONS AI_AGENT
 REPO=$CASE/repo
@@ -57,6 +61,7 @@ hook_status() {
     '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}' >"$CASE/in"
   rm -f "$CASE/forks"
   (cd "$REPO" && { [ -z "$3" ] || export AGENT_GUARD_INFRA_FAILURE_MODE="$3"; } \
+    && "$ROOT/tests/helpers/agent-guard-personal" --run true \
     && AGENT_GUARD_HOOK_HOST=claude FC_COUNTER="$CASE/forks" FC_TARGET="$2" LD_PRELOAD="$CASE/fork-crash.so" \
     "$GUARD" hook-pre-tool <"$CASE/in" >"$CASE/out" 2>"$CASE/err")
   echo $?

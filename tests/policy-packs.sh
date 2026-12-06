@@ -21,6 +21,10 @@ unset AI_AGENT AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_LOG_MODE AGENT_GUARD_S
   AGENT_GUARD_SESSION_ID XDG_CONFIG_HOME XDG_STATE_HOME AGENT_GUARD_GITLEAKS_HELPER
 export HOME="$CASE/home"
 export AGENT_GUARD_GITLEAKS_BIN="$MOCK_GITLEAKS"
+# A call the shim leaves to the environment alone (a relative HOME, or one in a
+# Git work tree) finds the scanner on PATH instead.
+mkdir -p "$CASE/scanner-bin" && ln -s "$MOCK_GITLEAKS" "$CASE/scanner-bin/gitleaks" || exit 1
+PATH="$CASE/scanner-bin:$PATH"
 # A looser setting reaches agent-facing commands only from the personal
 # settings file; the shim writes each call's settings under this HOME.
 export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"

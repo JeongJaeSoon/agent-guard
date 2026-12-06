@@ -32,6 +32,10 @@ fi
 
 export HOME="$CASE/home" AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file. Each call's settings are written there before the call, so
+# the crash wrapper counts the forks of the hook alone.
+export AG_TEST_HOME_ROOT="$CASE"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 unset AGENT_GUARD_TRACKED_FILE_EXCEPTION AGENT_GUARD_DENY_READ_MODE AGENT_GUARD_INFRA_FAILURE_MODE \
   AGENT_GUARD_PII_HOOK_MODE AGENT_GUARD_PII_PROVIDER AGENT_GUARD_OUTPUT_REDACT AGENT_GUARD_PROMPT_GUARD_MODE \
@@ -75,6 +79,7 @@ run_hook() {
   rm -rf "$CASE/forks" "$CASE/trace" "$CASE/state"
   rh_trace=
   [ "$rh_target" != trace ] || { rh_trace=$CASE/trace rh_target=0; }
+  env "$@" "$ROOT/tests/helpers/agent-guard-personal" --run true
   (cd "$rh_cwd" && env "$@" XDG_STATE_HOME="$CASE/state/s" XDG_CACHE_HOME="$CASE/state/c" \
     AGENT_GUARD_WARNING_DIR="$CASE/state/w" AGENT_GUARD_HOOK_HOST="$rh_host" FC_COUNTER="$CASE/forks" \
     FC_TARGET="$rh_target" FC_TRACE="$rh_trace" LD_PRELOAD="$CASE/fork-crash.so" \

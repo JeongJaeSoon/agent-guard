@@ -6,6 +6,12 @@ GUARD="$ROOT/plugins/agent-guard/bin/agent-guard"
 case_dir=$(mktemp -d)
 trap 'rm -rf "$case_dir"' 0
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export HOME="$case_dir/home"
+mkdir -p "$HOME"
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$case_dir"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_PII_HOOK_MODE=off
 REAL_PRINTENV=$(command -v printenv)

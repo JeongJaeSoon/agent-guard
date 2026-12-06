@@ -8204,11 +8204,17 @@ fi
 NO_GIT_BIN="$TESTTMP/no-git-bin"
 NO_GIT_WARN_DIR="$TESTTMP/no-git-warnings"
 mkdir -p "$NO_GIT_BIN" "$NO_GIT_WARN_DIR"
-for no_git_cmd in sh dirname pwd readlink jq sed awk grep cat mktemp mkdir rmdir chmod rm sort tail cut head sleep wc tr setsid perl; do
+# id, ls, stat and uname let the CLI check a personal settings file, which a
+# run with AGENT_GUARD_RUST_CORE_BIN set (tests/native-suite.sh) writes.
+for no_git_cmd in sh dirname pwd readlink jq sed awk grep cat mktemp mkdir rmdir chmod rm sort tail cut head sleep wc tr setsid perl id ls stat uname; do
   no_git_path=$(command -v "$no_git_cmd" 2>/dev/null || true)
   [ -n "$no_git_path" ] && ln -s "$no_git_path" "$NO_GIT_BIN/$no_git_cmd"
 done
 cp "$MOCK_BIN/gitleaks" "$NO_GIT_BIN/gitleaks"
+# Outside a Git work tree: inside one, a personal settings file cannot be
+# checked without git, and every call is refused.
+no_git_cwd=$(pwd)
+cd "$NO_GIT_WARN_DIR" || exit 1
 PATH="$NO_GIT_BIN" printf '%s' \
   '{"tool_name":"Write","tool_input":{"content":"AGENT_GUARD_TEST_SECRET"}}' \
   | PATH="$NO_GIT_BIN" AGENT_GUARD_WARNING_DIR="$NO_GIT_WARN_DIR" \
@@ -8251,6 +8257,7 @@ if [ "$status" -eq 0 ] && grep -q '\[REDACTED\]' "$OUT" \
 else
   not_ok "PostTool output redaction remains active without git (status $status)"
 fi
+cd "$no_git_cwd" || exit 1
 
 # --- #125: scan_* fail CLOSED on a git-diff-specific failure ----------------
 # POSIX sh has no pipefail, so `git diff | extract_added_lines` used to take

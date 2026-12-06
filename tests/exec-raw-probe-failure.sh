@@ -10,6 +10,9 @@ export REAL_AWK HOME="$CASE/home"
 export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_PII_HOOK_MODE=off AGENT_GUARD_OUTPUT_REDACT=mask
 export AGENT_GUARD_GITLEAKS_BIN="${RAW_PROBE_TEST_GITLEAKS:-$ROOT/tests/fixtures/mock-gitleaks}"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_HOME_ROOT="$CASE"
 export AGENT_GUARD_GITLEAKS_CONFIG="$ROOT/plugins/agent-guard/config/gitleaks.toml"
 export AGENT_GUARD_WARNING_DIR="$CASE/warnings"
 unset AI_AGENT
@@ -54,7 +57,7 @@ for mode in normal fail partial; do
     : >"$RAW_PROBE_CALLS"
     : >"$RAW_PROBE_INJECTIONS"
     status=0
-    RAW_PROBE_MODE=$mode "$ROOT/plugins/agent-guard/bin/agent-guard" exec -- \
+    RAW_PROBE_MODE=$mode "$ROOT/tests/helpers/agent-guard-personal" exec -- \
       sh -c 'cat "$1"; exit 7' fixture "$source_file" >"$CASE/out" 2>"$CASE/err" || status=$?
     expected="$CASE/masked"
     if [ "$mode" = normal ] && [ "$kind" != assignment ]; then expected=$source_file; fi

@@ -417,6 +417,7 @@ real_hook() {
   (cd "$R" && unset AGENT_GUARD_INFRA_FAILURE_MODE && env "$@" HOME="$CASE/home" AGENT_GUARD_LOG_MODE=off \
     AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_HOOK_HOST=claude \
     AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks" \
+    AG_TEST_HOME_ROOT="$CASE" sh "$ROOT/tests/helpers/agent-guard-personal" --run \
     sh "$SOURCE" hook-post-tool <"$CASE/big-write.json" >"$CASE/o" 2>"$CASE/e")
 }
 real_hook
