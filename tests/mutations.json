@@ -543,14 +543,15 @@
     ]
   },
   {
-    "id": "bash-neutralize-pipe-xargs",
+    "id": "bash-neutralize-pipe-sed",
     "rule": "deny pattern search exemption (#616): the pipeline feeds only plain text filters",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "if (j + 1 > n || w[j + 1] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat)$/) { ok = 0; break }",
-    "new": "if (j + 1 > n || w[j + 1] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat|xargs)$/) { ok = 0; break }",
+    "new": "if (j + 1 > n || w[j + 1] !~ /^(wc|head|tail|sort|uniq|tr|cut|nl|grep|egrep|fgrep|column|cat|sed)$/) { ok = 0; break }",
     "tests": [
       "tests/bash-path-text-data.sh",
-      "tests/search-operand-ground-truth.sh"
+      "tests/search-operand-ground-truth.sh",
+      "tests/deny-pattern-data-words.sh"
     ]
   },
   {
@@ -572,18 +573,8 @@
     "new": "if (i <= m && base(seg[i]) ~ /^(eval|trap|watch|su)$/) all = 1",
     "tests": [
       "tests/bash-path-text-data.sh",
-      "tests/search-operand-ground-truth.sh"
-    ]
-  },
-  {
-    "id": "bash-program-dash-lc",
-    "rule": "bash_shell_program_texts (#616): a -c inside a flag cluster (-lc) counts",
-    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "if (seg[j] ~ /^-[A-Za-z]*c$/) { only = j + 1; break }",
-    "new": "if (seg[j] == \"-c\") { only = j + 1; break }",
-    "tests": [
-      "tests/bash-path-text-data.sh",
-      "tests/search-operand-ground-truth.sh"
+      "tests/search-operand-ground-truth.sh",
+      "tests/secret-env-file-write.sh"
     ]
   },
   {
@@ -6918,6 +6909,372 @@
     "new": "        ok = 1\n",
     "tests": [
       "tests/deny-pattern-data-words.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-args",
+    "rule": "bash_strip_empty_calls: only empty parentheses are a call",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "(\\.[A-Za-z_][A-Za-z0-9_]*)+\\(\\)/)) {",
+    "new": "(\\.[A-Za-z_][A-Za-z0-9_]*)+\\(/)) {",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-name-exists",
+    "rule": "bash_strip_empty_calls: a call named as an existing path stays",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "kept = hold || (name in keep) || name ~",
+    "new": "kept = hold || name ~",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-word-exists",
+    "rule": "bash_strip_empty_calls: a quoted part naming an existing path stays",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      hold = t in keep\n",
+    "new": "      hold = 0\n",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-path-before",
+    "rule": "bash_strip_empty_calls: a name glued to a path or name character is no call",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": " || (RSTART > 1 && substr(t, RSTART - 1, 1) ~ /[A-Za-z0-9_$.\\/~-]/)",
+    "new": "",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-rebase-dir",
+    "rule": "bash_strip_empty_calls: names are checked where the command changes directory",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    for ec_dir in . ${ec_rebase:+\"$ec_rebase\"}; do\n",
+    "new": "    for ec_dir in .; do\n",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-rebase-unknown",
+    "rule": "bash_strip_empty_calls: an unknown directory change keeps the text",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    ec_rebase=$(bash_command_rebase_target \"$1\") || { printf '%s' \"$1\"; exit 0; }\n",
+    "new": "    ec_rebase=$(bash_command_rebase_target \"$1\") || :\n",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-quoted-only",
+    "rule": "bash_strip_empty_calls: unquoted text keeps its calls",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (c != \"\\047\" && c != \"\\\"\") { out = out c; continue }\n",
+    "new": "        if (c != \"\\047\" && c != \"\\\"\") { out = out calls(substr(s, i)); break }\n",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-env-object",
+    "rule": "bash_strip_empty_calls: a call on an environment object stays",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "(^|\\.)(env|environ|ENV)(\\.|$)/ \\",
+    "new": "(^|\\.)(envx)(\\.|$)/ \\",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-empty-call-wired",
+    "rule": "bash_matches_deny_path: the second reading drops empty calls",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "  tfx_calls=$(bash_strip_empty_calls \"$tfx_text\") && [ -n \"$tfx_calls\" ] && tfx_text=$tfx_calls\n",
+    "new": "",
+    "tests": [
+      "tests/empty-call-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-pipeline-sink",
+    "rule": "shell-fed dump text (1207): a pipeline into a shell, eval, source or xargs runs the words before it",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      if (sink && ptext != \"\") emit(ptext)\n",
+    "new": "\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-herestring",
+    "rule": "shell-fed dump text (1207): a here-string a shell reads is code",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (sink && hs != \"\") emit(dequote(hs))\n",
+    "new": "\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-procsub-code",
+    "rule": "shell-fed dump text (1207): a process substitution a shell reads writes code",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (seg[k] ~ /^<\\(/) ask(sink, inner(seg[k]))\n",
+    "new": "        if (seg[k] ~ /^<\\(/) ask(0, inner(seg[k]))\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-cmdpos-subst",
+    "rule": "shell-fed dump text (1207): a substitution in command position writes code",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "ask(k == i || code, inner(seg[k]))",
+    "new": "ask(code, inner(seg[k]))",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-interp-quote-split",
+    "rule": "shell-fed dump text (1207): an interpreter code word is split at each quote",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "gsub(/[\"\\047`]/, \"\\n\", v); gsub(/\\035/",
+    "new": "gsub(/\\035/",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-procsub-out",
+    "rule": "shell-fed dump text (1207): a segment that writes into >(sh) feeds a shell",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (joined != \"\" && (feeds || code)) emit(joined words)",
+    "new": "if (joined != \"\" && code) emit(joined words)",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-stdin-commands",
+    "rule": "shell-fed dump text (1207): eval, source, . and xargs read standard input as code",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      sink = i <= m && base(seg[i]) ~ /^(eval|source|\\.|xargs)$/\n",
+    "new": "      sink = 0\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-recursion",
+    "rule": "shell-fed dump text (1207): texts a shell runs are read again as command lines",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        [ \"$sc_depth\" -lt 3 ] || continue\n",
+    "new": "        continue\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-gate-trailing-sh",
+    "rule": "shell-fed dump text (1207): the fallback gate admits a command ending in sh",
+    "old": "            *sh|*sh[!A-Za-z0-9_.-]*|",
+    "new": "            *sh[!A-Za-z0-9_.-]*|",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-gate-dot",
+    "rule": "shell-fed dump text (1207): the fallback gate admits the dot command",
+    "old": "|*source*|*'. '*|",
+    "new": "|*source*|",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-gate-subst",
+    "rule": "shell-fed dump text (1207): the fallback gate admits a substitution without quotes",
+    "old": "]*|*'$('*|*'<('*)\n",
+    "new": "]*|*'<('*)\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-ssh-words",
+    "rule": "shell-fed dump text (1207): ssh, eval, trap, watch and su run their words",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      all = i <= m && base(seg[i]) ~ /^(eval|ssh|trap|watch|su)$/\n",
+    "new": "      all = i <= m && base(seg[i]) ~ /^(eval|trap|watch|su)$/\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-dash-lc",
+    "rule": "shell-fed dump text (1207): a -c inside a flag cluster (-lc) counts",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (seg[j] ~ /^-[A-Za-z]*c$/) only = j + 1\n",
+    "new": "if (seg[j] == \"-c\") only = j + 1\n",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "bash-fed-gate-source",
+    "rule": "shell-fed dump text (1207): the fallback gate admits source",
+    "old": "|*source*|*'. '*|",
+    "new": "|*'. '*|",
+    "tests": [
+      "tests/shell-fed-dump-text.sh"
+    ]
+  },
+  {
+    "id": "git-gate-split-c-value",
+    "rule": "an unquoted -C value only known at run time gets the split refusal",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "                -C:1*) git_split_c=1 ;;\n",
+    "new": "                -C:1*) ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-split-c-literal-commit",
+    "rule": "a literal commit behind an unquoted -C value keeps the hooks/signing refusal",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "                -C:1*:0commit) ;;\n",
+    "new": "                -C:1*:0commit-never) ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-split-c-reset",
+    "rule": "each git command starts without the split reading of an earlier one",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "          git_split_c=0\n",
+    "new": "          :\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-split-hooks-record",
+    "rule": "a commit-only short flag behind a split -C value is the S record, not N",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "            10-[!-]*) git_split_hooks=1 ;;\n",
+    "new": "            10-[!-]*) git_hooks_off=1 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-split-refusal-blocks",
+    "rule": "the S record blocks under both policies",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "or write the path out\"\n        exit 2\n",
+    "new": "or write the path out\"\n        :\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-spec-value",
+    "rule": "git options behind an unquoted value of a git option are read for hooks",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "              effective_c_dynamic=1\n              git_spec=1\n            else\n",
+    "new": "              effective_c_dynamic=1\n            else\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-spec-subcommand",
+    "rule": "git options behind a subcommand or option only run time knows are read for hooks",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "                effective_c_dynamic=1\n                git_spec=1\n              fi\n",
+    "new": "                effective_c_dynamic=1\n              fi\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-spec-config-value",
+    "rule": "a -c or --config-env value behind a speculative commit that moves hooks is refused",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "              -c|--config-env) git_config_skips_hooks \"${git_arg#?}\" && git_hooks_off=1 ;;\n",
+    "new": "              -c|--config-env) : ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-spec-config-env-glued",
+    "rule": "--config-env=KEY=VAR behind a speculative commit that moves hooks is refused",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "              [04]--config-env=*) git_config_skips_hooks \"${git_arg#?--config-env=}\" && git_hooks_off=1 ;;\n",
+    "new": "              [04]--config-env=*) ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-spec-stop",
+    "rule": "git options end at the first literal word that may be the subcommand",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "              0[A-Za-z]*) git_spec=0 ;;\n",
+    "new": "              0[A-Za-z]*) ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "git-gate-spec-redirect-target",
+    "rule": "a redirection target is no subcommand",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "            [ \"$1\" = '3&' ] || [ \"$git_redir_bare\" -eq 0 ] || gws_target=1\n",
+    "new": "            :\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-fd-dup-other-out",
+    "rule": "jq rewrite: an output fd dup (2>&1, >&2) on an earlier command is no background job",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|other:*'<'|start:0'|') continue ;;",
+    "new": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'<'|start:0'|') continue ;;",
+    "tests": [
+      "tests/jq-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-fd-dup-other-in",
+    "rule": "jq rewrite: an input fd dup (<&3) on an earlier command is no background job",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|other:*'<'|start:0'|') continue ;;",
+    "new": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|start:0'|') continue ;;",
+    "tests": [
+      "tests/jq-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-pipe-amp",
+    "rule": "jq rewrite: the & of |& starts no new command",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|other:*'<'|start:0'|') continue ;;",
+    "new": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|other:*'<') continue ;;",
+    "tests": [
+      "tests/jq-program-segments.sh"
     ]
   },
   {

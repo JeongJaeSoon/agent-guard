@@ -609,28 +609,57 @@ git_redirects_ahead() {
   done
 }
 
-# Succeed when a record of $2..., the words after git subcommand $1 up to the
-# end of the command, disables hooks or signing. A redirection word may be a
-# quoted argument, so the word behind it is read too; so are the words of a
-# brace expansion. git_arg_record is is_git_commit_or_push's.
+# Read $2..., the words after git subcommand $1 up to the end of the command,
+# for a flag that disables hooks or signing: git_hooks_off is 1 for one, and
+# git_split_hooks for a cluster where only a split -C value made the
+# subcommand commit (git_split_c). A redirection word may be a quoted
+# argument, so the word behind it is read too; so are the words of a brace
+# expansion. Behind a subcommand only run time knows (git_spec), the words up
+# to a literal one that may be the subcommand may still be options of git
+# itself, as -c is; a redirection there is no word of git. git_arg_record is
+# is_git_commit_or_push's.
 git_words_skip_hooks() {
   gws_sub=$1
   shift
   gws_prev=
+  gws_target=0
   git_skip_state=
+  git_cfg_prev=
   while [ "$#" -gt 0 ]; do
     case "$1" in
       3'{'|3'}') ;;
       *)
-        git_record_ends_command "$gws_prev" "$1" "${2-}" && return 1
+        git_record_ends_command "$gws_prev" "$1" "${2-}" && return 0
         git_arg_record "$1"
-        git_skip_flag "$gws_sub" "$git_arg" && return 0
+        if [ "$git_spec" -eq 1 ]; then
+          if [ "$1" = '3&' ] || git_redirect_word "$git_arg"; then
+            [ "$1" = '3&' ] || [ "$git_redir_bare" -eq 0 ] || gws_target=1
+          elif [ "$gws_target" -eq 1 ]; then
+            gws_target=0
+          elif [ -n "$git_cfg_prev" ]; then
+            case "$git_cfg_prev" in
+              -c|--config-env) git_config_skips_hooks "${git_arg#?}" && git_hooks_off=1 ;;
+            esac
+            git_cfg_prev=
+          else
+            case "$git_arg" in
+              [04]--config-env=*) git_config_skips_hooks "${git_arg#?--config-env=}" && git_hooks_off=1 ;;
+              [04]-*) git_option_takes_value "${git_arg#?}" && git_cfg_prev=${git_arg#?} ;;
+              0[A-Za-z]*) git_spec=0 ;;
+            esac
+          fi
+        fi
+        if git_skip_flag "$gws_sub" "$git_arg"; then
+          case "$git_split_c$git_arg" in
+            10-[!-]*) git_split_hooks=1 ;;
+            *) git_hooks_off=1 ;;
+          esac
+        fi
         ;;
     esac
     gws_prev=$1
     shift
   done
-  return 1
 }
 
 # Succeed when record $2, a word after git subcommand $1 (commit or push),
@@ -2640,6 +2669,9 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
           shift
           git_alias_depth=0
           git_option_unlisted=
+          git_split_c=0
+          git_split_hooks=0
+          git_spec=0
           [ "$shell_cd_mutable" -eq 0 ] || git_config_mutable=1
           while [ "$#" -gt 0 ]; do
             # A redirection is not a git argument: `git 2>&1 commit`,
@@ -2687,8 +2719,16 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
               case "$git_value" in
                 0*|4*) continue ;;
               esac
+              # Only a split of an unquoted -C value makes the subcommand
+              # commit here: git_split_c keeps the refusal of a flag that
+              # skips hooks for commit alone apart (S).
+              case "$token:$git_value:${1-}" in
+                -C:1*:0commit) ;;
+                -C:1*) git_split_c=1 ;;
+              esac
               token=commit
               effective_c_dynamic=1
+              git_spec=1
             else
               case "$record" in
                 0--git-dir=*|0--bare) git_config_args="$git_config_args$token
@@ -2725,6 +2765,7 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
               if [ "${record%"$token"}" != 0 ]; then
                 token=commit
                 effective_c_dynamic=1
+                git_spec=1
               fi
             fi
 
@@ -2756,8 +2797,12 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                 [ -n "$git_target_args" ] && lines_prefixed E "${git_target_args%?}"
                 # N: a flag that disables hooks or signing, also from code
                 # that is_git_hook_bypass cannot see in the command line.
-                git_words_skip_hooks "$token" "$@" && git_hooks_off=1
-                [ "$git_hooks_off$git_hooks_moved" = 00 ] || printf 'N\n'
+                git_words_skip_hooks "$token" "$@"
+                if [ "$git_hooks_off$git_hooks_moved" != 00 ]; then
+                  printf 'N\n'
+                elif [ "$git_split_hooks" -eq 1 ]; then
+                  printf 'S\n'
+                fi
                 if [ "$token" = commit ]; then
                   [ "$xargs_wrapped" -eq 1 ] && printf 'I\n'
                   [ "$git_index_changed" -eq 1 ] && printf 'I\n'
@@ -2988,6 +3033,16 @@ check_git_command() {
       info "$PROGRAM: blocked git command that disables hooks/signing"
       exit 2
     fi
+    case "
+$git_c_records
+" in
+      *'
+S
+'*)
+        info "$PROGRAM: blocked git command that may disable hooks: an unquoted git -C value is only known at run time and may split into more words, one of them the subcommand commit, which reads -n as --no-verify; quote the value (git -C \"\$DIR\") or write the path out"
+        exit 2
+        ;;
+    esac
     if ! command -v git >/dev/null 2>&1; then
       handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
         "$PROGRAM: git is unavailable, so staged changes could not be scanned;"
@@ -3125,4 +3180,4 @@ GIT_DIR='*|'
   scan_commit_candidate "$group_stage_all" "$group_untracked" "$@"
 )
 
-AG_LIB_VERSION=3.17.6
+AG_LIB_VERSION=3.17.7

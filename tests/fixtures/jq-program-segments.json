@@ -785,5 +785,104 @@
     "classification": "must-block",
     "description": "setopt can make globs case-insensitive",
     "command": "setopt nocaseglob; cp /bin/cat bin/J?; jq '.key' a.json"
+  },
+  {
+    "id": "dup-stderr-pipe",
+    "both_policies": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "report case: 2>&1 on a command earlier in the pipe is a redirect, not a background job",
+    "command": "docker logs sched 2>&1 | jq -R -r 'fromjson? | to_entries[] | \"\\(.key)=\\(.value)\"'"
+  },
+  {
+    "id": "dup-stdout-segment",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": ">&2 on an earlier command is a redirect, not a background job",
+    "command": "printf '%s\\n' summary >&2; jq -r '.key' result.json"
+  },
+  {
+    "id": "dup-input-pipe",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "<&3 on an earlier command is a redirect, not a background job",
+    "command": "cat <&3 | jq -r '.key'"
+  },
+  {
+    "id": "pipe-amp",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "|& pipes stderr too and starts no new command",
+    "command": "docker logs sched |& jq -R '.key'"
+  },
+  {
+    "id": "dup-then-segment",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "container logs then a jq summary in the next segment",
+    "command": "docker compose logs sched 2>&1 | tail -n 50; jq -r 'to_entries[] | \"\\(.key)=\\(.value)\"' result.json"
+  },
+  {
+    "id": "dup-grep-chain",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "2>&1 before a grep and a jq in one pipe",
+    "command": "docker logs sched 2>&1 | grep -v '^$' | jq -R '.key'"
+  },
+  {
+    "id": "dup-file-operand",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a jq file operand after a 2>&1 pipe stays scanned",
+    "command": "docker logs sched 2>&1 | jq '.key' tls.key"
+  },
+  {
+    "id": "dup-dot-operand",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "jq . with a key file after a 2>&1 pipe stays scanned",
+    "command": "docker logs sched 2>&1 | jq . server.key"
+  },
+  {
+    "id": "dup-from-file",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "jq -f after a 2>&1 pipe reads its program file",
+    "command": "docker logs sched 2>&1 | jq -f prog.key"
+  },
+  {
+    "id": "dup-rawfile",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "--rawfile after a 2>&1 pipe stays scanned",
+    "command": "docker logs sched 2>&1 | jq -n --rawfile k tls.key '$k'"
+  },
+  {
+    "id": "dup-slurpfile",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "--slurpfile after a 2>&1 pipe stays scanned",
+    "command": "docker logs sched 2>&1 | jq -n --slurpfile k tls.key '$k'"
+  },
+  {
+    "id": "dup-earlier-read",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "the command before the 2>&1 still reads a key file",
+    "command": "cat tls.key 2>&1 | jq -r '.a'"
+  },
+  {
+    "id": "dup-target-jq",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a word after >& that names jq keeps the program",
+    "command": "docker logs sched >& jq '.key' a.json"
+  },
+  {
+    "id": "pipe-amp-file-operand",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a jq file operand after |& stays scanned",
+    "command": "docker logs sched |& jq '.key' tls.key"
   }
 ]
