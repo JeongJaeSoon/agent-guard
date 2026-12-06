@@ -6494,6 +6494,70 @@ bash_read_operand_heredoc_view() {
   '
 }
 
+# Print $1 with each empty call in a quoted part, a dotted name glued to
+# `()` (`cert.pem()`), reduced to `_()`. No shell opens a
+# file through that text: bash rejects the parentheses, and zsh, where a
+# parenthesized suffix of a word can be a glob qualifier, rejects an empty
+# one. A call with arguments may be such a qualifier (`x.pem(N)` names x.pem in
+# zsh) and stays, and so does unquoted text and a call on an environment
+# object. A call stays too when its name,
+# or the whole quoted part, names an existing path where the command reads
+# relative names from, so a program that rewrites the text into a name finds
+# no protected file the scan did not see.
+bash_strip_empty_calls() (
+  set -f
+  case "$1" in *'()'*) ;; *) printf '%s' "$1"; exit 0 ;; esac
+  ec_rebase=
+  if bash_command_may_rebase_relative_paths "$1"; then
+    ec_rebase=$(bash_command_rebase_target "$1") || { printf '%s' "$1"; exit 0; }
+  fi
+  ec_awk='
+    function calls(t,   out, name, hold, kept) {
+      out = ""
+      hold = t in keep
+      if (mode == "names") print t
+      while (match(t, /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+\(\)/)) {
+        name = substr(t, RSTART, RLENGTH - 2)
+        if (mode == "names") print name
+        # An environment object keeps its name, as in program_text_residual:
+        # `Deno.env.toObject()` returns every variable.
+        kept = hold || (name in keep) || name ~ /(^|\.)(env|environ|ENV)(\.|$)/ \
+          || (RSTART > 1 && substr(t, RSTART - 1, 1) ~ /[A-Za-z0-9_$.\/~-]/)
+        out = out substr(t, 1, RSTART - 1) (kept ? substr(t, RSTART, RLENGTH) : "_()")
+        t = substr(t, RSTART + RLENGTH)
+      }
+      return out t
+    }
+    BEGIN {
+      s = ENVIRON["EC_CMD"]; n = length(s); out = ""
+      m = split(ENVIRON["EC_KEEP"], kl, "\n")
+      for (k = 1; k <= m; k++) if (kl[k] != "") keep[kl[k]] = 1
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") { out = out substr(s, i, 2); i++; continue }
+        if (c != "\047" && c != "\"") { out = out c; continue }
+        for (j = i + 1; j <= n && substr(s, j, 1) != c; j++) if (c == "\"" && substr(s, j, 1) == "\\") j++
+        if (j > n) exit 1
+        out = out c calls(substr(s, i + 1, j - i - 1)) c
+        i = j
+      }
+      if (mode != "names") printf "%s", out
+    }'
+  ec_names=$(EC_CMD=$1 LC_ALL=C awk -v mode=names "$ec_awk") || { printf '%s' "$1"; exit 0; }
+  ec_keep=
+  ec_ifs=$IFS
+  IFS='
+'
+  for ec_name in $ec_names; do
+    for ec_dir in . ${ec_rebase:+"$ec_rebase"}; do
+      if [ -e "$ec_dir/$ec_name" ] || [ -L "$ec_dir/$ec_name" ]; then ec_keep="$ec_keep$ec_name
+"; fi
+    done
+  done
+  IFS=$ec_ifs
+  EC_CMD=$1 EC_KEEP=$ec_keep LC_ALL=C awk -v mode=rewrite "$ec_awk" || printf '%s' "$1"
+)
+
 bash_matches_deny_path() {
   deny_path_report=
   bash_deny_path_scan "$1" || return "$?"
@@ -6509,6 +6573,7 @@ bash_matches_deny_path() {
     tfx_cmd=$(bash_strip_tracked_file_operands "$1") && [ -n "$tfx_cmd" ] || tfx_cmd=$1
   fi
   tfx_text=$(bash_strip_program_text "$tfx_cmd") && [ -n "$tfx_text" ] || tfx_text=$tfx_cmd
+  tfx_calls=$(bash_strip_empty_calls "$tfx_text") && [ -n "$tfx_calls" ] && tfx_text=$tfx_calls
   if [ "$tfx_text" != "$1" ]; then
     deny_path_report=
     bash_deny_path_scan "$tfx_text" || return "$?"
