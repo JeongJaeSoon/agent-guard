@@ -1772,6 +1772,7 @@ git_reason_word() {
 # parameter behind a colon that follows its name, with slashes as its
 # delimiters ("$NAME:s/a/b/").
 git_word_file_name() {
+  # Measurement only (do not merge): a rule-function edit for the selector.
   gwf_rest=$1
   while :; do
     case "$gwf_rest" in *'$'*) gwf_rest=${gwf_rest#*\$} ;; *) break ;; esac
