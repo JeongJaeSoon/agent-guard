@@ -4417,10 +4417,11 @@ $jq_records
       0eval|0trap|0function) jq_bail ;;
       # The `&` of `2>&1` keeps jq's arguments going, so a later -f is still
       # seen. Any other `&` among them (`&>out`, a background job) may hide
-      # more arguments and keeps the command unchanged.
+      # more arguments and keeps the command unchanged. In an earlier command
+      # of the pipeline, that `&` and the one of `|&` join no new command.
       3'&')
         case "$jq_state:$jq_before" in
-          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<') continue ;;
+          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|other:*'<'|start:0'|') continue ;;
           opt:*|operand:*|after:*|ghopt:*) jq_seg_bad=1 ;;
         esac
         jq_end_segment

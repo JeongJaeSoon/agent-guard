@@ -7246,5 +7246,35 @@
     "tests": [
       "tests/gate-git-words.sh"
     ]
+  },
+  {
+    "id": "bash-jq-fd-dup-other-out",
+    "rule": "jq rewrite: an output fd dup (2>&1, >&2) on an earlier command is no background job",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|other:*'<'|start:0'|') continue ;;",
+    "new": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'<'|start:0'|') continue ;;",
+    "tests": [
+      "tests/jq-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-fd-dup-other-in",
+    "rule": "jq rewrite: an input fd dup (<&3) on an earlier command is no background job",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|other:*'<'|start:0'|') continue ;;",
+    "new": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|start:0'|') continue ;;",
+    "tests": [
+      "tests/jq-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-pipe-amp",
+    "rule": "jq rewrite: the & of |& starts no new command",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|other:*'<'|start:0'|') continue ;;",
+    "new": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|other:*'<') continue ;;",
+    "tests": [
+      "tests/jq-program-segments.sh"
+    ]
   }
 ]
