@@ -33,6 +33,10 @@ if [ -n "$GITLEAKS" ]; then
 else
   export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 fi
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 # Assembled at run time so the repository's own scan finds no
 # credential-shaped literal here. Nothing below prints these values.
 hex=$(od -An -N20 -tx1 /dev/urandom | tr -d ' \n')

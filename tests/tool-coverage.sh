@@ -27,6 +27,10 @@ export HOME="$CASE/home" AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_PII_HOOK_MODE=off AGENT_GUARD_WARNING_DIR="$CASE/warnings"
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 unset AGENT_GUARD_OUTPUT_REDACT AGENT_GUARD_INFRA_FAILURE_MODE AI_AGENT
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 S=AGENT_GUARD_TEST_SECRET
 passed=0
 failed=0

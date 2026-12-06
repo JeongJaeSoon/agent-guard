@@ -29,6 +29,12 @@ printf '%s\n' \
   'esac' >"$CASE_ROOT/scanner-crash"
 chmod +x "$CASE_ROOT/scanner-crash"
 cd "$CASE_ROOT/repo" || exit 1
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export HOME="$CASE_ROOT/home"
+mkdir -p "$HOME"
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE_ROOT"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 
 failed=0
 checked=0

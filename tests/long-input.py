@@ -128,6 +128,13 @@ def main():
         driver.write_text('. "$1/secretish_env_values.sh"\nsecretish_env_values\n')
         home = case / "home"
         home.mkdir()
+        # A hook takes the scanner only from the personal settings file.
+        personal = home / ".config" / "agent-guard"
+        personal.mkdir(parents=True)
+        personal.chmod(0o700)
+        (personal / "settings").write_text(
+            "AGENT_GUARD_GITLEAKS_BIN=" + str(ROOT / "tests/fixtures/mock-gitleaks") + "\n")
+        (personal / "settings").chmod(0o600)
         child_tmp = case / "tmp"
         child_tmp.mkdir()
         env = os.environ.copy()

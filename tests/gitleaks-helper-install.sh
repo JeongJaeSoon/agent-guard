@@ -87,6 +87,10 @@ export AGENT_GUARD_GITLEAKS_BIN_DIR="$PRIV" AGENT_GUARD_RELEASE_CHECK=off
 export AG_INSTALL_URLS="$URLS" AG_INSTALL_DOWNLOAD="$CASE/download" AG_ROUTING_CALLS="$CALLS"
 unset AGENT_GUARD_GITLEAKS_BIN AGENT_GUARD_GITLEAKS_CONFIG AGENT_GUARD_LOG_MODE AGENT_GUARD_GITLEAKS_HELPER \
   AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_GITLEAKS_HELPER_TRACE
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 setup() { "$GUARD" setup "$@" >"$CASE/s.out" 2>"$CASE/s.err"; echo "$?" >"$CASE/s.status"; }
 status() { cat "$CASE/s.status"; }
 pre() { jq -nc --arg c "$1" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c}}'; }
@@ -371,17 +375,28 @@ else
   done
 fi
 
-# A relative AGENT_GUARD_GITLEAKS_BIN_DIR names the installed client from the
-# hook's directory. Hook input is scanned from another directory, and the
-# client must still be found: the same deny, and a clean command passes.
+# A relative AGENT_GUARD_GITLEAKS_BIN_DIR is not a value the personal settings
+# file takes, so a hook ignores it in the environment and runs gitleaks alone:
+# the same deny, and a clean command passes without the client.
 : >"$CALLS"
 rm -f "$CASE/trace-relative"
 hook "echo $marker" AGENT_GUARD_GITLEAKS_BIN_DIR=../priv AGENT_GUARD_GITLEAKS_HELPER_TRACE="$CASE/trace-relative"
 relative_status=$(cat "$CASE/h.status")
 hook "ls -la src" AGENT_GUARD_GITLEAKS_BIN_DIR=../priv AGENT_GUARD_GITLEAKS_HELPER_TRACE="$CASE/trace-relative"
-expect "a relative AGENT_GUARD_GITLEAKS_BIN_DIR still reaches the installed client for hook input" \
+expect "a relative AGENT_GUARD_GITLEAKS_BIN_DIR in the environment is ignored for hook input" \
   '[ "$relative_status" = "$missing_status" ] && [ "$(cat "$CASE/h.status")" = 0 ] \
-   && { [ -s "$CALLS" ] || [ -s "$CASE/trace-relative" ]; }'
+   && [ ! -s "$CALLS" ] && [ ! -s "$CASE/trace-relative" ]'
+
+# A relative HOME still names the default helper directory, so the client is
+# named from the hook's directory while the scan runs from another one: it
+# must still be found, and a clean command passes through it.
+mkdir -p "$CASE/relhome/.agent-guard"
+cp -Rp "$PRIV" "$CASE/relhome/.agent-guard/bin"
+: >"$CALLS"
+hook "ls -la src" HOME=../relhome
+expect "a relative HOME still reaches the installed client for hook input" \
+  '[ "$(cat "$CASE/h.status")" = 0 ] && [ -s "$CALLS" ]'
+rm -rf "$CASE/relhome"
 
 # The private directory follows the gitleaks one: AGENT_GUARD_GITLEAKS_BIN_DIR,
 # else ~/.agent-guard/bin. AGENT_GUARD_BIN_DIR is the installer's link
@@ -441,7 +456,7 @@ if [ -z "$REAL_GITLEAKS" ]; then
   # and for one that has no helper asset.
   cp "$ROOT/tests/fixtures/mock-gitleaks" "$CASE/gl/gitleaks"
   chmod 755 "$CASE/gl/gitleaks"
-  gl_version=$(sed -n 's/^GITLEAKS_DEFAULT_VERSION=//p' "$GUARD")
+  gl_version=$(sed -n 's/^GITLEAKS_DEFAULT_VERSION=//p' "$AG_TEST_CLI")
   gl_os=$(uname -s | tr '[:upper:]' '[:lower:]')
   case "$(uname -m)" in x86_64|amd64) gl_arch=x64 ;; *) gl_arch=arm64 ;; esac
   gl_archive="gitleaks_${gl_version}_${gl_os}_${gl_arch}.tar.gz"
@@ -918,7 +933,7 @@ if [ -n "$target" ]; then
   hint_text="agent-guard: the optional warm gitleaks helper makes hooks faster; install it with: "
   hint_is() { # $1 = the whole user message expected before the hint, if any
     hint_msg=$(jq -r ".systemMessage" "$CASE/ss.out") || return 1
-    for hint_ref in agent-guard "'$GUARD'"; do
+    for hint_ref in agent-guard "'$AG_TEST_CLI'"; do
       [ "$hint_msg" != "${1:+$1 }$hint_text$hint_ref setup --install-gitleaks-helper" ] || return 0
     done
     return 1

@@ -21,6 +21,10 @@ export AGENT_GUARD_GITLEAKS_BIN="$CASE/bin/gitleaks"
 export FAKE_GITLEAKS_CALLS="$CASE/calls"
 unset AI_AGENT AGENT_GUARD_SCAN_CACHE GITLEAKS_CONFIG_TOML FAKE_GITLEAKS_STDIN_EXIT FAKE_GITLEAKS_STDIN_NOISE \
   FAKE_GITLEAKS_STDIN_IGNORE
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 STORE="$XDG_STATE_HOME/agent-guard/gitleaks-clean"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -323,8 +327,12 @@ for shape in file dir; do
   check "a $shape link re-pointed at the same file during the scan still caches" \
     test "$(AGENT_GUARD_GITLEAKS_CONFIG="$cfg" FAKE_GITLEAKS_STDIN_RELINK_TARGET="$a" FAKE_GITLEAKS_STDIN_RELINK_LINK="$link" scans_for 'ls -la'):$(entries)" = 1:1
   rm -rf "$STORE"
-  check "a $shape link moved from A to B during the scan stores nothing" \
-    test "$(AGENT_GUARD_GITLEAKS_CONFIG="$cfg" FAKE_GITLEAKS_STDIN_RELINK_TARGET="$b" FAKE_GITLEAKS_STDIN_RELINK_LINK="$link" scans_for 'ls -la'):$(entries)" = 1:0
+  # A hook reads a configuration the personal settings file names through the
+  # path it resolved when the call began, so moving the link during the scan
+  # does not change the file scanned, and its verdict is stored.
+  check "a $shape link moved from A to B during the scan does not change the file a hook scans" \
+    test "$(AGENT_GUARD_GITLEAKS_CONFIG="$cfg" FAKE_GITLEAKS_STDIN_RELINK_TARGET="$b" FAKE_GITLEAKS_STDIN_RELINK_LINK="$link" scans_for 'ls -la'):$(entries)" = 1:1
+  rm -rf "$STORE"
   rm -f "$link"
   ln -s "$a" "$link"
   check "an unchanged $shape link still caches" \
@@ -361,7 +369,7 @@ done
 
 # The tool must sit at a fixed path, not behind a link, and be root's and
 # writable by nobody else. Checked through the functions themselves.
-sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE" \
+sh "$ROOT/tests/helpers/extract-functions.sh" "$AG_TEST_CLI" "$CASE" \
   gitleaks_clean_cache_hasher gitleaks_clean_cache_modes_ok >/dev/null
 mkdir -p "$CASE/fake-sys/bin" "$CASE/fake-sys/linkdir"
 cp "$sys_hasher" "$CASE/fake-sys/bin/sha256sum"
@@ -461,8 +469,8 @@ reset
 bash_status 'ls -la' >/dev/null
 markers=$(ls "$STORE" | grep -c '^config-[0-9a-f]\{64\}$')
 m=$(ls "$STORE" | grep '^config-' | head -n 1)
-version=$(sed -n "s/^VERSION=//p" "$GUARD" | head -n 1)
-checker=$(sed -n "s/^GITLEAKS_CLEAN_CACHE_CHECKER_FORMAT=//p" "$GUARD" | head -n 1)
+version=$(sed -n "s/^VERSION=//p" "$AG_TEST_CLI" | head -n 1)
+checker=$(sed -n "s/^GITLEAKS_CLEAN_CACHE_CHECKER_FORMAT=//p" "$AG_TEST_CLI" | head -n 1)
 check 'a passing config leaves one marker holding the version and checker format' \
   test -n "$checker" -a "$markers:$(cat "$STORE/$m")" = "1:$version:$checker"
 check 'the marker file mode is 600' test "$(mode_of "$STORE/$m")" = 600

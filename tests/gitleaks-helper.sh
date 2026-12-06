@@ -50,6 +50,10 @@ cp "$HELPER_DIR/agent-guard-scan" "$HELPER_DIR/agent-guard-gitleaks-helper" "$CA
 CLIENT="$CASE/lib/agent-guard-scan"
 GL="$CASE/bin/gitleaks"
 export HOME="$CASE/home" XDG_STATE_HOME="$CASE/xs" PATH="$CASE/bin:$PATH"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 export AGENT_GUARD_GITLEAKS_BIN_DIR="$CASE/empty" AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_HELPER_IDLE_SECONDS=60
 unset AGENT_GUARD_GITLEAKS_BIN AGENT_GUARD_GITLEAKS_CONFIG AGENT_GUARD_LOG_MODE AGENT_GUARD_GITLEAKS_HELPER

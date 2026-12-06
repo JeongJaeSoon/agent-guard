@@ -22,6 +22,10 @@ export AGENT_GUARD_WARNING_DIR="$CASE/warnings"
 export AGENT_GUARD_GITLEAKS_CONFIG="$ROOT/plugins/agent-guard/config/gitleaks.toml"
 export AGENT_GUARD_GITLEAKS_BIN="$CASE/bin/gitleaks"
 export MOCK_CALLS="$CASE/calls" MOCK_REAL="$ROOT/tests/fixtures/mock-gitleaks"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 unset AI_AGENT
 CACHE="$XDG_STATE_HOME/agent-guard/gitleaks-probe"
 pass=0 fail=0

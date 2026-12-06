@@ -22,6 +22,10 @@ export AGENT_GUARD_GITLEAKS_BIN="$CASE/bin/gitleaks"
 export FAKE_GITLEAKS_CALLS="$CASE/calls"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 unset AI_AGENT AGENT_GUARD_SCAN_CACHE GITLEAKS_CONFIG_TOML FAKE_GITLEAKS_STDIN_EXIT FAKE_GITLEAKS_STDIN_NOISE
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 STATE="$XDG_STATE_HOME/agent-guard"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -84,7 +88,7 @@ hook-post-tool	{"tool_name":"Bash","tool_input":{"command":"echo"},"tool_respons
 EOF
 # The live post-tool probe sentinel, read from the binary so this file holds no
 # copy: with logging off it must mask to the bare placeholder, cached or not.
-probe=$(sed -n 's/^LIVE_POST_TOOL_PROBE=//p' "$GUARD" | head -n 1)
+probe=$(sed -n 's/^LIVE_POST_TOOL_PROBE=//p' "$AG_TEST_CLI" | head -n 1)
 probe=${probe#\'}; probe=${probe%\'}
 [ -n "$probe" ] || bad 'the live post-tool sentinel is readable from the binary'
 jq -nc --arg m "$probe" \

@@ -16,6 +16,13 @@ CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-hook-launcher.XXXXXX") || exit 1
 [ -n "$CASE" ] || exit 1
 CASE=$(CDPATH= cd -- "$CASE" && pwd -P) || exit 1
 trap 'chmod -R u+w "$CASE" 2>/dev/null; rm -rf "$CASE"' EXIT HUP INT TERM
+# The launcher takes AGENT_GUARD_INFRA_FAILURE_MODE=open only from the personal
+# settings file: each launcher call runs through the shim, which writes the
+# policy a call sets there under this HOME, and removes the file for one that
+# sets none.
+export HOME="$CASE/home" AG_TEST_HOME_ROOT="$CASE"
+mkdir -p "$HOME"
+PERSONAL="$ROOT/tests/helpers/agent-guard-personal"
 OUT="$CASE/out"
 ERR="$CASE/err"
 unset AGENT_GUARD_SESSION_ID AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_WARNING_DIR AGENT_GUARD_HOOK_TIMING
@@ -115,7 +122,7 @@ for shell in $shells; do
     L="$C/3.0.9/hooks/launch.sh"
 
     # 1. A complete host-selected root is authoritative over higher siblings.
-    printf '{}' | "$shell" "$L" "$host" hook-pre-tool "$C/3.0.9" >"$OUT" 2>"$ERR"
+    printf '{}' | "$PERSONAL" --run "$shell" "$L" "$host" hook-pre-tool "$C/3.0.9" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "selected-3.0.9 host=$host argc=1 args=hook-pre-tool" ] \
        && [ ! -s "$ERR" ] && [ ! -e "$C/current" ]; then
@@ -126,7 +133,7 @@ for shell in $shells; do
 
     # 2. Deleted root, no current: the highest complete semver sibling. The
     # non-semver, binary-only and version-mismatched directories never win.
-    printf '{}' | "$shell" "$L" "$host" hook-stop "$C/3.0.0" >"$OUT" 2>"$ERR"
+    printf '{}' | "$PERSONAL" --run "$shell" "$L" "$host" hook-stop "$C/3.0.0" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "selected-3.0.10 host=$host argc=1 args=hook-stop" ]; then
       ok "$T: a deleted root recovers the highest complete semver sibling"
@@ -136,7 +143,7 @@ for shell in $shells; do
 
     # 3. Deleted root with a complete `current`: current wins over siblings.
     ln -s 3.0.9 "$C/current"
-    printf '{}' | "$shell" "$L" "$host" hook-stop "$C/3.0.0" >"$OUT" 2>"$ERR"
+    printf '{}' | "$PERSONAL" --run "$shell" "$L" "$host" hook-stop "$C/3.0.0" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "selected-3.0.9 host=$host argc=1 args=hook-stop" ]; then
       ok "$T: a deleted root recovers through a complete current"
@@ -147,7 +154,7 @@ for shell in $shells; do
     # 4. Dangling current: the highest complete semver sibling.
     rm -f "$C/current"
     ln -s 2.0.0 "$C/current"
-    printf '{}' | "$shell" "$L" "$host" hook-stop "$C/3.0.0" >"$OUT" 2>"$ERR"
+    printf '{}' | "$PERSONAL" --run "$shell" "$L" "$host" hook-stop "$C/3.0.0" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "selected-3.0.10 host=$host argc=1 args=hook-stop" ]; then
       ok "$T: a dangling current falls back to the highest complete semver sibling"
@@ -161,7 +168,7 @@ for shell in $shells; do
     for incomplete in 4.0.0 5.0.0; do
       printf '{"session_id":"incomplete-%s"}' "$incomplete" \
         | AGENT_GUARD_WARNING_DIR="$W-incomplete-$incomplete" AGENT_GUARD_INFRA_FAILURE_MODE=open \
-          "$shell" "$L" "$host" hook-pre-tool "$C/$incomplete" >"$OUT" 2>"$ERR"
+          "$PERSONAL" --run "$shell" "$L" "$host" hook-pre-tool "$C/$incomplete" >"$OUT" 2>"$ERR"
       status=$?
       if [ "$status" -eq 0 ] && [ ! -s "$OUT" ] \
          && grep -Fq "agent-guard: $root_var env not set, selected root was incomplete, or no installed binary was found; continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open" "$ERR"; then
@@ -171,7 +178,7 @@ for shell in $shells; do
       fi
       printf '{"session_id":"incomplete-%s"}' "$incomplete" \
         | AGENT_GUARD_WARNING_DIR="$W-incomplete-$incomplete" AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-          "$shell" "$L" "$host" hook-pre-tool "$C/$incomplete" >"$OUT" 2>"$ERR"
+          "$PERSONAL" --run "$shell" "$L" "$host" hook-pre-tool "$C/$incomplete" >"$OUT" 2>"$ERR"
       status=$?
       if [ "$status" -eq 2 ] && [ ! -s "$OUT" ] \
          && grep -Fq 'selected root was incomplete' "$ERR" \
@@ -187,7 +194,7 @@ for shell in $shells; do
     for attempt in first second; do
       printf '{"session_id":"closed-repeat"}' \
         | AGENT_GUARD_WARNING_DIR="$W-closed" AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-          "$shell" "$L" "$host" hook-pre-tool "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+          "$PERSONAL" --run "$shell" "$L" "$host" hook-pre-tool "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
       status=$?
       if [ "$status" -eq 2 ] && grep -Fq 'blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed' "$ERR"; then
         ok "$T: closed mode explains the $attempt block in a session"
@@ -197,7 +204,7 @@ for shell in $shells; do
     done
     printf '{"session_id":"odd-mode"}' \
       | AGENT_GUARD_WARNING_DIR="$W-odd" AGENT_GUARD_INFRA_FAILURE_MODE=sometimes \
-        "$shell" "$L" "$host" hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+        "$PERSONAL" --run "$shell" "$L" "$host" hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 0 ] && grep -Fq 'continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
       ok "$T: an unrecognised policy value is read as unset (Stop continues)"
@@ -206,7 +213,7 @@ for shell in $shells; do
     fi
     printf '{"session_id":"odd-mode"}' \
       | AGENT_GUARD_WARNING_DIR="$W-odd" AGENT_GUARD_INFRA_FAILURE_MODE=sometimes \
-        "$shell" "$L" "$host" hook-pre-tool "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+        "$PERSONAL" --run "$shell" "$L" "$host" hook-pre-tool "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 2 ] && grep -Fq "$DEFAULT_BLOCK" "$ERR"; then
       ok "$T: an unrecognised policy value is read as unset (PreToolUse blocks)"
@@ -220,7 +227,7 @@ for shell in $shells; do
     for sub in hook-pre-tool hook-post-tool hook-stop hook-session-start; do
       printf '{"session_id":"open-once"}' \
         | AGENT_GUARD_WARNING_DIR="$W-once" AGENT_GUARD_INFRA_FAILURE_MODE=open \
-          "$shell" -c '"$0" "$1" "$2" "$3" "$4"; :' "$shell" "$L" "$host" "$sub" "$CASE/missing/0.0.0" \
+          "$PERSONAL" --run "$shell" -c '"$0" "$1" "$2" "$3" "$4"; :' "$shell" "$L" "$host" "$sub" "$CASE/missing/0.0.0" \
           >"$OUT" 2>>"$ERR"
     done
     if [ "$(count 'no installed binary was found' "$ERR")" -eq 1 ] \
@@ -232,7 +239,7 @@ for shell in $shells; do
     # A different session in the same directory warns again.
     printf '{"session_id":"open-twice"}' \
       | AGENT_GUARD_WARNING_DIR="$W-once" \
-        "$shell" "$L" "$host" hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+        "$PERSONAL" --run "$shell" "$L" "$host" hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
     if [ "$(count 'no installed binary was found' "$ERR")" -eq 1 ]; then
       ok "$T: a new session gets its own open warning"
     else
@@ -245,7 +252,7 @@ for shell in $shells; do
       printf '{"session_id":"payload-%s"}' "$sub" \
         | AGENT_GUARD_SESSION_ID=launcher-override AGENT_GUARD_WARNING_DIR="$W-override" \
           AGENT_GUARD_INFRA_FAILURE_MODE=open \
-          "$shell" "$L" "$host" "$sub" "$CASE/missing/0.0.0" >"$OUT" 2>>"$ERR"
+          "$PERSONAL" --run "$shell" "$L" "$host" "$sub" "$CASE/missing/0.0.0" >"$OUT" 2>>"$ERR"
     done
     if [ "$(count 'no installed binary was found' "$ERR")" -eq 1 ]; then
       ok "$T: AGENT_GUARD_SESSION_ID overrides the payload session"
@@ -260,7 +267,7 @@ for shell in $shells; do
     for sub in hook-pre-tool hook-post-tool hook-stop; do
       printf '{"session_id":"no-jq"}' \
         | PATH="$NO_JQ_PATH" AGENT_GUARD_WARNING_DIR="$W-nojq" AGENT_GUARD_INFRA_FAILURE_MODE=open \
-          "$shell" -c '"$0" "$1" "$2" "$3" "$4"; :' "$shell" "$L" "$host" "$sub" "$CASE/missing/0.0.0" \
+          "$PERSONAL" --run "$shell" -c '"$0" "$1" "$2" "$3" "$4"; :' "$shell" "$L" "$host" "$sub" "$CASE/missing/0.0.0" \
           >"$OUT" 2>>"$ERR"
     done
     if [ "$(count 'no installed binary was found' "$ERR")" -eq 1 ]; then
@@ -271,7 +278,7 @@ for shell in $shells; do
     printf '{"tool_name":"Bash","session_id":"no-jq-a"}' >"$CASE/payload-a"
     printf '{"tool_name":"Bash","session_id":"no-jq-b"}' >"$CASE/payload-b"
     PATH="$NO_JQ_PATH" AGENT_GUARD_WARNING_DIR="$W-nojq-two" \
-      "$shell" -c '"$0" "$1" "$2" "$3" "$4" <"$5"; "$0" "$1" "$2" "$3" "$4" <"$6"; :' \
+      "$PERSONAL" --run "$shell" -c '"$0" "$1" "$2" "$3" "$4" <"$5"; "$0" "$1" "$2" "$3" "$4" <"$6"; :' \
       "$shell" "$L" "$host" hook-stop "$CASE/missing/0.0.0" "$CASE/payload-a" "$CASE/payload-b" \
       >"$OUT" 2>"$ERR"
     if [ "$(count 'no installed binary was found' "$ERR")" -eq 2 ]; then
@@ -281,14 +288,14 @@ for shell in $shells; do
     fi
 
     # 10. No session at all: the parent PID keys the marker.
-    "$shell" -c 'printf "{}" | "$0" "$1" "$2" "$3" "$4"; printf "{}" | "$0" "$1" "$2" "$3" "$4"; :' \
+    "$PERSONAL" --run "$shell" -c 'printf "{}" | "$0" "$1" "$2" "$3" "$4"; printf "{}" | "$0" "$1" "$2" "$3" "$4"; :' \
       "$shell" "$L" "$host" hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR" \
       </dev/null
     one_parent=$(count 'no installed binary was found' "$ERR")
     : >"$ERR"
     for attempt in 1 2; do
       printf '{}' | AGENT_GUARD_WARNING_DIR="$W-ppid" \
-        "$shell" -c '"$0" "$1" "$2" "$3" "$4"; :' "$shell" "$L" "$host" hook-stop "$CASE/missing/0.0.0" \
+        "$PERSONAL" --run "$shell" -c '"$0" "$1" "$2" "$3" "$4"; :' "$shell" "$L" "$host" hook-stop "$CASE/missing/0.0.0" \
         >"$OUT" 2>>"$ERR"
     done
     if [ "$one_parent" -eq 1 ] && [ "$(count 'no installed binary was found' "$ERR")" -eq 2 ]; then
@@ -303,7 +310,7 @@ for shell in $shells; do
     for attempt in 1 2; do
       printf '{"session_id":"unwritable"}' \
         | AGENT_GUARD_WARNING_DIR="$CASE/not-a-dir/warnings" \
-          "$shell" "$L" "$host" hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>>"$ERR"
+          "$PERSONAL" --run "$shell" "$L" "$host" hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>>"$ERR"
       status=$?
       [ "$status" -eq 0 ] || break
     done
@@ -317,7 +324,7 @@ for shell in $shells; do
       chmod 0500 "$W-readonly"
       printf '{"session_id":"readonly"}' \
         | AGENT_GUARD_WARNING_DIR="$W-readonly" \
-          "$shell" "$L" "$host" hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+          "$PERSONAL" --run "$shell" "$L" "$host" hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
       status=$?
       chmod 0700 "$W-readonly"
       if [ "$status" -eq 0 ] && grep -Fq 'continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
@@ -333,7 +340,7 @@ for shell in $shells; do
     mkdir -p "$S"
     fake_version "$S" 3.0.10 3.0.10 complete 'cat'
     printf '{"session_id":"stdin",\n"tool_input":{"command":"printf \\"a\\tb\\""}}\n\n  trailing' >"$CASE/stdin-payload"
-    "$shell" "$S/3.0.10/hooks/launch.sh" "$host" hook-pre-tool "$S/3.0.10" \
+    "$PERSONAL" --run "$shell" "$S/3.0.10/hooks/launch.sh" "$host" hook-pre-tool "$S/3.0.10" \
       <"$CASE/stdin-payload" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 0 ] && cmp -s "$CASE/stdin-payload" "$OUT"; then
@@ -341,7 +348,7 @@ for shell in $shells; do
     else
       bad "$T: stdin reaches the selected binary intact (status $status)"
     fi
-    "$shell" "$S/3.0.10/hooks/launch.sh" "$host" hook-pre-tool "$S/3.0.0" \
+    "$PERSONAL" --run "$shell" "$S/3.0.10/hooks/launch.sh" "$host" hook-pre-tool "$S/3.0.0" \
       <"$CASE/stdin-payload" >"$OUT" 2>"$ERR"
     if cmp -s "$CASE/stdin-payload" "$OUT"; then
       ok "$T: stdin reaches a recovered sibling binary intact"
@@ -359,7 +366,7 @@ for shell in $shells; do
     fake_version "$P" 3.0.9 3.0.9 complete \
       'printf "%s %s\n" "$$" "${AGENT_GUARD_HOOK_HOST-}"'
     printf '{}' | AGENT_GUARD_HOOK_HOST=bogus \
-      "$shell" -c 'echo "$$" >"$0.pid"; exec "$0" "$1" "$2" "$3" "$4"' \
+      "$PERSONAL" --run "$shell" -c 'echo "$$" >"$0.pid"; exec "$0" "$1" "$2" "$3" "$4"' \
       "$shell" "$P/3.0.9/hooks/launch.sh" "$host" hook-stop "$P/3.0.9" >"$OUT" 2>"$ERR"
     if [ "$(cat "$OUT")" = "$(cat "$shell.pid" 2>/dev/null) $host" ]; then
       ok "$T: the binary replaces the launcher process with the host pinned"
@@ -368,7 +375,7 @@ for shell in $shells; do
     fi
     rm -f "$shell.pid"
     printf '{}' | AGENT_GUARD_INFRA_FAILURE_MODE=open \
-      "$shell" -c 'echo "$$" >"$0.pid"; exec "$0" "$1" "$2" "$3" "$4"' \
+      "$PERSONAL" --run "$shell" -c 'echo "$$" >"$0.pid"; exec "$0" "$1" "$2" "$3" "$4"' \
       "$shell" "$P/3.0.9/hooks/launch.sh" "$host" hook-pre-tool "$P/3.0.9" >"$OUT" 2>"$ERR"
     if [ "$(cat "$OUT")" = "$(cat "$shell.pid" 2>/dev/null) $host" ]; then
       ok "$T: an explicit open keeps the exec for a hook that carries text"
@@ -391,7 +398,7 @@ for shell in $shells; do
         for attempt in first second; do
           printf '{"session_id":"default-block"}' \
             | AGENT_GUARD_WARNING_DIR="$W-default" \
-              "$shell" "$L" "$host" "$sub" "${broken#*:}" >"$OUT" 2>"$ERR"
+              "$PERSONAL" --run "$shell" "$L" "$host" "$sub" "${broken#*:}" >"$OUT" 2>"$ERR"
           status=$?
           [ "$status" -eq 2 ] && [ ! -s "$OUT" ] && grep -Fq "$DEFAULT_BLOCK" "$ERR" \
             && grep -Fq 'reinstall or update the agent-guard plugin' "$ERR" \
@@ -412,7 +419,7 @@ for shell in $shells; do
     for sub in hook-stop hook-session-start; do
       printf '{"session_id":"default-open"}' \
         | AGENT_GUARD_WARNING_DIR="$W-default-$sub" \
-          "$shell" "$L" "$host" "$sub" "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+          "$PERSONAL" --run "$shell" "$L" "$host" "$sub" "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
       status=$?
       if [ "$status" -eq 0 ] && grep -Fq 'continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
         ok "$T: $sub keeps the open default with no binary"
@@ -422,7 +429,7 @@ for shell in $shells; do
     done
     printf '{"session_id":"explicit-open"}' \
       | AGENT_GUARD_WARNING_DIR="$W-explicit-open" AGENT_GUARD_INFRA_FAILURE_MODE=open \
-        "$shell" "$L" "$host" hook-user-prompt "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+        "$PERSONAL" --run "$shell" "$L" "$host" hook-user-prompt "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 0 ] && grep -Fq 'continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
       ok "$T: an explicit open lets a hook that carries text continue with no binary"
@@ -444,11 +451,11 @@ for shell in $shells; do
     fake_version "$K" 1.0.9 1.0.9 complete 'cat >/dev/null; kill -KILL "$$"'
     for sub in $TEXT_SUBS; do
       crash_ok=yes
-      printf '{}' | "$shell" "$K/1.0.1/hooks/launch.sh" "$host" "$sub" "$K/1.0.1" >"$OUT" 2>"$ERR"
+      printf '{}' | "$PERSONAL" --run "$shell" "$K/1.0.1/hooks/launch.sh" "$host" "$sub" "$K/1.0.1" >"$OUT" 2>"$ERR"
       status=$?
       [ "$status" -eq 2 ] && grep -Fq 'ended with status 1 before it finished its check' "$ERR" \
         && grep -Fq "$DEFAULT_BLOCK" "$ERR" || crash_ok=no
-      printf '{}' | "$shell" "$K/1.0.9/hooks/launch.sh" "$host" "$sub" "$K/1.0.9" >"$OUT" 2>"$ERR"
+      printf '{}' | "$PERSONAL" --run "$shell" "$K/1.0.9/hooks/launch.sh" "$host" "$sub" "$K/1.0.9" >"$OUT" 2>"$ERR"
       status=$?
       [ "$status" -eq 2 ] && grep -Fq 'ended with status 137 before it finished its check' "$ERR" || crash_ok=no
       if [ "$crash_ok" = yes ]; then
@@ -456,11 +463,11 @@ for shell in $shells; do
       else
         bad "$T: $sub turns a binary that exits 1 or dies of a signal into a block with the reason (status $status)"
       fi
-      printf '{}' | "$shell" "$K/1.0.0/hooks/launch.sh" "$host" "$sub" "$K/1.0.0" >"$OUT" 2>"$ERR"
+      printf '{}' | "$PERSONAL" --run "$shell" "$K/1.0.0/hooks/launch.sh" "$host" "$sub" "$K/1.0.0" >"$OUT" 2>"$ERR"
       status=$?
       pass_ok=yes
       [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = fine ] && [ ! -s "$ERR" ] || pass_ok=no
-      printf '{}' | "$shell" "$K/1.0.2/hooks/launch.sh" "$host" "$sub" "$K/1.0.2" >"$OUT" 2>"$ERR"
+      printf '{}' | "$PERSONAL" --run "$shell" "$K/1.0.2/hooks/launch.sh" "$host" "$sub" "$K/1.0.2" >"$OUT" 2>"$ERR"
       status=$?
       [ "$status" -eq 2 ] && [ "$(cat "$OUT")" = verdict ] && [ "$(cat "$ERR")" = reason ] || pass_ok=no
       if [ "$pass_ok" = yes ]; then
@@ -470,7 +477,7 @@ for shell in $shells; do
       fi
     done
     printf '{}' | AGENT_GUARD_INFRA_FAILURE_MODE=open \
-      "$shell" "$K/1.0.1/hooks/launch.sh" "$host" hook-pre-tool "$K/1.0.1" >"$OUT" 2>"$ERR"
+      "$PERSONAL" --run "$shell" "$K/1.0.1/hooks/launch.sh" "$host" hook-pre-tool "$K/1.0.1" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 1 ] && [ "$(cat "$OUT")" = partial ] && [ ! -s "$ERR" ]; then
       ok "$T: an explicit open passes a crashed binary's status through as before"
@@ -478,7 +485,7 @@ for shell in $shells; do
       bad "$T: an explicit open passes a crashed binary's status through as before (status $status)"
     fi
     printf '{}' | AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-      "$shell" "$K/1.0.1/hooks/launch.sh" "$host" hook-post-tool "$K/1.0.1" >"$OUT" 2>"$ERR"
+      "$PERSONAL" --run "$shell" "$K/1.0.1/hooks/launch.sh" "$host" hook-post-tool "$K/1.0.1" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 2 ] && grep -Fq 'blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed' "$ERR" \
        && grep -Fq 'the tool output was not checked and could not be withheld' "$ERR"; then
@@ -489,7 +496,7 @@ for shell in $shells; do
     stop_ok=yes
     for stop_mode in '' closed; do
       printf '{}' | AGENT_GUARD_INFRA_FAILURE_MODE="$stop_mode" \
-        "$shell" "$K/1.0.1/hooks/launch.sh" "$host" hook-stop "$K/1.0.1" >"$OUT" 2>"$ERR"
+        "$PERSONAL" --run "$shell" "$K/1.0.1/hooks/launch.sh" "$host" hook-stop "$K/1.0.1" >"$OUT" 2>"$ERR"
       [ "$?" -eq 1 ] && [ ! -s "$ERR" ] || stop_ok=no
     done
     if [ "$stop_ok" = yes ]; then
@@ -505,7 +512,7 @@ for shell in $shells; do
     mkdir -p "$G"
     fake_version "$G" 2.0.0 2.0.0 complete "$term_body"
     printf '{}' >"$CASE/term-input"
-    "$shell" "$G/2.0.0/hooks/launch.sh" "$host" hook-pre-tool "$G/2.0.0" \
+    "$PERSONAL" --run "$shell" "$G/2.0.0/hooks/launch.sh" "$host" hook-pre-tool "$G/2.0.0" \
       <"$CASE/term-input" >"$OUT" 2>"$ERR" &
     launcher_pid=$!
     tries=0
@@ -534,7 +541,7 @@ for shell in $shells; do
       [ "$a_host" = :empty: ] && a_host=
       printf '{"session_id":"invalid"}' \
         | AGENT_GUARD_WARNING_DIR="$W-invalid" \
-          "$shell" "$L" "$a_host" "$a_sub" "$C/3.0.9" >"$OUT" 2>"$ERR"
+          "$PERSONAL" --run "$shell" "$L" "$a_host" "$a_sub" "$C/3.0.9" >"$OUT" 2>"$ERR"
       status=$?
       if [ "$status" -eq 0 ] && [ ! -s "$OUT" ] \
          && grep -Fq 'unsupported host or hook subcommand; continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR"; then
@@ -544,7 +551,7 @@ for shell in $shells; do
       fi
     done
     printf '{}' | AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-      "$shell" "$L" "$host" scan-staged "$C/3.0.9" >"$OUT" 2>"$ERR"
+      "$PERSONAL" --run "$shell" "$L" "$host" scan-staged "$C/3.0.9" >"$OUT" 2>"$ERR"
     status=$?
     if [ "$status" -eq 2 ] && [ ! -s "$OUT" ] \
        && grep -Fq 'unsupported host or hook subcommand; blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed' "$ERR"; then
@@ -554,9 +561,9 @@ for shell in $shells; do
     fi
     for argc in 2 4; do
       if [ "$argc" -eq 2 ]; then
-        printf '{}' | "$shell" "$L" "$host" hook-pre-tool >"$OUT" 2>"$ERR"
+        printf '{}' | "$PERSONAL" --run "$shell" "$L" "$host" hook-pre-tool >"$OUT" 2>"$ERR"
       else
-        printf '{}' | "$shell" "$L" "$host" hook-pre-tool "$C/3.0.9" extra >"$OUT" 2>"$ERR"
+        printf '{}' | "$PERSONAL" --run "$shell" "$L" "$host" hook-pre-tool "$C/3.0.9" extra >"$OUT" 2>"$ERR"
       fi
       status=$?
       if [ "$status" -eq 0 ] && [ ! -s "$OUT" ] && grep -Fq 'unsupported host or hook subcommand' "$ERR"; then
@@ -572,7 +579,7 @@ for shell in $shells; do
   for host in claude codex claude codex; do
     printf '{"session_id":"per-host"}' \
       | AGENT_GUARD_WARNING_DIR="$CASE/warn-$shell-per-host" \
-        "$shell" "$LAUNCHER" "$host" hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>>"$ERR"
+        "$PERSONAL" --run "$shell" "$LAUNCHER" "$host" hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>>"$ERR"
   done
   if [ "$(count 'no installed binary was found' "$ERR")" -eq 2 ] \
      && [ "$(count 'agent-guard: CLAUDE_PLUGIN_ROOT env not set' "$ERR")" -eq 1 ] \
@@ -588,7 +595,7 @@ for shell in $shells; do
   mkdir -p "$TD"
   printf '{"session_id":"default-dir"}' \
     | env -u AGENT_GUARD_WARNING_DIR TMPDIR="$TD" \
-      "$shell" "$LAUNCHER" claude hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
+      "$PERSONAL" --run "$shell" "$LAUNCHER" claude hook-stop "$CASE/missing/0.0.0" >"$OUT" 2>"$ERR"
   sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE" warning_root >/dev/null 2>&1
   cli_root=$(env -u AGENT_GUARD_WARNING_DIR TMPDIR="$TD" \
     "$shell" -c '. "$0"; warning_root' "$CASE/warning_root.sh" 2>/dev/null)
@@ -604,7 +611,9 @@ for shell in $shells; do
 done
 
 # The manifest command answers by itself when no launcher exists anywhere. It
-# follows the same defaults, and an unrecognised value is read as unset.
+# follows the same defaults, and an unrecognised value is read as unset. It
+# reads no settings file, so open, from the environment or the file the shim
+# writes, leaves each event at its default.
 for host in claude codex; do
   case "$host" in
     claude) manifest="$ROOT/plugins/agent-guard/hooks/hooks.json"; root_var=CLAUDE_PLUGIN_ROOT ;;
@@ -619,16 +628,16 @@ for host in claude codex; do
     line_ok=yes
     for value in '' sometimes; do
       printf '{}' | env "$root_var=$CASE/no-plugin/0.0.0" AGENT_GUARD_INFRA_FAILURE_MODE="$value" \
-        sh -c "$command" >"$OUT" 2>"$ERR"
+        "$PERSONAL" --run sh -c "$command" >"$OUT" 2>"$ERR"
       status=$?
       [ "$status" -eq "$want" ] && [ ! -s "$OUT" ] && grep -Fq "$why" "$ERR" || line_ok=no
       [ "$want" -eq 0 ] || ! grep -Fq '=open' "$ERR" || line_ok=no
     done
     printf '{}' | env "$root_var=$CASE/no-plugin/0.0.0" AGENT_GUARD_INFRA_FAILURE_MODE=open \
-      sh -c "$command" >"$OUT" 2>"$ERR"
-    [ "$?" -eq 0 ] && grep -Fq 'continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open' "$ERR" || line_ok=no
+      "$PERSONAL" --run sh -c "$command" >"$OUT" 2>"$ERR"
+    [ "$?" -eq "$want" ] && grep -Fq "$why" "$ERR" || line_ok=no
     printf '{}' | env "$root_var=$CASE/no-plugin/0.0.0" AGENT_GUARD_INFRA_FAILURE_MODE=closed \
-      sh -c "$command" >"$OUT" 2>"$ERR"
+      "$PERSONAL" --run sh -c "$command" >"$OUT" 2>"$ERR"
     [ "$?" -eq 2 ] && grep -Fq 'blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed' "$ERR" || line_ok=no
     if [ "$line_ok" = yes ]; then
       ok "$host $event: the manifest command's own fallback has the event's default (status $want unset)"
@@ -668,7 +677,7 @@ for state in complete missing symlink directory glob release first-release empty
   fake_lib "$LC/6.0.0" complete
   fake_version "$LC" 7.0.0
   fake_lib "$LC/7.0.0" "$state"
-  printf '{}' | sh "$LC/6.0.0/hooks/launch.sh" claude hook-stop "$LC/0.0.1" >"$OUT" 2>"$ERR"
+  printf '{}' | "$PERSONAL" --run sh "$LC/6.0.0/hooks/launch.sh" claude hook-stop "$LC/0.0.1" >"$OUT" 2>"$ERR"
   status=$?
   case "$state" in complete) want=selected-7.0.0 ;; *) want=selected-6.0.0 ;; esac
   if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "$want host=claude argc=1 args=hook-stop" ]; then
@@ -676,7 +685,7 @@ for state in complete missing symlink directory glob release first-release empty
   else
     bad "bin/lib $state: a deleted root recovers $want (status $status)"
   fi
-  printf '{}' | AGENT_GUARD_INFRA_FAILURE_MODE=closed sh "$LC/7.0.0/hooks/launch.sh" claude hook-pre-tool "$LC/7.0.0" >"$OUT" 2>"$ERR"
+  printf '{}' | AGENT_GUARD_INFRA_FAILURE_MODE=closed "$PERSONAL" --run sh "$LC/7.0.0/hooks/launch.sh" claude hook-pre-tool "$LC/7.0.0" >"$OUT" 2>"$ERR"
   status=$?
   if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "selected-7.0.0 host=claude argc=1 args=hook-pre-tool" ]; then
     ok "bin/lib $state: the host-selected root runs its own binary"
@@ -727,10 +736,10 @@ for shell in $shells; do
     S="$CASE/timing-off-$shell-$value"
     if [ "$value" = unset ]; then
       printf '%s' "$payload" | timed env -u AGENT_GUARD_HOOK_TIMING XDG_STATE_HOME="$S" \
-        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+        "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
     else
       printf '%s' "$payload" | timed env AGENT_GUARD_HOOK_TIMING="$value" XDG_STATE_HOME="$S" \
-        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+        "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
     fi
     status=$?
     if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] && [ ! -e "$S" ]; then
@@ -754,12 +763,12 @@ for shell in $shells; do
   for sub in hook-pre-tool hook-stop; do
     rm -f "$CASE/timing-shims.log"
     printf '{}' | timed env -u AGENT_GUARD_HOOK_TIMING SHIM_LOG="$CASE/timing-shims.log" PATH="$SH:$PATH" \
-      XDG_STATE_HOME="$CASE/timing-shim-state-$shell" "$shell" "$TL" claude "$sub" "$TC/3.0.9"
+      XDG_STATE_HOME="$CASE/timing-shim-state-$shell" "$PERSONAL" --run "$shell" "$TL" claude "$sub" "$TC/3.0.9"
     [ "$?" -eq 0 ] && [ ! -e "$CASE/timing-shims.log" ] || shims_ok="no ($sub: $(tr '\n' ' ' <"$CASE/timing-shims.log" 2>/dev/null))"
   done
   rm -f "$CASE/timing-shims.log"
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on SHIM_LOG="$CASE/timing-shims.log" PATH="$SH:$PATH" \
-    XDG_STATE_HOME="$CASE/timing-shim-state-$shell" "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    XDG_STATE_HOME="$CASE/timing-shim-state-$shell" "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   if [ "$shims_ok" = yes ] && grep -qx mkdir "$CASE/timing-shims.log" 2>/dev/null; then
     ok "$shell: timing off runs no extra command"
   else
@@ -772,7 +781,7 @@ for shell in $shells; do
   # A text hook that passes: stdin reaches the binary and one record is written
   # in a new private directory and file.
   printf '%s' "$payload" | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] \
      && [ "$(lines_of "$F")" -eq 1 ] && timing_last "$F" claude hook-pre-tool shell 0 \
@@ -794,7 +803,7 @@ for shell in $shells; do
     rm -f "$CASE/timing-exec.pid"
     printf '{}' | timed env P="$CASE/timing-exec.pid" AGENT_GUARD_HOOK_TIMING=on \
       AGENT_GUARD_INFRA_FAILURE_MODE="${hv#*:}" XDG_STATE_HOME="$S" \
-      "$shell" -c 'echo "$$" >"$P"; exec "$0" "$@"' "$shell" "$TL" codex "${hv%%:*}" "$TC/3.0.11"
+      "$PERSONAL" --run "$shell" -c 'echo "$$" >"$P"; exec "$0" "$@"' "$shell" "$TL" codex "${hv%%:*}" "$TC/3.0.11"
     [ "$?" -eq 7 ] && [ "$(cat "$OUT")" = "$(cat "$CASE/timing-exec.pid" 2>/dev/null)" ] || exec_ok=no
   done
   if [ "$exec_ok" = yes ] && [ "$(lines_of "$F")" -eq "$before" ]; then
@@ -805,7 +814,7 @@ for shell in $shells; do
 
   # A text hook that blocks records the 2 the host sees.
   printf '{}' | timed env FAKE_STATUS=7 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" codex hook-user-prompt "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" codex hook-user-prompt "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 2 ] && grep -Fq 'the hook ended with status 7 before it finished its check' "$ERR" \
      && timing_last "$F" codex hook-user-prompt shell 2; then
@@ -816,7 +825,7 @@ for shell in $shells; do
 
   # The wall time is measured, not a constant.
   printf '{}' | timed env FAKE_SLEEP=1 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   wall=$(tail -n 1 "$F" | cut -f 7)
   case "$wall" in ""|*[!0-9]*) wall=0 ;; esac
   if [ "$have_ms" -eq 0 ]; then
@@ -831,19 +840,19 @@ for shell in $shells; do
   # call this shell does not stay to see end, a malformed call, and a name
   # that is not a hook read no clock and write nothing.
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" AGENT_GUARD_WARNING_DIR="$CASE/timing-warn-$shell" \
-    "$shell" "$TL" claude hook-pre-tool "$CASE/missing/0.0.0"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$CASE/missing/0.0.0"
   first=$?
   first_ok=no
   timing_last "$F" claude hook-pre-tool none 2 && first_ok=yes
   before=$(lines_of "$F")
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" AGENT_GUARD_WARNING_DIR="$CASE/timing-warn-$shell" \
-    "$shell" "$TL" claude hook-stop "$CASE/missing/0.0.0"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-stop "$CASE/missing/0.0.0"
   s1=$?
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude 'hook-pre-tool;echo' "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude 'hook-pre-tool;echo' "$TC/3.0.9"
   s2=$?
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" AGENT_GUARD_WARNING_DIR="$CASE/timing-warn-$shell" \
-    "$shell" "$TL" claude hook-timing-example-word "$CASE/missing/0.0.0"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-timing-example-word "$CASE/missing/0.0.0"
   s3=$?
   if [ "$first" -eq 2 ] && [ "$first_ok" = yes ] && [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] \
      && [ "$s3" -eq 0 ] && [ ! -s "$OUT" ] && [ "$(lines_of "$F")" -eq "$before" ]; then
@@ -867,13 +876,13 @@ for shell in $shells; do
   chmod 644 "$F"
   before=$(lines_of "$F")
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   open_status=$?
   open_lines=$(lines_of "$F")
   chmod 600 "$F"
   ln "$F" "$CASE/timing-link-$shell"
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   link_status=$?
   if [ "$open_status" -eq 0 ] && [ "$link_status" -eq 0 ] && [ "$open_lines" -eq "$before" ] \
      && [ "$(lines_of "$F")" -eq "$before" ]; then
@@ -889,7 +898,7 @@ for shell in $shells; do
   awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
   printf 'old\n' >"$F.1"
   printf '{}' | timed env LS_BLOCK_SIZE=1K AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 0 ] && [ "$(wc -c <"$F.1" | tr -d ' ')" -eq 1048576 ] \
      && [ "$(lines_of "$F")" -eq 1 ] && timing_last "$F" claude hook-pre-tool shell 0 \
@@ -900,7 +909,7 @@ for shell in $shells; do
   fi
   awk 'BEGIN { for (i = 0; i < 16383; i++) printf "%063d\n", 0; printf "%062d\n", 0 }' >"$F"
   printf '{}' | timed env LS_BLOCK_SIZE=human-readable AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   if [ "$(lines_of "$F")" -eq 16385 ] && timing_last "$F" claude hook-pre-tool shell 0 \
      && [ "$(lines_of "$F.1")" -eq 16384 ]; then
     ok "$shell: timing log appends below 1 MiB"
@@ -914,13 +923,13 @@ for shell in $shells; do
   awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
   mkdir "$G/hook-timing.lock"
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   held_status=$?
   held=$(lines_of "$F")
   mkdir "$G/hook-timing.break"
   touch -t 200001010000 "$G/hook-timing.lock" "$G/hook-timing.break"
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   if [ "$held_status" -eq 0 ] && [ "$held" -eq 16384 ] && [ "$(lines_of "$F")" -eq 1 ] \
      && [ "$(lines_of "$F.1")" -eq 16384 ] && [ ! -e "$G/hook-timing.lock" ] && [ ! -e "$G/hook-timing.break" ]; then
     ok "$shell: timing writers take turns and break a lock left over a minute"
@@ -934,12 +943,12 @@ for shell in $shells; do
   printf 'keep\n' >"$F.1/hook-timing.log"
   awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   first=$?
   grown=$(lines_of "$F")
   awk 'BEGIN { for (i = 0; i < 32768; i++) printf "%063d\n", 0 }' >"$F"
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
   if [ "$first" -eq 0 ] && [ "$status" -eq 0 ] && [ "$(cat "$F.1/hook-timing.log")" = keep ] \
      && [ "$grown" -eq 16385 ] && [ "$(lines_of "$F")" -eq 32768 ]; then
@@ -961,13 +970,13 @@ for shell in $shells; do
     chmod 600 "$F.1"
     awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
     printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" PATH="$MV:$PATH" \
-      "$shell" "$TL" "$h" hook-pre-tool "$TC/3.0.9"
+      "$PERSONAL" --run "$shell" "$TL" "$h" hook-pre-tool "$TC/3.0.9"
     s1=$?
     below=$(lines_of "$F")
     timing_last "$F" "$h" hook-pre-tool shell 0 || below="$below-no-record"
     awk 'BEGIN { for (i = 0; i < 32768; i++) printf "%063d\n", 0 }' >"$F"
     printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" PATH="$MV:$PATH" \
-      "$shell" "$TL" "$h" hook-pre-tool "$TC/3.0.9"
+      "$PERSONAL" --run "$shell" "$TL" "$h" hook-pre-tool "$TC/3.0.9"
     s2=$?
     [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && [ "$below" = 16385 ] && [ "$(lines_of "$F")" -eq 32768 ] \
       && [ -f "$F.1" ] && [ ! -s "$F.1" ] || mv_ok="no ($h: $s1 $s2 $below $(lines_of "$F"))"
@@ -997,7 +1006,7 @@ for shell in $shells; do
     acl_ok=yes
     for place in "$S3/dir" "$S3/file"; do
       printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$place" \
-        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+        "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
       [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] || acl_ok=no
     done
     if [ "$acl_ok" = yes ] && [ ! -e "$S3/dir/agent-guard/hook-timing.log" ] \
@@ -1024,7 +1033,7 @@ for shell in $shells; do
   chmod +x "$NC/date"
   S4="$CASE/timing-no-clock-$shell"
   printf '{}' | timed env PATH="$NC" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S4" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 0 ] && ! PATH="$NC" command -v perl >/dev/null 2>&1 \
      && awk -F '\t' 'END { exit !(NR == 1 && NF == 8 && $1 == "2" && $2 ~ /^[0-9]+$/ && $4 == "hook-pre-tool" && $7 == "-" && $8 == "-") }' \
@@ -1035,7 +1044,7 @@ for shell in $shells; do
   fi
   printf '#!/bin/sh\nexit 1\n' >"$NC/date"
   printf '{}' | timed env PATH="$NC" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S4" \
-    "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 0 ] && [ "$(lines_of "$S4/agent-guard/hook-timing.log")" -eq 1 ]; then
     ok "$shell: timing without any clock writes no record"
@@ -1052,7 +1061,7 @@ for shell in $shells; do
   chmod +x "$SL/ls"
   S6="$CASE/timing-slow-$shell"
   printf '{}' | FAKE_STATUS=2 PATH="$SL:$PATH" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S6" \
-    "$shell" "$TL" claude hook-user-prompt "$TC/3.0.9" >"$OUT" 2>"$ERR"
+    "$PERSONAL" --run "$shell" "$TL" claude hook-user-prompt "$TC/3.0.9" >"$OUT" 2>"$ERR"
   status=$?
   early=$(lines_of "$S6/agent-guard/hook-timing.log")
   tries=0
@@ -1075,7 +1084,7 @@ for shell in $shells; do
     i=0
     while [ "$i" -lt 20 ]; do
       printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-        "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" 9>&1 >/dev/null 2>&1 &
+        "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" 9>&1 >/dev/null 2>&1 &
       i=$((i + 1))
     done
     wait
@@ -1100,7 +1109,7 @@ for shell in $shells; do
   unsafe_ok=yes
   for place in "$S2" "$S2/linked" "$S2/open"; do
     printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$place" \
-      "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+      "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
     [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] && [ ! -s "$ERR" ] || unsafe_ok=no
   done
   if [ "$unsafe_ok" = yes ] && [ ! -s "$S2/target" ] && [ -z "$(ls -A "$S2/elsewhere")" ] \
@@ -1117,7 +1126,7 @@ for shell in $shells; do
   dots_ok=yes
   for place in "$S5/missing/../state" "$S5/./state" "$S5//state"; do
     printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$place" \
-      "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+      "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
     [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] || dots_ok=no
   done
   if [ "$dots_ok" = yes ] && [ -z "$(ls -A "$S5")" ]; then
@@ -1175,7 +1184,7 @@ for shell in $shells; do
     rm -f "$CL"
     printf '%s' "$payload" | timed env TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE="$na_mode" \
       AGENT_GUARD_NATIVE_HOOKS="$na_value" "$@" \
-      "$shell" "$NL" "$na_host" "$na_sub" "$NC/3.0.9"
+      "$PERSONAL" --run "$shell" "$NL" "$na_host" "$na_sub" "$NC/3.0.9"
   }
   no_leftover() { [ -z "$(ls -A "$NT")" ]; }
 
@@ -1201,11 +1210,11 @@ for shell in $shells; do
   done
   rm -f "$CASE/native-shims.log"
   printf '%s' "$payload" | timed env -u AGENT_GUARD_NATIVE_HOOKS SHIM_LOG="$CASE/native-shims.log" \
-    PATH="$NS:$PATH" TMPDIR="$NT" "$shell" "$NL" claude hook-pre-tool "$NC/3.0.9"
+    PATH="$NS:$PATH" TMPDIR="$NT" "$PERSONAL" --run "$shell" "$NL" claude hook-pre-tool "$NC/3.0.9"
   off_status=$?
   off_log=$(tr '\n' ' ' <"$CASE/native-shims.log" 2>/dev/null)
   printf '%s' "$payload" | timed env AGENT_GUARD_NATIVE_HOOKS=on SHIM_LOG="$CASE/native-shims.log" \
-    CORE_LOG="$CL" PATH="$NS:$PATH" TMPDIR="$NT" "$shell" "$NL" claude hook-pre-tool "$NC/3.0.9"
+    CORE_LOG="$CL" PATH="$NS:$PATH" TMPDIR="$NT" "$PERSONAL" --run "$shell" "$NL" claude hook-pre-tool "$NC/3.0.9"
   if [ "$off_status" -eq 0 ] && [ -z "$off_log" ] \
       && grep -qx sha256sum "$CASE/native-shims.log" \
       && grep -qx mktemp "$CASE/native-shims.log"; then
@@ -1361,7 +1370,7 @@ EOF
   mkfifo "$NF"
   ns_start=$(date +%s)
   env TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE=allow AGENT_GUARD_NATIVE_HOOKS=on PATH="$ns_path" \
-    "$shell" "$NL" claude hook-pre-tool "$NC/3.0.9" <"$NF" >"$OUT" 2>"$ERR" &
+    "$PERSONAL" --run "$shell" "$NL" claude hook-pre-tool "$NC/3.0.9" <"$NF" >"$OUT" 2>"$ERR" &
   ns_pid=$!
   # The writer holds stdin open for 5 seconds; a launcher that waits for EOF
   # takes that long.
@@ -1468,7 +1477,7 @@ T="$CASE/truncated"
 make_cache "$T"
 lines=$(wc -l <"$LAUNCHER")
 head -n "$((lines - 3))" "$LAUNCHER" >"$T/3.0.9/hooks/launch.sh"
-printf '{}' | sh "$T/3.0.9/hooks/launch.sh" claude hook-stop "$T/3.0.9" >"$OUT" 2>"$ERR"
+printf '{}' | "$PERSONAL" --run sh "$T/3.0.9/hooks/launch.sh" claude hook-stop "$T/3.0.9" >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -ne 0 ] && [ ! -s "$OUT" ]; then
   ok "a truncated launcher fails to parse and executes nothing"

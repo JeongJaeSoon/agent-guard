@@ -6,18 +6,20 @@
 # of processes forked. Linux only (strace 5.2 or later).
 #
 # Always: this tree with AGENT_GUARD_GITLEAKS_HELPER unset against this tree
-# with it pointing at a missing client. A change to the hook that has nothing
-# to do with the helper changes both runs alike and passes.
+# with it pointing at a missing client. A hook takes that setting only from
+# the personal settings file, so both runs have one, the second with the
+# helper line. A change to the hook that has nothing to do with the helper
+# changes both runs alike and passes.
 #
 # With a base checkout: also this tree against the base, both with the helper
-# unset. The default path must cost no more than it did: a change that adds
-# work there fails, and one that removes work passes and lists each run that
-# executed fewer programs or forked fewer processes. The caller passes a base
-# only when the pull request touches the helper call sites
-# (.github/scripts/helper-call-sites.sh), and its scope: full compares exit
-# code, output, programs and forks; cost compares programs and forks only,
-# for a change in a function that merely calls the helper wrapper, where an
-# intended output change must still pass.
+# unset and no personal settings file. The default path must cost no more
+# than it did: a change that adds work there fails, and one that removes work
+# passes and lists each run that executed fewer programs or forked fewer
+# processes. The caller passes a base only when the pull request touches the
+# helper call sites (.github/scripts/helper-call-sites.sh), and its scope: full
+# compares exit code, output, programs and forks; cost compares programs and
+# forks only, for a change in a function that merely calls the helper wrapper,
+# where an intended output change must still pass.
 #
 #   sh bench/gitleaks-helper/compare-off.sh /abs/gitleaks [/abs/base-checkout [full|cost]]
 #
@@ -42,10 +44,12 @@ done
 CASE=$(mktemp -d /tmp/aghoff.XXXXXX) || exit 1
 trap 'rm -rf "$CASE"' 0
 trap 'exit 1' HUP INT TERM
-mkdir -p "$CASE/bin" "$CASE/empty" "$CASE/fx" "$CASE/work" || exit 1
+mkdir -p "$CASE/bin" "$CASE/fx" "$CASE/work" || exit 1
 cp "$REAL" "$CASE/bin/gitleaks" || exit 1
-export PATH="$CASE/bin:$PATH" AGENT_GUARD_GITLEAKS_BIN_DIR="$CASE/empty" AGENT_GUARD_RELEASE_CHECK=off
-unset AGENT_GUARD_GITLEAKS_HELPER AGENT_GUARD_GITLEAKS_BIN AGENT_GUARD_GITLEAKS_CONFIG
+# Each run's fresh HOME leaves the private gitleaks directory empty, so the
+# hook finds the copy on PATH.
+export PATH="$CASE/bin:$PATH" AGENT_GUARD_RELEASE_CHECK=off
+unset AGENT_GUARD_GITLEAKS_HELPER AGENT_GUARD_GITLEAKS_BIN AGENT_GUARD_GITLEAKS_BIN_DIR AGENT_GUARD_GITLEAKS_CONFIG AGENT_GUARD_BIN_DIR
 pat="gh""p_$(printf 'a1B2c3D4e5F6g7H8i9J0a1B2c3D4e5F6g7H8')"
 i=0
 fx() { i=$((i + 1)); printf '%s\t%s\n' "$1" "$2" >"$CASE/fx/$i"; }
@@ -70,11 +74,18 @@ fx 'scan-path -- .' '{}'
 git init -q "$CASE/work" && printf 'tracked\n' >"$CASE/work/t.txt" && git -C "$CASE/work" add t.txt \
   && git -C "$CASE/work" -c user.email=b@example.test -c user.name=b commit -qm base && printf 'changed\n' >>"$CASE/work/t.txt" \
   && printf 'token=%s\n' "$pat" >"$CASE/work/staged.txt" && git -C "$CASE/work" add staged.txt || exit 1
-run() { # $1 cli, $2 fixture, $3 host, $4 log mode, $5 helper env, $6 out prefix
+run() { # $1 cli, $2 fixture, $3 host, $4 log mode, $5 helper (empty: no settings file, -: unset), $6 out prefix
   cmd=$(cut -f1 "$2")
+  helper=${5#-}
   set -f
   rm -rf "$CASE/home" "$CASE/xs"
   mkdir -p "$CASE/home" "$CASE/xs"
+  # The environment keeps the helper too: a CLI before the personal settings
+  # file reads it there, and an equal value is not one the file overrides.
+  if [ -n "$5" ]; then
+    (umask 077 && mkdir -p "$CASE/home/.config/agent-guard" \
+      && printf '%s\n' '# compare-off' ${helper:+"AGENT_GUARD_GITLEAKS_HELPER=$helper"} >"$CASE/home/.config/agent-guard/settings") || exit 1
+  fi
   # The one-time SessionStart hint to install the helper differs with the
   # helper's state by design, and is shown once per install: compare the
   # sessions after it, as every one but the first runs.
@@ -82,7 +93,7 @@ run() { # $1 cli, $2 fixture, $3 host, $4 log mode, $5 helper env, $6 out prefix
     (umask 077 && mkdir "$CASE/xs/agent-guard" && printf 'shown\n' >"$CASE/xs/agent-guard/gitleaks-helper-hint") || exit 1
   fi
   cut -f2- "$2" | (cd "$CASE/work" && env HOME="$CASE/home" XDG_STATE_HOME="$CASE/xs" \
-    AGENT_GUARD_HOOK_HOST="$3" AGENT_GUARD_LOG_MODE="$4" ${5:+AGENT_GUARD_GITLEAKS_HELPER="$5"} \
+    AGENT_GUARD_HOOK_HOST="$3" AGENT_GUARD_LOG_MODE="$4" ${helper:+AGENT_GUARD_GITLEAKS_HELPER="$helper"} \
     strace -f -qq -e trace=execve,clone,clone3,fork,vfork -e status=successful -o "$6.trace" \
       "$1/plugins/agent-guard/bin/agent-guard" $cmd >"$6.out" 2>"$6.err")
   status=$?
@@ -161,7 +172,7 @@ compare() {
   [ "$differ" = 0 ]
 }
 rc=0
-compare 'same tree' unset "$ROOT" '' unusable "$ROOT" "$CASE/missing-client" 'status out err execs forks' || rc=1
+compare 'same tree' unset "$ROOT" - unusable "$ROOT" "$CASE/missing-client" 'status out err execs forks' || rc=1
 if [ -n "$BASE" ]; then
   compare "$base_title" base "$BASE" '' 'this tree' "$ROOT" '' "$base_parts" at-most || rc=1
 fi

@@ -96,12 +96,14 @@ start_guard() {
   printf '{"session_id":"rundir-cleanup-%s-%s","tool_name":"Write","tool_input":{"file_path":"x.txt","content":"ordinary text"}}' "$$" "$n" >"$CASE/payload"
   case "$1" in busybox-sh) set -- "busybox sh" "$2" "$3" ;; esac
   rm -f "$CASE/scan-started"
-  # $1 is unquoted so "busybox sh" splits into its two words.
+  # $1 is unquoted so "busybox sh" splits into its two words. The hook takes
+  # the scanner only from the personal settings file: the shim writes it under
+  # HOME, then execs the shell, which keeps the process and its group.
   # shellcheck disable=SC2086
   env HOME="$CASE/home" XDG_STATE_HOME="$3" TMPDIR="$2" AGENT_GUARD_LOG_MODE=on AGENT_GUARD_SCAN_CACHE=off \
-    AGENT_GUARD_GITLEAKS_BIN="$CASE/bin/gitleaks" AGENT_GUARD_RELEASE_CHECK=off \
+    AGENT_GUARD_GITLEAKS_BIN="$CASE/bin/gitleaks" AGENT_GUARD_RELEASE_CHECK=off AG_TEST_HOME_ROOT="$CASE" \
     perl -e 'setpgrp(0, 0); $SIG{INT} = $SIG{QUIT} = $SIG{HUP} = $SIG{TERM} = "DEFAULT"; exec @ARGV or exit 127' \
-      $1 "$GUARD" hook-pre-tool <"$CASE/payload" >"$CASE/out" 2>"$CASE/err" &
+      "$ROOT/tests/helpers/agent-guard-personal" --run $1 "$GUARD" hook-pre-tool <"$CASE/payload" >"$CASE/out" 2>"$CASE/err" &
   GUARD_PID=$!
   i=0
   while [ ! -e "$CASE/scan-started" ] && [ "$i" -lt 150 ]; do

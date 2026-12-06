@@ -4963,9 +4963,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_LISTED}}"
-  }
+  "helper": "listed"
  },
  {
   "name": "helper-finding",
@@ -5001,9 +4999,7 @@
     "native": "defer scan-finding"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_LISTED}}"
-  }
+  "helper": "listed"
  },
  {
   "name": "helper-unlisted-clean",
@@ -5039,9 +5035,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "helper-off",
@@ -5079,7 +5073,8 @@
   ],
   "env": {
    "AGENT_GUARD_GITLEAKS_HELPER": "off"
-  }
+  },
+  "helper": "listed"
  },
  {
   "name": "helper-not-executable",
@@ -5115,9 +5110,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_NOT_EXECUTABLE}}"
-  }
+  "helper": "not-executable"
  },
  {
   "name": "helper-missing",
@@ -5153,9 +5146,46 @@
     "native": "allow"
    }
   ],
+  "helper": "sums-only"
+ },
+ {
+  "name": "helper-path",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer env-setting"
+   }
+  ],
   "env": {
    "AGENT_GUARD_GITLEAKS_HELPER": "/nonexistent/agent-guard-scan"
-  }
+  },
+  "helper": "listed"
  },
  {
   "name": "helper-trace",
@@ -5188,12 +5218,50 @@
       "content": "plain"
      }
     },
-    "native": "defer helper-trace"
+    "native": "defer env-setting"
    }
   ],
   "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_LISTED}}",
    "AGENT_GUARD_GITLEAKS_HELPER_TRACE": "/nonexistent/helper-trace"
+  },
+  "helper": "listed"
+ },
+ {
+  "name": "gitleaks-bin-dir",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer env-setting"
+   }
+  ],
+  "env": {
+   "AGENT_GUARD_GITLEAKS_BIN_DIR": "/nonexistent/bin"
   }
  },
  {
@@ -5381,9 +5449,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-crlf-bytes",
@@ -5419,9 +5485,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-leading-newlines-bytes",
@@ -5457,9 +5521,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-tab-escape-bytes",
@@ -5495,9 +5557,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-unicode-bytes",
@@ -5533,9 +5593,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-no-path-bytes",
@@ -5570,9 +5628,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-path-key-bytes",
@@ -5608,9 +5664,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-empty-bytes",
@@ -5646,9 +5700,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-only-newlines-bytes",
@@ -5684,9 +5736,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-null-content-bytes",
@@ -5722,9 +5772,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-no-content-bytes",
@@ -5759,9 +5807,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-65536-bytes",
@@ -5797,9 +5843,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-65537-bytes",
@@ -5835,9 +5879,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-250000-bytes",
@@ -5873,9 +5915,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "write-lock-like-bytes",
@@ -5911,9 +5951,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "edit-clean-bytes",
@@ -5950,9 +5988,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "edit-empty-bytes",
@@ -5989,9 +6025,7 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  },
  {
   "name": "edit-lockfile-bytes",
@@ -6028,8 +6062,6 @@
     "native": "allow"
    }
   ],
-  "env": {
-   "AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"
-  }
+  "helper": "unlisted"
  }
 ]

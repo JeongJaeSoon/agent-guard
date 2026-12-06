@@ -7,6 +7,10 @@ exec 9<&-
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 CASE=$(mktemp -d)
 trap 'rm -rf "$CASE"' 0
+# A HOME of its own: a personal settings file another suite left under the
+# HOME tests/run.sh shares must not reach these runs.
+mkdir -p "$CASE/home"
+HOME=$(cd "$CASE/home" && pwd -P) && export HOME
 mkdir -p "$CASE/payload with spaces/bin" "$CASE/payload with spaces/scripts" "$CASE/links" "$CASE/tools"
 cp "$ROOT/plugins/agent-guard/bin/agent-guard" "$CASE/payload with spaces/bin/agent-guard"
 cp -R "$ROOT/plugins/agent-guard/bin/lib" "$CASE/payload with spaces/bin/lib"
@@ -227,10 +231,14 @@ if [ "$want" = dash ] || sh -c 'case ${BASH:-} in */sh) exit 1 ;; esac'; then
   } >"$CASE/tools/report-gitleaks"
   chmod 755 "$CASE/tools/report-gitleaks"
   mkdir -p "$CASE/home" "$CASE/state"
+  # The hook takes the scanner only from the personal settings file, which the
+  # shim writes under this HOME.
+  real_case=$(cd "$CASE" && pwd -P)
   for pad in 40000 80000; do
     printf '%s' '{"tool_name":"Read","tool_input":{"file_path":"opaque.txt"},"tool_response":"opaque material with no heuristic token shape"}' \
-      | HOME="$CASE/home" XDG_STATE_HOME="$CASE/state" AGENT_GUARD_GITLEAKS_BIN="$CASE/tools/report-gitleaks" \
-        AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_TEST_REPORT_BYTES=$pad sh "$ROOT/plugins/agent-guard/bin/agent-guard" hook-post-tool 9<&- >"$CASE/out" 2>/dev/null
+      | HOME="$real_case/home" XDG_STATE_HOME="$CASE/state" AGENT_GUARD_GITLEAKS_BIN="$CASE/tools/report-gitleaks" \
+        AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_TEST_REPORT_BYTES=$pad AG_TEST_HOME_ROOT="$real_case" \
+        "$ROOT/tests/helpers/agent-guard-personal" --run sh "$ROOT/plugins/agent-guard/bin/agent-guard" hook-post-tool 9<&- >"$CASE/out" 2>/dev/null
     if [ "$pad" -lt 65536 ]; then
       if grep -q 'REDACTED' "$CASE/out"; then exit 1; fi
     else

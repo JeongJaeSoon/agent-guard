@@ -12,6 +12,10 @@ export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 export AGENT_GUARD_GITLEAKS_CONFIG="$ROOT/plugins/agent-guard/config/gitleaks.toml"
 export AGENT_GUARD_PROMPT_GUARD_MODE=block AGENT_GUARD_PII_HOOK_MODE=off
 unset AI_AGENT
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 REAL_AWK=$(command -v awk)
 export REAL_AWK
 INJECT_LOG="$CASE/injected"
@@ -37,7 +41,7 @@ fi
 exec "$REAL_AWK" "$@"
 SHIM
 chmod +x "$CASE/bin/awk"
-sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE/functions" \
+sh "$ROOT/tests/helpers/extract-functions.sh" "$AG_TEST_CLI" "$CASE/functions" \
   frame_plaintext_leaf secretish_env_values prompt_has_secretish_assignment \
   private_input rundir_temp_file private_writes_begin private_writes_end
 cat "$CASE/functions/frame_plaintext_leaf.sh" "$CASE/functions/secretish_env_values.sh" \

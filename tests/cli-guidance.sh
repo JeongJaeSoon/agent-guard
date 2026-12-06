@@ -110,10 +110,13 @@ fi
 
 # The degraded notice is also stderr text and, in closed mode, a deny reason
 # built through jq: the pasted word must be the path, not an escaped string.
+# The shim writes the open policy to the personal settings file, the only place
+# the hook takes it from.
 pre_tool() {  # $1 = infrastructure failure mode
   printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls"}}' \
     | ag env AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE="$1" \
-        AGENT_GUARD_WARNING_DIR="$CASE_ROOT/warn-$1" "$AG" hook-pre-tool \
+        AGENT_GUARD_WARNING_DIR="$CASE_ROOT/warn-$1" AG_TEST_CLI="$AG" AG_TEST_HOME_ROOT="$CASE_ROOT" \
+        "$ROOT/tests/helpers/agent-guard-personal" hook-pre-tool \
       >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
 }
 pre_tool open

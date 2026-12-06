@@ -21,6 +21,10 @@ export AGENT_GUARD_HOOK_HOST=claude
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 unset AGENT_GUARD_PII_HOOK_MODE AGENT_GUARD_PII_SKIP AGENT_GUARD_PII_PROVIDER
 unset AGENT_GUARD_PII_REDACT_URL AGENT_GUARD_OUTPUT_REDACT AI_AGENT
+# Agent-facing commands take the PII settings and the scanner only from the
+# personal settings file, which the shim writes under this HOME for each call.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 passed=0
 failed=0
 

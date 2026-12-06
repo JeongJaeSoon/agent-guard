@@ -21,6 +21,14 @@ unset AI_AGENT AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_LOG_MODE AGENT_GUARD_S
   AGENT_GUARD_SESSION_ID XDG_CONFIG_HOME XDG_STATE_HOME AGENT_GUARD_GITLEAKS_HELPER
 export HOME="$CASE/home"
 export AGENT_GUARD_GITLEAKS_BIN="$MOCK_GITLEAKS"
+# A call the shim leaves to the environment alone (a relative HOME, or one in a
+# Git work tree) finds the scanner on PATH instead.
+mkdir -p "$CASE/scanner-bin" && ln -s "$MOCK_GITLEAKS" "$CASE/scanner-bin/gitleaks" || exit 1
+PATH="$CASE/scanner-bin:$PATH"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 pass=0; fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$1"; }
 bad() {
@@ -52,7 +60,7 @@ hook() {
   (
     cd "${RUN_DIR:-$W}" || exit 99
     printf '%s' "$hook_json" | env AGENT_GUARD_HOOK_HOST="$hook_host" \
-      AGENT_GUARD_WARNING_DIR="$CASE/warn-$n" "$@" "${BIN:-$GUARD}" hook-pre-tool
+      AGENT_GUARD_WARNING_DIR="$CASE/warn-$n" "$@" AG_TEST_CLI="${BIN:-$AG_TEST_CLI}" "$GUARD" hook-pre-tool
   ) >"$CASE/out" 2>"$CASE/err"
   status=$?
 }
@@ -365,8 +373,9 @@ check 'personal: a policy directory that cannot be listed stops the call' \
 chmod 700 "$PERSONAL"
 chmod 000 "$HOME/.config/agent-guard"
 hook claude "$BASH_LS"
+# The personal settings file sits there too, and is refused first.
 check 'personal: a directory above the policy directory that cannot be searched stops the call' \
-  '[ "$status" -eq 2 ] && err_has "the personal policy directory cannot be read"'
+  '[ "$status" -eq 2 ] && { err_has "the personal policy directory cannot be read" || err_has "personal settings"; }'
 chmod 700 "$HOME/.config/agent-guard"
 RUN_DIR=$HOME hook claude "$(jq -nc --arg d "$HOME" '{tool_name:"mcp__example__publish",tool_input:{doc:"x"},cwd:$d,session_id:"policy-packs"}')" "$AI"
 check 'personal: a session working in HOME (not a work tree) still uses the pack' \
@@ -404,7 +413,9 @@ status=$?
 check 'empty hook input with a pack installed stops the call' '[ "$status" -eq 2 ] && err_has "the hook input is empty"'
 NO_JQ_BIN="$CASE/no-jq-bin"
 mkdir -p "$NO_JQ_BIN"
-for tool in sh awk dirname pwd; do ln -s "$(command -v "$tool")" "$NO_JQ_BIN/$tool"; done
+# id, ls, stat and uname let the hook check the personal settings file the
+# suite uses.
+for tool in sh awk dirname pwd id ls stat uname; do ln -s "$(command -v "$tool")" "$NO_JQ_BIN/$tool"; done
 hook claude "$BASH_LS" PATH="$NO_JQ_BIN" AGENT_GUARD_INFRA_FAILURE_MODE=open
 check 'no jq, open mode: a pack installed stops the call instead of passing it unchecked' \
   '[ "$status" -eq 2 ] && err_has "policy packs could not be used: the checks the hook needs could not start"'
@@ -457,7 +468,7 @@ copy_plugin() {
       -e 's|^AG_POLICY_ORG_DIR=.*|AG_POLICY_ORG_DIR=/nonexistent/agent-guard-policies|' \
       -e "s|^AG_POLICY_ORG_OWNER=.*|AG_POLICY_ORG_OWNER=$2|" \
       -e 's|^AG_POLICY_TIMEOUT_SECONDS=.*|AG_POLICY_TIMEOUT_SECONDS=1|' \
-      "$GUARD" >"$CASE/plugin-$1/bin/agent-guard"
+      "$AG_TEST_CLI" >"$CASE/plugin-$1/bin/agent-guard"
   chmod 755 "$CASE/plugin-$1/bin/agent-guard"
   [ "$(grep -Fxc -e "AG_POLICY_ORG_DIR_DARWIN='$ORG'" -e "AG_POLICY_ORG_OWNER=$2" -e "AG_POLICY_TIMEOUT_SECONDS=1" "$CASE/plugin-$1/bin/agent-guard")" = 3 ]
 }
@@ -470,6 +481,15 @@ org_pack org.json '{"id":"org-base","version":1,
            {"id":"org-deny-sub","events":["PreToolUse"],"when":{"all":[{"fact":"tool.kind","eq":"publish"},{"fact":"agent.is_subagent","eq":true}]},"effect":"deny"}]}'
 BIN=$BIN hook claude "$PUBLISH" "$AI"
 check 'organization: a warn rule applies' '[ "$status" -eq 0 ] && out_has "policy pack org-base rule org-warn (organization layer) warns: org notice"'
+# A directory above it that cannot be searched hides the organization
+# directory: the call stops instead of running without that layer. A personal
+# one shares its directories above with the personal settings file, which is
+# refused first (above).
+chmod 000 "$CASE/org"
+BIN=$BIN hook claude "$PUBLISH" "$AI"
+chmod 755 "$CASE/org"
+check 'organization: a directory above the policy directory that cannot be searched stops the call' \
+  '[ "$status" -eq 2 ] && err_has "the organization policy directory cannot be read"'
 pack mine.json '{"id":"mine","version":1,"rules":[{"id":"mine-deny","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"deny","message":"not from me"}]}'
 BIN=$BIN hook claude "$PUBLISH" "$AI"
 check 'stricter composes: a personal deny wins over an organization warning' \
@@ -594,29 +614,37 @@ check 'organization: a directory the user owns is refused when root must own it'
 LAUNCHER="$ROOT/plugins/agent-guard/hooks/launch.sh"
 LP="$CASE/plugin-launch"
 cp -R "$ROOT/plugins/agent-guard" "$LP"
-[ -z "${AGENT_GUARD_TEST_BIN:-}" ] || cp "$GUARD" "$LP/bin/agent-guard"
+[ -z "${AGENT_GUARD_TEST_BIN:-}" ] || cp "$AG_TEST_CLI" "$LP/bin/agent-guard"
 mkdir -p "$LP/libexec"
 printf '%s\n' '#!/bin/sh' 'cat >/dev/null' 'echo called >>"$CORE_LOG"' 'exit 0' >"$LP/libexec/agent-guard-hook"
 chmod 755 "$LP/libexec/agent-guard-hook"
 if (cd "$LP/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } >agent-guard-hook.sha256) 2>/dev/null; then
   printf 'plain\n' >"$W/notes.txt"
   READ_NOTES=$(call Read "{\"file_path\":\"$W/notes.txt\"}")
-  # launch SCRIPT: one Claude PreToolUse Read through launcher SCRIPT.
+  # launch SCRIPT [KEEP]: one Claude PreToolUse Read through launcher SCRIPT.
+  # With KEEP the suite's scanner setting stays, so the shim writes the
+  # personal settings file; without it there is none.
   launch() {
     rm -f "$CASE/core.log"
-    (cd "$W" && printf '%s' "$READ_NOTES" | env CORE_LOG="$CASE/core.log" AGENT_GUARD_NATIVE_HOOKS=on \
-      AGENT_GUARD_WARNING_DIR="$CASE/warn-launch" sh "$1" claude hook-pre-tool "$LP") >"$CASE/out" 2>"$CASE/err"
+    lb=
+    [ -n "${2:-}" ] || lb=AGENT_GUARD_GITLEAKS_BIN=
+    (cd "$W" && printf '%s' "$READ_NOTES" | env CORE_LOG="$CASE/core.log" AGENT_GUARD_NATIVE_HOOKS=on $lb \
+      AGENT_GUARD_WARNING_DIR="$CASE/warn-launch" "$GUARD" --run sh "$1" claude hook-pre-tool "$LP") >"$CASE/out" 2>"$CASE/err"
     status=$?
   }
   clear_packs
   launch "$LAUNCHER"
-  check 'launcher, no pack: the native core answers the call' '[ "$status" -eq 0 ] && [ -s "$CASE/core.log" ]'
+  check 'launcher, no pack: the native core answers the call' \
+    '[ "$status" -eq 0 ] && [ -s "$CASE/core.log" ] && [ ! -e "$HOME/.config/agent-guard/settings" ]'
+  launch "$LAUNCHER" keep
+  check 'launcher, a personal settings file: the binary answers, not the native core' \
+    '[ "$status" -eq 0 ] && [ ! -e "$CASE/core.log" ] && [ -f "$HOME/.config/agent-guard/settings" ]'
   pack noread.json '{"id":"noread","version":1,"rules":[{"id":"no-read","events":["PreToolUse"],"when":{"tool_name":"^Read$"},"effect":"deny"}]}'
-  launch "$LAUNCHER"
+  launch "$LAUNCHER" keep
   check 'launcher, a pack installed: the binary answers and the pack deny applies' \
     '[ "$status" -eq 2 ] && [ ! -e "$CASE/core.log" ] && err_has "policy pack noread rule no-read (personal layer)"'
-  sed 's/policy_packs_present || native_run/native_run/' "$LAUNCHER" >"$CASE/launch-nocheck.sh"
-  launch "$CASE/launch-nocheck.sh"
+  sed 's/policy_packs_present || settings_file_present || native_run/native_run/' "$LAUNCHER" >"$CASE/launch-nocheck.sh"
+  launch "$CASE/launch-nocheck.sh" keep
   check 'control: a launcher without the pack check lets the core answer past the pack' \
     '! cmp -s "$LAUNCHER" "$CASE/launch-nocheck.sh" && [ "$status" -eq 0 ] && [ -s "$CASE/core.log" ]'
   clear_packs
@@ -631,7 +659,7 @@ mkdir -p "$LG/hooks"
 cp "$LAUNCHER" "$LG/hooks/launch.sh"
 gone() {
   (cd "$W" && printf '%s' "$READ_NOTES" | env AGENT_GUARD_INFRA_FAILURE_MODE=open \
-    AGENT_GUARD_WARNING_DIR="$CASE/warn-gone-$1" sh "$LG/hooks/launch.sh" "${2:-claude}" hook-pre-tool "$LG") >"$CASE/out" 2>"$CASE/err"
+    AGENT_GUARD_WARNING_DIR="$CASE/warn-gone-$1" "$GUARD" --run sh "$LG/hooks/launch.sh" "${2:-claude}" hook-pre-tool "$LG") >"$CASE/out" 2>"$CASE/err"
   status=$?
 }
 gone 1
@@ -639,11 +667,11 @@ check 'launcher, no binary, open policy, a pack installed: the call stops' \
   '[ "$status" -eq 2 ] && err_has "blocking because a policy pack is installed"'
 LU="$CASE/plugin-nolib"
 cp -R "$ROOT/plugins/agent-guard" "$LU"
-[ -z "${AGENT_GUARD_TEST_BIN:-}" ] || cp "$GUARD" "$LU/bin/agent-guard"
+[ -z "${AGENT_GUARD_TEST_BIN:-}" ] || cp "$AG_TEST_CLI" "$LU/bin/agent-guard"
 rm -rf "$LU/bin/lib"
 nolib() {
   (cd "$W" && printf '%s' "$READ_NOTES" | env AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=open \
-    AGENT_GUARD_WARNING_DIR="$CASE/warn-nolib-$1" "$LU/bin/agent-guard" hook-pre-tool) >"$CASE/out" 2>"$CASE/err"
+    AGENT_GUARD_WARNING_DIR="$CASE/warn-nolib-$1" "$GUARD" --run "$LU/bin/agent-guard" hook-pre-tool) >"$CASE/out" 2>"$CASE/err"
   status=$?
 }
 nolib 1
@@ -662,7 +690,7 @@ sed 's/^if \[ "\$mode" = open \] && \[ "\$sub" = hook-pre-tool \] && policy_pack
 # broken N HOST [LAUNCHER]: a binary that looks installed but cannot start.
 broken() {
   (cd "$W" && printf '%s' "$READ_NOTES" | env AGENT_GUARD_INFRA_FAILURE_MODE=open \
-    AGENT_GUARD_WARNING_DIR="$CASE/warn-broken-$1-$2" sh "$LB/hooks/${3:-launch.sh}" "$2" hook-pre-tool "$LB") >"$CASE/out" 2>"$CASE/err"
+    AGENT_GUARD_WARNING_DIR="$CASE/warn-broken-$1-$2" "$GUARD" --run sh "$LB/hooks/${3:-launch.sh}" "$2" hook-pre-tool "$LB") >"$CASE/out" 2>"$CASE/err"
   status=$?
 }
 for h in claude codex; do
@@ -694,12 +722,12 @@ check 'control: codex launcher, a binary that cannot start, open policy, no pack
 # --- The launcher's pack check is the binary's, line for line ----------------------
 fn_of() { awk '/^policy_packs_present\(\) \{$/ { p = 1 } p { print } p && /^\}$/ { exit }' "$1"; }
 dirs_of() { grep -E '^AG_POLICY_ORG_DIR(_DARWIN)?=' "$1"; }
-fn_of "$GUARD" >"$CASE/fn-bin"
+fn_of "$AG_TEST_CLI" >"$CASE/fn-bin"
 fn_of "$LAUNCHER" >"$CASE/fn-launch"
 check 'the launcher and the binary define the same pack check' \
   '[ -s "$CASE/fn-bin" ] && cmp -s "$CASE/fn-bin" "$CASE/fn-launch"'
 check 'the launcher and the binary name the same organization directories' \
-  '[ "$(dirs_of "$GUARD" | wc -l | tr -d " ")" = 2 ] && [ "$(dirs_of "$GUARD")" = "$(dirs_of "$LAUNCHER")" ]'
+  '[ "$(dirs_of "$AG_TEST_CLI" | wc -l | tr -d " ")" = 2 ] && [ "$(dirs_of "$AG_TEST_CLI")" = "$(dirs_of "$LAUNCHER")" ]'
 # Control: the check without its look at the directory above.
 sed 's/\[ -x "\$ag_pp_up" \] || return 0/:/' "$CASE/fn-bin" >"$CASE/fn-flat"
 E="$CASE/eq"

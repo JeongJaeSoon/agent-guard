@@ -12,6 +12,12 @@ CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-runtime-global.XXXXXX") || exit 1
 trap 'rm -rf "$CASE"' 0 HUP INT TERM
 export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export HOME="$CASE/home"
+mkdir -p "$HOME"
+export AG_TEST_CLI="$BIN" AG_TEST_HOME_ROOT="$CASE"
+BIN="$ROOT/tests/helpers/agent-guard-personal"
 canary=agcanary$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
 
 # W holds no runtime-global-named file; X holds one of each name; Y has them

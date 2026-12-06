@@ -27,6 +27,10 @@ printf '#!/bin/sh\n[ "${1:-}" != stdin ] || echo scan >>"%s"\nexec "%s" "$@"\n' 
   "$CASE/scans" "$MOCK_GITLEAKS" >"$CASE/bin/gitleaks"
 chmod 755 "$CASE/bin/gitleaks"
 export AGENT_GUARD_GITLEAKS_BIN="$CASE/bin/gitleaks"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 
 API=$(hex); TOKEN=$(hex); ORG=ORGTOK-$(hex)
 HIDDEN="$API $TOKEN $ORG"
@@ -101,6 +105,30 @@ clean() {
     grep -Fq -- "$r" "$CASE/messages" && return 1
   done <"$CASE/rule-texts"
   return 0
+}
+
+# no_view NAME EXPECTED_STDERR FILE [VAR=VALUE...]: as expect, for an allow
+# file in a place the hook cannot trust. Mask mode comes only from the personal
+# settings file, which sits in the same place and is refused with it, so the
+# call blocks without a view; EXPECTED_STDERR is not compared.
+no_view() {
+  nv_name=$1 nv_file=$3
+  shift 3
+  for host in claude codex; do
+    for form in read cat; do
+      case $form in
+        read) hook "$host" "$(read_json "$nv_file")" "$@" ;;
+        cat) hook "$host" "$(bash_json "$nv_file")" "$@" ;;
+      esac
+      if [ "$status" -eq 2 ] && [ ! -s "$CASE/out" ] && [ "$scans" -eq 0 ] \
+         && ! grep -qF "$HEADER" "$CASE/err" && clean; then
+        ok "$host $form: $nv_name"
+      else
+        bad "$host $form: $nv_name (status $status, scans $scans)"
+        show
+      fi
+    done
+  done
 }
 
 # expect NAME EXPECTED_STDERR FILE [VAR=VALUE...]: Read and cat of FILE on
@@ -195,20 +223,20 @@ chmod 700 "$R/home" "$R/home/.config" "$R/home/.config/agent-guard"
 printf '%s\n' '^LOG_LEVEL$' >"$R/home/.config/agent-guard/mask-allow-keys.txt"
 chmod 600 "$R/home/.config/agent-guard/mask-allow-keys.txt"
 WORK="$R/sub"
-expect "HOME inside the work tree above the workdir" \
+no_view "HOME inside the work tree above the workdir" \
   "$(warned "$R/sub/$DOT" "$INSIDE" "$ENV_MASKED")" "$R/sub/$DOT" HOME="$R/home"
 unset WORK
 NO_CWD=1; RUN_DIR="$R/sub"
-expect "HOME inside the work tree of the current directory" \
+no_view "HOME inside the work tree of the current directory" \
   "$(warned "$R/sub/$DOT" "$INSIDE" "$ENV_MASKED")" "$R/sub/$DOT" HOME="$R/home"
 unset NO_CWD RUN_DIR
 # The agent picks the directory a tool runs in, so a HOME moved into a work
 # tree is refused from anywhere else too, for a file inside or outside it.
 mkdir -p "$CASE/elsewhere"
 WORK="$CASE/elsewhere"
-expect "HOME inside a work tree, run from outside it" \
+no_view "HOME inside a work tree, run from outside it" \
   "$(warned "$R/sub/$DOT" "$INSIDE" "$ENV_MASKED")" "$R/sub/$DOT" HOME="$R/home"
-expect "HOME inside a work tree, reading a file outside it" \
+no_view "HOME inside a work tree, reading a file outside it" \
   "$(warned "$W/$DOT" "$INSIDE" "$ENV_MASKED")" "$W/$DOT" HOME="$R/home"
 unset WORK
 mkdir -p "$W/home/.config/agent-guard"
@@ -234,7 +262,7 @@ chmod 700 "$R/cfg"
 cp "$R/allow.txt" "$R/cfg/mask-allow-keys.txt"
 ln -s "$R/cfg" "$ALLOW_DIR"
 WORK="$R/sub"
-expect "a symlinked config directory in the work tree" \
+no_view "a symlinked config directory in the work tree" \
   "$(warned "$R/sub/$DOT" "$INSIDE" "$ENV_MASKED")" "$R/sub/$DOT"
 unset WORK
 rm -f "$ALLOW_DIR"
@@ -259,10 +287,10 @@ for mode in 620 602; do
 done
 chmod 600 "$ALLOW"
 chmod 770 "$ALLOW_DIR"
-expect "an allow file directory with mode 770" "$(warned "$W/$DOT" "$WRITABLE" "$ENV_MASKED")" "$W/$DOT"
+no_view "an allow file directory with mode 770" "$(warned "$W/$DOT" "$WRITABLE" "$ENV_MASKED")" "$W/$DOT"
 chmod 700 "$ALLOW_DIR"
 chmod 770 "$HOME/.config"
-expect "a directory above the allow file with mode 770" "$(warned "$W/$DOT" \
+no_view "a directory above the allow file with mode 770" "$(warned "$W/$DOT" \
   'a directory above mask-allow-keys.txt is writable by group or others' "$ENV_MASKED")" "$W/$DOT"
 chmod 1777 "$HOME/.config"
 expect "a sticky directory above the allow file that others can write" \
@@ -272,11 +300,12 @@ chmod 700 "$HOME/.config"
 # An access control list can let others write whatever the mode says.
 ACL='an access control list on mask-allow-keys.txt or a directory above it lets others write'
 if [ "$(uname -s)" = Darwin ]; then
-  for node in "$ALLOW" "$HOME/.config"; do
-    chmod +a "everyone allow write" "$node"
-    expect "an access control list on ${node#"$HOME"/}" "$(warned "$W/$DOT" "$ACL" "$ENV_MASKED")" "$W/$DOT"
-    chmod -N "$node"
-  done
+  chmod +a "everyone allow write" "$ALLOW"
+  expect "an access control list on ${ALLOW#"$HOME"/}" "$(warned "$W/$DOT" "$ACL" "$ENV_MASKED")" "$W/$DOT"
+  chmod -N "$ALLOW"
+  chmod +a "everyone allow write" "$HOME/.config"
+  no_view "an access control list on .config" "" "$W/$DOT"
+  chmod -N "$HOME/.config"
   chmod +a "everyone deny delete" "$HOME/.config"
   expect "a deny-only access control list, as on a macOS home" "$(view "$W/$DOT" "$ENV_SHOWN")" "$W/$DOT"
   chmod -N "$HOME/.config"
@@ -288,16 +317,20 @@ else
   ok "# skip access control lists: no chmod +a or working setfacl"
 fi
 
-# Another owner cannot be made without root, so stat answers for one.
-mkdir -p "$CASE/stat-other" "$CASE/stat-fail"
-printf '#!/bin/sh\necho 4242:600\n' >"$CASE/stat-other/stat"
-printf '#!/bin/sh\nexit 1\n' >"$CASE/stat-fail/stat"
-chmod 755 "$CASE/stat-other/stat" "$CASE/stat-fail/stat"
-expect "an allow file owned by another user" "$(warned "$W/$DOT" \
+# Another owner cannot be made without root, so ls answers for one.
+mkdir -p "$CASE/ls-other" "$CASE/ls-fail"
+cat >"$CASE/ls-other/ls" <<'EOF'
+#!/bin/sh
+for last do :; done
+printf -- '-rw-------  1 4242  0  0 Dec  6 13:54 %s\n' "$last"
+EOF
+printf '#!/bin/sh\nexit 1\n' >"$CASE/ls-fail/ls"
+chmod 755 "$CASE/ls-other/ls" "$CASE/ls-fail/ls"
+no_view "an allow file owned by another user" "$(warned "$W/$DOT" \
   'mask-allow-keys.txt or its directory is not owned by the current user' "$ENV_MASKED")" "$W/$DOT" \
-  PATH="$CASE/stat-other:$PATH"
-expect "an allow file whose owner cannot be read" "$(warned "$W/$DOT" \
-  'mask-allow-keys.txt could not be checked' "$ENV_MASKED")" "$W/$DOT" PATH="$CASE/stat-fail:$PATH"
+  PATH="$CASE/ls-other:$PATH"
+no_view "an allow file whose owner cannot be read" "$(warned "$W/$DOT" \
+  'mask-allow-keys.txt could not be checked' "$ENV_MASKED")" "$W/$DOT" PATH="$CASE/ls-fail:$PATH"
 
 chmod 000 "$ALLOW"
 if [ -r "$ALLOW" ]; then
