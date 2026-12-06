@@ -481,6 +481,15 @@ org_pack org.json '{"id":"org-base","version":1,
            {"id":"org-deny-sub","events":["PreToolUse"],"when":{"all":[{"fact":"tool.kind","eq":"publish"},{"fact":"agent.is_subagent","eq":true}]},"effect":"deny"}]}'
 BIN=$BIN hook claude "$PUBLISH" "$AI"
 check 'organization: a warn rule applies' '[ "$status" -eq 0 ] && out_has "policy pack org-base rule org-warn (organization layer) warns: org notice"'
+# A directory above it that cannot be searched hides the organization
+# directory: the call stops instead of running without that layer. A personal
+# one shares its directories above with the personal settings file, which is
+# refused first (above).
+chmod 000 "$CASE/org"
+BIN=$BIN hook claude "$PUBLISH" "$AI"
+chmod 755 "$CASE/org"
+check 'organization: a directory above the policy directory that cannot be searched stops the call' \
+  '[ "$status" -eq 2 ] && err_has "the organization policy directory cannot be read"'
 pack mine.json '{"id":"mine","version":1,"rules":[{"id":"mine-deny","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"deny","message":"not from me"}]}'
 BIN=$BIN hook claude "$PUBLISH" "$AI"
 check 'stricter composes: a personal deny wins over an organization warning' \
