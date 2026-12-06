@@ -44,8 +44,8 @@
 # before running any of it: a truncated or half-replaced launcher fails as a
 # syntax error instead of running a prefix of the policy.
 {
-# AGENT_GUARD_HOOK_TIMING=on appends one tab-separated record to
-# hook-timing.log in the agent-guard state directory for each call of a hook
+# AGENT_GUARD_HOOK_TIMING=on appends one tab-separated record to a
+# hook-timing day file in the agent-guard state directory for each call of a hook
 # that blocks when its check cannot run (this shell stays to see it end); a
 # hook handed over with exec is not timed. The record is format 2: end time
 # in Unix seconds, host, hook subcommand, the path that ran (shell, native, or
@@ -247,7 +247,8 @@ timing_start() {
     if [ "$t_del" -eq 1 ]; then
       t_f=${1#*:}
     else
-      eval "t_f=\${$#}"
+      # The loop leaves t_f at the last, newest, word.
+      for t_f do :; done
       t_f=${t_f#*:}
     fi
     t_w='' t_s='' t_k='' t_x=''
