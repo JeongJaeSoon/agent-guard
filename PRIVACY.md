@@ -123,23 +123,31 @@ keep the caches without the log, set `AGENT_GUARD_SCAN_CACHE=on` explicitly
 as well; the caches above are then written, and no event record is.
 
 With `AGENT_GUARD_HOOK_TIMING=on` (off by default), the hook launcher also
-appends one tab-separated line to `hook-timing.log` in the same directory for
+appends one tab-separated line to a day file in the same directory for
 each call of a hook that blocks when its check cannot run, whatever
 `AGENT_GUARD_LOG_MODE` says: a format number, the end time, the host
 (`claude` or `codex`), the hook subcommand, which path ran,
 the exit status, the wall time in milliseconds, and the tool name (such as
 `Read`, or the name of an MCP tool) of a call offered to the native core
 below, `-` for every other call. It holds no command text,
-tool input, prompt, file path, or session identifier. At 1 MiB the file is
-renamed to `hook-timing.log.1`, replacing the previous one, so the two stay
-near 2 MiB. It is written with mode 0600 only under the directory checks above
+tool input, prompt, file path, or session identifier. Each UTC day has its
+own file, `hook-timing-YYYY-MM-DD.log`, whose first line is `W`, the time the
+file started, and the time since which no record has been removed. A day
+takes at most 16 MiB and then ends with one `X` line and the time, dropping
+the day's later records. When a day's file starts, day files older than the
+13 days before it are removed, then the oldest of the rest while they hold
+over 48 MiB, so 14 days stay within 64 MiB; a report can compare the `W`
+line's second time with the period it covers to tell whether records were
+removed. Files are written with mode 0600 only under the directory checks above
 (an ACL on the directory or file counts as not private), and an existing file
 is used only when it is a regular file with mode 0600, one link, and the
 current user as owner. A background writer appends the record after the hook
 has ended. Writers take turns through a `hook-timing.lock` directory: one that
 cannot take it within about three seconds drops its record, and a lock older
-than a minute is removed, as is a second lock used to remove it safely. Nothing removes these files; delete them when the
-measurement is done.
+than a minute is removed, as is a second lock used to remove it safely. The
+`hook-timing.log` and `hook-timing.log.1` files that earlier versions wrote
+are left as they are; delete them, and the day files, when the measurement
+is done.
 
 With `AGENT_GUARD_NATIVE_HOOKS=on` (off by default, experimental), the hook
 launcher saves the hook input of a Claude `PreToolUse` call, which can hold
