@@ -1137,8 +1137,8 @@ for shell in $shells; do
   fi
 done
 
-# 19. AGENT_GUARD_NATIVE_HOOKS=on offers a Claude PreToolUse call, or a prompt
-# from either host, to the native core in libexec when its .sha256 matches; the core's 0 or 2 is the answer,
+# 19. AGENT_GUARD_NATIVE_HOOKS=on offers a Claude PreToolUse or PostToolUse
+# call, or a prompt from either host, to the native core in libexec when its .sha256 matches; the core's 0 or 2 is the answer,
 # and anything else (3, a crash, a hang) runs the binary on an unread copy of
 # the same input. Off, nothing changes and no extra command runs.
 # shellcheck disable=SC2016 # expanded by the fake binary, not here
@@ -1324,6 +1324,24 @@ for shell in $shells; do
     bad "$shell: the native core is offered a prompt from either host, but not beside a settings file: $prompt_ok"
   fi
 
+  # A Claude PostToolUse call too, but not Codex's or a failed tool's.
+  post_ok=yes
+  native allow on claude hook-post-tool
+  [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-post-tool|$payload" ] \
+    && no_leftover || post_ok="no (claude)"
+  native allow on claude hook-post-tool AGENT_GUARD_INFRA_FAILURE_MODE=closed
+  [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] \
+    && [ -f "$HOME/.config/agent-guard/settings" ] || post_ok="no (claude settings)"
+  for k in codex:hook-post-tool claude:hook-post-tool-failure; do
+    native allow on "${k%%:*}" "${k#*:}"
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] || post_ok="no ($k)"
+  done
+  if [ "$post_ok" = yes ]; then
+    ok "$shell: the native core is offered a Claude PostToolUse call alone, but not beside a settings file"
+  else
+    bad "$shell: the native core is offered a Claude PostToolUse call alone, but not beside a settings file: $post_ok"
+  fi
+
   # The core is not offered the call: another host or hook, the open policy,
   # or a core that does not match its checksum.
   skip_ok=yes
@@ -1341,9 +1359,9 @@ EOF
   [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] || skip_ok="no (checksum)"
   cp "$CASE/native-pin" "$NX/agent-guard-hook.sha256"
   if [ "$skip_ok" = yes ]; then
-    ok "$shell: the native core is offered only a matching Claude PreToolUse call or prompt that blocks"
+    ok "$shell: the native core is offered only a matching Claude tool call or prompt that blocks"
   else
-    bad "$shell: the native core is offered only a matching Claude PreToolUse call or prompt that blocks: $skip_ok"
+    bad "$shell: the native core is offered only a matching Claude tool call or prompt that blocks: $skip_ok"
   fi
 
   # A core that cannot start here (another architecture's file) is a failed

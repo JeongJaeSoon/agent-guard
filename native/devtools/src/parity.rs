@@ -16,6 +16,7 @@ const UNSTABLE: &[&str] = &[
     "the warning directory: the user number in its name, and a line of digits only in a marker (the time it was written)",
     "the scanner's hard link in the private gitleaks directory (home/.agent-guard/bin/gitleaks), checked instead to stay the scanner both sides share",
     "each side's own plugin root in output and in the helper stand-ins' record of calls, its logical and physical spellings each read as a placeholder; on a step where the candidate's native core started the helper client and then left the call to the CLI, that record holds the baseline's calls twice",
+    "in the helper stand-ins' record of calls, the one argument after --report-path when it names a file under the sandbox's TMPDIR (a mktemp name for the CLI, the run directory's report for the native core), read as a placeholder",
 ];
 
 struct Side {
@@ -542,6 +543,41 @@ fn own_root(bytes: &[u8], root: &str, physical: &str) -> Vec<u8> {
     replace(&bytes, &double(root.as_bytes()), b"<cli-root>")
 }
 
+/// What an answered call counts under (--native-allow): its tool before the
+/// tool runs, PostToolUse:<tool> after it, and its event when it names no tool
+/// (a prompt).
+fn allow_key(input: &Value) -> String {
+    match (
+        input["hook_event_name"].as_str(),
+        input["tool_name"].as_str(),
+    ) {
+        (Some("PostToolUse"), Some(tool)) => format!("PostToolUse:{tool}"),
+        (_, Some(tool)) => tool.to_owned(),
+        (Some(event), None) => event.to_owned(),
+        (None, None) => "other".to_owned(),
+    }
+}
+
+/// The argument after --report-path in a record of calls, when it names a file
+/// under the sandbox's TMPDIR, as a placeholder: the CLI's report is a mktemp
+/// name, the native core's a file of its own run directory. Any other
+/// argument, and a report anywhere else, is compared as it is. Applied after
+/// own_root, so the text holds no single < to read as the placeholder.
+fn report_path_placeholder(calls: &[u8], tmpdir: &str) -> Vec<u8> {
+    let prefix = format!("  arg {}/", tmpdir.replace('<', "<<"));
+    let mut out = Vec::with_capacity(calls.len());
+    let mut after_flag = false;
+    for line in calls.split_inclusive(|b| *b == b'\n') {
+        if after_flag && line.starts_with(prefix.as_bytes()) && line.ends_with(b"\n") {
+            out.extend_from_slice(b"  arg <report-path>\n");
+        } else {
+            out.extend_from_slice(line);
+        }
+        after_flag = line == b"  arg --report-path\n";
+    }
+    out
+}
+
 fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -997,6 +1033,8 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 .map(|path| path.display().to_string())
                 .unwrap_or_default();
             let own = |bytes: &[u8]| own_root(bytes, &side.root, &physical);
+            // The sandbox's own TMPDIR, whatever a case sets.
+            let tmpdir = sandbox.base.join("t").display().to_string();
             let native = match &trace {
                 Some(trace) => std::fs::read_to_string(trace)
                     .unwrap_or_default()
@@ -1016,7 +1054,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 state,
                 state_helper_excused,
                 native,
-                calls: own(&calls),
+                calls: report_path_placeholder(&own(&calls), &tmpdir),
             });
         }
         Ok(outcomes)
@@ -1130,13 +1168,8 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 native_unexpected += usize::from(decided != [line]);
             }
             if decided.iter().any(|line| line == "allow") {
-                // A call with no tool (a prompt) counts under its event.
                 let input = &case["steps"][index]["input"];
-                let tool = input["tool_name"]
-                    .as_str()
-                    .or_else(|| input["hook_event_name"].as_str())
-                    .unwrap_or("other");
-                *allow_by_tool.entry(tool.to_owned()).or_insert(0) += 1;
+                *allow_by_tool.entry(allow_key(input)).or_insert(0) += 1;
                 allowed_unclean +=
                     usize::from(a.status != 0 || !a.stdout.is_empty() || !a.stderr.is_empty());
             }
@@ -1547,6 +1580,63 @@ mod tests {
         assert_eq!(own("/r<<copy/plugin/config"), b"<cli-root>/config");
         assert_ne!(own("/r<copy/plugin/config"), b"<cli-root>/config");
     }
+    #[test]
+    fn only_a_report_path_under_tmpdir_is_a_placeholder() {
+        let read = |text: &str| report_path_placeholder(text.as_bytes(), "/s/t");
+        let call = |path: &str, rest: &str| {
+            format!("call\n  arg stdin\n  arg --report-path\n  arg {path}\n  arg --no-banner\n{rest}  stdin x\n")
+        };
+        // Two report names under TMPDIR read alike.
+        let cli = read(&call("/s/t/agent-guard-run.1/tmp.Ab12", ""));
+        assert_eq!(
+            cli,
+            read(&call("/s/t/agent-guard-501-x/native-scan-report", ""))
+        );
+        assert_eq!(cli, call("<report-path>", "").into_bytes(),);
+        // A report elsewhere, a prefix that is not the directory, and any
+        // other argument or line still differ.
+        for (a, b) in [
+            (call("/s/t/r", ""), call("/tmp/r", "")),
+            (call("/s/t/r", ""), call("/s/tt/r", "")),
+            (call("/s/t/r", ""), call("/s/t/r", "  arg --config\n")),
+            (call("/s/t/r", ""), call("/s/t/r", "  env A=1\n")),
+        ] {
+            assert_ne!(read(&a), read(&b), "{a:?} {b:?}");
+        }
+        // Only the argument right after the flag.
+        let config = "call\n  arg --config\n  arg /s/t/a\n";
+        assert_eq!(read(config), config.as_bytes());
+        let env = "call\n  arg --report-path\n  env TMPDIR=/s/t/a\n";
+        assert_eq!(read(env), env.as_bytes());
+        let twice = "  arg --report-path\n  arg --report-path\n  arg /s/t/a\n";
+        assert_eq!(
+            read(twice),
+            b"  arg --report-path\n  arg --report-path\n  arg <report-path>\n"
+        );
+        // A < in the record was doubled by own_root and is no placeholder.
+        let doubled = "  arg --report-path\n  arg <<report-path>\n";
+        assert_eq!(read(doubled), doubled.as_bytes());
+    }
+
+    #[test]
+    fn answered_calls_count_by_tool_and_event() {
+        let key = |v: Value| allow_key(&v);
+        assert_eq!(
+            key(json!({"hook_event_name": "PreToolUse", "tool_name": "Read"})),
+            "Read"
+        );
+        assert_eq!(key(json!({"tool_name": "Write"})), "Write");
+        assert_eq!(
+            key(json!({"hook_event_name": "PostToolUse", "tool_name": "Read"})),
+            "PostToolUse:Read"
+        );
+        assert_eq!(
+            key(json!({"hook_event_name": "UserPromptSubmit"})),
+            "UserPromptSubmit"
+        );
+        assert_eq!(key(json!({})), "other");
+    }
+
     #[test]
     fn a_step_adds_calls_to_the_record() {
         let record = |text: &str| -> BTreeMap<String, Entry> {

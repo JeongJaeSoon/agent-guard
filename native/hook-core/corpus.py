@@ -29,7 +29,7 @@ warm = {"args": ["hook-pre-tool"], "input": ev({"file_path": "{{REPO}}/README.md
 def in_scope(case):
     st = case["steps"][0]
     inp = st.get("input")
-    if st["args"][0] == "hook-user-prompt":
+    if st["args"][0] in ("hook-user-prompt", "hook-post-tool"):
         return True
     return st["args"][0] == "hook-pre-tool" and isinstance(inp, dict) and inp.get("tool_name") in ("Read", "Write", "Edit")
 cases = []
@@ -275,6 +275,117 @@ for host in ("claude", "codex"):
     if host == "codex":
         c["host"] = "codex"
     cases.append(c)
+# PostToolUse (Claude) of a tool without the changed-file backstop: the core
+# answers an output that gitleaks and the assignment pass both find clean,
+# and defers anything the CLI could rewrite, before any scan where it can.
+def po(response, tool="Read", tool_input=None, drop=False, name_key="tool_name"):
+    p = {"hook_event_name": "PostToolUse", "session_id": "parity", "cwd": "{{REPO}}", name_key: tool,
+         "tool_input": {"file_path": "{{REPO}}/src/lib.js"} if tool_input is None else tool_input}
+    if not drop:
+        p["tool_response"] = response
+    return p
+def read_out(content):
+    return {"type": "text", "file": {"filePath": "{{REPO}}/src/lib.js", "content": content,
+            "numLines": content.count("\n"), "startLine": 1, "totalLines": content.count("\n")}}
+# The prompt cases' assignment values, and token shapes built in pieces so no
+# file here holds one whole.
+prompt_text = {name: step["prompt"] for name, step, *_ in prompt_cases if isinstance(step.get("prompt"), str)}
+bearer = "Authorization: " + "Bear" + "er " + "q" * 16
+jwt = "e" + "yJ" + "a" * 12 + ".e" + "yJ" + "b" * 12 + "." + "c" * 12
+post_cases = [
+    ("post-read-text", po(read_out("line one\nline two\n")), "allow", {}),
+    ("post-read-unicode", po(read_out(korean + " " + japanese + " " + chr(0x1F600) + "\n")), "allow", {}),
+    ("post-read-code", po(read_out("```js\nexport const x = 1; // \"quoted\" \\ tab\there\n```\n")), "allow", {}),
+    ("post-read-crlf", po(read_out("one\r\ntwo\r\n")), "allow", {}),
+    ("post-read-65537", po(read_out("{{TEXT_65537}}")), "allow", {}),
+    ("post-read-250000", po(read_out("{{TEXT_250000}}")), "allow", {}),
+    ("post-grep", po({"mode": "files_with_matches", "filenames": ["{{REPO}}/src/lib.js"], "numFiles": 1},
+                     "Grep", {"pattern": "f1", "path": "{{REPO}}"}), "allow", {}),
+    ("post-glob", po({"filenames": ["{{REPO}}/src/app.js", "{{REPO}}/src/lib.js"], "durationMs": 2,
+                      "numFiles": 2, "truncated": False}, "Glob", {"pattern": "src/*.js"}), "allow", {}),
+    ("post-webfetch", po({"bytes": 1200, "code": 200, "codeText": "OK", "result": "The page describes the release.",
+                          "durationMs": 300, "url": "https://example.com/"}, "WebFetch",
+                         {"url": "https://example.com/", "prompt": "summarize"}), "allow", {}),
+    ("post-agent", po({"content": [{"type": "text", "text": "done: 3 files reviewed"}], "totalDurationMs": 1000,
+                       "totalTokens": 500}, "Agent", {"description": "review", "prompt": "review the files"}),
+     "allow", {}),
+    ("post-string-response", po("plain text output\n"), "allow", {}),
+    ("post-empty-string", po(""), "allow", {}),
+    ("post-number", po(3.50), "allow", {}),
+    ("post-true", po(True), "allow", {}),
+    ("post-empty-object", po({}), "allow", {}),
+    ("post-nested", po([[["deep"]], {"a": [{"b": [{"c": "leaf"}]}], "n": [1, 2.0, -0.5]}]), "allow", {}),
+    ("post-null", po(None), "allow", {}),
+    ("post-false", po(False), "allow", {}),
+    ("post-missing", po(None, drop=True), "allow", {}),
+    ("post-tool-key", po("plain", name_key="tool"), "allow", {}),
+    ("post-unknown-tool", po("plain", "SomeNewTool", {}), "allow", {}),
+    ("post-shell-init-marker", po(read_out("plain\n")), "allow", {"AGENT_GUARD_SHELL_INIT_VERSION": "3.0.0"}),
+    ("post-helper-clean", po(read_out("plain\n")), "allow", {}, "listed"),
+    ("post-helper-finding", po(read_out("token = {{TOKEN}}\n")), "defer scan-finding", {}, "listed"),
+    ("post-read-token", po(read_out("token = {{TOKEN}}\n")), "defer scan-finding", {}),
+    ("post-read-key-block", po(read_out("{{KEY_BLOCK}}")), "defer scan-finding", {}),
+    ("post-token-in-key", po({"{{TOKEN}}": "x"}), "allow", {}),
+    ("post-env-assignment", po(read_out(prompt_text["prompt-env-assignment"] + "\n")), "defer probe-finding", {}),
+    ("post-json-assignment", po(read_out(prompt_text["prompt-json-assignment"])), "defer probe-finding", {}),
+    ("post-bearer", po(bearer), "defer bearer", {}),
+    ("post-bearer-short", po("Bearer ab"), "defer bearer", {}),
+    ("post-jwt", po(read_out(jwt + "\n")), "defer jwt", {}),
+    ("post-image", po([{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}]),
+     "defer binary-payload", {}),
+    ("post-mimetype-key", po({"mimeType": "text/plain", "text": "plain"}), "defer binary-payload", {}),
+    ("post-base64-word", po("the base64 encoder"), "defer binary-payload", {}),
+    ("post-nul", po("a" + chr(0) + "b"), "defer response-bytes", {}),
+    ("post-escape", po("a" + chr(27) + "[0m b"), "defer response-bytes", {}),
+    ("post-record-separator", po("a" + chr(30) + "b"), "defer response-bytes", {}),
+    ("post-delete", po("a" + chr(127) + "b"), "defer response-bytes", {}),
+    ("post-control-key", po({"k" + chr(1): "v"}), "defer response-bytes", {}),
+    ("post-over-input-limit", po(read_out("{{TEXT_270000}}")), "defer input-size", {}),
+    ("post-many-numbers", po([0] * 10083), "defer output-size", {}),
+    ("post-bash", po({"stdout": "a\n", "stderr": "", "interrupted": False}, "Bash", {"command": "ls"}),
+     "defer mutation-tool", {}),
+    ("post-write", po({"type": "create", "filePath": "{{REPO}}/notes.txt"}, "Write",
+                      {"file_path": "{{REPO}}/notes.txt", "content": "x"}), "defer mutation-tool", {}),
+    ("post-edit", po({"filePath": "{{REPO}}/src/app.js"}, "Edit",
+                     {"file_path": "{{REPO}}/src/app.js", "old_string": "a", "new_string": "b"}), "defer mutation-tool", {}),
+    ("post-mcp", po({"content": [{"type": "text", "text": "plain"}]}, "mcp__notes__read", {}), "defer mutation-tool", {}),
+    ("post-figma", po({"file_key": "x"}, "mcp__figma__get_design_context", {"fileKey": "x"}), "defer mutation-tool", {}),
+    ("post-tool-key-bash", po("plain", "Bash", {"command": "ls"}, name_key="tool"), "defer mutation-tool", {}),
+    ("post-tool-number", po("plain", 3), "defer tool", {}),
+    ("post-string-tool-input", po("plain", "Read", json.dumps({"file_path": "{{REPO}}/src/lib.js"})), "defer tool-input", {}),
+    ("post-output-redact-off", po(read_out("plain\n")), "defer env-setting", {"AGENT_GUARD_OUTPUT_REDACT": "off"}),
+    ("post-pii-mask", po(read_out("plain\n")), "defer env-setting", {"AGENT_GUARD_PII_HOOK_MODE": "mask"}),
+    ("post-deny-read-mask", po(read_out("plain\n")), "defer env-setting", {"AGENT_GUARD_DENY_READ_MODE": "mask"}),
+]
+# Not the outputs over 64 KiB: the stand-in's record of one passes the file
+# size limit the scan runs under (ulimit -f 128 in dash), so the record is cut
+# and the CLI masks the output; the core's unit tests hold that limit.
+post_cases += [(name + "-bytes", step_input, native, {}, "unlisted")
+               for name, step_input, native, env, *helper in post_cases
+               if native == "allow" and not env and not helper and name not in ("post-read-65537", "post-read-250000")]
+for name, step_input, native, env, *helper in post_cases:
+    c = {"name": name, "steps": [warm, {"args": ["hook-post-tool"], "input": step_input, "native": native}]}
+    if env:
+        c["env"] = env
+    if helper:
+        c["helper"] = helper[0]
+    cases.append(c)
+# A repeated key, which only raw text can hold: jq and the core both keep its
+# first place and last value.
+dup = ('{"hook_event_name":"PostToolUse","session_id":"parity","cwd":"{{REPO}}","tool_name":"Read",'
+       '"tool_input":{},"tool_response":{"a":"first","b":"middle","a":"last","c":{"x":"1","x":"2"}}}')
+for name, helper in (("post-duplicate-keys", None), ("post-duplicate-keys-bytes", "unlisted")):
+    c = {"name": name, "steps": [warm, {"args": ["hook-post-tool"], "stdin": dup, "native": "allow"}]}
+    if helper:
+        c["helper"] = helper
+    cases.append(c)
+# The PostToolUse cases taken from the CLI corpus.
+for name, native in (("warm-post-read-clean", "allow"), ("warm-post-read-key-block", "defer scan-finding"),
+                     ("warm-post-bash-clean", "defer mutation-tool"), ("warm-post-write-clean", "defer mutation-tool"),
+                     ("warm-post-mcp-nested-token", "defer mutation-tool")):
+    step = named[name]["steps"][-1]
+    assert step["args"] == ["hook-post-tool"], name
+    step["native"] = native
 # The prompts taken from the CLI corpus.
 for name, index, native in (("warm-prompt-clean", -1, "allow"), ("warm-prompt-long", -1, "allow"),
                             ("warm-unicode-prompt-clean", -1, "allow"),
@@ -321,11 +432,13 @@ for name, script, native in [
      "defer personal-settings"),
     ("pack-empty-directory", 'mkdir -p "$p"', "allow"),
 ]:
-    # The CLI applies a pack to PreToolUse alone, so a prompt is answered
-    # beside one; the settings file still leaves it to the CLI.
+    # The CLI applies a pack to PreToolUse alone (and after a tool, to the
+    # file a file tool wrote), so a prompt and a Read's output are answered
+    # beside one; the settings file still leaves them to the CLI.
     prompt_native = native if native == "defer personal-settings" else "allow"
     pack_cases.append({"name": name, "steps": [warm, packs_setup(script)] +
                        [{"args": ["hook-pre-tool"], "input": step, "native": native} for step in pack_steps] +
-                       [{"args": ["hook-user-prompt"], "input": pr("plain"), "native": prompt_native}]})
+                       [{"args": ["hook-user-prompt"], "input": pr("plain"), "native": prompt_native},
+                        {"args": ["hook-post-tool"], "input": po(read_out("plain\n")), "native": prompt_native}]})
 json.dump(pack_cases, open(packs, "w"), indent=1, ensure_ascii=True)
 open(packs, "a").write("\n")

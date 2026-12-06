@@ -143,8 +143,9 @@ measurement is done.
 
 With `AGENT_GUARD_NATIVE_HOOKS=on` (off by default, experimental), the hook
 launcher saves the hook input of a Claude `PreToolUse` call, which can hold
-file paths and content, or of a Claude or Codex `UserPromptSubmit` call, which
-holds the prompt, once in a new run directory under `TMPDIR`
+file paths and content, of a Claude `PostToolUse` call, which also holds the
+tool's output, or of a Claude or Codex `UserPromptSubmit` call, which holds
+the prompt, once in a new run directory under `TMPDIR`
 (`agent-guard-run.<pid>.<random>`, created by `mktemp -d` with mode 0700,
 holding one file created with mode 0600 that never replaces an existing
 name). It opens the file twice and deletes the file and the directory before
@@ -159,8 +160,12 @@ with mode 0600 in its own run directory (made like the CLI's, mode 0700) and
 deletes the name before gitleaks or the helper client starts, which reads it
 on standard input; the scanner's output goes to a second file handled the
 same way. The prompt's assignment check (`awk` on `PATH`) then reads the
-prompt from a new file made and deleted the same way, as the CLI's does, and
-the run directory is removed when the core exits.
+prompt from a new file made and deleted the same way, as the CLI's does. For
+a tool's output the core scans its strings the same way and then runs the
+assignment check over them; gitleaks writes its JSON report, which holds any
+value it found in full, to a third file in that run directory, under a 0077
+umask and the CLI's file size limit, and the core deletes it once read. The
+run directory is removed when the core exits.
 
 ## Optional warm gitleaks helper
 

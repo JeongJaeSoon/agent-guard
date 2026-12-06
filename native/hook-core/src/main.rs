@@ -157,15 +157,42 @@ const AUDIT_RETENTION_SECONDS: u64 = 604_800;
 const AUDIT_KEEP: usize = 999;
 const AUDIT_LIST_LIMIT: usize = 2000;
 
+#[cfg(target_os = "macos")]
+type ModeT = u16;
+#[cfg(not(target_os = "macos"))]
+type ModeT = u32;
+#[repr(C)]
+struct Rlimit {
+    cur: u64,
+    max: u64,
+}
 extern "C" {
     fn geteuid() -> u32;
     fn access(path: *const c_char, mode: c_int) -> c_int;
     fn kill(pid: c_int, sig: c_int) -> c_int;
+    fn umask(mask: ModeT) -> ModeT;
+    fn setrlimit(resource: c_int, rlim: *const Rlimit) -> c_int;
 }
 const SIGKILL: c_int = 9;
-// The scan input and output, each unlinked once open: only an interrupted
-// unlink leaves one, and cleanup removes it with the run directory.
-const SCAN_FILES: [&str; 2] = ["native-scan-input", "native-scan-output"];
+const RLIMIT_FSIZE: c_int = 1;
+// ulimit -f 128 where it allows least: dash, which the CLI hands itself to
+// where installed (macOS too), counts 512-byte blocks; bash counts KiB. A
+// write the core allows is then one every shell allows.
+const REPORT_LIMIT: u64 = 128 * 512;
+// The scan input and output, each unlinked once open, and the report gitleaks
+// writes for a tool's output, removed once read: only an interrupted unlink
+// leaves one, and cleanup removes it with the run directory.
+const SCAN_FILES: [&str; 3] = [
+    "native-scan-input",
+    "native-scan-output",
+    "native-scan-report",
+];
+// OUTPUT_LARGE_PROBE_BYTES: above it the CLI probes a tool's output another
+// way first, and above OUTPUT_SCAN_MAX_BYTES it masks without scanning.
+const OUTPUT_LIMIT: usize = 262_144;
+// The longest number jq prints for a double (%.17g with sign and exponent),
+// which may replace a shorter literal.
+const NUMBER_GROWTH: usize = 24;
 
 type Step<T> = Result<T, &'static str>;
 
@@ -283,7 +310,7 @@ struct Hook {
     command: &'static str,
 }
 
-// A Claude PreToolUse call, or a prompt from either host.
+// A Claude PreToolUse or PostToolUse call, or a prompt from either host.
 fn hook_of(args: &[OsString]) -> Step<Hook> {
     if args.len() != 4 {
         return Err("unsupported-call");
@@ -295,6 +322,7 @@ fn hook_of(args: &[OsString]) -> Step<Hook> {
     };
     let command = match args[3].to_str() {
         Some("hook-pre-tool") if host == "claude" => "hook-pre-tool",
+        Some("hook-post-tool") if host == "claude" => "hook-post-tool",
         Some("hook-user-prompt") => "hook-user-prompt",
         _ => return Err("unsupported-call"),
     };
@@ -318,10 +346,10 @@ fn run(args: &[OsString]) -> Step<()> {
     if input.is_empty() || input.len() > INPUT_LIMIT {
         return Err("input-size");
     }
-    let call = if hook.command == "hook-pre-tool" {
-        parse_call(&input)?
-    } else {
-        parse_prompt(&input)?
+    let call = match hook.command {
+        "hook-pre-tool" => parse_call(&input)?,
+        "hook-post-tool" => parse_output(&input, live_probe_in(CLI_BIN)?)?,
+        _ => parse_prompt(&input)?,
     };
 
     let root = plugin_root(&args[1])?;
@@ -361,8 +389,15 @@ fn run(args: &[OsString]) -> Step<()> {
             let mut scanned = text.clone();
             scanned.push(b'\n');
             scan_clean(&env, &root, &gitleaks, &version, &scanned)?;
-            probe_clean(&path_lookup(&env.path, "awk")?, &rundir()?, text)?;
+            let awk = path_lookup(&env.path, "awk")?;
+            probe_clean(&awk, &rundir()?, "probe", &plaintext_framed(text))?;
         }
+        Call::Output(Some(output)) => {
+            scan_output_clean(&env, &root, &gitleaks, &version, &output.strings)?;
+            let awk = path_lookup(&env.path, "awk")?;
+            probe_clean(&awk, &rundir()?, "json", &output.framed)?;
+        }
+        Call::Output(None) => {}
     }
     commit(&env.state_dir, uid, start, hook)?;
     cleanup();
@@ -481,6 +516,142 @@ enum Call {
     Scan(Option<Vec<u8>>),
     // The prompt hook_user_prompt reads, never empty.
     Prompt(Vec<u8>),
+    // What detect_output_secret_records reads of a tool's output, or None
+    // when redact_tool_output finds no output to check.
+    Output(Option<Output>),
+}
+
+#[derive(Debug, PartialEq)]
+struct Output {
+    // The string leaves joined with newlines, gitleaks's input.
+    strings: Vec<u8>,
+    // frame_json_string_leaves: each leaf, then RS and a newline (a leaf with
+    // a US or RS to escape defers).
+    framed: Vec<u8>,
+}
+
+// hook_post_tool for a tool is_mutation_tool does not name: no changed-file
+// backstop, then redact_tool_output, which with the default settings prints
+// nothing when its detectors find nothing. Every value whose output that path
+// could rewrite without a detector finding defers before any scan: a control
+// byte (NUL leaves are masked, US and RS framed), text that names a binary
+// payload or the live probe, an output too long for the ordinary scan, and
+// any bearer or JWT shape, whose own greps this core does not repeat.
+fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
+    let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
+    let obj = value.as_object().ok_or("json-object")?;
+    // JV_TOOL, '.tool_name // .tool // .name // empty' read with jq -r.
+    let tool = match ["tool_name", "tool", "name"].iter().find_map(|key| {
+        obj.get(*key)
+            .filter(|v| !matches!(v, Value::Null | Value::Bool(false)))
+    }) {
+        None => "",
+        Some(Value::String(name)) if printable_ascii(name.as_bytes()) => name,
+        Some(_) => return Err("tool"),
+    };
+    // is_mutation_tool; a Figma tool (is_figma_mcp_tool) is an mcp__ one too.
+    if matches!(
+        tool,
+        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "apply_patch" | "Bash"
+    ) || tool.starts_with("mcp__")
+    {
+        return Err("mutation-tool");
+    }
+    // The CLI decodes a string tool_input and reads the call again from it.
+    if !obj.get("tool_input").is_some_and(Value::is_object) {
+        return Err("tool-input");
+    }
+    // '.tool_response // empty' with jq -c: nothing, null and false are no output.
+    let response = match obj.get("tool_response") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => return Ok(Call::Output(None)),
+        Some(response) => response,
+    };
+    // The substring tests the CLI makes on the compact JSON text hold for
+    // each key and string alone: none of these words holds a character jq
+    // escapes or one a JSON token outside a string could supply.
+    let text_clear = |text: &str| -> Step<()> {
+        let bytes = text.as_bytes();
+        if bytes
+            .iter()
+            .any(|b| (*b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')) || *b == 0x7f)
+        {
+            return Err("response-bytes");
+        }
+        if text.contains("base64") || text.contains("mimeType") {
+            return Err("binary-payload");
+        }
+        if live.is_empty() || bytes.windows(live.len()).any(|w| w == live) {
+            return Err("live-probe");
+        }
+        Ok(())
+    };
+    let mut leaves: Vec<&str> = Vec::new();
+    let mut numbers = 0;
+    let mut stack = vec![response];
+    // jq's '..': each value, then its members in order (an object's in the
+    // order its keys first appear, holding the last value for a repeated key,
+    // as serde_json's preserve_order map does).
+    while let Some(v) = stack.pop() {
+        match v {
+            Value::String(text) => {
+                text_clear(text)?;
+                // grep -Eio 'bearer...' and grep -Eo 'eyJ...' read these.
+                if text.to_ascii_lowercase().contains("bearer") {
+                    return Err("bearer");
+                }
+                if text.contains("eyJ") {
+                    return Err("jwt");
+                }
+                leaves.push(text);
+            }
+            Value::Array(items) => stack.extend(items.iter().rev()),
+            Value::Object(map) => {
+                for key in map.keys() {
+                    text_clear(key)?;
+                }
+                stack.extend(map.values().rev());
+            }
+            Value::Number(_) => numbers += 1,
+            _ => {}
+        }
+    }
+    // The jq -c text the CLI measures: serde_json's compact text is as long
+    // for every string kept, and jq may print a number longer.
+    let compact = serde_json::to_vec(response).map_err(|_| "json")?.len();
+    if compact + numbers * NUMBER_GROWTH > OUTPUT_LIMIT {
+        return Err("output-size");
+    }
+    let strings = leaves.join("\n").into_bytes();
+    let mut framed = Vec::with_capacity(strings.len() + 2 * leaves.len());
+    for leaf in &leaves {
+        framed.extend_from_slice(leaf.as_bytes());
+        framed.extend_from_slice(b"\x1e\n");
+    }
+    Ok(Call::Output(Some(Output { strings, framed })))
+}
+
+// LIVE_POST_TOOL_PROBE as the embedded CLI assigns it, an unquoted word of
+// capitals, digits and underscores. Another shape defers every PostToolUse.
+fn live_probe_in(bin: &[u8]) -> Step<&[u8]> {
+    const NAME: &[u8] = b"\nLIVE_POST_TOOL_PROBE=";
+    let mut found = bin
+        .windows(NAME.len())
+        .enumerate()
+        .filter(|(_, w)| *w == NAME)
+        .map(|(at, _)| at + NAME.len());
+    let (Some(start), None) = (found.next(), found.next()) else {
+        return Err("live-probe-literal");
+    };
+    let rest = &bin[start..];
+    let word = &rest[..rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len())];
+    if word.is_empty()
+        || !word
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
+    {
+        return Err("live-probe-literal");
+    }
+    Ok(word)
 }
 
 // '.prompt // empty' read with jq -r into a command substitution: a string
@@ -933,21 +1104,137 @@ fn run_limited(
     }
 }
 
-// prompt_has_secretish_assignment: frame_plaintext_leaf's framing (the text,
-// then RS; parse_prompt left no US or RS to escape) read by
-// secretish_env_values's awk program in probe mode. The CLI takes any output
-// as a finding and lets the stderr through to the host, so only exit 0 with
-// nothing on either stream is clean.
-fn probe_clean(awk: &Path, dir: &Path, text: &[u8]) -> Step<()> {
+// detect_output_secret_records's gitleaks scan of a tool's output: the
+// strings on stdin and a JSON report, under ulimit -f 128 and umask 077, with
+// what the scanner prints discarded. Only exit 0 with a report that is an
+// empty array is clean; the CLI masks on any record the report holds.
+fn scan_output_clean(
+    env: &Env,
+    root: &Path,
+    gitleaks: &str,
+    version: &str,
+    strings: &[u8],
+) -> Step<()> {
+    let dir = rundir()?;
+    match fs::symlink_metadata(dir.join(".gitleaksignore")) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        _ => return Err("scan-dir"),
+    }
+    let report = dir.join(SCAN_FILES[2]);
+    match fs::symlink_metadata(&report) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        _ => return Err("scan-report"),
+    }
+    let mut input = private_scan_file(&dir, SCAN_FILES[0])?;
+    input.write_all(strings).map_err(|_| "scan-file")?;
+    std::io::Seek::rewind(&mut input).map_err(|_| "scan-file")?;
+    let helper = helper_client(env, root)?;
+    let mut command = std::process::Command::new(helper.as_deref().unwrap_or(Path::new(gitleaks)));
+    if helper.is_some() {
+        command.args(["--gitleaks", gitleaks, "--gitleaks-version", version]);
+        command.args(["--state-dir", &env.state_dir, "--"]);
+    }
+    command
+        .arg("stdin")
+        .arg(GITLEAKS_HOOK_INPUT_FLAG)
+        .args(["--report-format", "json", "--report-path"])
+        .arg(&report)
+        .arg("--no-banner")
+        .arg("--config")
+        .arg(root.join("config/gitleaks.toml"))
+        .current_dir(&dir)
+        .env("PWD", fs::canonicalize(&dir).map_err(|_| "scan-dir")?)
+        .env("OLDPWD", shell_pwd()?)
+        .env_remove("_")
+        .stdin(input)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    limit_report(&mut command);
+    let status = run_limited(&mut command, ["scan-start", "scan-timeout"], || {
+        if helper.is_some() {
+            trace("helper");
+        }
+    })?;
+    let read = match status.code() {
+        Some(0) => read_report(&report),
+        Some(1) => Err("scan-finding"),
+        _ => Err("scan-status"),
+    };
+    // A report holds what it found unmasked; cleanup tries again on a defer.
+    let removed = match fs::remove_file(&report) {
+        Ok(()) => true,
+        Err(error) => error.kind() == ErrorKind::NotFound,
+    };
+    let read = read?;
+    if !removed {
+        return Err("scan-report");
+    }
+    report_clean(&read)
+}
+
+// ulimit -f 128 and umask 077 in the scanner's process alone.
+fn limit_report(command: &mut std::process::Command) {
+    let limit = Rlimit {
+        cur: REPORT_LIMIT,
+        max: REPORT_LIMIT,
+    };
+    // Async-signal-safe calls only, between fork and exec.
+    unsafe {
+        command.pre_exec(move || {
+            umask(0o077);
+            if setrlimit(RLIMIT_FSIZE, &limit) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+// The report a finished scan left: a regular file within the size limit.
+fn read_report(report: &Path) -> Step<Vec<u8>> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW_NONBLOCK)
+        .open(report)
+        .map_err(|_| "scan-report")?;
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("scan-report");
+    }
+    let mut bytes = Vec::new();
+    file.take(REPORT_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "scan-report")?;
+    Ok(bytes)
+}
+
+fn report_clean(report: &[u8]) -> Step<()> {
+    match serde_json::from_slice::<Value>(report) {
+        Ok(Value::Array(records)) if records.is_empty() => Ok(()),
+        Ok(Value::Array(_)) => Err("scan-finding"),
+        _ => Err("scan-report"),
+    }
+}
+
+// frame_plaintext_leaf: parse_prompt left no US or RS to escape.
+fn plaintext_framed(text: &[u8]) -> Vec<u8> {
+    [text, b"\x1e"].concat()
+}
+
+// secretish_env_values's awk program in record_mode MODE over FRAMED, the
+// framed leaves: prompt_has_secretish_assignment's probe of a prompt, or
+// detect_output_secret_records's json pass over a tool's output. The CLI
+// takes any output as a finding, so only exit 0 with nothing on either
+// stream is clean.
+fn probe_clean(awk: &Path, dir: &Path, mode: &str, framed: &[u8]) -> Step<()> {
     let program = probe_program()?;
     let mut input = private_scan_file(dir, SCAN_FILES[0])?;
-    input.write_all(text).map_err(|_| "scan-file")?;
-    input.write_all(&[0x1e]).map_err(|_| "scan-file")?;
+    input.write_all(framed).map_err(|_| "scan-file")?;
     std::io::Seek::rewind(&mut input).map_err(|_| "scan-file")?;
     let output = private_scan_file(dir, SCAN_FILES[1])?;
     let mut command = std::process::Command::new(awk);
     command
-        .args(["-v", "record_mode=probe"])
+        .arg("-v")
+        .arg(format!("record_mode={mode}"))
         .arg(OsStr::from_bytes(&program))
         .env("LC_ALL", "C")
         .current_dir(dir)
@@ -2033,7 +2320,7 @@ mod tests {
         let scanned = |text: &str| match call(text) {
             Ok(Call::Scan(bytes)) => Ok(bytes),
             Ok(Call::Read(_)) => Err("read"),
-            Ok(Call::Prompt(_)) => Err("prompt"),
+            Ok(Call::Prompt(_) | Call::Output(_)) => Err("call"),
             Err(reason) => Err(reason),
         };
         assert_eq!(
@@ -2112,9 +2399,14 @@ mod tests {
             of(&["core", "/r", "codex", "hook-user-prompt"]),
             hook("codex", "hook-user-prompt")
         );
+        assert_eq!(
+            of(&["core", "/r", "claude", "hook-post-tool"]),
+            hook("claude", "hook-post-tool")
+        );
         for (host, command) in [
             ("codex", "hook-pre-tool"),
-            ("claude", "hook-post-tool"),
+            ("codex", "hook-post-tool"),
+            ("claude", "hook-post-tool-failure"),
             ("claude", "hook-stop"),
             ("Claude", "hook-user-prompt"),
             ("other", "hook-user-prompt"),
@@ -2174,6 +2466,209 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/../../plugins/agent-guard/bin/lib/masking.sh"
     );
+    const CLI: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../plugins/agent-guard/bin/agent-guard"
+    );
+
+    fn output_of(event: &str, live: &[u8]) -> Step<Option<Output>> {
+        match parse_output(event.as_bytes(), live) {
+            Ok(Call::Output(output)) => Ok(output),
+            Ok(_) => Err("call"),
+            Err(reason) => Err(reason),
+        }
+    }
+
+    // What redact_tool_output gives the detectors for this event: nothing for
+    // no output, else the strings gitleaks reads, then \x01, then the framed
+    // leaves the assignment pass reads.
+    fn shell_output(event: &str) -> Vec<u8> {
+        masking_sh(
+            r#"{ resp=$(jq -c '.tool_response // empty') || exit 1
+  case "$resp" in ''|null) exit 0 ;; esac
+  printf '%s' "$resp" | jq -rj 'if type == "string" then . else [.. | strings] | join("\n") end' || exit 1
+  printf '\001'
+  printf '%s' "$resp" | frame_json_string_leaves; }"#,
+            &std::env::var("PATH").unwrap(),
+            event.as_bytes(),
+        )
+    }
+
+    #[test]
+    fn tool_output_like_jq_and_the_shell() {
+        let event = |response: &str| {
+            format!(
+                r#"{{"tool_name":"Read","tool_input":{{"file_path":"/r/a"}},"tool_response":{response}}}"#
+            )
+        };
+        for response in [
+            r#"{"type":"text","file":{"filePath":"/r/a.txt","content":"line one\nline two\n","numLines":2,"startLine":1,"totalLines":2}}"#,
+            r#""plain text""#,
+            r#""""#,
+            r#""\n\nlines\n\n""#,
+            "3",
+            "true",
+            "[]",
+            "{}",
+            r#"[1, 2.50, 1e400, -0, "a"]"#,
+            r#"{"b":"1","a":{"z":"2","y":["3",{"q":"4"}]},"b":"5"}"#,
+            r#"{"x":"tab\there","y":"crlf\r\nend","q":"say \"hi\" \\ there","u":"Aé"}"#,
+            "{\"k\u{d55c}\":\"\u{d55c}\u{ad6d}\u{c5b4} \u{1f600}\",\"e\":\"\\ud83d\\ude00\"}",
+            r#"[[["deep"]],{"a":[{"b":[{"c":"leaf"}]}]}]"#,
+            r#"{"filenames":["/r/a.txt","/r/b.txt"],"numFiles":2,"truncated":false}"#,
+        ] {
+            let input = event(response);
+            let shell = shell_output(&input);
+            let (strings, framed) = shell.split_at(shell.iter().position(|b| *b == 1).unwrap());
+            assert_eq!(
+                output_of(&input, b"LIVE"),
+                Ok(Some(Output {
+                    strings: strings.to_vec(),
+                    framed: framed[1..].to_vec(),
+                })),
+                "{response}"
+            );
+        }
+        // No output to check: none in the shell either.
+        for input in [
+            event("null"),
+            event("false"),
+            r#"{"tool_name":"Read","tool_input":{}}"#.to_string(),
+        ] {
+            assert_eq!(shell_output(&input), b"", "{input}");
+            assert_eq!(output_of(&input, b"LIVE"), Ok(None), "{input}");
+        }
+    }
+
+    #[test]
+    fn tool_output_the_cli_could_rewrite_unscanned_defers() {
+        let response = |r: &str| {
+            output_of(
+                &format!(r#"{{"tool_name":"Read","tool_input":{{}},"tool_response":{r}}}"#),
+                b"LIVE_PROBE_9",
+            )
+        };
+        for (r, reason) in [
+            (r#""a\u0000b""#, "response-bytes"),
+            (r#""a\u001b[0m""#, "response-bytes"),
+            (r#"["\u001e"]"#, "response-bytes"),
+            (r#"{"a":"\u001f"}"#, "response-bytes"),
+            (r#""\u007f""#, "response-bytes"),
+            (r#"{"k\u0001":"v"}"#, "response-bytes"),
+            (
+                r#"{"type":"image","source":{"base64":"AAAA"}}"#,
+                "binary-payload",
+            ),
+            (r#"{"mimeType":"image/png"}"#, "binary-payload"),
+            (r#""the base64 encoder""#, "binary-payload"),
+            (r#"["x LIVE_PROBE_9 y"]"#, "live-probe"),
+            (r#"{"LIVE_PROBE_9":1}"#, "live-probe"),
+            (r#""Authorization: Bearer abc""#, "bearer"),
+            (r#"{"h":"BEARER x"}"#, "bearer"),
+            (r#""a eyJhbGciOi b""#, "jwt"),
+        ] {
+            assert_eq!(response(r), Err(reason), "{r}");
+        }
+        // Only a value, not a key, is grep's text; a lower-case eyj is no JWT.
+        assert!(response(r#"{"bearer":"x","eyJ":"eyj"}"#).is_ok());
+        // The compact text up to OUTPUT_LIMIT bytes, a number counted at its
+        // longest.
+        let text = |n: usize| format!("\"{}\"", "x".repeat(n));
+        assert!(response(&text(OUTPUT_LIMIT - 2)).is_ok());
+        assert_eq!(response(&text(OUTPUT_LIMIT - 1)), Err("output-size"));
+        let zeros = |n: usize| format!("[{}]", vec!["0"; n].join(","));
+        let fits = (OUTPUT_LIMIT - 1) / (2 + NUMBER_GROWTH);
+        assert!(response(&zeros(fits)).is_ok());
+        assert_eq!(response(&zeros(fits + 1)), Err("output-size"));
+    }
+
+    #[test]
+    fn only_a_tool_without_a_backstop_is_taken() {
+        let call = |fields: &str| {
+            output_of(&format!(r#"{{{fields},"tool_response":"plain"}}"#), b"LIVE").map(|_| ())
+        };
+        for tool in [
+            "Write",
+            "Edit",
+            "MultiEdit",
+            "NotebookEdit",
+            "apply_patch",
+            "Bash",
+            "mcp__server__tool",
+            "mcp__figma__get_design_context",
+        ] {
+            assert_eq!(
+                call(&format!(r#""tool_name":"{tool}","tool_input":{{}}"#)),
+                Err("mutation-tool"),
+                "{tool}"
+            );
+        }
+        // JV_TOOL's alternatives, as jq's // reads them.
+        assert_eq!(
+            call(r#""tool_name":null,"tool":"Bash","tool_input":{}"#),
+            Err("mutation-tool")
+        );
+        assert_eq!(
+            call(r#""tool_name":false,"name":"Write","tool_input":{}"#),
+            Err("mutation-tool")
+        );
+        assert_eq!(
+            call(r#""tool_name":"","tool":"Bash","tool_input":{}"#),
+            Ok(())
+        );
+        assert_eq!(call(r#""tool_input":{}"#), Ok(()));
+        for tool in ["Read", "Grep", "Glob", "WebFetch", "Agent", "mcp_x", "bash"] {
+            assert_eq!(
+                call(&format!(r#""tool_name":"{tool}","tool_input":{{}}"#)),
+                Ok(()),
+                "{tool}"
+            );
+        }
+        assert_eq!(call(r#""tool_name":3,"tool_input":{}"#), Err("tool"));
+        assert_eq!(call(r#""tool_name":"Re\nad","tool_input":{}"#), Err("tool"));
+        for input in [r#""{}""#, "[]", "null"] {
+            assert_eq!(
+                call(&format!(r#""tool_name":"Read","tool_input":{input}"#)),
+                Err("tool-input")
+            );
+        }
+        assert_eq!(call(r#""tool_name":"Read""#), Err("tool-input"));
+        assert_eq!(output_of("[]", b"LIVE"), Err("json-object"));
+        assert_eq!(output_of("{", b"LIVE"), Err("json"));
+    }
+
+    #[test]
+    fn the_live_probe_is_the_word_sh_assigns() {
+        let dir = fresh_dir("live");
+        let line = dir.join("line");
+        let out = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "sed -n '/^LIVE_POST_TOOL_PROBE=/p' \"$1\" >\"$2\" && . \"$2\" && printf %s \"$LIVE_POST_TOOL_PROBE\"",
+                "sh",
+                CLI,
+            ])
+            .arg(&line)
+            .output()
+            .unwrap();
+        assert!(out.status.success() && !out.stdout.is_empty());
+        assert_eq!(live_probe_in(CLI_BIN), Ok(out.stdout.as_slice()));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            live_probe_in(b"a\nLIVE_POST_TOOL_PROBE=AB_1\nb"),
+            Ok(b"AB_1".as_slice())
+        );
+        for bin in [
+            b"a\nLIVE_POST_TOOL_PROBE='AB'\n".as_slice(),
+            b"a\nLIVE_POST_TOOL_PROBE=ab\n",
+            b"a\nLIVE_POST_TOOL_PROBE=\n",
+            b"a\nLIVE_POST_TOOL_PROBE=A B\n",
+            b"a\nLIVE_POST_TOOL_PROBE=A\nLIVE_POST_TOOL_PROBE=A\n",
+            b"a\n",
+        ] {
+            assert_eq!(live_probe_in(bin), Err("live-probe-literal"));
+        }
+    }
 
     // An executable sh script in dir, through script.
     fn sh_script(dir: &Path, name: &str, body: &str) -> PathBuf {
@@ -2263,7 +2758,7 @@ mod tests {
             "\u{d55c}\u{ad6d}\u{c5b4}",
         ] {
             let framed = masking_sh("frame_plaintext_leaf", "/usr/bin:/bin", text.as_bytes());
-            assert_eq!(framed, [text.as_bytes(), b"\x1e"].concat(), "{text:?}");
+            assert_eq!(framed, plaintext_framed(text.as_bytes()), "{text:?}");
         }
     }
 
@@ -2293,7 +2788,7 @@ mod tests {
             assert_eq!(!shell.is_empty(), *found, "{text:?}");
             let expected = if *found { Err("probe-finding") } else { Ok(()) };
             assert_eq!(
-                probe_clean(awk, &dir, text.as_bytes()),
+                probe_clean(awk, &dir, "probe", &framed),
                 expected,
                 "{text:?}"
             );
@@ -2301,13 +2796,22 @@ mod tests {
         // An awk that fails, one that only writes to stderr, and one that does
         // not end within the limit.
         let failing = sh_script(&dir, "failing-awk", "exit 1\n");
-        assert_eq!(probe_clean(&failing, &dir, b"a"), Err("probe-status"));
-        let noisy = sh_script(&dir, "noisy-awk", "echo warning >&2\n");
-        assert_eq!(probe_clean(&noisy, &dir, b"a"), Err("probe-finding"));
-        let slow = sh_script(&dir, "slow-awk", "sleep 5\n");
-        assert_eq!(probe_clean(&slow, &dir, b"a"), Err("probe-timeout"));
         assert_eq!(
-            probe_clean(&dir.join("missing-awk"), &dir, b"a"),
+            probe_clean(&failing, &dir, "probe", b"a\x1e"),
+            Err("probe-status")
+        );
+        let noisy = sh_script(&dir, "noisy-awk", "echo warning >&2\n");
+        assert_eq!(
+            probe_clean(&noisy, &dir, "probe", b"a\x1e"),
+            Err("probe-finding")
+        );
+        let slow = sh_script(&dir, "slow-awk", "sleep 5\n");
+        assert_eq!(
+            probe_clean(&slow, &dir, "probe", b"a\x1e"),
+            Err("probe-timeout")
+        );
+        assert_eq!(
+            probe_clean(&dir.join("missing-awk"), &dir, "probe", b"a\x1e"),
             Err("probe-start")
         );
         // The awk gets sh's arguments and locale, and reads the framed text
@@ -2317,7 +2821,7 @@ mod tests {
             "reader-awk",
             "printf '%s|%s|%s|%s' \"$#\" \"$1\" \"$2\" \"$LC_ALL\" >\"$0.args\"\ncat >\"$0.in\"; ls -A >\"$0.ls\"\n",
         );
-        assert_eq!(probe_clean(&reader, &dir, b"a\nb"), Ok(()));
+        assert_eq!(probe_clean(&reader, &dir, "probe", b"a\nb\x1e"), Ok(()));
         assert_eq!(
             fs::read_to_string(dir.join("reader-awk.args")).unwrap(),
             "3|-v|record_mode=probe|C"
@@ -2460,8 +2964,127 @@ echo x86_64
         fs::remove_dir_all(&bin).unwrap();
     }
 
+    // RUNDIR is the process's: one test at a time sets it.
+    static RUNDIR_TEST: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn an_output_scan_is_clean_only_with_an_empty_report() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let root = fresh_dir("out-root");
+        let bin = fresh_dir("out-bin");
+        let run = fresh_dir("out-run");
+        let env = Env {
+            home: "/nonexistent".into(),
+            path: b"/usr/bin:/bin".to_vec(),
+            state_dir: "/nonexistent/state".into(),
+            tmpdir: "/tmp".into(),
+            gitleaks_dir: bin.display().to_string(),
+        };
+        *RUNDIR.lock().unwrap() = Some(run.clone());
+        let scanner = bin.join("gitleaks");
+        let body_file = bin.join("body");
+        fs::write(&body_file, "exit 0\n").unwrap();
+        script(&scanner, &format!("#!/bin/sh\n. {}\n", body_file.display()));
+        let verdict = |body: &str| {
+            fs::write(&body_file, format!("{body}\n")).unwrap();
+            scan_output_clean(&env, &root, scanner.to_str().unwrap(), "8.30.1", b"a\nb")
+        };
+        let report = run.join(SCAN_FILES[2]);
+        let r = report.display();
+        let saved = |name: &str| fs::read(bin.join(name)).unwrap();
+        // The CLI's arguments and input, from the run directory, and the umask
+        // its subshell sets.
+        let b = bin.display();
+        let check = format!(
+            r#"cat >{b}/in; printf '%s' "$*" >{b}/args; umask >{b}/umask; pwd -P >{b}/pwd; printf '[]\n' >{r}"#
+        );
+        assert_eq!(verdict(&check), Ok(()));
+        assert_eq!(saved("in"), b"a\nb");
+        assert_eq!(
+            String::from_utf8(saved("args")).unwrap(),
+            format!(
+                "stdin --ignore-gitleaks-allow --report-format json --report-path {r} --no-banner --config {}/config/gitleaks.toml",
+                root.display()
+            )
+        );
+        assert_eq!(saved("umask"), b"0077\n");
+        assert_eq!(
+            saved("pwd"),
+            format!("{}\n", fs::canonicalize(&run).unwrap().display()).into_bytes()
+        );
+        assert!(fs::symlink_metadata(&report).is_err());
+        // What the scanner prints is discarded, as the CLI discards it.
+        assert_eq!(
+            verdict(&format!("echo note; echo note >&2; printf '[]' >{r}")),
+            Ok(())
+        );
+        // A record, a finding status, or a report that is missing, not JSON,
+        // not an array, or a link.
+        let finding = verdict(&format!(r#"printf '[{{"Secret":"x"}}]' >{r}"#));
+        assert_eq!(finding, Err("scan-finding"));
+        assert_eq!(
+            verdict(&format!("printf '[]' >{r}; exit 1")),
+            Err("scan-finding")
+        );
+        assert_eq!(verdict("exit 0"), Err("scan-report"));
+        assert_eq!(verdict(&format!("printf 'no' >{r}")), Err("scan-report"));
+        assert_eq!(verdict(&format!("printf '{{}}' >{r}")), Err("scan-report"));
+        let target = bin.join("target");
+        fs::write(&target, b"[]").unwrap();
+        assert_eq!(
+            verdict(&format!("ln -s {} {r}", target.display())),
+            Err("scan-report")
+        );
+        assert_eq!(verdict("exit 2"), Err("scan-status"));
+        assert_eq!(verdict("kill -9 $$"), Err("scan-status"));
+        // A report past the limit is cut short where the CLI's ulimit -f 128
+        // cuts it in the shell that allows least.
+        let written = |out: &[u8]| -> u64 { String::from_utf8_lossy(out).trim().parse().unwrap() };
+        assert_eq!(
+            verdict(&format!(
+                "head -c 300000 /dev/zero >{r}; wc -c <{r} >{b}/size"
+            )),
+            Err("scan-report")
+        );
+        assert_eq!(written(&saved("size")), REPORT_LIMIT);
+        let shells: Vec<u64> = ["/bin/sh", "/bin/dash", "/usr/bin/dash", "/bin/bash"]
+            .iter()
+            .filter(|shell| Path::new(shell).exists())
+            .map(|shell| {
+                let out = std::process::Command::new(shell)
+                    .args([
+                        "-c",
+                        "ulimit -f 128; head -c 300000 /dev/zero >\"$1\" 2>/dev/null; wc -c <\"$1\"",
+                        "sh",
+                    ])
+                    .arg(bin.join("sh-size"))
+                    .output()
+                    .unwrap();
+                written(&out.stdout)
+            })
+            .collect();
+        assert_eq!(shells.iter().min(), Some(&REPORT_LIMIT));
+        assert_eq!(verdict("exec sleep 5"), Err("scan-timeout"));
+        // A report already there, or an ignore file: no scan.
+        fs::write(&report, b"[]").unwrap();
+        fs::remove_file(bin.join("in")).unwrap();
+        assert_eq!(verdict(&check), Err("scan-report"));
+        assert!(fs::symlink_metadata(bin.join("in")).is_err());
+        fs::remove_file(&report).unwrap();
+        fs::write(run.join(".gitleaksignore"), b"").unwrap();
+        assert_eq!(verdict(&check), Err("scan-dir"));
+        fs::remove_file(run.join(".gitleaksignore")).unwrap();
+        // Every report is gone, and nothing else is left.
+        assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
+        *RUNDIR.lock().unwrap() = None;
+        for dir in [&root, &bin, &run] {
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
     #[test]
     fn only_an_exit_0_with_no_output_is_clean() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let root = fresh_dir("scan-root");
         let bin = fresh_dir("scan-bin");
         let run = fresh_dir("scan-run");

@@ -2,8 +2,8 @@
 # native-hook-differential.sh DEVTOOLS SCANNER JQ OUT: with a built native hook
 # core in plugins/agent-guard/libexec, a hook call through the launcher with
 # AGENT_GUARD_NATIVE_HOOKS=on ends as the CLI alone ends it, over the generated
-# corpora, and the core answers only a Read, Write, Edit or prompt the CLI
-# allows.
+# corpora, and the core answers only a Read, Write, Edit, prompt or tool
+# output the CLI allows.
 # DEVTOOLS is agent-guard-devtools, SCANNER the pinned gitleaks and JQ the
 # reference jq, all absolute; results go to the existing directory OUT.
 # native-redaction.yml and release-candidate.yml run it. macOS arm64 only.
@@ -30,6 +30,8 @@ cat tests/fixtures/native-hook-helper-pins.sha256 >>"$out/plugin/config/gitleaks
   --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
   --scanner "$scanner" --entry manifest --candidate-native \
   --native-allow Read --native-allow Write --native-allow Edit --native-allow UserPromptSubmit \
+  --native-allow PostToolUse:Read --native-allow PostToolUse:Grep --native-allow PostToolUse:Glob \
+  --native-allow PostToolUse:WebFetch --native-allow PostToolUse:Agent \
   --corpus tests/fixtures/native-hook-differential.json --out "$out/native-hook-differential.json"
 # The control: a helper stand-in that records its calls outside the
 # helper allowlist must make the comparison fail, on that case alone.
@@ -56,7 +58,7 @@ fi
 # (the launcher's own checks are the other defense).
 cp -R plugins/agent-guard "$out/pack-plugin"
 sed -e 's/^  on:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;$/  on:claude:hook-pre-tool) native_run ;;/' \
-  -e 's/^  on:claude:hook-user-prompt|on:codex:hook-user-prompt) settings_file_present || native_run ;;$/  on:claude:hook-user-prompt|on:codex:hook-user-prompt) native_run ;;/' \
+  -e 's/^  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) settings_file_present || native_run ;;$/  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) native_run ;;/' \
   plugins/agent-guard/hooks/launch.sh >"$out/pack-plugin/hooks/launch.sh"
 if [ "$(grep -c ') native_run ;;$' "$out/pack-plugin/hooks/launch.sh")" -ne 2 ]; then
   echo '::error::the launcher no longer has the pack and settings checks this step removes'
@@ -66,6 +68,7 @@ fi
   --baseline plugins/agent-guard/bin/agent-guard --candidate "$out/pack-plugin/bin/agent-guard" \
   --scanner "$scanner" --entry manifest --candidate-native \
   --native-allow Read --native-allow Write --native-allow Edit --native-allow UserPromptSubmit \
+  --native-allow PostToolUse:Read \
   --corpus tests/fixtures/native-hook-policy-pack.json --out "$out/native-hook-policy-pack.json"
 sh tests/native-hook-pin.sh "$ROOT/plugins/agent-guard"
 sh tests/native-hook-prune.sh "$ROOT/plugins/agent-guard"
