@@ -1091,7 +1091,8 @@ gitleaks_helper_selected() {
 gitleaks_exec() {
   ag_gx_dir=$1
   shift
-  if gitleaks_helper_selected; then
+  # The warm helper writes no report.
+  if [ -z "${ag_gs_report:-}" ] && gitleaks_helper_selected; then
     ag_gx_bin=$1
     shift
     set -- "$AG_GITLEAKS_HELPER_CLIENT" --gitleaks "$ag_gx_bin" \
@@ -1133,6 +1134,14 @@ gitleaks_scan() {
   shift
   ag_gs_dir=
   ag_gs_config=$GITLEAKS_CONFIG
+  ag_gs_report=
+  ag_gs_flags=$GITLEAKS_SCAN_FLAGS
+  # A personal exception judges each finding by its rule and exact value, so
+  # they come unredacted, in a report in the private run directory.
+  if [ -n "${AG_SECRET_EXCEPTIONS:-}" ] && rundir_temp_file >/dev/null; then
+    ag_gs_report=$rt_file
+    ag_gs_flags=${ag_gs_flags#--redact }
+  fi
   case "$1" in
     stdin)
       gitleaks_hook_scan_dir || {
@@ -1150,11 +1159,22 @@ gitleaks_scan() {
   esac
   ag_gs_ifs=$IFS
   IFS=' '
-  set -- "$@" $GITLEAKS_SCAN_FLAGS --config "$ag_gs_config" --exit-code 1
+  set -- "$@" $ag_gs_flags --config "$ag_gs_config" --exit-code 1
   IFS=$ag_gs_ifs
+  [ -z "$ag_gs_report" ] || set -- "$@" --report-format json --report-path "$ag_gs_report"
   out=$(mktemp_file) || die "failed to create temp file"
   gitleaks_exec "$ag_gs_dir" "$GITLEAKS_BIN" "$@" >"$out" 2>&1
   status=$?
+  if [ -n "$ag_gs_report" ]; then
+    ag_gs_covered=1
+    [ "$status" -eq 1 ] && personal_secret_covered "$ag_gs_report" && ag_gs_covered=0
+    rm -f "$ag_gs_report"
+    ag_gs_report=
+    if [ "$ag_gs_covered" -eq 0 ]; then
+      rm -f "$out"
+      return 0
+    fi
+  fi
   if [ "$status" -eq 0 ]; then
     if [ -s "$out" ]; then
       info "$PROGRAM: gitleaks reported an error while scanning $label"

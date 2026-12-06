@@ -254,6 +254,8 @@ for file in \
   "$ROOT/tests/personal-settings.sh" \
   "$ROOT/tests/mask-allow-source.sh" \
   "$ROOT/tests/helpers/mask-allow-source-reference.sh" \
+  "$ROOT/tests/personal-exceptions.sh" \
+  "$ROOT/tests/personal-exceptions-gitleaks.sh" \
   "$ROOT/install.sh" \
   "$ROOT/bootstrap.sh" \
   "$ROOT/scripts/build-release-tarball.sh" \
@@ -3928,6 +3930,9 @@ if in_shard 6; then
 # Moved from partition 1, whose macOS job alone ran 21 to 25 minutes against the
 # 25-minute job limit. Each is a self-contained suite run. tests/partition-membership.sh
 # keeps every suite in exactly one partition.
+# About 100 hook runs, a minute on macOS.
+run_expect 0 "personal exceptions let one deny-read entry or one heuristic finding through only in their scope, audited first" \
+  sh "$ROOT/tests/personal-exceptions.sh"
 run_expect 0 "large hook inputs stay within a control-relative budget" env AGENT_GUARD_TEST_REQUIRE_AWKS= AGENT_GUARD_TEST_LONG_INPUT_AWKS=default sh "$ROOT/tests/long-input.sh"
 run_expect 0 "host plugin lifecycle delegates safely" sh "$ROOT/tests/plugin-management.sh"
 run_expect 0 "every tool a shipped PreToolUse matcher sends reaches a check" \

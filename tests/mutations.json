@@ -6673,8 +6673,8 @@
   {
     "id": "policy-pack-audit-batch-cap",
     "rule": "policy packs: a log that cannot move takes no batch that would pass twice the limit",
-    "old": "    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0\n",
-    "new": "    [ \"$ag_pa_size\" -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0\n",
+    "old": "    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return \"$ag_pa_fail\"\n",
+    "new": "    [ \"$ag_pa_size\" -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return \"$ag_pa_fail\"\n",
     "tests": [
       "tests/policy-packs.sh"
     ]
@@ -7540,6 +7540,222 @@
     "new": "    if ma_shared && [ -k \"$ma_node\" ]; then\n",
     "tests": [
       "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-allow-org-layer",
+    "rule": "personal exceptions: an allow rule in an organization pack makes the pack invalid",
+    "old": "    elif $layer != \"personal\" then pk_fail(\"rule \\($id): allow rules belong to personal packs\")",
+    "new": "    elif false then pk_fail(\"rule \\($id): allow rules belong to personal packs\")",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-finding-rule-allowlist",
+    "rule": "personal exceptions: only heuristic finding rules can be allowed",
+    "old": "    elif ($s.finding.rule | IN(\"generic-api-key\", \"agent-guard-reference-id-concatenation\") | not) then",
+    "new": "    elif false then",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-path-names-less-than-all",
+    "rule": "personal exceptions: scope.path must hold a literal character",
+    "old": "  and (gsub(\"\\\\[[^\\\\]]*\\\\]?\"; \"\") | test(\"[^*?/]\"));",
+    "new": "  and true;",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-root-pattern",
+    "rule": "personal exceptions: scope.repository.root may hold a pattern in its last name only",
+    "old": "  and test(\"\\\\A(/[^/*?\\\\[\\\\]\\\\\\\\[:cntrl:]]+)*/[^/\\\\\\\\[:cntrl:]]*[^*?/\\\\[\\\\]\\\\\\\\[:cntrl:]][^/\\\\\\\\[:cntrl:]]*\\\\z\");",
+    "new": "  and startswith(\"/\");",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-read-needs-root",
+    "rule": "personal exceptions: a read exception needs a root",
+    "old": "    elif $c == \"read\" and ($s.repository | has(\"root\") | not) then",
+    "new": "    elif false then",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-forbid-ignored",
+    "rule": "personal exceptions: an organization forbid stops personal exceptions",
+    "old": "                  forbidden: $forbid} | tojson))",
+    "new": "                  forbidden: false} | tojson))",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-expiry-ignored",
+    "rule": "personal exceptions: an expired exception is not applied",
+    "old": "                  expired: (has(\"expires\") and ((.expires + \"T00:00:00Z\" | fromdateiso8601) + 86400 <= now)),",
+    "new": "                  expired: false,",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-event-ignored",
+    "rule": "personal exceptions: an exception applies only to the events it lists",
+    "old": "       | $p.rules[] | select(.effect == \"allow\" and any(.events[]; . == $event))",
+    "new": "       | $p.rules[] | select(.effect == \"allow\")",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-count-mode-applies",
+    "rule": "personal exceptions: a pack in count mode applies no exception",
+    "old": "       | select(($p.mode // \"enforce\") == \"enforce\")",
+    "new": "       | select(true)",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-personal-forbid-key",
+    "rule": "personal exceptions: personal_exceptions belongs to organization packs and takes only forbid",
+    "old": "  elif has(\"personal_exceptions\") and ($layer != \"organization\" or .personal_exceptions != \"forbid\")",
+    "new": "  elif false",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-root-dir-ignored",
+    "rule": "personal exceptions: a root pattern takes no work tree further down",
+    "old": "      [ \"${pe_root%/*}\" = \"${pe_proot%/*}\" ] || continue",
+    "new": ":",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-remote-ignored",
+    "rule": "personal exceptions: a remote scope takes only that origin",
+    "old": "      [ -n \"$pe_origin\" ] && [ \"$pe_origin\" = \"$pe_premote\" ] || continue",
+    "new": "      :",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-path-ignored",
+    "rule": "personal exceptions: the path scope must take the file",
+    "old": "    case $pe_rel in $pe_ppath) ;; *) continue ;; esac",
+    "new": "    :",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-link-followed",
+    "rule": "personal exceptions: a link as the last name keeps the block",
+    "old": "  [ ! -L \"$2\" ] || return 1\n  pe_dir=",
+    "new": "  pe_dir=",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-audit-optional",
+    "rule": "personal exceptions: an exception applies only once its use is recorded",
+    "old": "  [ \"${2:-}\" != required ] || ag_pa_fail=1",
+    "new": "  :",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-read-other-entries",
+    "rule": "personal exceptions: every deny entry the path matches must be covered",
+    "old": "    ( DENY_READ_PATHS=$pre_list; DENY_SCAN_FAILED=0; matches_deny_path \"$1\" )",
+    "new": "    ( exit 1 )",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-read-audit-ignored",
+    "rule": "personal exceptions: a read exception applies only once audited",
+    "old": "  [ \"$pre_status\" -eq 1 ] && personal_exception_audit read \"$pre_usable\" allow",
+    "new": "  [ \"$pre_status\" -eq 1 ] && { personal_exception_audit read \"$pre_usable\" allow; true; }",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-read-dotdot",
+    "rule": "personal exceptions: a read path with a .. part keeps the block",
+    "old": "  case \"/$1/\" in */../*|/file:*|/'~'*) return 1 ;; esac\n  case \"$1\" in *[!A-Za-z0-9_./@%+,=-]*) return 1 ;; esac\n  pre_dir=",
+    "new": "  case \"$1\" in *[!A-Za-z0-9_./@%+,=-]*) return 1 ;; esac\n  pre_dir=",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-read-path-field",
+    "rule": "personal exceptions: only the path field of a file tool takes a read exception",
+    "old": "    \"(\\$in | $3) == \\$v and (\\$in.cwd | type) == \\\"string\\\" and \\$in.cwd != \\\"\\\"\") || return 1\n  case $pre_dir in /*) ;; *) return 1 ;; esac",
+    "new": "    \"(\\$in.cwd | type) == \\\"string\\\" and \\$in.cwd != \\\"\\\"\") || return 1\n  case $pre_dir in /*) ;; *) return 1 ;; esac",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-secret-all-findings",
+    "rule": "personal exceptions: every finding must be covered",
+    "old": "        | if all($m[]; any(.[]; (.expired or .forbidden) | not)) then",
+    "new": "        | if any($m[]; any(.[]; (.expired or .forbidden) | not)) then",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-secret-value",
+    "rule": "personal exceptions: the finding value must be the allowed one",
+    "old": "             and (.scope.finding.value == $f.Secret",
+    "new": "             and (true",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-secret-rule",
+    "rule": "personal exceptions: the finding rule must be the allowed one",
+    "old": "             and .scope.finding.rule == $f.RuleID",
+    "new": "             and true",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-secret-sha",
+    "rule": "personal exceptions: value_sha256 must be the SHA-256 of the finding value",
+    "old": "                  or (.scope.finding.value_sha256 != null and .scope.finding.value_sha256 == $sums[$i])))]] as $m",
+    "new": "                  or (.scope.finding.value_sha256 != null)))]] as $m",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-secret-audit-ignored",
+    "rule": "personal exceptions: a secret exception applies only once audited",
+    "old": "    'Y '*) personal_exception_audit secret \"${psc_verdict#Y }\" allow ;;",
+    "new": "    'Y '*) personal_exception_audit secret \"${psc_verdict#Y }\" allow; return 0 ;;",
+    "tests": [
+      "tests/personal-exceptions.sh"
     ]
   }
 ]
