@@ -7,11 +7,12 @@ set -u
 cli=${AG_TEST_CLI:-$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)/plugins/agent-guard/bin/agent-guard}
 root=${AG_TEST_HOME_ROOT:-}
 # --run COMMAND... runs that command, such as a hook manifest line, instead.
+# AG_TEST_SHELL names a shell to run the CLI with, as `bash "$cli"` would.
 if [ "${1:-}" = --run ]; then
   shift
   run() { exec "$@"; }
 else
-  run() { exec "$cli" "$@"; }
+  run() { exec ${AG_TEST_SHELL:+"$AG_TEST_SHELL"} "$cli" "$@"; }
 fi
 # AG_TEST_HOME_ROOT names one directory, or several separated by colons. HOME
 # counts as inside one through either spelling of a linked directory, such as

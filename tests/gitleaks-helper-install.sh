@@ -387,6 +387,17 @@ expect "a relative AGENT_GUARD_GITLEAKS_BIN_DIR in the environment is ignored fo
   '[ "$relative_status" = "$missing_status" ] && [ "$(cat "$CASE/h.status")" = 0 ] \
    && [ ! -s "$CALLS" ] && [ ! -s "$CASE/trace-relative" ]'
 
+# A relative HOME still names the default helper directory, so the client is
+# named from the hook's directory while the scan runs from another one: it
+# must still be found, and a clean command passes through it.
+mkdir -p "$CASE/relhome/.agent-guard"
+cp -Rp "$PRIV" "$CASE/relhome/.agent-guard/bin"
+: >"$CALLS"
+hook "ls -la src" HOME=../relhome
+expect "a relative HOME still reaches the installed client for hook input" \
+  '[ "$(cat "$CASE/h.status")" = 0 ] && [ -s "$CALLS" ]'
+rm -rf "$CASE/relhome"
+
 # The private directory follows the gitleaks one: AGENT_GUARD_GITLEAKS_BIN_DIR,
 # else ~/.agent-guard/bin. AGENT_GUARD_BIN_DIR is the installer's link
 # directory; the CLI reads it as the gitleaks directory only while that is
