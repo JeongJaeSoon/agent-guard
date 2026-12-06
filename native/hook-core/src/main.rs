@@ -1596,12 +1596,20 @@ mod tests {
         assert_eq!(bodies, [POLICY_PACKS_PRESENT_REVIEWED]);
         assert!(POLICY_PACKS_PRESENT_REVIEWED
             .contains(&format!("{}{{HOME:+\"$HOME/{POLICY_PERSONAL_DIR}\"}}", '$')));
-        // Packs apply to PreToolUse alone, through one call.
+        // Packs decide PreToolUse through one call. The other only reads the
+        // personal exceptions for PostToolUse and doctor, which the core never
+        // answers.
         let calls: Vec<&str> = lines()
             .filter(|line| line.contains("policy_pack_check \""))
             .map(str::trim)
             .collect();
-        assert_eq!(calls, ["policy_pack_check \"$input\" PreToolUse"]);
+        assert_eq!(
+            calls,
+            [
+                "policy_pack_check \"$input\" PreToolUse",
+                "POLICY_PACK_EXCEPTIONS=$( { policy_pack_check \"$1\" \"$2\" && printf '%s' \"$POLICY_PACK_EXCEPTIONS\"; } 2>/dev/null )",
+            ]
+        );
     }
 
     #[test]
