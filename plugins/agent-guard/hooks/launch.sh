@@ -56,8 +56,11 @@
 # to that core, and is - for every other call.
 # Nothing else from the payload, and nothing from the command line or the
 # plugin root, is written.
-# The file rotates to hook-timing.log.1 at 1 MiB. A background writer appends
-# the record, so the exit never waits for it; writing is best effort and never
+# Records go to one file per UTC day, hook-timing-YYYY-MM-DD.log, whose first
+# line is W, the time the file started, and the time since which no record
+# has been removed (see timing_start). A day takes at most 16 MiB; past that
+# it ends with one X line and the time. A background writer appends the
+# record, so the exit never waits for it; writing is best effort and never
 # changes the exit status. Any other value turns it off.
 now_ms() {
   n=$(date +%s%N 2>/dev/null) || n=
@@ -138,7 +141,7 @@ timing_write() {
       drwx------|drwx------[@.]) ;;
       *) exit 0 ;;
     esac
-    # One writer at a time: the lock covers the file checks, the rotation and
+    # One writer at a time: the lock covers the file checks, the retention and
     # the append. A writer waits about three seconds for it, then drops its
     # record. A lock older than a minute was left by a killed writer.
     tn=0
@@ -163,18 +166,104 @@ timing_write() {
     done
     trap 'rmdir hook-timing.lock' EXIT
     umask 077
-    timing_ready || exit 0
-    # At 1 MiB the file moves to .1, which is replaced only when it is a
-    # regular file. A file that cannot move (a directory or an immutable .1)
-    # stops taking records at 2 MiB.
-    if [ "$tz" -ge 1048576 ] && { [ ! -e hook-timing.log.1 ] || [ -f hook-timing.log.1 ]; }; then
-      if mv -f hook-timing.log hook-timing.log.1; then
-        timing_ready || exit 0
-      fi
+    timing_day $((te / 86400))
+    tf=hook-timing-$tdate.log
+    if [ ! -e "$tf" ] && [ ! -L "$tf" ]; then
+      timing_start "$tf" || exit 0
     fi
-    [ "$tz" -lt 2097152 ] || exit 0
-    printf '2\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$host" "$sub" "$tp" "$ts" "$tw" "$tt" >>hook-timing.log
+    timing_file_ok "$tf" || exit 0
+    # A record is under 200 bytes (the host, hook and tool are bounded), so
+    # the day stays within 16 MiB with its X line.
+    if [ "$tz" -lt 16776192 ]; then
+      printf '2\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$host" "$sub" "$tp" "$ts" "$tw" "$tt" >>"$tf"
+    else
+      case $(tail -n 1 "$tf") in
+        X"	"*) ;;
+        *) printf 'X\t%s\n' "$te" >>"$tf" ;;
+      esac
+    fi
   ) 2>/dev/null || :
+}
+# timing_day DAYS: sets tdate (YYYY-MM-DD) and tymd (YYYYMMDD) for a count of
+# days since 1970-01-01, in shell arithmetic so a record starts no process
+# for it (civil_from_days, after Howard Hinnant).
+timing_day() {
+  t_z=$(($1 + 719468))
+  t_e=$((t_z / 146097))
+  t_o=$((t_z - t_e * 146097))
+  t_y=$(((t_o - t_o / 1460 + t_o / 36524 - t_o / 146096) / 365))
+  t_o=$((t_o - (365 * t_y + t_y / 4 - t_y / 100)))
+  t_p=$(((5 * t_o + 2) / 153))
+  t_d=$((t_o - (153 * t_p + 2) / 5 + 1))
+  t_m=$((t_p < 10 ? t_p + 3 : t_p - 9))
+  t_y=$((t_y + t_e * 400 + (t_m <= 2)))
+  [ "$t_m" -ge 10 ] || t_m=0$t_m
+  [ "$t_d" -ge 10 ] || t_d=0$t_d
+  tdate=$t_y-$t_m-$t_d
+  tymd=$t_y$t_m$t_d
+}
+# timing_start FILE (inside the state directory, under the lock, for a day
+# file that does not exist yet): removes the day files older than the 13 days
+# before this one, then the oldest others while they hold over 48 MiB, so
+# 14 days of at most 16 MiB each stay within 64 MiB. Files are removed only
+# here, when a day starts. The new file's W line holds the time this record
+# ends (te) and the time since which every record is kept: carried from the
+# newest earlier day when nothing was removed, otherwise the start of the
+# oldest day that remains (te when none does, or a W line cannot be read).
+timing_start() {
+  t_t=$1
+  timing_day $((te / 86400 - 13))
+  t_cut=$tymd
+  t_del=0
+  t_all=0
+  t_kept=
+  for t_f in hook-timing-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].log; do
+    [ -f "$t_f" ] && [ ! -L "$t_f" ] || continue
+    t_n=${t_f#hook-timing-}
+    t_n=${t_n%.log}
+    t_n=${t_n%%-*}${t_n#*-}
+    t_n=${t_n%%-*}${t_n#*-}
+    if [ "$t_n" -lt "$t_cut" ]; then
+      rm -f "$t_f" && t_del=1
+      continue
+    fi
+    # shellcheck disable=SC2046 # BSD wc pads the count with blanks
+    set -- $(wc -c <"$t_f")
+    case ${1:-} in ""|*[!0-9]*) return 1 ;; esac
+    t_all=$((t_all + $1))
+    t_kept="$t_kept $1:$t_f"
+  done
+  for t_f in $t_kept; do
+    [ "$t_all" -gt 50331648 ] || break
+    rm -f "${t_f#*:}" || return 1
+    t_del=1
+    t_all=$((t_all - ${t_f%%:*}))
+    t_kept=${t_kept#* "$t_f"}
+  done
+  t_since=$te
+  # shellcheck disable=SC2086 # one word per kept file
+  set -- $t_kept
+  if [ "$#" -gt 0 ]; then
+    if [ "$t_del" -eq 1 ]; then
+      t_f=${1#*:}
+    else
+      eval "t_f=\${$#}"
+      t_f=${t_f#*:}
+    fi
+    t_w='' t_s='' t_k='' t_x=''
+    IFS='	' read -r t_w t_s t_k t_x <"$t_f" || :
+    case $t_w:$t_s:$t_k:$t_x in
+      W:[0-9]*:[0-9]*:)
+        case $t_s$t_k in *[!0-9]*) ;; *)
+          if [ "$t_del" -eq 1 ]; then t_since=$t_s; else t_since=$t_k; fi
+          [ "$t_since" -le "$te" ] || t_since=$te
+          ;;
+        esac
+        ;;
+    esac
+  fi
+  timing_ready "$t_t" || return 1
+  printf 'W\t%s\t%s\n' "$te" "$t_since" >>"$t_t"
 }
 # timing_tool: prints the tool the saved input names, which native_run left
 # open on fd 6: the first "tool_name" in its first 4096 bytes, when the whole
@@ -196,16 +285,14 @@ timing_tool() {
   esac
   [ "${#th}" -gt 64 ] || printf %s "$th"
 }
-# timing_ready (inside the state directory, under the lock): hook-timing.log
-# is a private file; sets tz to its size. A missing one is created with an
+# timing_ready FILE (inside the state directory, under the lock): creates
+# FILE as a private file and sets tz to its size. It is created with an
 # explicit 0600, since a default ACL on the directory can widen a new file past
 # the umask (chmod also closes the ACL mask).
 timing_ready() {
-  if [ ! -e hook-timing.log ] && [ ! -L hook-timing.log ]; then
-    (set -C; : >hook-timing.log) || return 1
-    chmod 600 hook-timing.log || return 1
-  fi
-  timing_file_ok hook-timing.log
+  (set -C; : >"$1") || return 1
+  chmod 600 "$1" || return 1
+  timing_file_ok "$1"
 }
 # timing_file_ok FILE: a regular 0600 file with one link that the current
 # user owns; sets tz to its size in bytes (wc, since GNU ls scales its size
