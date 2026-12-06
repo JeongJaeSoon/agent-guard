@@ -57,9 +57,9 @@ expect_shard() {
 }
 expect_shard 4 hook-extract-unit hook-extract-signal
 expect_shard 1 policy-packs search-operand-ground-truth
-expect_shard 3 key-name-masking gate-git-words
+expect_shard 3 key-name-masking gate-git-words tool-coverage gh-program-segments
 expect_shard 2 tracked-file-exception path-operands-only redaction-wrapped-values handback-values
-expect_shard 6 deny-path-regex-cache gh-program-segments tool-coverage jq-program-segments env-lookup-allowlist container-session-boundary heredoc-body-text gh-jq-option deny-pattern-data-words shell-fed-dump-text empty-call-text plugin-management runtime-global-text long-input
+expect_shard 6 deny-path-regex-cache jq-program-segments env-lookup-allowlist container-session-boundary heredoc-body-text gh-jq-option deny-pattern-data-words shell-fed-dump-text empty-call-text plugin-management runtime-global-text long-input
 expect_shard 7 bash-path-text-data message-value-prose
 expect_shard 8 deny-rule-characters gate-producer-signal producer-signal-unit hook-input-unit hook-input-signal
 

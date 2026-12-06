@@ -3939,8 +3939,6 @@ run_expect 0 "personal exceptions let one deny-read entry or one heuristic findi
   sh "$ROOT/tests/personal-exceptions.sh"
 run_expect 0 "large hook inputs stay within a control-relative budget" env AGENT_GUARD_TEST_REQUIRE_AWKS= AGENT_GUARD_TEST_LONG_INPUT_AWKS=default sh "$ROOT/tests/long-input.sh"
 run_expect 0 "host plugin lifecycle delegates safely" sh "$ROOT/tests/plugin-management.sh"
-run_expect 0 "every tool a shipped PreToolUse matcher sends reaches a check" \
-  sh "$ROOT/tests/tool-coverage.sh"
 run_expect 0 "runtime environment objects and jq interpolation leave out no protected read" \
   sh "$ROOT/tests/runtime-global-text.sh"
 run_expect 0 "CLAUDE_JOB_DIR lookups pass while ORCA_ lookups and secret dumps stay blocked" \
@@ -3961,8 +3959,6 @@ run_expect 0 "an empty call named like a protected extension inside quoted code 
   sh "$ROOT/tests/empty-call-text.sh"
 run_expect 0 "a jq in any segment or loop body reads its program as jq text while nothing can change which jq runs; real reads stay blocked" \
   sh "$ROOT/tests/jq-program-segments.sh"
-run_expect 0 "a gh query program in any segment or loop body reads as program text while nothing can change which gh runs; real reads stay blocked" \
-  sh "$ROOT/tests/gh-program-segments.sh"
 # Moved from partition 3, whose macOS job took 22 of the 25 minutes; this suite
 # took about 6 minutes of it.
 run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
@@ -5369,6 +5365,12 @@ grep -E 'mode [0-9]|owned|owner|access control|directory above|work tree|HOME in
 fi # end of shard 2
 
 if in_shard 3; then
+# tool-coverage.sh and gh-program-segments.sh moved from partition 6, whose macOS job
+# took 21 minutes of the 25 after deny-path-regex-cache.sh joined it.
+run_expect 0 "every tool a shipped PreToolUse matcher sends reaches a check" \
+  sh "$ROOT/tests/tool-coverage.sh"
+run_expect 0 "a gh query program in any segment or loop body reads as program text while nothing can change which gh runs; real reads stay blocked" \
+  sh "$ROOT/tests/gh-program-segments.sh"
 run_expect 0 "the commit/push gate reads a word that may be git, =git and a git-commit or git-push file as git" \
   sh "$ROOT/tests/gate-git-words.sh"
 
