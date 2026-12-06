@@ -724,6 +724,41 @@ timed() {
 lines_of() { # lines_of FILE
   if [ -f "$1" ]; then wc -l <"$1" | tr -d ' '; else echo 0; fi
 }
+# A fixed clock: with FAKE_NOW set, date answers it for +%s and +%s%N (the
+# launcher's samples), so every record lands in one known day file; without
+# it the real date runs.
+CK="$CASE/timing-clock"
+mkdir -p "$CK"
+{
+  printf '#!/bin/sh\nreal=%s\n' "$(command -v date)"
+  cat <<'EOF'
+[ -n "${FAKE_NOW:-}" ] || exec "$real" "$@"
+case "$*" in
+  *%N*) printf '%s000000000\n' "$FAKE_NOW" ;;
+  *%s*) printf '%s\n' "$FAKE_NOW" ;;
+  *) exec "$real" "$@" ;;
+esac
+EOF
+} >"$CK/date"
+chmod 755 "$CK/date"
+timing_path=$PATH
+PATH="$CK:$PATH"
+FAKE_NOW=1796558400 # 2026-12-06 12:00:00 UTC
+export FAKE_NOW
+TDAY=2026-12-06
+# timing_fill FILE SIZE START KEPT: a sparse private day file of SIZE bytes
+# whose W line holds START and KEPT and whose last line is short.
+timing_fill() {
+  printf 'W\t%s\t%s\n' "$3" "$4" >"$1" && chmod 600 "$1" \
+    && printf '\n-\n' | dd of="$1" bs=1 seek=$(($2 - 3)) conv=notrunc 2>/dev/null
+}
+timing_w() { # timing_w FILE START KEPT: the file starts with that W line
+  [ "$(sed -n 1p "$1" 2>/dev/null)" = "$(printf 'W\t%s\t%s' "$2" "$3")" ]
+}
+timing_newest() { # timing_newest STATE: the newest day file, on the real clock
+  for tn_f in "$1"/agent-guard/hook-timing-*.log; do :; done
+  printf '%s' "$tn_f"
+}
 for shell in $shells; do
   TC="$CASE/timing-cache-$shell-unique-root-word"
   make_cache "$TC"
@@ -777,14 +812,15 @@ for shell in $shells; do
 
   S="$CASE/timing-on-$shell"
   G="$S/agent-guard"
-  F="$G/hook-timing.log"
+  F="$G/hook-timing-$TDAY.log"
   # A text hook that passes: stdin reaches the binary and one record is written
-  # in a new private directory and file.
+  # in a new private directory and day file, after its W line.
   printf '%s' "$payload" | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] \
-     && [ "$(lines_of "$F")" -eq 1 ] && timing_last "$F" claude hook-pre-tool shell 0 \
+     && [ "$(lines_of "$F")" -eq 2 ] && timing_w "$F" "$FAKE_NOW" "$FAKE_NOW" \
+     && timing_last "$F" claude hook-pre-tool shell 0 \
      && case $(ls -ld "$G") in drwx------*) true ;; *) false ;; esac \
      && case $(ls -l "$F") in -rw-------*) true ;; *) false ;; esac; then
     ok "$shell: timing on writes one private record for a passing hook"
@@ -823,10 +859,12 @@ for shell in $shells; do
     bad "$shell: timing on keeps the block on an unfinished check and records 2 (status $status)"
   fi
 
-  # The wall time is measured, not a constant.
-  printf '{}' | timed env FAKE_SLEEP=1 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+  # The wall time is measured, not a constant: on the real clock, in a
+  # directory of its own (a run across midnight writes two day files).
+  SW="$CASE/timing-wall-$shell"
+  printf '{}' | timed env -u FAKE_NOW FAKE_SLEEP=1 AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SW" \
     "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
-  wall=$(tail -n 1 "$F" | cut -f 7)
+  wall=$(cat "$SW"/agent-guard/hook-timing-*.log 2>/dev/null | tail -n 1 | cut -f 7)
   case "$wall" in ""|*[!0-9]*) wall=0 ;; esac
   if [ "$have_ms" -eq 0 ]; then
     ok "$shell: timing on records wall milliseconds # SKIP no millisecond clock"
@@ -892,35 +930,36 @@ for shell in $shells; do
   fi
   rm -f "$CASE/timing-link-$shell"
 
-  # The size cap: at 1 MiB the file moves to .1 (one generation) and a new one
-  # starts; under it, records append. GNU ls scales its size column by
-  # LS_BLOCK_SIZE, so the size is read in bytes.
-  awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
-  printf 'old\n' >"$F.1"
+  # The day cap: below 16776192 bytes a record appends; from there the day
+  # ends with one X line and the time and takes nothing more, for either
+  # host. GNU ls scales its size column by LS_BLOCK_SIZE, so the size is read
+  # in bytes.
+  timing_fill "$F" 16776191 "$FAKE_NOW" "$FAKE_NOW"
   printf '{}' | timed env LS_BLOCK_SIZE=1K AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
-  status=$?
-  if [ "$status" -eq 0 ] && [ "$(wc -c <"$F.1" | tr -d ' ')" -eq 1048576 ] \
-     && [ "$(lines_of "$F")" -eq 1 ] && timing_last "$F" claude hook-pre-tool shell 0 \
-     && [ ! -e "$F.2" ]; then
-    ok "$shell: timing log rotates to one previous file at 1 MiB"
-  else
-    bad "$shell: timing log rotates to one previous file at 1 MiB (status $status)"
-  fi
-  awk 'BEGIN { for (i = 0; i < 16383; i++) printf "%063d\n", 0; printf "%062d\n", 0 }' >"$F"
+  s1=$?
+  below=no
+  timing_last "$F" claude hook-pre-tool shell 0 && below=yes
   printf '{}' | timed env LS_BLOCK_SIZE=human-readable AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
-  if [ "$(lines_of "$F")" -eq 16385 ] && timing_last "$F" claude hook-pre-tool shell 0 \
-     && [ "$(lines_of "$F.1")" -eq 16384 ]; then
-    ok "$shell: timing log appends below 1 MiB"
+  s2=$?
+  capped=$(wc -c <"$F" | tr -d ' ')
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+    "$PERSONAL" --run "$shell" "$TL" codex hook-pre-tool "$TC/3.0.9"
+  s3=$?
+  if [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && [ "$s3" -eq 0 ] && [ "$below" = yes ] \
+     && [ "$(tail -n 1 "$F")" = "$(printf 'X\t%s' "$FAKE_NOW")" ] \
+     && [ "$(tail -n 2 "$F" | grep -c '^X')" -eq 1 ] \
+     && [ "$(wc -c <"$F" | tr -d ' ')" -eq "$capped" ] && [ "$capped" -le 16777216 ]; then
+    ok "$shell: a timing day file takes records below 16 MiB, then ends with one X line"
   else
-    bad "$shell: timing log appends below 1 MiB"
+    bad "$shell: a timing day file takes records below 16 MiB, then ends with one X line ($s1 $s2 $s3 $below $capped)"
   fi
 
   # One writer at a time: while another writer holds a fresh lock this one
   # drops its record after its wait, and a lock older than a minute (left by
   # a killed writer) is broken, as is a second lock a killed breaker left.
-  awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
+  rm -f "$F"
   mkdir "$G/hook-timing.lock"
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
@@ -930,76 +969,114 @@ for shell in $shells; do
   touch -t 200001010000 "$G/hook-timing.lock" "$G/hook-timing.break"
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
-  if [ "$held_status" -eq 0 ] && [ "$held" -eq 16384 ] && [ "$(lines_of "$F")" -eq 1 ] \
-     && [ "$(lines_of "$F.1")" -eq 16384 ] && [ ! -e "$G/hook-timing.lock" ] && [ ! -e "$G/hook-timing.break" ]; then
+  if [ "$held_status" -eq 0 ] && [ "$held" -eq 0 ] && [ "$(lines_of "$F")" -eq 2 ] \
+     && timing_last "$F" claude hook-pre-tool shell 0 \
+     && [ ! -e "$G/hook-timing.lock" ] && [ ! -e "$G/hook-timing.break" ]; then
     ok "$shell: timing writers take turns and break a lock left over a minute"
   else
     bad "$shell: timing writers take turns and break a lock left over a minute ($held $(lines_of "$F"))"
   fi
-  # A previous path that is not a regular file is never replaced, and a log
-  # that cannot move stops taking records at 2 MiB.
-  rm -f "$F.1"
-  mkdir "$F.1"
-  printf 'keep\n' >"$F.1/hook-timing.log"
-  awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
-  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
-  first=$?
-  grown=$(lines_of "$F")
-  awk 'BEGIN { for (i = 0; i < 32768; i++) printf "%063d\n", 0 }' >"$F"
-  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+
+  # When a day starts, day files older than the 13 days before it go and
+  # the W line keeps the start of the oldest day that remains. Files from
+  # earlier versions, a directory and a symlink with a day name stay.
+  S7="$CASE/timing-age-$shell"
+  G7="$S7/agent-guard"
+  mkdir -p "$G7"
+  chmod 700 "$G7"
+  d13=$((FAKE_NOW - 13 * 86400))
+  timing_fill "$G7/hook-timing-2026-11-22.log" 4096 $((d13 - 86400)) $((d13 - 86400))
+  timing_fill "$G7/hook-timing-2026-11-23.log" 4096 "$d13" "$d13"
+  timing_fill "$G7/hook-timing-2026-12-05.log" 4096 $((FAKE_NOW - 86400)) "$d13"
+  printf 'old\n' >"$G7/hook-timing.log"
+  printf 'old\n' >"$G7/hook-timing.log.1"
+  mkdir "$G7/hook-timing-2026-01-01.log"
+  : >"$S7/elsewhere"
+  ln -s "$S7/elsewhere" "$G7/hook-timing-2026-01-02.log"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S7" \
     "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
-  if [ "$first" -eq 0 ] && [ "$status" -eq 0 ] && [ "$(cat "$F.1/hook-timing.log")" = keep ] \
-     && [ "$grown" -eq 16385 ] && [ "$(lines_of "$F")" -eq 32768 ]; then
-    ok "$shell: timing log never rotates into a directory and stops at 2 MiB when it cannot move"
+  if [ "$status" -eq 0 ] && [ ! -e "$G7/hook-timing-2026-11-22.log" ] \
+     && [ -f "$G7/hook-timing-2026-11-23.log" ] && [ -f "$G7/hook-timing-2026-12-05.log" ] \
+     && [ -f "$G7/hook-timing.log" ] && [ -f "$G7/hook-timing.log.1" ] \
+     && [ -d "$G7/hook-timing-2026-01-01.log" ] && [ -L "$G7/hook-timing-2026-01-02.log" ] \
+     && [ -f "$S7/elsewhere" ] && timing_w "$G7/hook-timing-$TDAY.log" "$FAKE_NOW" "$d13" \
+     && timing_last "$G7/hook-timing-$TDAY.log" claude hook-pre-tool shell 0; then
+    ok "$shell: a new timing day removes day files older than 13 days and records the kept start"
   else
-    bad "$shell: timing log never rotates into a directory and stops at 2 MiB when it cannot move ($grown $(lines_of "$F"))"
+    bad "$shell: a new timing day removes day files older than 13 days and records the kept start (status $status)"
+    ls -A "$G7" | sed 's/^/  left: /'
   fi
-  rm -rf "$F.1"
 
-  # A .1 that cannot be replaced (mv fails) leaves the log taking records
-  # until 2 MiB, then none, for either host.
-  MV="$CASE/timing-mv-fails-$shell"
-  mkdir -p "$MV"
-  printf '#!/bin/sh\nexit 1\n' >"$MV/mv"
-  chmod 755 "$MV/mv"
-  mv_ok=yes
-  for h in claude codex; do
-    : >"$F.1"
-    chmod 600 "$F.1"
-    awk 'BEGIN { for (i = 0; i < 16384; i++) printf "%063d\n", 0 }' >"$F"
-    printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" PATH="$MV:$PATH" \
-      "$PERSONAL" --run "$shell" "$TL" "$h" hook-pre-tool "$TC/3.0.9"
-    s1=$?
-    below=$(lines_of "$F")
-    timing_last "$F" "$h" hook-pre-tool shell 0 || below="$below-no-record"
-    awk 'BEGIN { for (i = 0; i < 32768; i++) printf "%063d\n", 0 }' >"$F"
-    printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" PATH="$MV:$PATH" \
-      "$PERSONAL" --run "$shell" "$TL" "$h" hook-pre-tool "$TC/3.0.9"
-    s2=$?
-    [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && [ "$below" = 16385 ] && [ "$(lines_of "$F")" -eq 32768 ] \
-      && [ -f "$F.1" ] && [ ! -s "$F.1" ] || mv_ok="no ($h: $s1 $s2 $below $(lines_of "$F"))"
-  done
-  if [ "$mv_ok" = yes ]; then
-    ok "$shell: timing log keeps taking records below 2 MiB when it cannot rotate, then stops"
+  # With nothing removed the W line carries the newest earlier day's time.
+  S8="$CASE/timing-carry-$shell"
+  mkdir -p "$S8/agent-guard"
+  chmod 700 "$S8/agent-guard"
+  timing_fill "$S8/agent-guard/hook-timing-2026-12-04.log" 4096 $((FAKE_NOW - 2 * 86400)) 1794000000
+  timing_fill "$S8/agent-guard/hook-timing-2026-12-05.log" 4096 $((FAKE_NOW - 86400)) 1795000000
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S8" \
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+  status=$?
+  if [ "$status" -eq 0 ] && [ -f "$S8/agent-guard/hook-timing-2026-12-04.log" ] \
+     && [ -f "$S8/agent-guard/hook-timing-2026-12-05.log" ] \
+     && timing_w "$S8/agent-guard/hook-timing-$TDAY.log" "$FAKE_NOW" 1795000000; then
+    ok "$shell: a new timing day with nothing removed carries the kept time"
   else
-    bad "$shell: timing log keeps taking records below 2 MiB when it cannot rotate, then stops $mv_ok"
+    bad "$shell: a new timing day with nothing removed carries the kept time (status $status)"
   fi
-  rm -f "$F.1"
+
+  # Over 48 MiB in earlier days, the oldest go until they fit: four full
+  # days lose one. The W line then holds the oldest remaining day's start.
+  S9="$CASE/timing-size-$shell"
+  G9="$S9/agent-guard"
+  mkdir -p "$G9"
+  chmod 700 "$G9"
+  for n in 2 3 4 5; do
+    timing_fill "$G9/hook-timing-2026-12-0$n.log" 16777216 $((FAKE_NOW - (6 - n) * 86400)) 1795000000
+  done
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S9" \
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+  status=$?
+  if [ "$status" -eq 0 ] && [ ! -e "$G9/hook-timing-2026-12-02.log" ] \
+     && [ -f "$G9/hook-timing-2026-12-03.log" ] && [ -f "$G9/hook-timing-2026-12-04.log" ] \
+     && [ -f "$G9/hook-timing-2026-12-05.log" ] \
+     && timing_w "$G9/hook-timing-$TDAY.log" "$FAKE_NOW" $((FAKE_NOW - 3 * 86400)); then
+    ok "$shell: a new timing day removes the oldest days past 48 MiB"
+  else
+    bad "$shell: a new timing day removes the oldest days past 48 MiB (status $status)"
+    ls -A "$G9" | sed 's/^/  left: /'
+  fi
+
+  # A remaining day whose W line cannot be read leaves only this day's
+  # start as the kept time.
+  S10="$CASE/timing-badw-$shell"
+  mkdir -p "$S10/agent-guard"
+  chmod 700 "$S10/agent-guard"
+  timing_fill "$S10/agent-guard/hook-timing-2026-11-01.log" 4096 1 1
+  printf 'not a W line\n' >"$S10/agent-guard/hook-timing-2026-12-01.log"
+  chmod 600 "$S10/agent-guard/hook-timing-2026-12-01.log"
+  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S10" \
+    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+  status=$?
+  if [ "$status" -eq 0 ] && [ ! -e "$S10/agent-guard/hook-timing-2026-11-01.log" ] \
+     && timing_w "$S10/agent-guard/hook-timing-$TDAY.log" "$FAKE_NOW" "$FAKE_NOW"; then
+    ok "$shell: a new timing day keeps only its own start when no W line can be read"
+  else
+    bad "$shell: a new timing day keeps only its own start when no W line can be read (status $status)"
+  fi
 
   # An ACL can open a 0700 directory or 0600 file to others: nothing is
   # written there.
   S3="$CASE/timing-acl-$shell"
   mkdir -p "$S3/dir/agent-guard" "$S3/file/agent-guard"
   chmod 700 "$S3/dir/agent-guard" "$S3/file/agent-guard"
-  (umask 077; : >"$S3/file/agent-guard/hook-timing.log")
+  (umask 077; : >"$S3/file/agent-guard/hook-timing-$TDAY.log")
   acl=no
   if chmod +a 'everyone allow read' "$S3/dir/agent-guard" 2>/dev/null \
-     && chmod +a 'everyone allow read' "$S3/file/agent-guard/hook-timing.log" 2>/dev/null; then
+     && chmod +a 'everyone allow read' "$S3/file/agent-guard/hook-timing-$TDAY.log" 2>/dev/null; then
     acl=yes
   elif command -v setfacl >/dev/null 2>&1 && setfacl -m o::r,u:nobody:r "$S3/dir/agent-guard" 2>/dev/null \
-     && setfacl -m u:nobody:r "$S3/file/agent-guard/hook-timing.log" 2>/dev/null; then
+     && setfacl -m u:nobody:r "$S3/file/agent-guard/hook-timing-$TDAY.log" 2>/dev/null; then
     acl=yes
   fi
   if [ "$acl" = yes ]; then
@@ -1009,8 +1086,8 @@ for shell in $shells; do
         "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
       [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] || acl_ok=no
     done
-    if [ "$acl_ok" = yes ] && [ ! -e "$S3/dir/agent-guard/hook-timing.log" ] \
-       && [ ! -s "$S3/file/agent-guard/hook-timing.log" ]; then
+    if [ "$acl_ok" = yes ] && [ -z "$(ls -A "$S3/dir/agent-guard")" ] \
+       && [ ! -s "$S3/file/agent-guard/hook-timing-$TDAY.log" ]; then
       ok "$shell: timing writes nothing where an ACL opens the directory or file"
     else
       bad "$shell: timing writes nothing where an ACL opens the directory or file"
@@ -1036,8 +1113,8 @@ for shell in $shells; do
     "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
   if [ "$status" -eq 0 ] && ! PATH="$NC" command -v perl >/dev/null 2>&1 \
-     && awk -F '\t' 'END { exit !(NR == 1 && NF == 8 && $1 == "2" && $2 ~ /^[0-9]+$/ && $4 == "hook-pre-tool" && $7 == "-" && $8 == "-") }' \
-       "$S4/agent-guard/hook-timing.log"; then
+     && awk -F '\t' 'END { exit !(NR == 2 && NF == 8 && $1 == "2" && $2 ~ /^[0-9]+$/ && $4 == "hook-pre-tool" && $7 == "-" && $8 == "-") }' \
+       "$S4/agent-guard/hook-timing-$TDAY.log"; then
     ok "$shell: timing without a millisecond clock records the duration as -"
   else
     bad "$shell: timing without a millisecond clock records the duration as - (status $status)"
@@ -1046,7 +1123,7 @@ for shell in $shells; do
   printf '{}' | timed env PATH="$NC" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S4" \
     "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   status=$?
-  if [ "$status" -eq 0 ] && [ "$(lines_of "$S4/agent-guard/hook-timing.log")" -eq 1 ]; then
+  if [ "$status" -eq 0 ] && [ "$(lines_of "$S4/agent-guard/hook-timing-$TDAY.log")" -eq 2 ]; then
     ok "$shell: timing without any clock writes no record"
   else
     bad "$shell: timing without any clock writes no record (status $status)"
@@ -1063,21 +1140,21 @@ for shell in $shells; do
   printf '{}' | FAKE_STATUS=2 PATH="$SL:$PATH" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S6" \
     "$PERSONAL" --run "$shell" "$TL" claude hook-user-prompt "$TC/3.0.9" >"$OUT" 2>"$ERR"
   status=$?
-  early=$(lines_of "$S6/agent-guard/hook-timing.log")
+  early=$(lines_of "$S6/agent-guard/hook-timing-$TDAY.log")
   tries=0
-  while [ "$(lines_of "$S6/agent-guard/hook-timing.log")" -lt 1 ] && [ "$tries" -lt 100 ]; do
+  while [ "$(lines_of "$S6/agent-guard/hook-timing-$TDAY.log")" -lt 2 ] && [ "$tries" -lt 100 ]; do
     sleep 0.1
     tries=$((tries + 1))
   done
   if [ "$status" -eq 2 ] && [ "$early" -eq 0 ] \
-     && timing_last "$S6/agent-guard/hook-timing.log" claude hook-user-prompt shell 2; then
+     && timing_last "$S6/agent-guard/hook-timing-$TDAY.log" claude hook-user-prompt shell 2; then
     ok "$shell: a stalled timing write does not hold up the verdict"
   else
     bad "$shell: a stalled timing write does not hold up the verdict (status $status, early $early)"
   fi
 
-  # Hooks that end together across the 1 MiB mark lose no record.
-  awk 'BEGIN { for (i = 0; i < 16383; i++) printf "%063d\n", 0 }' >"$F"
+  # Hooks that start a day together lose no record and write one W line.
+  rm -f "$F"
   # The pipe stays open until every launcher and its writer (which inherit
   # fd 9) has exited.
   (
@@ -1089,11 +1166,13 @@ for shell in $shells; do
     done
     wait
   ) | cat >/dev/null
-  records=$(cat "$F" "$F.1" 2>/dev/null | grep -c '^2') || records=0
-  if [ "$records" -eq 20 ] && [ "$(lines_of "$F.1")" -ge 16383 ] && [ ! -e "$G/hook-timing.lock" ]; then
-    ok "$shell: timing log keeps every record of hooks that rotate together"
+  records=$(grep -c '^2' "$F" 2>/dev/null) || records=0
+  starts=$(grep -c '^W' "$F" 2>/dev/null) || starts=0
+  if [ "$records" -eq 20 ] && [ "$starts" -eq 1 ] && timing_w "$F" "$FAKE_NOW" "$FAKE_NOW" \
+     && [ ! -e "$G/hook-timing.lock" ]; then
+    ok "$shell: timing keeps every record of hooks that start a day together"
   else
-    bad "$shell: timing log keeps every record of hooks that rotate together ($records of 20)"
+    bad "$shell: timing keeps every record of hooks that start a day together ($records of 20, $starts W)"
   fi
 
   # Unsafe places are skipped and the hook result is unchanged: a symlinked
@@ -1102,7 +1181,7 @@ for shell in $shells; do
   mkdir -p "$S2/agent-guard" "$S2/elsewhere"
   chmod 700 "$S2/agent-guard"
   : >"$S2/target"
-  ln -s "$S2/target" "$S2/agent-guard/hook-timing.log"
+  ln -s "$S2/target" "$S2/agent-guard/hook-timing-$TDAY.log"
   ln -s "$S2/elsewhere" "$S2/linked"
   mkdir -p "$S2/open/agent-guard"
   chmod 755 "$S2/open/agent-guard"
@@ -1113,7 +1192,7 @@ for shell in $shells; do
     [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got={}" ] && [ ! -s "$ERR" ] || unsafe_ok=no
   done
   if [ "$unsafe_ok" = yes ] && [ ! -s "$S2/target" ] && [ -z "$(ls -A "$S2/elsewhere")" ] \
-     && [ ! -e "$S2/open/agent-guard/hook-timing.log" ]; then
+     && [ -z "$(ls -A "$S2/open/agent-guard")" ]; then
     ok "$shell: timing skips a symlinked log or directory and an open directory"
   else
     bad "$shell: timing skips a symlinked log or directory and an open directory"
@@ -1136,6 +1215,8 @@ for shell in $shells; do
     ls -AR "$S5" | sed 's/^/  created: /'
   fi
 done
+PATH=$timing_path
+unset FAKE_NOW
 
 # 19. AGENT_GUARD_NATIVE_HOOKS=on offers a Claude PreToolUse call, or a prompt
 # from either host, to the native core in libexec when its .sha256 matches; the core's 0 or 2 is the answer,
@@ -1230,7 +1311,7 @@ for shell in $shells; do
   status=$?
   if [ "$status" -eq 0 ] && [ ! -s "$OUT" ] && [ ! -s "$ERR" ] \
       && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] && no_leftover \
-      && timing_last "$S/agent-guard/hook-timing.log" claude hook-pre-tool native 0 Read; then
+      && timing_last "$(timing_newest "$S")" claude hook-pre-tool native 0 Read; then
     ok "$shell: a native allow answers without the binary and leaves no input file"
   else
     bad "$shell: a native allow answers without the binary and leaves no input file (status $status)"
@@ -1253,7 +1334,7 @@ for shell in $shells; do
       *) tc_path=shell; [ "$(cat "$OUT")" = "got=$3" ] || return 1 ;;
     esac
     [ "$tc_status" -eq 0 ] && [ "$tc_core" = "$NC/3.0.9 claude hook-pre-tool|$3" ] \
-      && timing_last "$S/agent-guard/hook-timing.log" claude hook-pre-tool "$tc_path" 0 "$1"
+      && timing_last "$(timing_newest "$S")" claude hook-pre-tool "$tc_path" 0 "$1"
   }
   name64=$(printf '%064d' 0)
   pad=$(printf '%04070d' 0)
@@ -1282,7 +1363,7 @@ for shell in $shells; do
     ok "$shell: the timing record names the tool of a call offered to the core, and only a plain whole name"
   else
     bad "$shell: the timing record names the tool of a call offered to the core, and only a plain whole name:$tool_bad"
-    sed 's/^/  record: /' "$S/agent-guard/hook-timing.log" 2>/dev/null
+    sed 's/^/  record: /' "$(timing_newest "$S")" 2>/dev/null
   fi
 
   native block on claude hook-pre-tool
