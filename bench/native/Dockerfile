@@ -10,7 +10,11 @@ RUN --mount=type=secret,id=proxy_ca,required=true \
     echo '5942c9b0934e510ee61eb3e30273f1b3fe2590df93933a93d7c58b81d19c8ff5  /usr/local/bin/jq' | sha256sum -c - && \
     chmod +x /usr/local/bin/jq && \
     SSL_CERT_FILE=/run/secrets/proxy_ca rustup component add rustfmt clippy && \
-    useradd --uid 1000 --create-home --shell /bin/bash agent
+    useradd --uid 1000 --create-home --shell /bin/bash agent && \
+    # The checkout mounted at /repo belongs to the runner's user, not agent.
+    # The CLI asks git whether the personal settings file is in the working
+    # tree, and git refuses a repository another user owns.
+    git config --system --add safe.directory /repo
 WORKDIR /repo
 COPY --chown=1000:1000 . .
 RUN --mount=type=secret,id=proxy_ca,required=true \
