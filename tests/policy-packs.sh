@@ -636,6 +636,17 @@ if (cd "$LP/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guar
   launch "$LAUNCHER"
   check 'launcher, no pack: the native core answers the call' \
     '[ "$status" -eq 0 ] && [ -s "$CASE/core.log" ] && [ ! -e "$HOME/.config/agent-guard/settings" ]'
+  # A pack decides PreToolUse alone: beside one a prompt still goes to the core.
+  pack noread.json '{"id":"noread","version":1,"rules":[{"id":"no-read","events":["PreToolUse"],"when":{"tool_name":"^Read$"},"effect":"deny"}]}'
+  rm -f "$CASE/core.log"
+  (cd "$W" && printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"plain"}' \
+    | env CORE_LOG="$CASE/core.log" AGENT_GUARD_NATIVE_HOOKS=on AGENT_GUARD_GITLEAKS_BIN= \
+      AGENT_GUARD_WARNING_DIR="$CASE/warn-launch" "$GUARD" --run sh "$LAUNCHER" claude hook-user-prompt "$LP") \
+    >"$CASE/out" 2>"$CASE/err"
+  status=$?
+  check 'launcher, a pack installed: a prompt still goes to the native core' \
+    '[ "$status" -eq 0 ] && [ -s "$CASE/core.log" ] && [ ! -e "$HOME/.config/agent-guard/settings" ]'
+  clear_packs
   launch "$LAUNCHER" keep
   check 'launcher, a personal settings file: the binary answers, not the native core' \
     '[ "$status" -eq 0 ] && [ ! -e "$CASE/core.log" ] && [ -f "$HOME/.config/agent-guard/settings" ]'

@@ -143,7 +143,8 @@ measurement is done.
 
 With `AGENT_GUARD_NATIVE_HOOKS=on` (off by default, experimental), the hook
 launcher saves the hook input of a Claude `PreToolUse` call, which can hold
-file paths and content, once in a new run directory under `TMPDIR`
+file paths and content, or of a Claude or Codex `UserPromptSubmit` call, which
+holds the prompt, once in a new run directory under `TMPDIR`
 (`agent-guard-run.<pid>.<random>`, created by `mktemp -d` with mode 0700,
 holding one file created with mode 0600 that never replaces an existing
 name). It opens the file twice and deletes the file and the directory before
@@ -153,11 +154,13 @@ it. A directory left by a launcher that was killed in between is removed by
 the CLI's run-directory cleanup, as for its own scan input files.
 
 For a `Write` or `Edit` call the native core scans the proposed text
-itself: it writes the text to a file created with mode 0600 in its own run
-directory (made like the CLI's, mode 0700) and deletes the name before
-gitleaks or the helper client starts, which reads it on standard input; the
-scanner's output goes to a second file handled the same way, and the run
-directory is removed when the core exits.
+itself, and for a prompt the prompt: it writes the text to a file created
+with mode 0600 in its own run directory (made like the CLI's, mode 0700) and
+deletes the name before gitleaks or the helper client starts, which reads it
+on standard input; the scanner's output goes to a second file handled the
+same way. The prompt's assignment check (`awk` on `PATH`) then reads the
+prompt from a new file made and deleted the same way, as the CLI's does, and
+the run directory is removed when the core exits.
 
 ## Optional warm gitleaks helper
 

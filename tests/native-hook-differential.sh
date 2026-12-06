@@ -52,19 +52,20 @@ fi
   "$out/native-hook-helper-control.json"
 # Policy packs: through a copy of the plugin whose launcher offers the
 # core every call, the core itself must leave each call to the CLI
-# while a pack may be installed (the launcher's own check is the
-# other defense).
+# while a pack may be installed, and a prompt beside a settings file
+# (the launcher's own checks are the other defense).
 cp -R plugins/agent-guard "$out/pack-plugin"
-sed 's/^  on:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;$/  on:claude:hook-pre-tool) native_run ;;/' \
+sed -e 's/^  on:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;$/  on:claude:hook-pre-tool) native_run ;;/' \
+  -e 's/^  on:claude:hook-user-prompt|on:codex:hook-user-prompt) settings_file_present || native_run ;;$/  on:claude:hook-user-prompt|on:codex:hook-user-prompt) native_run ;;/' \
   plugins/agent-guard/hooks/launch.sh >"$out/pack-plugin/hooks/launch.sh"
-if cmp -s plugins/agent-guard/hooks/launch.sh "$out/pack-plugin/hooks/launch.sh"; then
-  echo '::error::the launcher no longer has the pack check this step removes'
+if [ "$(grep -c ') native_run ;;$' "$out/pack-plugin/hooks/launch.sh")" -ne 2 ]; then
+  echo '::error::the launcher no longer has the pack and settings checks this step removes'
   exit 1
 fi
 "$devtools" cli-differential \
   --baseline plugins/agent-guard/bin/agent-guard --candidate "$out/pack-plugin/bin/agent-guard" \
   --scanner "$scanner" --entry manifest --candidate-native \
-  --native-allow Read --native-allow Write --native-allow Edit \
+  --native-allow Read --native-allow Write --native-allow Edit --native-allow UserPromptSubmit \
   --corpus tests/fixtures/native-hook-policy-pack.json --out "$out/native-hook-policy-pack.json"
 sh tests/native-hook-pin.sh "$ROOT/plugins/agent-guard"
 sh tests/native-hook-prune.sh "$ROOT/plugins/agent-guard"
