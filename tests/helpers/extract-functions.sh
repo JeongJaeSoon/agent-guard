@@ -18,7 +18,9 @@ for function do
   # shellcheck disable=SC2086
   (IFS='
 ' && set -f && awk -v name="$function" '
-    $0 == name "() {" || $0 == name "() (" { starts++; copying=1; closer = substr($0, length($0)) == "{" ? "}" : ")" }
+    $0 == name "() {" || $0 == name "() (" || index($0, name "() (  # ") == 1 {
+      starts++; copying=1; closer = substr($0, length(name) + 4, 1) == "{" ? "}" : ")"
+    }
     copying { print }
     copying && $0 == closer { ends++; copying=0 }
     END { if (starts != 1 || ends != 1 || copying) exit 1 }

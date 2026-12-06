@@ -342,15 +342,17 @@ post_cases = [
     ("post-control-key", po({"k" + chr(1): "v"}), "defer response-bytes", {}),
     ("post-over-input-limit", po(read_out("{{TEXT_270000}}")), "defer input-size", {}),
     ("post-many-numbers", po([0] * 10083), "defer output-size", {}),
-    ("post-bash", po({"stdout": "a\n", "stderr": "", "interrupted": False}, "Bash", {"command": "ls"}),
-     "defer mutation-tool", {}),
+    # A mutation tool in the clean repository: the backstop finds no change,
+    # and a file tool's target is missing.
+    ("post-bash", po({"stdout": "a\n", "stderr": "", "interrupted": False}, "Bash", {"command": "ls"}), "allow", {}),
     ("post-write", po({"type": "create", "filePath": "{{REPO}}/notes.txt"}, "Write",
-                      {"file_path": "{{REPO}}/notes.txt", "content": "x"}), "defer mutation-tool", {}),
+                      {"file_path": "{{REPO}}/notes.txt", "content": "x"}), "allow", {}),
     ("post-edit", po({"filePath": "{{REPO}}/src/app.js"}, "Edit",
-                     {"file_path": "{{REPO}}/src/app.js", "old_string": "a", "new_string": "b"}), "defer mutation-tool", {}),
-    ("post-mcp", po({"content": [{"type": "text", "text": "plain"}]}, "mcp__notes__read", {}), "defer mutation-tool", {}),
-    ("post-figma", po({"file_key": "x"}, "mcp__figma__get_design_context", {"fileKey": "x"}), "defer mutation-tool", {}),
-    ("post-tool-key-bash", po("plain", "Bash", {"command": "ls"}, name_key="tool"), "defer mutation-tool", {}),
+                     {"file_path": "{{REPO}}/src/app.js", "old_string": "a", "new_string": "b"}), "allow", {}),
+    ("post-mcp", po({"content": [{"type": "text", "text": "plain"}]}, "mcp__notes__read", {}), "allow", {}),
+    ("post-figma", po({"file_key": "x"}, "mcp__figma__get_design_context", {"fileKey": "x"}), "defer figma", {}),
+    ("post-apply-patch", po("plain", "apply_patch", {"input": "*** Begin Patch\n*** End Patch\n"}), "defer apply-patch", {}),
+    ("post-tool-key-bash", po("plain", "Bash", {"command": "ls"}, name_key="tool"), "allow", {}),
     ("post-tool-number", po("plain", 3), "defer tool", {}),
     ("post-string-tool-input", po("plain", "Read", json.dumps({"file_path": "{{REPO}}/src/lib.js"})), "defer tool-input", {}),
     ("post-output-redact-off", po(read_out("plain\n")), "defer env-setting", {"AGENT_GUARD_OUTPUT_REDACT": "off"}),
@@ -379,10 +381,105 @@ for name, helper in (("post-duplicate-keys", None), ("post-duplicate-keys-bytes"
     if helper:
         c["helper"] = helper
     cases.append(c)
+# The changed-file backstop of a mutation tool after the repository changed:
+# files the case writes (untracked, or staged with stage), and a command both
+# sides run first (setup). The core answers when the added lines, the
+# untracked files and a file tool's target all leave nothing to filter or
+# scan directly, and every scan is clean.
+def setup(script):
+    return {"args": ["exec", "--", "sh", "-c", script], "stdin": ""}
+def bash(cwd="{{REPO}}", tool_input=None):
+    p = po({"stdout": "done\n", "stderr": "", "interrupted": False}, "Bash",
+           {"command": "make"} if tool_input is None else tool_input)
+    p["cwd"] = cwd
+    return p
+def wrote(path, tool="Write", key="file_path"):
+    ti = {key: path, "content": "x"} if tool == "Write" else {key: path, "old_string": "a", "new_string": "b"}
+    return po({"filePath": path}, tool, ti)
+nul = "a" + chr(0) + "b\n"
+backstop_cases = [
+    # name, step input, native, files, stage, setup script
+    ("backstop-untracked", bash(), "allow", {"notes/todo.txt": "plain\n", "a b/c é.txt": "x"}, False, None),
+    ("backstop-staged", bash(), "allow", {"notes/todo.txt": "plain\nmore\n"}, True, None),
+    ("backstop-modified", bash(), "allow", {}, False, "printf 'more\\n\\n\\n' >>README.md"),
+    ("backstop-staged-then-edited", bash(), "allow", {"s.txt": "one\n"}, True, "printf 'two\\n' >>s.txt"),
+    ("backstop-deleted", bash(), "allow", {}, False, "rm README.md"),
+    ("backstop-no-head", bash(), "allow", {"n.txt": "new\n"}, True, "git update-ref -d HEAD"),
+    ("backstop-subdir", bash("{{REPO}}/src"), "allow", {"notes.txt": "plain\n"}, True, "printf 'x\\n' >>src/lib.js"),
+    ("backstop-tool-input-workdir", bash(tool_input={"command": "make", "workdir": "{{REPO}}/src"}), "allow",
+     {"n.txt": "plain\n"}, False, None),
+    ("backstop-ignored", bash(), "allow", {".gitignore": "build/\n", "build/out.txt": "{{TOKEN}}\n"}, False, None),
+    ("backstop-mcp", po("plain", "mcp__notes__write", {"id": 7}), "allow", {"n.txt": "plain\n"}, True, None),
+    ("backstop-outside-repo", bash("/"), "allow", {}, False, None),
+    ("backstop-untracked-token", bash(), "defer scan-finding", {"leak.txt": "token = {{TOKEN}}\n"}, False, None),
+    ("backstop-staged-token", bash(), "defer scan-finding", {"leak.txt": "token = {{TOKEN}}\n"}, True, None),
+    ("backstop-modified-key-block", bash(), "defer scan-finding", {"src/lib.js": "{{KEY_BLOCK}}\n"}, False, None),
+    ("backstop-lockfile-untracked", bash(), "defer untracked-lockfile", {"sub/go.sum": "m v1 h1:x\n"}, False, None),
+    ("backstop-lockfile-staged", bash(), "defer diff-lockfile", {"Cargo.lock": "x = 1\n"}, True, None),
+    ("backstop-nul-staged", bash(), "defer diff-bytes", {"bin.dat": nul}, True, None),
+    ("backstop-long-name", bash(), "defer untracked-name", {"n" * 201: "x\n"}, False, None),
+    ("backstop-workdir-missing", bash("{{REPO}}/missing"), "defer workdir", {}, False, None),
+    ("backstop-workdir-relative", bash("src"), "defer workdir", {}, False, None),
+    ("backstop-workdir-dots", bash("{{REPO}}/src/.."), "defer workdir", {}, False, None),
+    ("backstop-in-git-dir", bash("{{REPO}}/.git"), "defer git-repo", {}, False, None),
+    # A working directory through a link: the CLI's cd keeps that spelling
+    # in PWD and OLDPWD, while git names the repository by its real path.
+    ("backstop-linked-workdir", bash("{{REPO}}-link/src"), "allow", {"n.txt": "plain\n"}, False,
+     "ln -s \"$(pwd -P)\" \"$(pwd -P)-link\" && printf 'x\\n' >>src/lib.js"),
+    ("backstop-write-linked", wrote("{{REPO}}-link/README.md"), "allow", {}, False,
+     "ln -s \"$(pwd -P)\" \"$(pwd -P)-link\" && printf 'more\\n' >>README.md"),
+    # A file tool's target: covered by the backstop when git tracks it or
+    # lists it as untracked; any other existing file is scanned directly.
+    ("backstop-write-tracked", wrote("{{REPO}}/README.md"), "allow", {}, False, "printf 'more\\n' >>README.md"),
+    ("backstop-write-untracked", wrote("{{REPO}}/notes.txt"), "allow", {"notes.txt": "plain\n"}, False, None),
+    ("backstop-write-relative", wrote("src/lib.js"), "allow", {}, False, None),
+    ("backstop-write-file-url", wrote("file://{{REPO}}/README.md"), "allow", {}, False, None),
+    ("backstop-edit-tracked", wrote("{{REPO}}/src/lib.js", "Edit"), "allow", {}, False, "printf 'x\\n' >>src/lib.js"),
+    ("backstop-multiedit", wrote("{{REPO}}/README.md", "MultiEdit"), "allow", {}, False, None),
+    ("backstop-notebookedit", po({}, "NotebookEdit", {"notebook_path": "{{REPO}}/a.ipynb", "new_source": "x"}),
+     "allow", {"a.ipynb": "{}\n"}, False, None),
+    ("backstop-write-ignored", wrote("{{REPO}}/build/out.txt"), "defer target-uncovered",
+     {".gitignore": "build/\n", "build/out.txt": "plain\n"}, False, None),
+    ("backstop-write-ignored-token", wrote("{{REPO}}/build/out.txt"), "defer target-uncovered",
+     {".gitignore": "build/\n", "build/out.txt": "token = {{TOKEN}}\n"}, False, None),
+    ("backstop-write-skip-worktree", wrote("{{REPO}}/README.md"), "defer target-uncovered", {}, False,
+     "git update-index --skip-worktree README.md"),
+    ("backstop-write-outside-repo", wrote("~/notes.txt"), "defer target-uncovered", {}, False,
+     "printf 'plain\\n' >\"$HOME/notes.txt\""),
+    ("backstop-write-pattern", wrote("{{REPO}}/star*"), "defer target-path", {"star*": "plain\n"}, False, None),
+    ("backstop-write-control", wrote("{{REPO}}/a\nb"), "defer target-bytes", {}, False, None),
+    ("backstop-write-number", wrote(3), "defer target", {}, False, None),
+]
+# Each case the core answers runs again through the helper stand-in that
+# records the bytes each scan was given; each finding, and one clean case,
+# through the one the allowlist names, whose calls are compared too: after a
+# finding, the core's calls up to it come before the CLI's.
+backstop_cases += [(name + "-bytes", step_input, native, files, stage, script, "unlisted")
+                   for name, step_input, native, files, stage, script in list(backstop_cases)
+                   if native == "allow"]
+backstop_cases += [(name + "-helper", step_input, native, files, stage, script, "listed")
+                   for name, step_input, native, files, stage, script, *helper in list(backstop_cases)
+                   if not helper and (native == "defer scan-finding" or name == "backstop-staged")]
+for name, step_input, native, files, stage, script, *helper in backstop_cases:
+    steps = [warm] + ([setup(script)] if script else [])
+    c = {"name": name, "steps": steps + [{"args": ["hook-post-tool"], "input": step_input, "native": native}]}
+    if files:
+        c["files"] = files
+    if stage:
+        c["stage"] = True
+    if helper:
+        c["helper"] = helper[0]
+    cases.append(c)
 # The PostToolUse cases taken from the CLI corpus.
 for name, native in (("warm-post-read-clean", "allow"), ("warm-post-read-key-block", "defer scan-finding"),
-                     ("warm-post-bash-clean", "defer mutation-tool"), ("warm-post-write-clean", "defer mutation-tool"),
-                     ("warm-post-mcp-nested-token", "defer mutation-tool")):
+                     ("warm-post-bash-clean", "allow"), ("warm-post-write-clean", "allow"),
+                     ("warm-post-mcp-nested-token", "defer scan-finding"),
+                     ("warm-post-mcp-text-assignment", "defer scan-finding"),
+                     ("warm-post-bash-assignment", "defer scan-finding"),
+                     ("warm-post-bash-token", "defer scan-finding"),
+                     ("warm-post-bash-key-block", "defer scan-finding"),
+                     ("warm-post-bash-changed-tree", "allow"),
+                     ("warm-post-bash-changed-tree-key", "defer scan-finding")):
     step = named[name]["steps"][-1]
     assert step["args"] == ["hook-post-tool"], name
     step["native"] = native
@@ -432,13 +529,16 @@ for name, script, native in [
      "defer personal-settings"),
     ("pack-empty-directory", 'mkdir -p "$p"', "allow"),
 ]:
-    # The CLI applies a pack to PreToolUse alone (and after a tool, to the
-    # file a file tool wrote), so a prompt and a Read's output are answered
-    # beside one; the settings file still leaves them to the CLI.
+    # The CLI applies a pack to PreToolUse alone (and after a tool, to a file
+    # it scans directly, which the core leaves to it), so a prompt, a Read's
+    # output and a backstop that covers what changed are answered beside one;
+    # the settings file still leaves them to the CLI.
     prompt_native = native if native == "defer personal-settings" else "allow"
     pack_cases.append({"name": name, "steps": [warm, packs_setup(script)] +
                        [{"args": ["hook-pre-tool"], "input": step, "native": native} for step in pack_steps] +
                        [{"args": ["hook-user-prompt"], "input": pr("plain"), "native": prompt_native},
-                        {"args": ["hook-post-tool"], "input": po(read_out("plain\n")), "native": prompt_native}]})
+                        {"args": ["hook-post-tool"], "input": po(read_out("plain\n")), "native": prompt_native},
+                        {"args": ["hook-post-tool"], "input": bash(), "native": prompt_native},
+                        {"args": ["hook-post-tool"], "input": wrote("{{REPO}}/README.md"), "native": prompt_native}]})
 json.dump(pack_cases, open(packs, "w"), indent=1, ensure_ascii=True)
 open(packs, "a").write("\n")
