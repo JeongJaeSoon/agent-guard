@@ -1,3 +1,11 @@
+## v3.17.6 - 2026-12-05
+
+- fix(scan): hook 입력 스캔은 gitleaks 인라인 허용 주석을 적용하지 않는다 (#785)
+- fix(bash): rg 검색 경로 . 과 echo의 따옴표 인자를 변수 덤프 deny 패턴에서 데이터로 읽는다 (#784)
+- fix(audit): 보존 정리를 배치로 지워 가득 찬 상태 디렉터리에서도 네이티브 hook core가 답하게 한다 (#783)
+- feat(release): 네이티브 hook core를 담은 rc 채널을 추가하고 타이밍 기록에 도구 이름을 남긴다 (#782)
+- ci: bump hashgraph-online/ai-plugin-scanner-action (#777)
+
 ## v3.17.5 - 2026-12-04
 
 - fix(bash): 같은 명령 안에서 닫히지 않는 이스케이프된 [를 뒤 명령의 ]와 이어 보호 경로 glob으로 읽지 않는다 (#780)

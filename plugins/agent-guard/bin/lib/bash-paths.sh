@@ -6020,12 +6020,11 @@ bash_neutralize_search_words() {
   '
 }
 
-# Print, one per line, the text of each wholly quoted word in a command that
-# hands such a word to a shell: the word after the `-c` of sh, bash, zsh,
-# dash or ksh (`bash -c`, `xargs sh -c`, `find -exec sh -c`), and every
-# word of an eval, ssh, trap, watch or su command. The deny patterns anchor a command at a blank or an operator, so they
-# cannot see one that starts right after a quote. Double-quoted text loses
-# the backslash of an escaped `"`, `$`, backquote or backslash.
+# Print, one per line, the text of each wholly quoted word of an eval, ssh,
+# trap, watch or su command, which runs its words as shell code, for the
+# secret variable write check. That check reads a `sh -c` program in place,
+# so it needs no copy here. Double-quoted text loses the backslash of an
+# escaped `"`, `$`, backquote or backslash.
 bash_shell_program_texts() {
   shell_words_marker "$1"
   pt_words=$(shell_command_words "$1") || { producer_signal_mark "$?"; return 1; }
@@ -6042,19 +6041,13 @@ bash_shell_program_texts() {
       return r
     }
     function base(v) { gsub(/["\047\\]/, "", v); sub(/.*\//, "", v); return v }
-    function flush(   i, j, k, v, only, all) {
+    function flush(   i, k, v, all) {
       # eval, ssh, trap, watch and su run their words when they are the
-      # command of the segment, past assignments and wrappers. A shell name
-      # anywhere (`xargs sh -c`, `find -exec sh -c`) counts only with its
-      # `-c`, and then only the next word is code: the words after it are
-      # positional parameters.
-      only = 0; all = 0
+      # command of the segment, past assignments and wrappers.
+      all = 0
       for (i = 1; i <= m && (seg[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || base(seg[i]) ~ /^(sudo|command|exec|time|nohup|nice|env|builtin)$/); i++) ;
       if (i <= m && base(seg[i]) ~ /^(eval|ssh|trap|watch|su)$/) all = 1
-      for (k = 1; k <= m && !only; k++) if (base(seg[k]) ~ /^(sh|bash|zsh|dash|ksh)$/)
-        for (j = k + 1; j <= m && substr(seg[j], 1, 1) == "-"; j++) if (seg[j] ~ /^-[A-Za-z]*c$/) { only = j + 1; break }
-      if (all || only) for (k = 1; k <= m; k++) {
-        if (!all && k != only) continue
+      if (all) for (k = 1; k <= m; k++) {
         v = seg[k]
         if (v ~ /^\047[^\047]*\047$/) v = substr(v, 2, length(v) - 2)
         else if (v ~ /^"([^"\\]|\\.)*"$/) v = unescape(substr(v, 2, length(v) - 2))
@@ -6070,6 +6063,144 @@ bash_shell_program_texts() {
     }
     END { flush() }
   '
+}
+
+# Print, one per line, every text a shell runs that the deny patterns cannot
+# anchor in the command as written, because it starts right after a quote or
+# inside a substitution: the code word of sh -c, every quoted word of eval,
+# ssh, trap, watch and su, the words of the commands a pipeline
+# feeds into a shell, eval, source, . or xargs, a here-string given to one of
+# them, the text of an interpreter's code word (python -c, perl -e and the
+# like) split at each quote, and the output of a substitution in command
+# position or a process substitution a shell reads. Each such text is also read
+# as a command line of its own, three levels deep. With $2 = 1 the output of $1
+# is itself code (a substitution in command position). Extra text only adds
+# matches: the deny patterns read it besides the command, never instead.
+bash_shell_code_texts() {
+  shell_words_marker "$1"
+  sc_words=$(shell_command_words "$1") || { producer_signal_mark "$?"; return 1; }
+  sc_out=$(printf '%s\n' "$sc_words" | SC_CODE=${2:-0} LC_ALL=C awk '
+    function base(v) { gsub(/["\047\\]/, "", v); sub(/.*\//, "", v); return v }
+    function shell(v) { return base(v) ~ /^(sh|bash|zsh|dash|ksh|mksh|ash|fish)$/ }
+    # Quote removal as the shell does it: single-quoted and ANSI-C strings keep
+    # their text, double quotes drop the backslash before $, backquote, " and \,
+    # and a bare backslash keeps the character after it.
+    function dequote(v,   r, i, j, n, c) {
+      r = ""; n = length(v)
+      for (i = 1; i <= n; i++) {
+        c = substr(v, i, 1)
+        if (c == "$" && index("\047\"", substr(v, i + 1, 1))) { i++; c = substr(v, i, 1) }
+        if (c == "\047") {
+          j = index(substr(v, i + 1), "\047"); if (!j) j = n - i + 1
+          r = r substr(v, i + 1, j - 1); i += j; continue
+        }
+        if (c == "\"") {
+          for (i++; i <= n && substr(v, i, 1) != "\""; i++) {
+            c = substr(v, i, 1)
+            if (c == "\\" && index("\"$`\\", substr(v, i + 1, 1))) { i++; c = substr(v, i, 1) }
+            r = r c
+          }
+          continue
+        }
+        if (c == "\\" && i < n) { i++; c = substr(v, i, 1) }
+        r = r c
+      }
+      return r
+    }
+    # The command text inside the first $(, <( or >( (to the last closing
+    # parenthesis) or backquote of a word.
+    function inner(v,   p) {
+      p = index(v, "$("); if (!p) p = index(v, "<("); if (!p) p = index(v, ">(")
+      if (p) { v = substr(v, p + 2); sub(/\)[^)]*$/, "", v); return v }
+      p = index(v, "`"); if (!p) return ""
+      v = substr(v, p + 1); sub(/`[^`]*$/, "", v); return v
+    }
+    # A text a shell runs: printed for the patterns (with \n and \t escapes
+    # as printf and echo -e write them), and asked back as a command line.
+    function emit(t,   o) {
+      gsub(/\\n/, "\n", t); gsub(/\\t/, "\t", t)
+      o = t; gsub(/\034/, "\n", o); gsub(/\035/, "\036", o); print o
+      ask(0, t)
+    }
+    # Only a text that may hold another shell sink or substitution is read
+    # again, unless its output is code.
+    function ask(flag, t) {
+      if (t == "" || !flag && t !~ /(sh|eval|source|xargs|<<<|python|perl|ruby|node|php|\$\(|`|\. )/) return
+      gsub(/\n/, "\034", t); printf "\035%d%s\n", flag, t; asked = 1
+    }
+    function flush(sepv,   i, j, k, v, only, all, sink, feeds, words, joined, hs, n) {
+      for (i = 1; i <= m && (seg[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || seg[i] ~ /^[({!]$/ || base(seg[i]) ~ /^(sudo|command|exec|time|nohup|nice|env|builtin|if|then|do|else|elif|while|until)$/ || i > 1 && base(seg[i - 1]) ~ /^(sudo|env|nice|nohup)$/ && substr(seg[i], 1, 1) == "-"); i++) ;
+      only = 0
+      all = i <= m && base(seg[i]) ~ /^(eval|ssh|trap|watch|su)$/
+      for (k = 1; k <= m && !only; k++) if (shell(seg[k]))
+        for (j = k + 1; j <= m && substr(seg[j], 1, 1) == "-" && !only; j++) if (seg[j] ~ /^-[A-Za-z]*c$/) only = j + 1
+      if (all || only) for (k = i + 1; k <= m; k++) if (all || k == only) emit(dequote(seg[k]))
+      # A command that reads its standard input, or a here-string, as code.
+      sink = i <= m && base(seg[i]) ~ /^(eval|source|\.|xargs)$/
+      for (k = 1; k <= m; k++) {
+        if (shell(seg[k])) sink = 1
+        n = index(seg[k], "<<<")
+        if (n > 1 && shell(substr(seg[k], 1, n - 1))) sink = 1
+        if (seg[k] ~ /^>\(/ && inner(seg[k]) ~ /(^|[^A-Za-z0-9_])(sh|bash|zsh|dash|ksh|eval|source)([^A-Za-z0-9_]|$)/) feeds = 1
+      }
+      if (sink && ptext != "") emit(ptext)
+      for (k = 1; k <= m; k++) {
+        hs = ""
+        if (seg[k] == "<<<") hs = seg[k + 1]
+        else if ((n = index(seg[k], "<<<"))) hs = substr(seg[k], n + 3)
+        if (sink && hs != "") emit(dequote(hs))
+        if (seg[k] ~ /^<\(/) ask(sink, inner(seg[k]))
+        else if (seg[k] ~ /\$\(|`/ && seg[k] !~ /^>\(/) ask(k == i || code, inner(seg[k]))
+      }
+      # An interpreter code word: a call such as system("...") runs the text
+      # after a quote, so each quote starts a line.
+      if (i <= m && base(seg[i]) ~ /^(python[0-9.]*|perl|ruby|node|php)$/)
+        for (k = i + 1; k <= m; k++) {
+          v = dequote(seg[k]); gsub(/\034/, "\n", v); gsub(/["\047`]/, "\n", v); gsub(/\035/, "\036", v)
+          print v
+        }
+      # What the segment writes when it is echo, printf or the like: its
+      # words joined, and each word on a line of its own.
+      words = ""; joined = ""
+      for (k = i + 1; k <= m; k++) {
+        v = dequote(seg[k]); joined = joined (joined == "" ? "" : " ") v; words = words "\n" v
+      }
+      if (joined != "" && (feeds || code)) emit(joined words)
+      if (sepv == "|") ptext = ptext (ptext == "" ? "" : "\n") joined words
+      else ptext = ""
+      m = 0
+    }
+    BEGIN { code = ENVIRON["SC_CODE"] == "1" }
+    {
+      if ($0 == ";" || $0 == "&&" || $0 == "||" || $0 == "|" || $0 == "&" || $0 == "\034") { flush($0); next }
+      seg[++m] = $0
+    }
+    END {
+      # printf writes a line even for an empty value: no line means it died.
+      if (!NR) exit 200
+      flush("")
+      exit asked ? 10 : 0
+    }
+  ')
+  sc_status=$?
+  case "$sc_status" in
+    0) [ -z "$sc_out" ] || printf '%s\n' "$sc_out"; return 0 ;;
+    10) ;;
+    *) return "$sc_status" ;;
+  esac
+  sc_req=$(printf '\035') || return 1
+  sc_depth=${3:-0}
+  printf '%s\n' "$sc_out" | while IFS= read -r sc_line; do
+    case "$sc_line" in
+      "$sc_req"*)
+        [ "$sc_depth" -lt 3 ] || continue
+        sc_line=${sc_line#?}
+        sc_text=$(printf '%s' "${sc_line#?}" | tr '\034' '\n') || continue
+        ( bash_shell_code_texts "$sc_text" "${sc_line%"${sc_line#?}"}" "$((sc_depth + 1))" ) || :
+        ;;
+      *) printf '%s\n' "$sc_line" ;;
+    esac
+  done
 }
 
 # Print where ERE $2 matches in command $1, as `word N` or `words N, M`
@@ -6762,4 +6893,4 @@ is_noop_wrapper() {
   esac
 }
 
-AG_LIB_VERSION=3.17.5
+AG_LIB_VERSION=3.17.6

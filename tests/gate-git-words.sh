@@ -83,6 +83,68 @@ scanned() { # $1 command
 plain() { # $1 command
   says closed - "$CLEAN" 0 '' agent-guard "$1"
 }
+SPLIT='an unquoted git -C value is only known at run time and may split into more words'
+# Only the split of an unquoted -C value makes the subcommand commit: both
+# policies block, and the refusal says to quote the value.
+split() { # $1 command
+  says closed - "$CLEAN" 2 "$SPLIT" "$FLAG" "$1"
+  says open - "$CLEAN" 2 "$SPLIT" "$FLAG" "$1"
+}
+
+# An unquoted git -C value may split into more words, the subcommand commit
+# among them, which reads a later -n as the flag that skips hooks. Quoted or
+# literal, the value is one directory; a -c of another command on the line is
+# that command's own option.
+split 'git -C $R grep -n foo'
+split 'git -C $R log -n 3'
+split 'git -C $(pwd) grep -n foo abc -- apps | head; grep -c . a.ts'
+split 'git -C $(pwd) log -n 3'
+split 'git -C $HOME/w grep -n foo'
+split 'git -C $HOME/w log -n 3 | wc -c'
+split "git -C \$R grep -n 'fn' abc -- apps packages | head; grep -c . a.ts b.ts; gh pr view 1 --json body --jq .body | grep -E '^Refs'"
+split 'git -C $R --no-pager grep -n foo'
+split 'git -C $R -c user.name=x grep -n foo'
+plain 'git -C "$R" grep -n foo'
+plain 'git -C "$(pwd)" grep -n foo abc -- apps | head; grep -c . a.ts'
+plain 'git -C "$HOME/w" log -n 3'
+plain 'git -C ~/w grep -n foo'
+unknown 'git -C $R grep foo'
+unknown 'git -C $R grep -c core.hooksPath=/dev/null'
+unknown 'git -C $R commit -c core.hooksPath=/dev/null'
+plain "git -C /tmp grep -n 'fn' abc -- apps packages | head; grep -c . a.ts b.ts; gh pr view 1 --json body --jq .body | grep -E '^Refs'"
+for words_cmd in 'grep -c . a.ts' 'wc -c a.ts' 'sort -c a.ts' 'head -c 10 a.ts'; do
+  plain "git -C /tmp grep -n foo | $words_cmd; $words_cmd"
+  plain "git -C /tmp log -n 3 | $words_cmd && $words_cmd || $words_cmd"
+  plain "git -C /tmp grep -c foo | $words_cmd
+$words_cmd"
+done
+# What disables hooks for any subcommand, or behind a literal commit, keeps
+# its own refusal. Behind a subcommand only run time knows, an option of git
+# itself may still follow, up to the first literal word that may be the
+# subcommand.
+flag - 'git -C $R commit -n -m x'
+flag - 'git -C $R grep --no-verify foo'
+flag - 'git -C $R -c core.hooksPath=/dev/null commit -m x'
+flag - 'git -C $R -c core.hooksPath=/dev/null grep -n foo'
+flag - 'git -C $R -c core.hooksPath commit -m x'
+flag - 'git -C $R --config-env=core.hooksPath=V commit -m x'
+flag - 'git -C $R --config-env core.hooksPath=V commit -m x'
+flag - 'git -C $R -c commit.gpgsign=false commit -m x'
+flag - 'git -C $R -C /x -c core.hooksPath=/dev/null commit -m x'
+flag - 'git -C $R > out.txt -c core.hooksPath=/dev/null commit -m x'
+flag - 'git -C $R 2>/dev/null -c core.hooksPath=/dev/null commit -m x'
+flag - 'git $X -c core.hooksPath=/dev/null commit -m x'
+flag - 'git --unknown-opt -c core.hooksPath=/dev/null commit -m x'
+flag - 'HUSKY=0 git -C $R grep -n foo'
+flag - 'env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git -C $R grep -n foo'
+flag - 'git -C $R grep -n foo; git commit --no-verify -m x'
+flag - 'git -C $R grep -n foo; git commit -n -m x'
+flag - 'git -C $R grep -n foo | head; git -c core.hooksPath=/dev/null commit -m x'
+flag - 'ls | head; git -c core.hooksPath=/dev/null commit -m x'
+flag - 'git -C /tmp -c core.hooksPath=/dev/null commit -m x'
+flag - 'git -C /tmp -c commit.gpgsign=false commit -m x'
+flag - 'git -C /tmp grep -n foo | head; grep -c . a.ts; git -c core.hooksPath=/dev/null commit -m x'
+flag - 'git -C /tmp log -n 3 && git commit --no-gpg-sign -m x'
 
 # A text command is one by its bare name, which the shell finds on PATH, or
 # by a path in a system directory. A file of that name anywhere else may be
@@ -650,6 +712,34 @@ for words_form in '-p' '--paginate' '-P' '--no-pager' '--no-replace-objects' '--
     ok "skipped, this git runs no commit behind: git $words_form"
   fi
 done
+
+# bash splits an unquoted -C value: one that holds the subcommand commit makes
+# the later -n of the command skip the hook that refuses; quoted, git finds
+# no such directory. A one-word value runs the grep and commits nothing, and
+# a git -c behind it moves the hook away.
+case "$TRUTH" in
+  *[!A-Za-z0-9_./-]*) ok "skipped, the sandbox path has other characters: the ground truth for -C values" ;;
+  *)
+    split_truth() { # $1 R, $2 command, $3 1 when it commits
+      split_before=$(cd "$TRUTH" && git rev-parse HEAD)
+      (cd "$TRUTH" && R=$1 bash -c "$2") >/dev/null 2>&1
+      split_after=$(cd "$TRUTH" && git rev-parse HEAD)
+      if [ "$split_after" != "$split_before" ] && [ "$3" = 1 ] || { [ "$split_after" = "$split_before" ] && [ "$3" = 0 ]; }; then
+        ok "bash commits ($3) for R='$1': $2"
+      else
+        bad "bash commits ($3) for R='$1': $2"
+      fi
+    }
+    split_truth "$TRUTH commit --allow-empty -q -m" 'git -C $R grep -n' 1
+    split 'git -C $R grep -n'
+    split_truth "$TRUTH commit --allow-empty -q -m" 'git -C "$R" grep -n' 0
+    plain 'git -C "$R" grep -n'
+    split_truth "$TRUTH" 'git -C $R grep -n x' 0
+    split_truth "$TRUTH" 'git -C $R -c core.hooksPath=/dev/null commit --allow-empty -q -m x' 1
+    flag - 'git -C $R -c core.hooksPath=/dev/null commit --allow-empty -q -m x'
+    split_truth "$TRUTH" 'git -C $R commit --allow-empty -q -m x' 0
+    ;;
+esac
 
 # A file named like a text command, called by a path, runs what it is given,
 # and the echo of the system prints it. A subcommand only run time knows may
