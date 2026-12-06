@@ -9621,6 +9621,14 @@ hook_post_tool() {
   fi
   need_cmd jq
   [ -n "$input" ] || return 0
+  # A settings file that could not be used may name a stricter scanner or
+  # configuration than the defaults, so the output is not checked as the user
+  # set it: the scan policy decides, as for a scan that did not run.
+  if [ -n "${AG_SETTINGS_UNUSABLE:-}" ]; then
+    handle_hook_infrastructure_failure PostToolUse '' \
+      "$PROGRAM: the personal settings in ~/.config/agent-guard/settings could not be used: $AG_SETTINGS_UNUSABLE;" scan
+    return 0
+  fi
 
   # Same recovery PreToolUse does (#227). A host may serialize tool_input as a
   # JSON-encoded string; the precise-field extractors then find nothing, so

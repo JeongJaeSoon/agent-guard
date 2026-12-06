@@ -263,6 +263,18 @@ chmod 000 "$SETTINGS"
 probe
 refused "an unreadable settings file is refused" "=closed"
 chmod 600 "$SETTINGS"
+# A tool that already ran: its output is withheld, not checked by the scanner
+# on PATH in place of the one the file names.
+P="$CLEAN:$TOOLS"
+settings "AGENT_GUARD_GITLEAKS_BIN=$GL/gitleaks" 'AGENT_GUARD_NOT_A_SETTING=1'
+hook hook-post-tool "$(json_output "$MARK")"
+expect "PostToolUse withholds the output while the settings file cannot be used" \
+  'status_is 2 && grep -qF "personal settings" "$CASE/err" && grep -qF updatedToolOutput "$CASE/out" && ! grep -qF "$MARK" "$CASE/out"'
+settings "AGENT_GUARD_GITLEAKS_BIN=$GL/gitleaks"
+hook hook-post-tool "$(json_output "$MARK")"
+expect "control: with the file usable, its scanner masks the output" \
+  'status_is 0 && grep -qF updatedToolOutput "$CASE/out" && ! grep -qF "$MARK" "$CASE/out"'
+P="$GL:$TOOLS"
 settings 'AGENT_GUARD_INFRA_FAILURE_MODE=open' 'AGENT_GUARD_NOT_A_SETTING=1'
 hook doctor ''
 expect "doctor exits 1 and names an unusable settings file" '[ "$(cat "$CASE/status")" = 1 ] && grep -q "personal settings" "$CASE/out" "$CASE/err"'
