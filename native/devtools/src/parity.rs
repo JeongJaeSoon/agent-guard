@@ -1130,8 +1130,11 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 native_unexpected += usize::from(decided != [line]);
             }
             if decided.iter().any(|line| line == "allow") {
-                let tool = case["steps"][index]["input"]["tool_name"]
+                // A call with no tool (a prompt) counts under its event.
+                let input = &case["steps"][index]["input"];
+                let tool = input["tool_name"]
                     .as_str()
+                    .or_else(|| input["hook_event_name"].as_str())
                     .unwrap_or("other");
                 *allow_by_tool.entry(tool.to_owned()).or_insert(0) += 1;
                 allowed_unclean +=
