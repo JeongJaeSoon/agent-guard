@@ -6005,6 +6005,11 @@ run_expect 0 "a hook input lost to a killed reader, a killed git repository chec
   sh "$ROOT/tests/hook-input-unit.sh"
 run_expect 0 "a hook process that dies by a signal reads the event again or follows the policy, for Claude and Codex" \
   sh "$ROOT/tests/hook-input-signal.sh"
+# Moved from partition 4, whose macOS job ran 17 to 21 minutes of the 25 allowed;
+# about 2 minutes on macOS, 1 on Linux. It uses a fake scanner, so it needs
+# nothing from partition 4.
+run_expect 0 "logging off writes no state unless AGENT_GUARD_SCAN_CACHE=on, which caches without an event log (#510)" \
+  "$REAL_SH" "$ROOT/tests/log-off-state-cache.sh"
 fi # end of shard 8
 
 if in_shard 5; then
@@ -8871,8 +8876,6 @@ run_expect 0 "hook input is scanned without a repository's .gitleaksignore, and 
 run_expect 0 "hook input is scanned without the inline allow comment, and scans of the repository's own files honor it" \
   env AGENT_GUARD_TEST_REAL_GITLEAKS="$REAL_GITLEAKS" \
   "$REAL_SH" "$ROOT/tests/gitleaks-allow-scope.sh"
-run_expect 0 "logging off writes no state unless AGENT_GUARD_SCAN_CACHE=on, which caches without an event log (#510)" \
-  "$REAL_SH" "$ROOT/tests/log-off-state-cache.sh"
 run_expect 0 "the opt-in warm-helper client gets every scan only when enabled, and a failing client is never clean (#537)" \
   "$REAL_SH" "$ROOT/tests/gitleaks-helper-routing.sh"
 run_expect 0 "setup and manifest hook outcome contracts" \

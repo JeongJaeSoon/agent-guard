@@ -56,6 +56,7 @@ expect_shard() {
   done
 }
 expect_shard 4 hook-extract-unit hook-extract-signal
+expect_shard 8 log-off-state-cache
 expect_shard 1 policy-packs
 expect_shard 3 key-name-masking gate-git-words tool-coverage gh-program-segments
 expect_shard 2 tracked-file-exception path-operands-only redaction-wrapped-values handback-values
