@@ -3923,10 +3923,6 @@ fi
 # macOS limit (see CONTRIBUTING.md#test-partitions).
 run_expect 0 "policy packs deny, warn, audit and count on both hosts from the organization and personal layers, stop a call when a pack cannot be used, and keep the native core from answering while one is installed" \
   sh "$ROOT/tests/policy-packs.sh"
-# Moved from partition 6 to make room for deny-path-regex-cache.sh there; about
-# 3 minutes on macOS.
-run_expect 0 "grep/rg search patterns and new openssl outputs leave out no protected read" \
-  sh "$ROOT/tests/search-operand-ground-truth.sh"
 
 fi # end of shard 1
 
@@ -3939,6 +3935,8 @@ run_expect 0 "personal exceptions let one deny-read entry or one heuristic findi
   sh "$ROOT/tests/personal-exceptions.sh"
 run_expect 0 "large hook inputs stay within a control-relative budget" env AGENT_GUARD_TEST_REQUIRE_AWKS= AGENT_GUARD_TEST_LONG_INPUT_AWKS=default sh "$ROOT/tests/long-input.sh"
 run_expect 0 "host plugin lifecycle delegates safely" sh "$ROOT/tests/plugin-management.sh"
+run_expect 0 "grep/rg search patterns and new openssl outputs leave out no protected read" \
+  sh "$ROOT/tests/search-operand-ground-truth.sh"
 run_expect 0 "runtime environment objects and jq interpolation leave out no protected read" \
   sh "$ROOT/tests/runtime-global-text.sh"
 run_expect 0 "CLAUDE_JOB_DIR lookups pass while ORCA_ lookups and secret dumps stay blocked" \

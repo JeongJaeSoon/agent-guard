@@ -491,7 +491,7 @@ The macOS partitions are kept to about 18 minutes of the 25-minute limit (20
 minutes at most): partition 3 took 22 minutes and partition 7 took 24 before
 `tests/deny-path-regex-cache.sh` moved to partition 6,
 `tests/handback-values.sh` to partition 2 and
-`tests/search-operand-ground-truth.sh` from 6 to 1. Partition 4 alone takes
+`tests/tool-coverage.sh` and `tests/gh-program-segments.sh` from 6 to 3. Partition 4 alone takes
 about 20 minutes on macOS and has no room to move a suite to.
 Partition 8 had room on macOS but not on Linux, where
 `tests/gate-producer-signal.sh` (Linux only) makes it the slowest partition
