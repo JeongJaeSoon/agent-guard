@@ -549,6 +549,119 @@ git_gate_sh_runner_code() {
   fi
 }
 
+# Succeed when record $2, between records $1 and $3, ends the command whose
+# words a loop reads. The `&` of `2>&1`, `>&2` or `&>log` does not: the shell
+# takes a redirection off the words, and the words behind it are still the
+# command's. A quoted `>` before a background `&` brings a second `&` record.
+git_record_ends_command() {
+  case "$2" in
+    3'&')
+      case "$1:$3" in
+        *'>:'*|*'<:'*|*:?'>'*|*:?'<'*) return 1 ;;
+      esac
+      return 0
+      ;;
+    3*|0';'|0'&&'|0'||'|0'|') return 0 ;;
+  esac
+  return 1
+}
+
+# Succeed when record $1 is a redirection word: an operator, behind an fd
+# number or a {name} (`2>`, `{fd}>`), with its target (`>log`, `<<<text`) or
+# without, when git_redir_bare is 1 and the target is the next word.
+git_redirect_word() {
+  git_redir_op=${1#?}
+  case "$git_redir_op" in
+    '{'*'}'[\<\>]*) git_redir_op=${git_redir_op#*'}'} ;;
+    *) git_redir_op=${git_redir_op#"${git_redir_op%%[!0-9]*}"} ;;
+  esac
+  case "$1:$git_redir_op" in
+    3*) return 1 ;;
+    *:'>'|*:'>>'|*:'<'|*:'<>'|*:'>|'|*:'<<'|*:'<<-'|*:'<<<') git_redir_bare=1 ;;
+    *:'>'*|*:'<'*) git_redir_bare=0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# The number of records at the start of $@ that redirect, in git_redir_n.
+git_redirects_ahead() {
+  git_redir_n=0
+  while [ "$#" -gt 0 ]; do
+    # `&>log` and `&>>log` start with their `&`.
+    case "$1:${2-}" in
+      '3&:'?'>'*|'3&:'?'<'*)
+        shift
+        git_redir_n=$((git_redir_n + 1))
+        ;;
+    esac
+    git_redirect_word "$1" || return 0
+    shift
+    git_redir_n=$((git_redir_n + 1))
+    [ "$git_redir_bare" -eq 1 ] || continue
+    if [ "${1-}" = '3&' ]; then
+      shift
+      git_redir_n=$((git_redir_n + 1))
+    fi
+    if [ "$#" -gt 0 ]; then
+      shift
+      git_redir_n=$((git_redir_n + 1))
+    fi
+  done
+}
+
+# Read $2..., the words after git subcommand $1 up to the end of the command,
+# for a flag that disables hooks or signing: git_hooks_off is 1 for one, and
+# git_split_hooks for a cluster where only a split -C value made the
+# subcommand commit (git_split_c). A redirection word may be a quoted
+# argument, so the word behind it is read too; so are the words of a brace
+# expansion. Behind a subcommand only run time knows (git_spec), the words up
+# to a literal one that may be the subcommand may still be options of git
+# itself, as -c is; a redirection there is no word of git. git_arg_record is
+# is_git_commit_or_push's.
+git_words_skip_hooks() {
+  gws_sub=$1
+  shift
+  gws_prev=
+  gws_target=0
+  git_skip_state=
+  git_cfg_prev=
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      3'{'|3'}') ;;
+      *)
+        git_record_ends_command "$gws_prev" "$1" "${2-}" && return 0
+        git_arg_record "$1"
+        if [ "$git_spec" -eq 1 ]; then
+          if [ "$1" = '3&' ] || git_redirect_word "$git_arg"; then
+            [ "$1" = '3&' ] || [ "$git_redir_bare" -eq 0 ] || gws_target=1
+          elif [ "$gws_target" -eq 1 ]; then
+            gws_target=0
+          elif [ -n "$git_cfg_prev" ]; then
+            case "$git_cfg_prev" in
+              -c|--config-env) git_config_skips_hooks "${git_arg#?}" && git_hooks_off=1 ;;
+            esac
+            git_cfg_prev=
+          else
+            case "$git_arg" in
+              [04]--config-env=*) git_config_skips_hooks "${git_arg#?--config-env=}" && git_hooks_off=1 ;;
+              [04]-*) git_option_takes_value "${git_arg#?}" && git_cfg_prev=${git_arg#?} ;;
+              0[A-Za-z]*) git_spec=0 ;;
+            esac
+          fi
+        fi
+        if git_skip_flag "$gws_sub" "$git_arg"; then
+          case "$git_split_c$git_arg" in
+            10-[!-]*) git_split_hooks=1 ;;
+            *) git_hooks_off=1 ;;
+          esac
+        fi
+        ;;
+    esac
+    gws_prev=$1
+    shift
+  done
+}
+
 # Succeed when record $2, a word after git subcommand $1 (commit or push),
 # disables hooks or signing. git_skip_state holds what the words before it
 # leave: v when an option's value comes next, e past `--`; callers empty it
@@ -628,20 +741,17 @@ git_env_skips_hooks() {
 git_config_sets_hooks() {
   gch_key=0
   gch_unset=0
-  gch_skip=0
-  for gch_word in "$@"; do
+  while [ "$#" -gt 0 ]; do
+    git_redirects_ahead "$@"
+    shift "$git_redir_n"
+    gch_word=${1-}
     case "$gch_word" in
-      3*|0';'|0'&&'|0'||'|0'|') break ;;
+      ''|3*|0';'|0'&&'|0'||'|0'|') break ;;
     esac
-    if [ "$gch_skip" -eq 1 ]; then
-      gch_skip=0
-      continue
-    fi
-    case "$gch_word" in
-      0[0-9]*'>'|0[0-9]*'<'|0'>'|0'>>'|0'<') gch_skip=1; continue ;;
-      0[0-9]*'>'*|0[0-9]*'<'*|0'>'*|0'<'*) continue ;;
-    esac
+    shift
     [ "$gch_key" -eq 0 ] || return 0
+    # In `core.hooksPath>log` the shell takes the redirection off the word.
+    gch_word=${gch_word%%[<>]*}
     case "${gch_word#?}" in
       [Cc][Oo][Rr][Ee].[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]) gch_key=1 ;;
       --unset|--unset-all|unset) gch_unset=1 ;;
@@ -694,9 +804,7 @@ git_gate_fallback_scan() {
     [ "$gfb_kind" != 0 ] || gfb_lit=$gfb_word
     case "$gfb_kind$gfb_word" in
       0';'|0'&&'|0'||'|0'|'|3'('|3')'|3'&')
-        case "$gfb_kind$gfb_word:$gfb_prev" in
-          '3&:'*'>'|'3&:'*'<') continue ;;
-        esac
+        git_record_ends_command "$gfb_prev" "$gfb_kind$gfb_word" "${1-}" || continue
         git_gate_fallback_subst "$gfb_text"
         [ "$gfb_one" -eq 0 ] || return 0
         gfb_text=
@@ -820,6 +928,15 @@ git_gate_fallback_scan() {
       *:--command=*) git_gate_fallback_code "${gfb_word#--command=}" ;;
     esac
     gfb_prev=$gfb_word
+    # A redirection is no word of the git the command runs: in
+    # `tool git 2>&1 commit` the shell hands tool `git commit`.
+    if [ "$gfb_git" -ne 0 ] && git_redirect_word "$gfb_kind$gfb_word"; then
+      if [ "$git_redir_bare" -eq 1 ]; then
+        [ "${1-}" = '3&' ] && shift
+        [ "$#" -gt 0 ] && shift
+      fi
+      continue
+    fi
     case "$gfb_git" in
       2)
         case "$gfb_opt" in
@@ -1178,7 +1295,7 @@ git_commit_stage_records() {
           # pathspec that may follow them still belongs to this commit.
           [ "$stage_skip_next" -ne 0 ] && continue
           case "${1-}" in
-            0'>'*|0'<'*) continue ;;
+            ?'>'*|?'<'*) continue ;;
           esac
           return 0
           ;;
@@ -1310,7 +1427,7 @@ git_add_is_forced() {
       3:'&')
         [ "$add_after_redirect" -eq 1 ] && continue
         case "${1-}" in
-          0'>'*|0'<'*) continue ;;
+          ?'>'*|?'<'*) continue ;;
         esac
         return 1
         ;;
@@ -2557,6 +2674,11 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
           git_spec=0
           [ "$shell_cd_mutable" -eq 0 ] || git_config_mutable=1
           while [ "$#" -gt 0 ]; do
+            # A redirection is not a git argument: `git 2>&1 commit`,
+            # `git &>log commit`.
+            git_redirects_ahead "$@"
+            shift "$git_redir_n"
+            [ "$#" -gt 0 ] || break
             git_arg_record "$1"
             record=$git_arg
             token=${record#?}
@@ -2565,19 +2687,12 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
               3*|0';'|0'&&'|0'||'|0'|') break ;;
             esac
             shift
-            # A redirection is not a git argument: `git 2>&1 commit`.
-            case "$record_kind${token#"${token%%[!0-9]*}"}" in
-              0'>'|0'>>'|0'<'|0'<>'|0'>|')
-                [ "${1-}" = '3&' ] && shift
-                [ "$#" -gt 0 ] && shift
-                continue
-                ;;
-              0'>'*|0'<'*) continue ;;
-            esac
             # A word only run time knows may be an option that moves the
             # repository, or the subcommand itself: scan it as a commit in an
             # unknown directory. A long option's quoted value is one word.
             if git_option_takes_value "$token"; then
+              git_redirects_ahead "$@"
+              shift "$git_redir_n"
               [ "$#" -gt 0 ] || continue
               # A separator is no value: git fails there, and the command
               # behind the separator is one of its own.
@@ -2682,39 +2797,7 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                 [ -n "$git_target_args" ] && lines_prefixed E "${git_target_args%?}"
                 # N: a flag that disables hooks or signing, also from code
                 # that is_git_hook_bypass cannot see in the command line.
-                git_skip_state=
-                git_cfg_prev=
-                for git_word in "$@"; do
-                  case "$git_word" in
-                    3*|0';'|0'&&'|0'||'|0'|') break ;;
-                  esac
-                  git_arg_record "$git_word"
-                  # Behind a subcommand only run time knows, the words up to
-                  # a literal one that may be the subcommand may still be
-                  # options of git itself, as -c is.
-                  if [ "$git_spec" -eq 1 ]; then
-                    if [ -n "$git_cfg_prev" ]; then
-                      case "$git_cfg_prev" in
-                        -c|--config-env) git_config_skips_hooks "${git_arg#?}" && git_hooks_off=1 ;;
-                      esac
-                      git_cfg_prev=
-                    else
-                      case "$git_arg" in
-                        [04]--config-env=*) git_config_skips_hooks "${git_arg#?--config-env=}" && git_hooks_off=1 ;;
-                        [04]-*) git_option_takes_value "${git_arg#?}" && git_cfg_prev=${git_arg#?} ;;
-                        # A redirection operator alone: its target follows.
-                        0*[\<\>]) git_cfg_prev='>' ;;
-                        0[A-Za-z]*) git_spec=0 ;;
-                      esac
-                    fi
-                  fi
-                  if git_skip_flag "$token" "$git_arg"; then
-                    case "$git_split_c$git_arg" in
-                      10-[!-]*) git_split_hooks=1 ;;
-                      *) git_hooks_off=1 ;;
-                    esac
-                  fi
-                done
+                git_words_skip_hooks "$token" "$@"
                 if [ "$git_hooks_off$git_hooks_moved" != 00 ]; then
                   printf 'N\n'
                 elif [ "$git_split_hooks" -eq 1 ]; then
