@@ -389,13 +389,21 @@ expect "a relative AGENT_GUARD_GITLEAKS_BIN_DIR in the environment is ignored fo
 
 # A relative HOME still names the default helper directory, so the client is
 # named from the hook's directory while the scan runs from another one: it
-# must still be found, and a clean command passes through it.
-mkdir -p "$CASE/relhome/.agent-guard"
+# must still be found, and a clean command passes through it. The stand-in
+# client records its call; the released one only writes its trace, which only
+# the personal settings file names. No earlier case scanned this command, so
+# no cached clean result answers it without the client.
+mkdir -p "$CASE/relhome/.agent-guard" "$CASE/relhome/.config/agent-guard"
+chmod 700 "$CASE/relhome" "$CASE/relhome/.config" "$CASE/relhome/.config/agent-guard"
 cp -Rp "$PRIV" "$CASE/relhome/.agent-guard/bin"
+printf 'AGENT_GUARD_GITLEAKS_HELPER_TRACE=%s\n' "$CASE/trace-relhome" >"$CASE/relhome/.config/agent-guard/settings"
+chmod 600 "$CASE/relhome/.config/agent-guard/settings"
 : >"$CALLS"
-hook "ls -la src" HOME=../relhome
+: >"$CASE/trace-relhome"
+hook "ls -la relative-home" HOME=../relhome
+if [ -n "$REAL_GITLEAKS" ]; then relhome_used="$CASE/trace-relhome"; else relhome_used=$CALLS; fi
 expect "a relative HOME still reaches the installed client for hook input" \
-  '[ "$(cat "$CASE/h.status")" = 0 ] && [ -s "$CALLS" ]'
+  '[ "$(cat "$CASE/h.status")" = 0 ] && [ -s "$relhome_used" ]'
 rm -rf "$CASE/relhome"
 
 # The private directory follows the gitleaks one: AGENT_GUARD_GITLEAKS_BIN_DIR,
