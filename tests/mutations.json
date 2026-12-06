@@ -6882,6 +6882,51 @@
     ]
   },
   {
+    "id": "personal-settings-env-rank-always-wins",
+    "rule": "personal_settings_apply: an environment value stands only when it is at least as strict as the file's",
+    "old": "          if [ \"$ps_rank\" -ge \"$sr_rank\" ]; then ps_take_file=0; else ps_ignored=1; fi\n",
+    "new": "          ps_take_file=0\n",
+    "tests": [
+      "tests/personal-settings.sh"
+    ]
+  },
+  {
+    "id": "personal-settings-file-only-from-env",
+    "rule": "personal_settings_apply: the environment never sets a file-only setting",
+    "old": "        [ -z \"$ps_env\" ] || [ \"$ps_env\" = \"$ps_file\" ] || ps_ignored=1\n",
+    "new": "        ps_take_file=0\n",
+    "tests": [
+      "tests/personal-settings.sh"
+    ]
+  },
+  {
+    "id": "personal-settings-output-redact-off-not-loosest",
+    "rule": "settings_rank: OUTPUT_REDACT=off ranks loosest",
+    "old": "    INFRA_FAILURE_MODE:set:open|PROMPT_GUARD_MODE:set:off|OUTPUT_REDACT:set:off) sr_rank=0 ;;\n",
+    "new": "    INFRA_FAILURE_MODE:set:open|PROMPT_GUARD_MODE:set:off) sr_rank=0 ;;\n",
+    "tests": [
+      "tests/personal-settings.sh"
+    ]
+  },
+  {
+    "id": "personal-settings-source-unchecked",
+    "rule": "personal_settings_apply: the settings file passes the personal policy pack checks",
+    "old": "      if ! ps_src=$(mask_allow_source \"$AG_SETTINGS_FILE\" . 'the personal settings file' tree-only); then\n",
+    "new": "      if ! ps_src=$AG_SETTINGS_FILE; then\n",
+    "tests": [
+      "tests/personal-settings.sh"
+    ]
+  },
+  {
+    "id": "personal-settings-unusable-not-refused",
+    "rule": "personal_settings_refuse: an unusable settings file stops every tool call",
+    "old": "  [ -n \"$AG_SETTINGS_UNUSABLE\" ] || return 0\n  audit_note blocked\n",
+    "new": "  return 0\n  audit_note blocked\n",
+    "tests": [
+      "tests/personal-settings.sh"
+    ]
+  },
+  {
     "id": "bash-search-words-echo-not-data",
     "rule": "deny-pattern data words: a quoted literal echo prints is data",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
@@ -7275,6 +7320,76 @@
     "new": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|other:*'<') continue ;;",
     "tests": [
       "tests/jq-program-segments.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-darwin-acl-ignored",
+    "rule": "mask_allow_source: on macOS an allow entry in the ls output is an ACL that refuses the file",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      Darwin) case $ma_ls in *\"$ma_nl\"*' allow '*) printf '%s' \"$ma_acl\"; return 1 ;; esac ;;\n",
+    "new": "      Darwin) ;;\n",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-posix-acl-ignored",
+    "rule": "mask_allow_source: elsewhere a + after the permission string is an ACL that refuses the file",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      *) case ${ma_line%% *} in ??????????+*) printf '%s' \"$ma_acl\"; return 1 ;; esac ;;\n",
+    "new": "      *) ;;\n",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-owner-unparsed",
+    "rule": "mask_allow_source: an owner field that is not a number cannot be checked",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "    case $ma_owner in ''|*[!0-9]*) printf '%s' \"$ma_unchecked\"; return 1 ;; esac\n",
+    "new": "",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-perm-unparsed",
+    "rule": "mask_allow_source: a permission string it cannot read cannot be checked",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      *) printf '%s' \"$ma_unchecked\"; return 1 ;;\n    esac\n    case $ma_owner in",
+    "new": "      *) ;;\n    esac\n    case $ma_owner in",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-group-write-ignored",
+    "rule": "mask_allow_source: a group write bit makes a node shared",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "    case $ma_perm in ?????w*|????????w*) return 0 ;; esac\n",
+    "new": "    case $ma_perm in ????????w*) return 0 ;; esac\n",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-shared-file-used",
+    "rule": "mask_allow_source: a file or directory that others may write is refused",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "    if ma_shared; then\n",
+    "new": "    if false; then\n",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-sticky-ignored",
+    "rule": "mask_allow_source: a directory above that others may write is used only when sticky",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "    if ma_shared && [ ! -k \"$ma_node\" ]; then\n",
+    "new": "    if ma_shared && [ -k \"$ma_node\" ]; then\n",
+    "tests": [
+      "tests/mask-allow-source.sh"
     ]
   }
 ]

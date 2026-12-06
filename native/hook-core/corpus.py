@@ -10,8 +10,9 @@ compares AGENT_GUARD_NATIVE_HOOKS=on with the shell CLI through the launcher:
 The fourth file is the control: a helper stand-in that records its calls in a
 file the helper allowlist does not name, so the differential must report the
 second call a deferred scan makes there. The fifth holds the policy pack
-cases, for a launcher without its own pack check: the core must leave every
-call to the CLI while a pack may be installed.
+cases and the personal settings file, for a launcher without its own checks
+of them: the core must leave every call to the CLI while a pack may be
+installed or a settings file exists.
 
 Every case starts with a clean Read, so the state a warm session has exists
 and the step after it is one the native core can answer.
@@ -155,19 +156,24 @@ write_cases = [
     ("edit-token", wr("{{TOKEN}}", tool="Edit", key="new_string", extra={"old_string": "o"}), "defer scan-finding", {}),
     ("multiedit", ev({"file_path": "{{REPO}}/a.txt", "edits": [{"old_string": "a", "new_string": "b"}]}, "MultiEdit"), "defer tool", {}),
     ("notebookedit", ev({"notebook_path": "{{REPO}}/a.ipynb", "new_source": "x"}, "NotebookEdit"), "defer tool", {}),
-    # The helper client: one the setting names (a stand-in that records each
-    # call in a file the helper owns), one turned off, one that cannot run,
-    # one that does not exist.
-    ("helper-clean", wr("plain"), "allow", {"AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_LISTED}}"}),
-    ("helper-finding", wr("{{TOKEN}}"), "defer scan-finding", {"AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_LISTED}}"}),
-    ("helper-unlisted-clean", wr("plain"), "allow", {"AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"}),
-    ("helper-off", wr("plain"), "allow", {"AGENT_GUARD_GITLEAKS_HELPER": "off"}),
-    ("helper-not-executable", wr("plain"), "allow", {"AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_NOT_EXECUTABLE}}"}),
-    ("helper-missing", wr("plain"), "allow", {"AGENT_GUARD_GITLEAKS_HELPER": "/nonexistent/agent-guard-scan"}),
-    # The client's own trace file is not the helper's state: the core leaves
-    # such a call to the CLI before it scans.
-    ("helper-trace", wr("plain"), "defer helper-trace",
-     {"AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_LISTED}}", "AGENT_GUARD_GITLEAKS_HELPER_TRACE": "/nonexistent/helper-trace"}),
+    # The helper client, installed where setup --install-gitleaks-helper puts
+    # it (the case's helper field): a stand-in that records each call in a
+    # file the helper owns, the same turned off, one that cannot run, and the
+    # recorded checksums with no client.
+    ("helper-clean", wr("plain"), "allow", {}, "listed"),
+    ("helper-finding", wr("{{TOKEN}}"), "defer scan-finding", {}, "listed"),
+    ("helper-unlisted-clean", wr("plain"), "allow", {}, "unlisted"),
+    ("helper-off", wr("plain"), "allow", {"AGENT_GUARD_GITLEAKS_HELPER": "off"}, "listed"),
+    ("helper-not-executable", wr("plain"), "allow", {}, "not-executable"),
+    ("helper-missing", wr("plain"), "allow", {}, "sums-only"),
+    # Only the personal settings file names a client, a trace file or another
+    # gitleaks directory; the CLI ignores one in the environment, and the core
+    # leaves such a call to it.
+    ("helper-path", wr("plain"), "defer env-setting",
+     {"AGENT_GUARD_GITLEAKS_HELPER": "/nonexistent/agent-guard-scan"}, "listed"),
+    ("helper-trace", wr("plain"), "defer env-setting",
+     {"AGENT_GUARD_GITLEAKS_HELPER_TRACE": "/nonexistent/helper-trace"}, "listed"),
+    ("gitleaks-bin-dir", wr("plain"), "defer env-setting", {"AGENT_GUARD_GITLEAKS_BIN_DIR": "/nonexistent/bin"}),
     # The marker the shell integration exports reaches every hook of a session
     # started from such a shell, and only SessionStart reads it: the core
     # answers as without it. A setting it does not know is left to the CLI.
@@ -179,12 +185,14 @@ write_cases = [
 # Each case the core answers runs again through a helper stand-in whose file
 # is compared: it holds the scanner's arguments and the bytes it was given,
 # so the core must hand over the same bytes as the shell.
-write_cases += [(name + "-bytes", step_input, native, {"AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"})
-                for name, step_input, native, env in write_cases if native == "allow" and not env]
-for name, step_input, native, env in write_cases:
+write_cases += [(name + "-bytes", step_input, native, {}, "unlisted")
+                for name, step_input, native, env, *helper in write_cases if native == "allow" and not env and not helper]
+for name, step_input, native, env, *helper in write_cases:
     c = {"name": name, "steps": [warm, {"args": ["hook-pre-tool"], "input": step_input, "native": native}]}
     if env:
         c["env"] = env
+    if helper:
+        c["helper"] = helper[0]
     cases.append(c)
 # The clean Write and Edit cases taken from the CLI corpus are answered too.
 for name in ("warm-pre-write-clean", "warm-pre-edit-clean", "warm-pre-write-protected-path",
@@ -193,7 +201,7 @@ for name in ("warm-pre-write-clean", "warm-pre-edit-clean", "warm-pre-write-prot
 print("rules", len(rules))
 json.dump(cases, open(out, "w"), indent=1, ensure_ascii=True)
 open(out, "a").write("\n")
-control_cases = [{"name": "helper-unlisted-finding", "env": {"AGENT_GUARD_GITLEAKS_HELPER": "{{HELPER_UNLISTED}}"},
+control_cases = [{"name": "helper-unlisted-finding", "helper": "unlisted",
                   "steps": [warm, {"args": ["hook-pre-tool"], "input": wr("{{TOKEN}}"), "native": "defer scan-finding"}]}]
 json.dump(control_cases, open(control, "w"), indent=1, ensure_ascii=True)
 open(control, "a").write("\n")
@@ -214,6 +222,11 @@ for name, script, native in [
     ("pack-directory-is-a-file", 'mkdir -p "$(dirname "$p")" && : >"$p"', "defer policy-pack"),
     ("pack-directory-dangling-link", 'mkdir -p "$(dirname "$p")" && ln -s missing "$p"', "defer policy-pack"),
     ("pack-readme-only", 'mkdir -p "$p" && : >"$p/README.md"', "allow"),
+    # The personal settings file beside the policy directory, which the core
+    # does not read either.
+    ("settings-file", 'mkdir -p "$(dirname "$p")" && : >"$(dirname "$p")/settings"', "defer personal-settings"),
+    ("settings-dangling-link", 'mkdir -p "$(dirname "$p")" && ln -s missing "$(dirname "$p")/settings"',
+     "defer personal-settings"),
     ("pack-empty-directory", 'mkdir -p "$p"', "allow"),
 ]:
     pack_cases.append({"name": name, "steps": [warm, packs_setup(script)] +

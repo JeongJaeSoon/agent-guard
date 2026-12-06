@@ -9,6 +9,12 @@ CASE_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-bracket-fallback.XXXXXX") || 
 trap 'rm -rf "$CASE_ROOT"' EXIT HUP INT TERM
 export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export HOME="$CASE_ROOT/home"
+mkdir -p "$HOME"
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE_ROOT"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 REAL_AWK=$(command -v awk) || exit 1
 # An awk that fails only for the normalization program (it is the one that
 # defines pyneutral) and behaves normally for every other caller.

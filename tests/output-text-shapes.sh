@@ -25,6 +25,10 @@ export AGENT_GUARD_WARNING_DIR="$CASE/warnings"
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 export AGENT_GUARD_GITLEAKS_CONFIG="$ROOT/plugins/agent-guard/config/gitleaks.toml"
 unset AGENT_GUARD_OUTPUT_REDACT AGENT_GUARD_KEY_NAME_REDACT AI_AGENT
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 
 # Assembled at run time so the repository's own scan finds no credential-shaped
 # literal here. The input to tr is a fixed 8 KiB, so the pipeline ends even

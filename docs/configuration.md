@@ -935,11 +935,63 @@ read. A tool name outside `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-` is recorded
 `AGENT_GUARD_LOG_MODE=off` nothing is written; deny and warn still apply.
 `agent-guard logs export` does not include these records.
 
+## Personal settings
+
+Claude Code passes the `env` of user, project and local settings to every
+hook alike, so a hook cannot tell a variable you set from one a repository's
+`.claude/settings.json` set. For the commands an agent's tool calls reach (the
+`hook-*` commands, `exec` and `check`), a setting in the environment may
+therefore only make protection stricter. A looser value comes only from the
+personal settings file, `~/.config/agent-guard/settings`. The `scan-*`
+commands, the Git hook and the GitHub Action read the environment as before.
+
+The file holds one `AGENT_GUARD_NAME=value` line per setting. Blank lines and
+lines that start with `#` are skipped. There is no quoting, `export` or space
+around `=`, and each name appears once. A path value is absolute.
+
+```sh
+# ~/.config/agent-guard/settings
+AGENT_GUARD_INFRA_FAILURE_MODE=open
+AGENT_GUARD_DENY_READ_MODE=mask
+```
+
+| Settings | Environment value |
+| --- | --- |
+| `AGENT_GUARD_DENY_READ_PATHS`, `AGENT_GUARD_DENY_BASH_PATTERNS`, `AGENT_GUARD_GITLEAKS_CONFIG`, `AGENT_GUARD_GITLEAKS_BIN`, `AGENT_GUARD_GITLEAKS_BIN_DIR`, `AGENT_GUARD_GITLEAKS_HELPER_TRACE`, `AGENT_GUARD_RUST_CORE_BIN`, `AGENT_GUARD_PII_PROVIDER`, `AGENT_GUARD_PII_REDACT_URL`, `AGENT_GUARD_PII_SKIP`, `AGENT_GUARD_BIN` | Ignored unless it equals the file's value; only the file sets these |
+| `AGENT_GUARD_INFRA_FAILURE_MODE`, `AGENT_GUARD_PROMPT_GUARD_MODE`, `AGENT_GUARD_OUTPUT_REDACT`, `AGENT_GUARD_DENY_READ_MODE`, `AGENT_GUARD_KNOWN_VALUE_REDACT`, `AGENT_GUARD_TRACKED_FILE_EXCEPTION`, `AGENT_GUARD_PII_HOOK_MODE`, `AGENT_GUARD_GITLEAKS_HELPER`, `AGENT_GUARD_COMMAND_WRAPPING` | Used when it is at least as strict as the file's value, or the default without one; otherwise ignored |
+
+The deprecated `AGENT_GUARD_BIN_DIR` is not read as a gitleaks directory by
+these commands. An ignored environment value is not an error: the call runs
+with the file's value or the default, and `SessionStart` names the ignored
+settings, never their values. The hook launcher reads only
+`AGENT_GUARD_INFRA_FAILURE_MODE=open` from the file when no binary can be
+found, and a Claude `PreToolUse` call is not offered to the native core while
+the file exists. The hook command's own fallback, which answers when no
+launcher is found, reads no file and takes only `closed` from the environment.
+
+The file and each policy file it names must be outside any Git work tree,
+owned by you, not writable by group or others and without an ACL, under
+directories owned by you or root (sticky when others can write to them), with
+symbolic links resolved before the check. A file that fails a check, cannot be
+read or holds a line it does not accept makes every one of those commands
+refuse the call with exit status 2 (`reason=personal-settings`) until you fix
+or remove it, and `agent-guard doctor` names the problem and exits 1. The
+message names the line, never its value.
+
+An agent's tool call cannot change `~/.config/agent-guard`: a `Write`,
+`Edit`, `MultiEdit`, `NotebookEdit` or `apply_patch` aimed there is blocked
+(`reason=personal-config-write`), as is a Bash command whose text names that
+directory and writes to it. The Bash check reads the command text, so a
+command that builds the path at run time is not caught; to make the directory
+unwritable for agents, deny it in the host's sandbox.
+
 ## Environment reference
 
 The settings are grouped by purpose. Most users need only the hook modes. What
 happens to a mistyped value differs per setting; see
-[Unrecognized values](#unrecognized-values).
+[Unrecognized values](#unrecognized-values). For hooks, `exec` and `check`,
+a value that loosens protection is read only from the
+[personal settings file](#personal-settings).
 
 ### Policy settings
 
@@ -972,7 +1024,7 @@ Other settings:
 | `AGENT_GUARD_SCAN_INPUT_MAX_BYTES` | Positive integer `>= 10485760`; default `10485760` (10 MiB, split into thirds per producer, so `scan-staged` and each `scan-working-tree` component get 3495253 bytes by default). It can only raise the budget: smaller, non-numeric, or overlong (19+ digit) values keep the default. A larger budget scans more input; it never excludes anything from scanning. |
 | `AGENT_GUARD_RELEASE_CHECK` | `on` (default) or `off`; `doctor`, `plugin status`, and the `plugin update` no-op skip the latest-release lookup when off. |
 | `AGENT_GUARD_HOOK_TIMING` | Unset (default): off. `on` makes the hook launcher append one line per hook call to `hook-timing.log` in the private state directory ([PRIVACY.md](../PRIVACY.md)): a format number (`2`), the end time, the host, the hook, which path ran (`shell`, `native`, or `none` when no binary ran), the exit status the host sees, the wall milliseconds from the launcher's policy decision until the background writer reads the clock (the host's own process start and the launcher's argument checks are not included; the writer's start adds about a fork, more on a saturated CPU), and the tool name. The launcher reads the hook input only while it offers a call to the native core (`AGENT_GUARD_NATIVE_HOOKS=on`), so only those calls name their tool, and only a name of letters, digits, `_`, `.` and `-` up to 64 bytes; every other record has `-` there. A record written before the tool name was added is format `1` and ends at the milliseconds. It never records command text, tool input, prompts, file paths or session identifiers, and it does not depend on `AGENT_GUARD_LOG_MODE`. Only a hook that blocks when its check cannot run is timed (`PreToolUse`, `UserPromptSubmit`, `PostToolUse` and `PostToolUseFailure` under the default or `closed` policy): the launcher stays to see it end. Every other call (`Stop`, `SessionStart`, every hook under `AGENT_GUARD_INFRA_FAILURE_MODE=open`, and a call with an unsupported host or hook name) reads no clock and writes nothing, so timing never changes how such a hook ends. |
-| `AGENT_GUARD_NATIVE_HOOKS` | Unset (default): off. `on` is an experimental fast path for a Claude `PreToolUse` call that blocks when its check cannot run: the hook launcher first offers the call to the native core `libexec/agent-guard-hook` packaged in the plugin, when its `.sha256` file matches (checked with `sha256sum`, or `shasum -a 256` without it, on every call). The core answers only with the exact `bin/agent-guard`, `bin/lib` files and deny list it was built from, and only a `Read` it can show the CLI would allow with no output, or a `Write` or `Edit` whose proposed text gitleaks (through the warm helper client when one is selected) scans clean with no output, writing the same audit event, and the launcher does not offer it a call while a [policy pack](#policy-packs) is installed (the core also leaves such a call to the CLI); for anything else it exits without output and the CLI runs as usual, as it does when the core is missing, does not match, crashes or has not ended within 3 seconds. The input is saved for that hand-over in a private run directory ([PRIVACY.md](../PRIVACY.md)). A `Write` to a lock file the CLI filters (`go.sum`, `package-lock.json`, `yarn.lock`, `Cargo.lock`, `uv.lock`), any other tool, and a scan that finds something, prints anything, fails or runs past 1 second (the scan is then killed with its process group) are all left to the CLI, as is a call with `AGENT_GUARD_GITLEAKS_HELPER_TRACE` set while a helper client is selected, with an installed helper while the `uname` on `PATH` is not `/usr/bin/uname`, with any `UNAME_` variable set (it changes what `uname` answers the CLI), or with a relative `PWD`. A call made while the CLI has upkeep to do in its state directory is left to it too: creating the directory, the hourly check for leftover run directories, a gitleaks probe older than 10 minutes, or audit retention, which removes a batch at a time so that a full log leaves about one call in a hundred to the CLI. Any other `AGENT_GUARD_` setting can change what the CLI does or prints, so a call with one is left to the CLI too, except those this hook does not read or the core follows: this setting, `AGENT_GUARD_HOOK_TIMING`, `AGENT_GUARD_RELEASE_CHECK`, `AGENT_GUARD_GITLEAKS_HELPER`, `AGENT_GUARD_GITLEAKS_BIN_DIR`, `AGENT_GUARD_LOG_MODE=on`, `AGENT_GUARD_INFRA_FAILURE_MODE=closed`, and the `AGENT_GUARD_SHELL_INIT_VERSION` marker that the shell integration exports into every hook of a session started from such a shell. The hand-over changes no Agent Guard state; the helper's own state can change, because a scan the core ran before leaving a call to the CLI went through the helper client: the `gitleaks-helper` directory in the state directory, the `<key>.sock`, `<key>.lock`, `<key>.spawn` and `<key>.unsupported` entries in it (`<key>`: 20 lowercase hexadecimal characters), the helper daemon the client starts, and the time of its last request. With `AGENT_GUARD_HOOK_TIMING=on` a call the core answered is recorded with the path `native`. Only macOS arm64 has a core, and no release ships it yet. A release candidate (a `vX.Y.Z-rc.N` tag and prerelease that `release-candidate.yml` cuts for measurement, never the latest release) carries it in the plugin's `libexec`; elsewhere build it with `scripts/build-hook-core.sh aarch64-apple-darwin <plugin root>/libexec`, which writes `agent-guard-hook` and its `.sha256` there, and refuses to build while `bin/agent-guard` or `bin/lib` differs from the release the core was reviewed against (`native/hook-core/reviewed-cli.sha256`). Without a core, and while the setting is unset or any value other than `on`, the launcher runs no extra command. |
+| `AGENT_GUARD_NATIVE_HOOKS` | Unset (default): off. `on` is an experimental fast path for a Claude `PreToolUse` call that blocks when its check cannot run: the hook launcher first offers the call to the native core `libexec/agent-guard-hook` packaged in the plugin, when its `.sha256` file matches (checked with `sha256sum`, or `shasum -a 256` without it, on every call). The core answers only with the exact `bin/agent-guard`, `bin/lib` files and deny list it was built from, and only a `Read` it can show the CLI would allow with no output, or a `Write` or `Edit` whose proposed text gitleaks (through the warm helper client when one is selected) scans clean with no output, writing the same audit event, and the launcher does not offer it a call while a [policy pack](#policy-packs) is installed (the core also leaves such a call to the CLI); for anything else it exits without output and the CLI runs as usual, as it does when the core is missing, does not match, crashes or has not ended within 3 seconds. The input is saved for that hand-over in a private run directory ([PRIVACY.md](../PRIVACY.md)). A `Write` to a lock file the CLI filters (`go.sum`, `package-lock.json`, `yarn.lock`, `Cargo.lock`, `uv.lock`), any other tool, and a scan that finds something, prints anything, fails or runs past 1 second (the scan is then killed with its process group) are all left to the CLI, as is a call with an installed helper while the `uname` on `PATH` is not `/usr/bin/uname`, with any `UNAME_` variable set (it changes what `uname` answers the CLI), or with a relative `PWD`. A call made while the CLI has upkeep to do in its state directory is left to it too: creating the directory, the hourly check for leftover run directories, a gitleaks probe older than 10 minutes, or audit retention, which removes a batch at a time so that a full log leaves about one call in a hundred to the CLI. Any other `AGENT_GUARD_` setting can change what the CLI does or prints, so a call with one is left to the CLI too, except those this hook does not read or the core follows: this setting, `AGENT_GUARD_HOOK_TIMING`, `AGENT_GUARD_RELEASE_CHECK`, `AGENT_GUARD_GITLEAKS_HELPER` other than an absolute path (no helper client), `AGENT_GUARD_LOG_MODE=on`, `AGENT_GUARD_INFRA_FAILURE_MODE=closed`, and the `AGENT_GUARD_SHELL_INIT_VERSION` marker that the shell integration exports into every hook of a session started from such a shell. The hand-over changes no Agent Guard state; the helper's own state can change, because a scan the core ran before leaving a call to the CLI went through the helper client: the `gitleaks-helper` directory in the state directory, the `<key>.sock`, `<key>.lock`, `<key>.spawn` and `<key>.unsupported` entries in it (`<key>`: 20 lowercase hexadecimal characters), the helper daemon the client starts, and the time of its last request. With `AGENT_GUARD_HOOK_TIMING=on` a call the core answered is recorded with the path `native`. Only macOS arm64 has a core, and no release ships it yet. A release candidate (a `vX.Y.Z-rc.N` tag and prerelease that `release-candidate.yml` cuts for measurement, never the latest release) carries it in the plugin's `libexec`; elsewhere build it with `scripts/build-hook-core.sh aarch64-apple-darwin <plugin root>/libexec`, which writes `agent-guard-hook` and its `.sha256` there, and refuses to build while `bin/agent-guard` or `bin/lib` differs from the release the core was reviewed against (`native/hook-core/reviewed-cli.sha256`). Without a core, and while the setting is unset or any value other than `on`, the launcher runs no extra command. |
 
 PII settings, used with [PII handling](#pii-handling):
 

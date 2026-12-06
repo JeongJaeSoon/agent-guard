@@ -44,9 +44,13 @@ unset AGENT_GUARD_GITLEAKS_BIN AGENT_GUARD_GITLEAKS_CONFIG AGENT_GUARD_LOG_MODE 
   AGENT_GUARD_GITLEAKS_HELPER AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_SCAN_CACHE \
   AGENT_GUARD_SHELL_INIT_VERSION AGENT_GUARD_DENY_READ_MODE AI_AGENT GITLEAKS_CONFIG_TOML \
   FAKE_GITLEAKS_CALLS FAKE_GITLEAKS_STDIN_EXIT FAKE_GITLEAKS_STDIN_NOISE FAKE_GITLEAKS_STDIN_IGNORE
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 
 # --- the private scan directory -----------------------------------------------
-sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE/fn" gitleaks_hook_scan_dir || exit 1
+sh "$ROOT/tests/helpers/extract-functions.sh" "$AG_TEST_CLI" "$CASE/fn" gitleaks_hook_scan_dir || exit 1
 # shellcheck disable=SC1091
 . "$CASE/fn/gitleaks_hook_scan_dir.sh"
 # scan_dir RUNDIR CONFIG: "status directory config" as the CLI would take them
@@ -73,7 +77,7 @@ done
 # gitleaks resolves a relative [extend] path against its working directory,
 # so a config is scanned from the private one only when it, and each file it
 # extends, provably extends no relative path.
-sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE/fn" gitleaks_config_extends_no_relative_path || exit 1
+sh "$ROOT/tests/helpers/extract-functions.sh" "$AG_TEST_CLI" "$CASE/fn" gitleaks_config_extends_no_relative_path || exit 1
 # shellcheck disable=SC1091
 . "$CASE/fn/gitleaks_config_extends_no_relative_path.sh"
 C="$CASE/configs"
@@ -202,7 +206,7 @@ expect 'a relative AGENT_GUARD_GITLEAKS_CONFIG is read from the current director
 # --- where a scan of hook input starts -------------------------------------------
 # The directory is checked once more where the scan starts: nothing is run in
 # a directory that holds an ignore file.
-sh "$ROOT/tests/helpers/extract-functions.sh" "$GUARD" "$CASE/fn" gitleaks_exec || exit 1
+sh "$ROOT/tests/helpers/extract-functions.sh" "$AG_TEST_CLI" "$CASE/fn" gitleaks_exec || exit 1
 exec_in() { # $1 directory -> what a command started there printed, and the status
   (
     gitleaks_helper_selected() { return 1; }

@@ -14,6 +14,10 @@ export AGENT_GUARD_GITLEAKS_BIN="$MOCK_GITLEAKS"
 export AGENT_GUARD_WARNING_DIR="$CASE/warnings"
 export HOME="$CASE/home"
 unset AI_AGENT AGENT_GUARD_DENY_READ_MODE AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_MASK_DENY_VALUES
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 pass=0; fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$1"; }
 bad() { fail=$((fail + 1)); printf 'not ok - %s\n' "$1"; }

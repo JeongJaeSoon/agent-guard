@@ -21,6 +21,10 @@ export FAKE_GITLEAKS_CALLS="$CASE/calls"
 unset AI_AGENT AGENT_GUARD_SCAN_CACHE AGENT_GUARD_INFRA_FAILURE_MODE GITLEAKS_CONFIG_TOML \
   FAKE_GITLEAKS_STDIN_EXIT FAKE_GITLEAKS_STDIN_NOISE FAKE_GITLEAKS_STDIN_SEGV_ONCE \
   FAKE_GITLEAKS_STDIN_SAVE AGENT_GUARD_GITLEAKS_HELPER
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 STORE="$XDG_STATE_HOME/agent-guard/gitleaks-clean"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -40,7 +44,7 @@ hook_status() {
   seq_n=$((seq_n + 1))
   jq -nc --arg t "$1" --argjson i "$2" --arg d "$CASE/w" --arg s "scan-signal-$seq_n" \
     '{tool_name:$t,tool_input:$i,cwd:$d,session_id:$s}' >"$CASE/in"
-  (cd "$CASE/w" && AGENT_GUARD_HOOK_HOST=claude ${GUARD_SHELL:+"$GUARD_SHELL"} "$GUARD" "$3" \
+  (cd "$CASE/w" && AGENT_GUARD_HOOK_HOST=claude AG_TEST_SHELL="${GUARD_SHELL:-}" "$GUARD" "$3" \
     <"$CASE/in" >"$CASE/out" 2>"$CASE/err")
   echo $?
 }
@@ -164,7 +168,7 @@ check 'no writer signal happened in the must-fail control' test ! -e "$CASE/cat-
 # A cat that removes the file it writes to: the scan cannot open it. That is a
 # scanner error under the policy in every shell, never a finding.
 for sh_run in '' bash; do
-  [ -z "$sh_run" ] || { command -v bash >/dev/null 2>&1 && [ "$(head -c 2 "$GUARD")" = '#!' ]; } || continue
+  [ -z "$sh_run" ] || { command -v bash >/dev/null 2>&1 && [ "$(head -c 2 "$AG_TEST_CLI")" = '#!' ]; } || continue
   name=${sh_run:-default shell}
   reset
   check "a scan file that cannot be opened is a scanner error ($name)" \

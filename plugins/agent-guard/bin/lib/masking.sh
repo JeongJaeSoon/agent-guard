@@ -3747,21 +3747,39 @@ mask_allow_source() (
       ma_up=${ma_up%/*}
     done
   }
-  # Sets ma_owner and ma_mode for node $1 after its ACL check, or prints the
-  # reason and returns 1. The owner and mode policy stays with each caller.
+  # Sets ma_owner and ma_perm for node $1 from one ls, after the ACL check of
+  # mask_allow_acl on the same output, or prints the reason and returns 1.
+  # Output that does not read as a numeric owner and a permission string is a
+  # node that could not be checked. The owner and mode policy stays with each
+  # caller.
   ma_node_facts() {
-    mask_allow_acl "$1"
-    case $? in
-      0) ;;
-      1) printf '%s' "$ma_acl"; return 1 ;;
+    case $ma_os in
+      Darwin) ma_ls=$(LC_ALL=C ls -ldne -- "$1" 2>/dev/null) ;;
+      *) ma_ls=$(LC_ALL=C ls -ldn -- "$1" 2>/dev/null) ;;
+    esac || { printf '%s' "$ma_unchecked"; return 1; }
+    ma_line=${ma_ls%%"$ma_nl"*}
+    case $ma_os in
+      Darwin) case $ma_ls in *"$ma_nl"*' allow '*) printf '%s' "$ma_acl"; return 1 ;; esac ;;
+      *) case ${ma_line%% *} in ??????????+*) printf '%s' "$ma_acl"; return 1 ;; esac ;;
+    esac
+    # The fields before the name; a name cannot move them.
+    set -f
+    IFS=' '
+    # shellcheck disable=SC2086
+    set -- $ma_line
+    [ "$#" -ge 3 ] || { printf '%s' "$ma_unchecked"; return 1; }
+    ma_perm=$1 ma_owner=$3
+    case $ma_perm in
+      [-bcdlps][-r][-w][-xSs][-r][-w][-xSs][-r][-w][-xTt]) ;;
+      [-bcdlps][-r][-w][-xSs][-r][-w][-xSs][-r][-w][-xTt][.+@]) ;;
       *) printf '%s' "$ma_unchecked"; return 1 ;;
     esac
-    ma_stat=$(file_stat access -P "$1")
-    ma_owner=${ma_stat%%:*}
-    ma_mode=${ma_stat#*:}
-    case $ma_owner:$ma_mode in
-      :*|*:|*[!0-9:]*|*:*:*) printf '%s' "$ma_unchecked"; return 1 ;;
-    esac
+    case $ma_owner in ''|*[!0-9]*) printf '%s' "$ma_unchecked"; return 1 ;; esac
+  }
+  # Succeeds when the group or others may write the node of ma_perm.
+  ma_shared() {
+    case $ma_perm in ?????w*|????????w*) return 0 ;; esac
+    return 1
   }
   ma_real=$(resolve_path "$1")
   # resolve_path falls back to the name it was given; check that the path is
@@ -3805,6 +3823,9 @@ mask_allow_source() (
     esac
   done
   ma_uid=$(id -u 2>/dev/null) || { printf '%s' "$ma_unchecked"; exit 1; }
+  ma_os=$(uname -s 2>/dev/null) || { printf '%s' "$ma_unchecked"; exit 1; }
+  ma_nl='
+'
   ma_acl="an access control list on $ma_label or a directory above it lets others write"
   for ma_node in "$ma_real" "$ma_dir"; do
     ma_node_facts "$ma_node" || exit 1
@@ -3812,13 +3833,10 @@ mask_allow_source() (
       printf '%s or its directory is not owned by the current user' "$ma_label"
       exit 1
     }
-    case $ma_mode in
-      ''|*[!0-7]*) printf '%s' "$ma_unchecked"; exit 1 ;;
-      *[2367]|*[2367]?)
-        printf '%s or its directory is writable by group or others' "$ma_label"
-        exit 1
-        ;;
-    esac
+    if ma_shared; then
+      printf '%s or its directory is writable by group or others' "$ma_label"
+      exit 1
+    fi
   done
   # Whoever can rename a directory above could swap the file after this
   # check, so each one belongs to the user or root, and one that others can
@@ -3832,14 +3850,10 @@ mask_allow_source() (
       printf 'a directory above %s belongs to another user' "$ma_label"
       exit 1
     fi
-    case $ma_mode in
-      *[2367]|*[2367]?)
-        if [ ! -k "$ma_node" ]; then
-          printf 'a directory above %s is writable by group or others' "$ma_label"
-          exit 1
-        fi
-        ;;
-    esac
+    if ma_shared && [ ! -k "$ma_node" ]; then
+      printf 'a directory above %s is writable by group or others' "$ma_label"
+      exit 1
+    fi
   done
   printf '%s' "$ma_real"
 )

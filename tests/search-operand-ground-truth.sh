@@ -22,6 +22,10 @@ done
 # A home of its own for the home-relative rows (#636): a log and a key file.
 HOME=$CASE/h
 export HOME
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export AG_TEST_CLI="$BIN" AG_TEST_HOME_ROOT="$CASE"
+BIN="$ROOT/tests/helpers/agent-guard-personal"
 mkdir -p "$HOME/logs"
 printf 'accepted [10.0.0.1:443]\n' >"$HOME/logs/app.log"
 printf 'VALUE=%s\n' "$canary" >"$HOME/logs/tls.key"

@@ -150,6 +150,7 @@ pub fn integration(args: &Args) -> Result<()> {
             )?;
             env.insert("AGENT_GUARD_EXPERIMENTAL_REDACTOR".into(), "shell".into());
             eprintln!("integration start: host={host} fixture={response_index} variant=shell");
+            personal_settings(&mut env, &dir.join("home"))?;
             let (old_elapsed, old) = invoke(
                 &[cli()?, "hook-post-tool".into()],
                 &payload,
@@ -166,6 +167,7 @@ pub fn integration(args: &Args) -> Result<()> {
                 eprintln!("integration start: host={host} fixture={response_index} variant={variant_index}");
                 env.insert("AGENT_GUARD_EXPERIMENTAL_REDACTOR".into(), "rust".into());
                 env.insert("AGENT_GUARD_RUST_CORE_BIN".into(), binary.clone());
+                personal_settings(&mut env, &dir.join("home"))?;
                 let (new_elapsed, new) = invoke(
                     &[cli()?, "hook-post-tool".into()],
                     &payload,
@@ -201,6 +203,7 @@ pub fn integration(args: &Args) -> Result<()> {
     for (variant_index, binary) in variants.into_iter().enumerate() {
         eprintln!("redaction-plan start: variant={variant_index}");
         env.insert("AGENT_GUARD_RUST_CORE_BIN".into(), binary);
+        personal_settings(&mut env, &dir.join("home"))?;
         checked(
             &[
                 "sh".into(),

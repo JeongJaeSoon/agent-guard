@@ -21,6 +21,12 @@ CASE=$(CDPATH= cd -- "$CASE" && pwd -P)
 trap 'rm -rf "$CASE"' 0 HUP INT TERM
 export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export HOME="$CASE/home"
+mkdir -p "$HOME"
+export AG_TEST_CLI="$BIN" AG_TEST_HOME_ROOT="$CASE"
+BIN="$ROOT/tests/helpers/agent-guard-personal"
 # The session that runs this suite may carry these itself.
 unset AGENT_GUARD_SESSION_ROLE AGENT_GUARD_HOOK_HOST COMPOSE_PROJECT_NAME
 

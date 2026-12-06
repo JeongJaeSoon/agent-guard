@@ -377,9 +377,10 @@ differs() {
     echo "cli-differential missed the $2 change" >&2; exit 1
   fi
 }
-# The scanner both sides share is not a place a build may write.
+# The private gitleaks directory, which holds the scanner both sides share, is
+# not a place a build may write.
 mutant plain ':'
-mutant shared ': >"$AGENT_GUARD_GITLEAKS_BIN_DIR/litter"'
+mutant shared ': >"$HOME/.agent-guard/bin/litter"'
 differs plain shared
 jq -e '(.complete | not)' "$CASE/parity-shared.json" >/dev/null
 # The directories a reset rebuilds are compared themselves.

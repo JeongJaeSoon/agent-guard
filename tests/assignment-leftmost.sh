@@ -18,6 +18,12 @@ trap 'rm -rf "$CASE"' 0
 sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE" secretish_env_values
 . "$CASE/secretish_env_values.sh"
 export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export HOME="$CASE/home"
+mkdir -p "$HOME"
+export AG_TEST_CLI="$CLI" AG_TEST_HOME_ROOT="$CASE"
+CLI="$ROOT/tests/helpers/agent-guard-personal"
 BASE_PATH=$PATH
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$1"; }

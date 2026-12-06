@@ -83,6 +83,9 @@ const POLICY_ORG_DIRS: [&str; 2] = [
     "/etc/agent-guard/policies",
 ];
 const POLICY_PERSONAL_DIR: &str = ".config/agent-guard/policies";
+// personal_settings_apply (bin/agent-guard) reads this file, which can replace
+// the deny list or the scanner this core is built against.
+const PERSONAL_SETTINGS_FILE: &str = ".config/agent-guard/settings";
 const DENY_READ_PATHS: &[u8] =
     include_bytes!("../../../plugins/agent-guard/config/deny-read-paths.txt");
 
@@ -269,8 +272,7 @@ struct Env {
     path: Vec<u8>,
     state_dir: String,
     tmpdir: String,
-    // GITLEAKS_PRIVATE_BIN_DIR; AGENT_GUARD_BIN_DIR and AGENT_GUARD_GITLEAKS_BIN
-    // defer instead.
+    // GITLEAKS_PRIVATE_BIN_DIR without a personal settings file, which defers.
     gitleaks_dir: String,
 }
 
@@ -297,6 +299,7 @@ fn run(args: &[OsString]) -> Step<()> {
 
     let root = plugin_root(&args[1])?;
     policy_packs_absent(&env.home)?;
+    personal_settings_absent(&env.home)?;
     let patterns = deny_patterns(&root)?;
     for tool in ["awk", "mktemp", "date", "id", "uname"] {
         path_lookup(&env.path, tool)?;
@@ -346,7 +349,6 @@ fn read_env() -> Step<Env> {
     let mut path = None;
     let mut xdg = None;
     let mut tmpdir = None;
-    let mut gitleaks_dir = None;
     for (key, value) in std::env::vars_os() {
         let k = key.as_bytes();
         let v = value.as_bytes();
@@ -362,13 +364,10 @@ fn read_env() -> Step<Env> {
                 | b"SHELL_INIT_VERSION"
                 | b"HOOK_TIMING"
                 | b"NATIVE_TRACE"
-                | b"RELEASE_CHECK"
-                | b"GITLEAKS_HELPER"
-                | b"GITLEAKS_HELPER_TRACE" => true,
-                b"GITLEAKS_BIN_DIR" => {
-                    gitleaks_dir = Some(v.to_vec());
-                    true
-                }
+                | b"RELEASE_CHECK" => true,
+                // The CLI takes a client path only from the personal settings
+                // file, which this core leaves to it; any other value is off.
+                b"GITLEAKS_HELPER" => !v.starts_with(b"/"),
                 b"LOG_MODE" => v.is_empty() || v == b"on",
                 b"INFRA_FAILURE_MODE" => v.is_empty() || v == b"closed",
                 _ => false,
@@ -400,26 +399,16 @@ fn read_env() -> Step<Env> {
     // The CLI runs under set -u and reads $HOME unguarded.
     let home = home.ok_or("env-home")?;
     let path = path.ok_or("env-path")?;
-    for v in [
-        Some(&home),
-        Some(&path),
-        xdg.as_ref(),
-        tmpdir.as_ref(),
-        gitleaks_dir.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
+    for v in [Some(&home), Some(&path), xdg.as_ref(), tmpdir.as_ref()]
+        .into_iter()
+        .flatten()
     {
         if !printable_ascii(v) {
             return Err("env-bytes");
         }
     }
     let home = String::from_utf8(home).map_err(|_| "env-bytes")?;
-    let gitleaks_dir = match gitleaks_dir.map(String::from_utf8) {
-        Some(Ok(dir)) if !dir.is_empty() => dir,
-        Some(Err(_)) => return Err("env-bytes"),
-        _ => format!("{home}/.agent-guard/bin"),
-    };
+    let gitleaks_dir = format!("{home}/.agent-guard/bin");
     let xdg = xdg
         .map(|v| String::from_utf8(v).unwrap_or_default())
         .unwrap_or_default();
@@ -552,6 +541,22 @@ fn policy_packs_absent(home: &str) -> Step<()> {
         .chain(personal)
         .collect();
     no_policy_pack_in(&dirs)
+}
+
+// A personal settings file, or a doubt about one (a link, a HOME the CLI would
+// read from its working directory, a directory that cannot be searched), leaves
+// the call to the CLI.
+fn personal_settings_absent(home: &str) -> Step<()> {
+    if home.is_empty() {
+        return Ok(());
+    }
+    if !home.starts_with('/') {
+        return Err("personal-settings");
+    }
+    match fs::symlink_metadata(format!("{home}/{PERSONAL_SETTINGS_FILE}")) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        _ => Err("personal-settings"),
+    }
 }
 
 fn no_policy_pack_in(dirs: &[String]) -> Step<()> {
@@ -872,22 +877,16 @@ fn private_scan_file(dir: &Path, name: &str) -> Step<fs::File> {
 }
 
 // gitleaks_helper_selected, after the settings the environment check already
-// requires (no AGENT_GUARD_GITLEAKS_BIN, log mode on, a probed version): the
-// client AGENT_GUARD_GITLEAKS_HELPER names when absolute, none for any other
-// non-empty value, else the installed one. A client that is not an executable
-// file leaves gitleaks to run directly.
+// requires (no AGENT_GUARD_GITLEAKS_BIN, log mode on, a probed version, no
+// absolute AGENT_GUARD_GITLEAKS_HELPER): none for a non-empty
+// AGENT_GUARD_GITLEAKS_HELPER, else the installed one. A client that is not an
+// executable file leaves gitleaks to run directly.
 fn helper_client(env: &Env, root: &Path) -> Step<Option<PathBuf>> {
-    let client = match std::env::var_os("AGENT_GUARD_GITLEAKS_HELPER") {
-        Some(value) if !value.is_empty() => {
-            if !value.as_bytes().starts_with(b"/") {
-                return Ok(None);
-            }
-            PathBuf::from(value)
-        }
-        _ => match helper_installed(env, root)? {
-            Some(client) => client,
-            None => return Ok(None),
-        },
+    if std::env::var_os("AGENT_GUARD_GITLEAKS_HELPER").is_some_and(|v| !v.is_empty()) {
+        return Ok(None);
+    }
+    let Some(client) = helper_installed(env, root)? else {
+        return Ok(None);
     };
     // A client named relative to the hook's directory is run as it resolves
     // from there; this core does not.
@@ -897,11 +896,6 @@ fn helper_client(env: &Env, root: &Path) -> Step<Option<PathBuf>> {
     let file = fs::metadata(&client).is_ok_and(|m| m.is_file());
     if !(file && executable(&client)) {
         return Ok(None);
-    }
-    // The client appends to this file whatever the verdict, and the CLI's
-    // second call would append again.
-    if std::env::var_os("AGENT_GUARD_GITLEAKS_HELPER_TRACE").is_some() {
-        return Err("helper-trace");
     }
     Ok(Some(client))
 }
@@ -1653,6 +1647,33 @@ mod tests {
         // A HOME the CLI would read from its working directory.
         assert_eq!(policy_packs_absent("relative"), Err("policy-pack"));
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_personal_settings_file_or_a_doubt_about_one_defers() {
+        let home = fresh_dir("settings-home");
+        let path = home.display().to_string();
+        assert_eq!(personal_settings_absent(""), Ok(()));
+        assert_eq!(personal_settings_absent(&path), Ok(()));
+        assert_eq!(
+            personal_settings_absent("relative"),
+            Err("personal-settings")
+        );
+        let dir = home.join(".config/agent-guard");
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(personal_settings_absent(&path), Ok(()));
+        std::os::unix::fs::symlink("missing", dir.join("settings")).unwrap();
+        assert_eq!(personal_settings_absent(&path), Err("personal-settings"));
+        fs::remove_file(dir.join("settings")).unwrap();
+        fs::write(dir.join("settings"), "").unwrap();
+        assert_eq!(personal_settings_absent(&path), Err("personal-settings"));
+        if unsafe { geteuid() } != 0 {
+            fs::remove_file(dir.join("settings")).unwrap();
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(personal_settings_absent(&path), Err("personal-settings"));
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

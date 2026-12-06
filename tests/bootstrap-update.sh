@@ -387,7 +387,9 @@ else
 fi
 
 # A leftover Intel helper with a valid checksum must stay unused; the arm64
-# control proves the same fake helper is selected where a target exists.
+# control proves the same fake helper is selected where a target exists. The
+# hook takes the mock scanner only from the personal settings file the shim
+# writes under HOME.
 if [ "$(/usr/bin/uname -s)" = Darwin ]; then
   export QA_HELPER_MARKER="$CASE_ROOT/helper-ran"
   hook_payload='{"tool_name":"Read","tool_input":{},"tool_response":{"stdout":"key AGENT_GUARD_TEST_SECRET_0","type":"text"}}'
@@ -401,7 +403,8 @@ if [ "$(/usr/bin/uname -s)" = Darwin ]; then
       AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off \
       AGENT_GUARD_PII_HOOK_MODE=off AGENT_GUARD_OUTPUT_REDACT=mask \
       AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks" \
-      "$AGENT_GUARD_HOME/bin/agent-guard" hook-post-tool >"$CASE_ROOT/out"
+      AG_TEST_CLI="$AGENT_GUARD_HOME/bin/agent-guard" AG_TEST_HOME_ROOT="$CASE_ROOT" \
+      "$ROOT/tests/helpers/agent-guard-personal" hook-post-tool >"$CASE_ROOT/out"
     case "$arch" in
       x86_64)
         [ ! -e "$QA_HELPER_MARKER" ]

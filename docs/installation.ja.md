@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: 5ae16ea79a3cb3eabb8244518e5395b3755ccc19 -->
+<!-- translated-from: docs/installation.md; source-blob: 912fada86050e3d535173aba773279f69a000866 -->
 
 <a id="installing-agent-guard"></a>
 
@@ -212,10 +212,10 @@ Codexがagent-guardのhookを再確認待ちまたは無効と報告した場合
 想定どおりのコマンドは、プラグインの `hooks/launch.sh` を `codex` とそのイベントのhook subcommandで実行する1行です。agent-guardのhook同士で異なるのはこのsubcommandだけです。`Stop` のコマンドは次のとおりです。
 
 ```sh
-sh -c 'r=${PLUGIN_ROOT:-}; [ -n "$r" ] && for q in "$r" "${r%/*}/current" "${r%/*}"/[0-9]*.[0-9]*.[0-9]*; do [ -f "$q/hooks/launch.sh" ] && exec sh "$q/hooks/launch.sh" codex hook-stop "$r"; done; while read -r l; do :; done; m=${AGENT_GUARD_INFRA_FAILURE_MODE:-}; case $m:hook-stop in open:*|closed:*) ;; *:hook-s*) m=open ;; *) m=unset ;; esac; a=blocking; [ $m = open ] && a=continuing; echo "agent-guard: PLUGIN_ROOT env not set or no hook launcher was found; $a because AGENT_GUARD_INFRA_FAILURE_MODE=$m" >&2; [ $m = open ] && exit 0; exit 2'
+sh -c 'r=${PLUGIN_ROOT:-}; [ -n "$r" ] && for q in "$r" "${r%/*}/current" "${r%/*}"/[0-9]*.[0-9]*.[0-9]*; do [ -f "$q/hooks/launch.sh" ] && exec sh "$q/hooks/launch.sh" codex hook-stop "$r"; done; while read -r l; do :; done; m=${AGENT_GUARD_INFRA_FAILURE_MODE:-}; case $m:hook-stop in closed:*) ;; *:hook-s*) m=open ;; *) m=unset ;; esac; a=blocking; [ $m = open ] && a=continuing; echo "agent-guard: PLUGIN_ROOT env not set or no hook launcher was found; $a because AGENT_GUARD_INFRA_FAILURE_MODE=$m" >&2; [ $m = open ] && exit 0; exit 2'
 ```
 
-ほかのhookは `hook-pre-tool`、`hook-post-tool`、`hook-session-start`、`hook-user-prompt` を使います。launcherはCodexが信頼するプラグイン内容の一部です。launcherは `bin/agent-guard` を実行する前に選ばれたバージョンが完全かどうかを確かめ、実行ファイルが見つからない場合は `AGENT_GUARD_INFRA_FAILURE_MODE` を適用します。
+ほかのhookは `hook-pre-tool`、`hook-post-tool`、`hook-session-start`、`hook-user-prompt` を使います。launcherはCodexが信頼するプラグイン内容の一部です。launcherは `bin/agent-guard` を実行する前に選ばれたバージョンが完全かどうかを確かめ、実行ファイルが見つからない場合は `AGENT_GUARD_INFRA_FAILURE_MODE` を適用します。`closed` 以外の値は[個人設定ファイル（英語）](configuration.md#personal-settings)からのみ受け取ります。
 
 Codex向けの `plugin status`、`plugin install`、`plugin update` も同じ確認結果を表示しますが、終了コードは変えません。読み取れない応答はokではなくunverifiedとして報告します。okは新しいCodexプロセスが読む設定がそうなっているという意味であり、hookの実際の実行を観測したという意味ではありません。この確認はCodexのapp serverを起動するため、通常のCodex起動と同じくネットワークに接続したり、Codex自身のキャッシュを更新したりすることがあります。省略するには `AGENT_GUARD_CODEX_TRUST_CHECK=off` を設定します。
 

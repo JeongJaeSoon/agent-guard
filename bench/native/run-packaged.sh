@@ -74,6 +74,13 @@ for workers in 1 4; do
 done
 run agent-guard-devtools masking-latency --baseline "$old" --native-core "$core" --packaged-native \
   --scanner /scanner/gitleaks --runs 21 --resources --case small-clean > "$out/cli-clean-followup.json" 2> "$out/cli-clean-followup.log"
+# Reported, not gated: the measurements above take the default path (scanner
+# on PATH, no personal settings file); this one adds the cost of checking that
+# file (owner, mode, ACLs and parent directories) on every agent-facing call.
+run agent-guard-devtools masking-latency --baseline "$old" --native-core "$core" --packaged-native \
+  --scanner /scanner/gitleaks --runs 9 --resources --include-boundaries --settings-file \
+  --case pre-unknown-tool --case small-clean > "$out/cli-settings-file.json" 2> "$out/cli-settings-file.log" \
+  || printf 'settings-file measurement failed: %s\n' "$?" >> "$out/cli-settings-file.log"
 legacy_status=0
 sh bench/native/assess-packaged.sh "$out" || legacy_status=$?
 # Predeclared confirmation (see bench/native/confirm.jq): a screened latency
