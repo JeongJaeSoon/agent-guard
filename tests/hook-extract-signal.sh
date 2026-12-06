@@ -64,6 +64,10 @@ chmod +x "$CASE/scanner"
 
 export HOME="$CASE/home" AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$CASE/scanner"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file. Each call's settings are written there before the call, so
+# the crash wrapper counts the forks of the hook alone.
+export AG_TEST_HOME_ROOT="$CASE"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 unset AGENT_GUARD_TRACKED_FILE_EXCEPTION AGENT_GUARD_DENY_READ_MODE AGENT_GUARD_INFRA_FAILURE_MODE \
   AGENT_GUARD_PII_HOOK_MODE AGENT_GUARD_PII_PROVIDER AGENT_GUARD_OUTPUT_REDACT AGENT_GUARD_PROMPT_GUARD_MODE \
@@ -131,7 +135,9 @@ run_hook() {
   rh_host=$1 rh_sub=$2 rh_in=$3 rh_target=$4 rh_cwd=$5
   shift 5
   rm -rf "$W/forks" "$W/state"
-  (cd "$rh_cwd" && env "$@" XDG_STATE_HOME="$W/state/s" XDG_CACHE_HOME="$W/state/c" \
+  # Workers run at once with different settings: each writes its own file.
+  env HOME="$W/home" "$@" "$ROOT/tests/helpers/agent-guard-personal" --run true
+  (cd "$rh_cwd" && env HOME="$W/home" "$@" XDG_STATE_HOME="$W/state/s" XDG_CACHE_HOME="$W/state/c" \
     AGENT_GUARD_WARNING_DIR="$W/state/w" AGENT_GUARD_HOOK_HOST="$rh_host" FC_COUNTER="$W/forks" \
     FC_TARGET="$rh_target" LD_PRELOAD="$CASE/fork-crash.so" \
     "$GUARD" "$rh_sub" <"$rh_in" >"$W/out" 2>"$W/err")
@@ -175,7 +181,7 @@ held_by_scan() {
 # caller set.
 check_case() {
   W=$CASE/w$1
-  mkdir "$W" || { printf 'not ok - %s: could not make a worker directory\n' "$label"; return; }
+  mkdir "$W" "$W/home" || { printf 'not ok - %s: could not make a worker directory\n' "$label"; return; }
   run_hook "$host" "$sub" "$CASE/$name" 0 "$dir" AGENT_GUARD_PII_HOOK_MODE="$pii" ${policy:+AGENT_GUARD_INFRA_FAILURE_MODE="$policy"}
   total=$(forks)
   if ! held_by_scan || [ "$total" -lt 1 ]; then

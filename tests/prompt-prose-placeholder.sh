@@ -9,6 +9,12 @@ CASE_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-prose-ph.XXXXXX") || exit 1
 trap 'rm -rf "$CASE_ROOT"' EXIT HUP INT TERM
 export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_HOOK_HOST=claude
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export HOME="$CASE_ROOT/home"
+mkdir -p "$HOME"
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE_ROOT"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 # Random per run, so no literal in this file looks like a credential.
 rnd=$(od -An -N20 -tu1 /dev/urandom | awk '{ for (i = 1; i <= NF; i++) printf "%c", 97 + $i % 26 }')
 failed=0

@@ -67,6 +67,7 @@ const COMMANDS: &[Subcommand] = &[
             "--trace-processes",
             "--packaged-native",
             "--baseline-packaged-native",
+            "--settings-file",
         ],
         run: measure::latency,
     },

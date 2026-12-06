@@ -6,6 +6,15 @@ GUARD="$ROOT/plugins/agent-guard/bin/agent-guard"
 # Keep doctor from querying a real Codex on the developer's PATH.
 export AGENT_GUARD_CODEX_TRUST_CHECK=off
 CASE_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-gitleaks-resolution.XXXXXX")
+# A plain path: the audit directory under HOME may hold no link, such as /var
+# on macOS.
+CASE_ROOT=$(CDPATH= cd -- "$CASE_ROOT" && pwd -P) || exit 1
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export HOME="$CASE_ROOT/home"
+mkdir -p "$HOME"
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE_ROOT"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 ORIGINAL_PATH=$PATH
 REAL_JQ=$(command -v jq)
 REAL_SLEEP=$(command -v sleep)
@@ -363,7 +372,8 @@ NO_RMDIR_BIN="$CASE_ROOT/no-rmdir-bin"
 mkdir -p "$NO_RMDIR_BIN"
 printf '%s\n' '#!/bin/sh' 'exit 1' >"$NO_RMDIR_BIN/mktemp"
 chmod +x "$NO_RMDIR_BIN/mktemp"
-for no_rmdir_tool in sh dirname pwd jq git awk rm wc tr sleep mkdir setsid perl; do
+# id, ls, stat and uname let the CLI check the personal settings file.
+for no_rmdir_tool in sh dirname pwd jq git awk rm wc tr sleep mkdir setsid perl id ls stat uname; do
   no_rmdir_path=$(command -v "$no_rmdir_tool" 2>/dev/null || true)
   [ -n "$no_rmdir_path" ] && ln -s "$no_rmdir_path" "$NO_RMDIR_BIN/$no_rmdir_tool"
 done
@@ -416,12 +426,13 @@ printf '%s' "$BIND_PAYLOAD" \
 status=$?
 private_versions=$(grep -Fc "$BIND_PRIVATE_CANON/gitleaks version" "$CASE_ROOT/binding-log" 2>/dev/null || true)
 private_scans=$(grep -Fc "$BIND_PRIVATE_CANON/gitleaks stdin" "$CASE_ROOT/binding-log" 2>/dev/null || true)
-if [ "$status" -eq 0 ] && [ "$private_versions" -eq 1 ] \
-   && [ "$private_scans" -ge 1 ] \
-   && ! grep -Fq "$BIND_PATH_CANON/gitleaks" "$CASE_ROOT/binding-log"; then
-  ok "relative private selection stays bound across PostToolUse cwd changes"
+# The personal settings file takes only an absolute path, and the environment
+# never names the gitleaks directory: PATH's gitleaks scans.
+if [ "$status" -eq 0 ] && [ "$private_versions" -eq 0 ] && [ "$private_scans" -eq 0 ] \
+   && grep -Fq "$BIND_PATH_CANON/gitleaks stdin" "$CASE_ROOT/binding-log"; then
+  ok "a relative AGENT_GUARD_GITLEAKS_BIN_DIR in the environment is ignored"
 else
-  not_ok "relative private selection is reused after cwd changes (status $status, versions $private_versions, scans $private_scans)"
+  not_ok "a relative AGENT_GUARD_GITLEAKS_BIN_DIR in the environment is ignored (status $status, versions $private_versions, scans $private_scans)"
 fi
 
 : >"$CASE_ROOT/binding-log"
@@ -435,13 +446,12 @@ printf '%s' "$BIND_PAYLOAD" \
 status=$?
 explicit_versions=$(grep -Fc "$BIND_EXPLICIT_CANON/gitleaks version" "$CASE_ROOT/binding-log" 2>/dev/null || true)
 explicit_scans=$(grep -Fc "$BIND_EXPLICIT_CANON/gitleaks stdin" "$CASE_ROOT/binding-log" 2>/dev/null || true)
-if [ "$status" -eq 0 ] && [ "$explicit_versions" -eq 1 ] \
-   && [ "$explicit_scans" -ge 1 ] \
+if [ "$status" -eq 0 ] && [ "$explicit_versions" -eq 0 ] && [ "$explicit_scans" -eq 0 ] \
    && ! grep -Fq "$BIND_PRIVATE_CANON/gitleaks" "$CASE_ROOT/binding-log" \
-   && ! grep -Fq "$BIND_PATH_CANON/gitleaks" "$CASE_ROOT/binding-log"; then
-  ok "relative explicit selection stays bound across PostToolUse cwd changes"
+   && grep -Fq "$BIND_PATH_CANON/gitleaks stdin" "$CASE_ROOT/binding-log"; then
+  ok "a relative AGENT_GUARD_GITLEAKS_BIN in the environment is ignored"
 else
-  not_ok "relative explicit selection is reused after cwd changes (status $status, versions $explicit_versions, scans $explicit_scans)"
+  not_ok "a relative AGENT_GUARD_GITLEAKS_BIN in the environment is ignored (status $status, versions $explicit_versions, scans $explicit_scans)"
 fi
 
 REMOVED_BIN="$BIND_ROOT/removed-rel"
@@ -461,7 +471,7 @@ printf '%s' '{"session_id":"removed-ready-binary","tool_name":"Write","tool_inpu
   | (cd "$BIND_ROOT" && env AGENT_GUARD_LOG_MODE=off \
       AGENT_GUARD_INFRA_FAILURE_MODE=closed \
       AGENT_GUARD_WARNING_DIR="$CASE_ROOT/removed-warning" \
-      AGENT_GUARD_GITLEAKS_BIN=removed-rel/gitleaks \
+      AGENT_GUARD_GITLEAKS_BIN="$REMOVED_BIN/gitleaks" \
       PATH="$BIND_PATH:$ORIGINAL_PATH" \
       "$GUARD" hook-pre-tool) >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
 status=$?
@@ -715,7 +725,7 @@ fi
 
 NO_SLEEP_BIN="$CASE_ROOT/no-sleep-bin"
 mkdir -p "$NO_SLEEP_BIN"
-for no_sleep_tool in sh dirname pwd jq git awk mktemp rm wc tr perl; do
+for no_sleep_tool in sh dirname pwd jq git awk mktemp rm wc tr perl id ls stat uname; do
   no_sleep_path=$(command -v "$no_sleep_tool" 2>/dev/null || true)
   [ -n "$no_sleep_path" ] && ln -s "$no_sleep_path" "$NO_SLEEP_BIN/$no_sleep_tool"
 done
@@ -738,7 +748,7 @@ fi
 
 NO_LAUNCHER_BIN="$CASE_ROOT/no-launcher-bin"
 mkdir -p "$NO_LAUNCHER_BIN"
-for no_launcher_tool in sh dirname pwd jq git awk mktemp rm mkdir rmdir wc tr sleep head grep sed cat chmod; do
+for no_launcher_tool in sh dirname pwd jq git awk mktemp rm mkdir rmdir wc tr sleep head grep sed cat chmod id ls stat uname; do
   no_launcher_path=$(command -v "$no_launcher_tool" 2>/dev/null || true)
   [ -n "$no_launcher_path" ] \
     && ln -s "$no_launcher_path" "$NO_LAUNCHER_BIN/$no_launcher_tool"
@@ -829,7 +839,7 @@ mkdir -p "$LAUNCHER_ROOT"
 for launcher_kind in setsid perl; do
   launcher_bin="$LAUNCHER_ROOT/$launcher_kind-bin"
   mkdir -p "$launcher_bin"
-  for launcher_tool in sh dirname pwd jq git awk mktemp rm mkdir rmdir wc tr sleep head grep sed cat chmod; do
+  for launcher_tool in sh dirname pwd jq git awk mktemp rm mkdir rmdir wc tr sleep head grep sed cat chmod id ls stat uname; do
     launcher_path=$(command -v "$launcher_tool" 2>/dev/null || true)
     [ -n "$launcher_path" ] && ln -s "$launcher_path" "$launcher_bin/$launcher_tool"
   done
@@ -919,7 +929,7 @@ done
 exec '@CP@' '@ARCHIVE@' "$destination"
 STUB
 chmod +x "$INSTALL_BIN/curl"
-for install_tool in sh dirname pwd jq git awk mktemp rm mkdir rmdir wc tr sleep head grep sed cat chmod uname shasum tar mv setsid perl; do
+for install_tool in sh dirname pwd jq git awk mktemp rm mkdir rmdir wc tr sleep head grep sed cat chmod uname shasum tar mv setsid perl id ls stat; do
   install_path=$(command -v "$install_tool" 2>/dev/null || true)
   [ -n "$install_path" ] && ln -s "$install_path" "$INSTALL_BIN/$install_tool"
 done

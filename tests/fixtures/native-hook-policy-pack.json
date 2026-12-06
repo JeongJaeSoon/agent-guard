@@ -462,6 +462,160 @@
   ]
  },
  {
+  "name": "settings-file",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$(dirname \"$p\")\" && : >\"$(dirname \"$p\")/settings\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer personal-settings"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer personal-settings"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "defer personal-settings"
+   }
+  ]
+ },
+ {
+  "name": "settings-dangling-link",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$(dirname \"$p\")\" && ln -s missing \"$(dirname \"$p\")/settings\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer personal-settings"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer personal-settings"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "defer personal-settings"
+   }
+  ]
+ },
+ {
   "name": "pack-empty-directory",
   "steps": [
    {

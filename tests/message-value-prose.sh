@@ -14,6 +14,12 @@ CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-message-value.XXXXXX") || exit 1
 trap 'rm -rf "$CASE"' 0 HUP INT TERM
 export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export HOME="$CASE/home"
+mkdir -p "$HOME"
+export AG_TEST_CLI="$BIN" AG_TEST_HOME_ROOT="$CASE"
+BIN="$ROOT/tests/helpers/agent-guard-personal"
 # The hook reads these variables for a default-value command word; rows that
 # need one set it.
 unset ORCA_CLI_COMMAND TOOL GIT AGX AGY
@@ -775,7 +781,7 @@ done
 # (shell_quoting_unmodelled), so a word whose expansion has no closing brace,
 # or a backslash that may hide one, is checked here. The control's slash
 # follows a closed expansion.
-sh "$ROOT/tests/helpers/extract-functions.sh" "$BIN" "$CASE" git_word_file_name || bad "isolate git_word_file_name"
+sh "$ROOT/tests/helpers/extract-functions.sh" "$AG_TEST_CLI" "$CASE" git_word_file_name || bad "isolate git_word_file_name"
 for gwf_case in '1|${AGX:-/opt/tools/bin/tool' '1|${AGX/bin/tool' '1|${AGX:-/opt\}/tools/bin/tool}' \
   '0|${AGX}/opt/tools/bin/tool'; do
   (. "$CASE/git_word_file_name.sh" && git_word_file_name "${gwf_case#*|}")
@@ -1302,9 +1308,9 @@ fi
 # shell sets when it starts with an empty environment is refused as VAR, and
 # every builtin is an inert command or on the builtin list. The control
 # shows the reading accepts an ordinary word.
-sh "$ROOT/tests/helpers/extract-functions.sh" "$BIN" "$CASE" default_word_mark || bad "isolate default_word_mark"
+sh "$ROOT/tests/helpers/extract-functions.sh" "$AG_TEST_CLI" "$CASE" default_word_mark || bad "isolate default_word_mark"
 {
-  grep -E "^DEFAULT_WORD_MARK=" "$BIN"
+  grep -E "^DEFAULT_WORD_MARK=" "$AG_TEST_CLI"
   cat "$ROOT/plugins/agent-guard/bin/lib/data-shell-names.sh" "$ROOT/plugins/agent-guard/bin/lib/data-inert-commands.sh"
   cat "$CASE/default_word_mark.sh"
   printf '%s\n' 'mark_ok() { default_word_mark "\"\${$1:-tool}\" status" >/dev/null; }' \

@@ -12,6 +12,12 @@ export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_PII_HOOK_MODE=off
 unset AGENT_GUARD_KNOWN_VALUE_REDACT AGENT_GUARD_OUTPUT_REDACT \
   AGENT_GUARD_DENY_READ_PATHS 2>/dev/null || :
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export HOME="$CASE/home"
+mkdir -p "$HOME"
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 
 fail() {
   printf 'not ok - %s\n' "$1" >&2

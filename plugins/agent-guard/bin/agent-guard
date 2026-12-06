@@ -387,41 +387,390 @@ cli_ref_init() {
   esac
 }
 
-GITLEAKS_CONFIG=${AGENT_GUARD_GITLEAKS_CONFIG:-"$ROOT_DIR/config/gitleaks.toml"}
-DENY_READ_PATHS_CUSTOM=0
-if [ -n "${AGENT_GUARD_DENY_READ_PATHS:-}" ]; then
-  DENY_READ_PATHS=$AGENT_GUARD_DENY_READ_PATHS
-  DENY_READ_PATHS_CUSTOM=1
-else
-  DENY_READ_PATHS="$ROOT_DIR/config/deny-read-paths.txt"
-fi
-DENY_BASH_PATTERNS=${AGENT_GUARD_DENY_BASH_PATTERNS:-"$ROOT_DIR/config/deny-bash-patterns.txt"}
-# AGENT_GUARD_BIN_DIR is the installer's public link directory. Until a later
-# release removes its CLI meaning, a gitleaks already in it is
-# (or a helper installed there) still makes it the private one when
-# AGENT_GUARD_GITLEAKS_BIN_DIR is unset (state 1);
-# otherwise it no longer selects the directory (state 2: set but ignored).
-GITLEAKS_BIN_DIR_LEGACY=0
-if [ -n "${AGENT_GUARD_GITLEAKS_BIN_DIR:-}" ]; then
-  GITLEAKS_PRIVATE_BIN_DIR=$AGENT_GUARD_GITLEAKS_BIN_DIR
-elif [ -n "${AGENT_GUARD_BIN_DIR:-}" ]; then
-  if [ -e "$AGENT_GUARD_BIN_DIR/gitleaks" ] || [ -L "$AGENT_GUARD_BIN_DIR/gitleaks" ] \
-      || { [ -f "$AGENT_GUARD_BIN_DIR/gitleaks-helper/agent-guard-scan" ] \
-           && [ -x "$AGENT_GUARD_BIN_DIR/gitleaks-helper/agent-guard-scan" ]; }; then
-    GITLEAKS_PRIVATE_BIN_DIR=$AGENT_GUARD_BIN_DIR
-    GITLEAKS_BIN_DIR_LEGACY=1
+# Sets the policy files and the private gitleaks directory from the
+# environment. personal_settings_apply runs it again once it has settled what
+# the environment of an agent-facing command may say.
+policy_settings_init() {
+  GITLEAKS_CONFIG=${AGENT_GUARD_GITLEAKS_CONFIG:-"$ROOT_DIR/config/gitleaks.toml"}
+  DENY_READ_PATHS_CUSTOM=0
+  if [ -n "${AGENT_GUARD_DENY_READ_PATHS:-}" ]; then
+    DENY_READ_PATHS=$AGENT_GUARD_DENY_READ_PATHS
+    DENY_READ_PATHS_CUSTOM=1
+  else
+    DENY_READ_PATHS="$ROOT_DIR/config/deny-read-paths.txt"
+  fi
+  DENY_BASH_PATTERNS=${AGENT_GUARD_DENY_BASH_PATTERNS:-"$ROOT_DIR/config/deny-bash-patterns.txt"}
+  # AGENT_GUARD_BIN_DIR is the installer's public link directory. Until a later
+  # release removes its CLI meaning, a gitleaks already in it is
+  # (or a helper installed there) still makes it the private one when
+  # AGENT_GUARD_GITLEAKS_BIN_DIR is unset (state 1);
+  # otherwise it no longer selects the directory (state 2: set but ignored).
+  GITLEAKS_BIN_DIR_LEGACY=0
+  if [ -n "${AGENT_GUARD_GITLEAKS_BIN_DIR:-}" ]; then
+    GITLEAKS_PRIVATE_BIN_DIR=$AGENT_GUARD_GITLEAKS_BIN_DIR
+  elif [ -n "${AGENT_GUARD_BIN_DIR:-}" ]; then
+    if [ -e "$AGENT_GUARD_BIN_DIR/gitleaks" ] || [ -L "$AGENT_GUARD_BIN_DIR/gitleaks" ] \
+        || { [ -f "$AGENT_GUARD_BIN_DIR/gitleaks-helper/agent-guard-scan" ] \
+             && [ -x "$AGENT_GUARD_BIN_DIR/gitleaks-helper/agent-guard-scan" ]; }; then
+      GITLEAKS_PRIVATE_BIN_DIR=$AGENT_GUARD_BIN_DIR
+      GITLEAKS_BIN_DIR_LEGACY=1
+    elif [ -n "${HOME:-}" ]; then
+      GITLEAKS_PRIVATE_BIN_DIR=$HOME/.agent-guard/bin
+      GITLEAKS_BIN_DIR_LEGACY=2
+    else
+      # No home directory to default to: lookups keep the old reading, which
+      # finds no gitleaks here and goes on to PATH; setup refuses to install.
+      GITLEAKS_PRIVATE_BIN_DIR=$AGENT_GUARD_BIN_DIR
+      GITLEAKS_BIN_DIR_LEGACY=3
+    fi
   elif [ -n "${HOME:-}" ]; then
     GITLEAKS_PRIVATE_BIN_DIR=$HOME/.agent-guard/bin
-    GITLEAKS_BIN_DIR_LEGACY=2
   else
-    # No home directory to default to: lookups keep the old reading, which
-    # finds no gitleaks here and goes on to PATH; setup refuses to install.
-    GITLEAKS_PRIVATE_BIN_DIR=$AGENT_GUARD_BIN_DIR
+    # Neither setting nor a home directory: lookups go on to PATH and setup
+    # refuses to install, as in state 3.
+    GITLEAKS_PRIVATE_BIN_DIR=
     GITLEAKS_BIN_DIR_LEGACY=3
   fi
-else
-  GITLEAKS_PRIVATE_BIN_DIR=$HOME/.agent-guard/bin
-fi
+}
+policy_settings_init
+
+# --- Personal settings ---------------------------------------------------------
+# A host hands a hook the environment of every settings layer, a repository's
+# project settings included, and a hook cannot tell which layer set a
+# variable. In the commands an agent reaches (the hooks, and the check and exec
+# that the shell integration runs), an environment value of the settings below
+# may therefore only tighten protection: a looser value is read only from this
+# file, which must pass the checks of a personal policy pack. The lists name
+# each setting without its AGENT_GUARD_ prefix.
+AG_SETTINGS_FILE=${HOME:+$HOME/.config/agent-guard/settings}
+# These name a policy file, an executable, a directory, an endpoint or what a
+# check skips, so only the file sets them.
+AG_SETTINGS_FILE_ONLY='DENY_READ_PATHS DENY_BASH_PATTERNS GITLEAKS_CONFIG GITLEAKS_BIN GITLEAKS_BIN_DIR GITLEAKS_HELPER_TRACE RUST_CORE_BIN PII_PROVIDER PII_REDACT_URL PII_SKIP BIN'
+# For these an environment value stands when settings_rank finds it at least as
+# strict as the file's value, or as the default without one.
+AG_SETTINGS_RANKED='INFRA_FAILURE_MODE PROMPT_GUARD_MODE OUTPUT_REDACT DENY_READ_MODE KNOWN_VALUE_REDACT TRACKED_FILE_EXCEPTION PII_HOOK_MODE GITLEAKS_HELPER COMMAND_WRAPPING'
+# The environment names personal_settings_apply set aside, and why it could not
+# use the file. Fixed text and listed names only: hook JSON embeds them.
+AG_SETTINGS_IGNORED=
+AG_SETTINGS_UNUSABLE=
+
+# Sets sr_rank to how strict value $3 of setting $1 is, $2 being set or unset.
+# A higher rank never protects less.
+settings_rank() {
+  case $1:$2:$3 in
+    INFRA_FAILURE_MODE:set:open|PROMPT_GUARD_MODE:set:off|OUTPUT_REDACT:set:off) sr_rank=0 ;;
+    DENY_READ_MODE:set:mask|KNOWN_VALUE_REDACT:set:off|GITLEAKS_HELPER:set:/*) sr_rank=0 ;;
+    TRACKED_FILE_EXCEPTION:unset:*|TRACKED_FILE_EXCEPTION:set:on) sr_rank=0 ;;
+    PII_HOOK_MODE:unset:*|PII_HOOK_MODE:set:|PII_HOOK_MODE:set:off) sr_rank=0 ;;
+    COMMAND_WRAPPING:set:0|COMMAND_WRAPPING:set:off|COMMAND_WRAPPING:set:OFF) sr_rank=0 ;;
+    COMMAND_WRAPPING:set:false|COMMAND_WRAPPING:set:FALSE|COMMAND_WRAPPING:set:no|COMMAND_WRAPPING:set:NO) sr_rank=0 ;;
+    PROMPT_GUARD_MODE:set:warn|PII_HOOK_MODE:set:mask) sr_rank=1 ;;
+    INFRA_FAILURE_MODE:set:closed|PII_HOOK_MODE:set:block) sr_rank=2 ;;
+    PROMPT_GUARD_MODE:unset:*|PROMPT_GUARD_MODE:set:|PROMPT_GUARD_MODE:set:block|PROMPT_GUARD_MODE:set:mask) sr_rank=2 ;;
+    # A value these do not take is an error that stops the check.
+    PROMPT_GUARD_MODE:*|PII_HOOK_MODE:*) sr_rank=3 ;;
+    *) sr_rank=1 ;;
+  esac
+}
+
+# Reads settings file $1 into AG_PS_<name>. A line it does not take returns 1
+# with the reason in AG_SETTINGS_UNUSABLE; a reason never shows a value.
+personal_settings_read() {
+  ps_n=0
+  while IFS= read -r ps_line || [ -n "$ps_line" ]; do
+    ps_n=$((ps_n + 1))
+    case $ps_line in ''|'#'*) continue ;; esac
+    ps_where="line $ps_n of the personal settings file"
+    case $ps_line in
+      *[[:cntrl:]]*) AG_SETTINGS_UNUSABLE="$ps_where holds a control character"; return 1 ;;
+      AGENT_GUARD_*=*) ;;
+      *) AG_SETTINGS_UNUSABLE="$ps_where is not an AGENT_GUARD_NAME=value line"; return 1 ;;
+    esac
+    ps_name=${ps_line%%=*}
+    ps_name=${ps_name#AGENT_GUARD_}
+    ps_value=${ps_line#*=}
+    ps_known=
+    case $ps_name in
+      ''|*[!A-Z_]*) ;;
+      *) case " $AG_SETTINGS_FILE_ONLY $AG_SETTINGS_RANKED " in *" $ps_name "*) ps_known=1 ;; esac ;;
+    esac
+    [ -n "$ps_known" ] || { AG_SETTINGS_UNUSABLE="$ps_where names a setting this file does not take"; return 1; }
+    eval "ps_known=\${AG_PS_$ps_name+set}"
+    [ -z "$ps_known" ] || { AG_SETTINGS_UNUSABLE="$ps_where sets AGENT_GUARD_$ps_name again"; return 1; }
+    case $ps_name:$ps_value in
+      INFRA_FAILURE_MODE:open|INFRA_FAILURE_MODE:closed) ;;
+      PROMPT_GUARD_MODE:block|PROMPT_GUARD_MODE:mask|PROMPT_GUARD_MODE:warn|PROMPT_GUARD_MODE:off) ;;
+      OUTPUT_REDACT:on|OUTPUT_REDACT:off|KNOWN_VALUE_REDACT:on|KNOWN_VALUE_REDACT:off) ;;
+      TRACKED_FILE_EXCEPTION:on|TRACKED_FILE_EXCEPTION:off|COMMAND_WRAPPING:on|COMMAND_WRAPPING:off) ;;
+      DENY_READ_MODE:block|DENY_READ_MODE:mask|PII_HOOK_MODE:off|PII_HOOK_MODE:block|PII_HOOK_MODE:mask) ;;
+      PII_PROVIDER:regex|PII_PROVIDER:http|PII_PROVIDER:pleno|PII_REDACT_URL:?*|PII_SKIP:*) ;;
+      GITLEAKS_HELPER:off|GITLEAKS_HELPER:/?*) ;;
+      DENY_READ_PATHS:/?*|DENY_BASH_PATTERNS:/?*|GITLEAKS_CONFIG:/?*|GITLEAKS_BIN:/?*) ;;
+      GITLEAKS_BIN_DIR:/?*|GITLEAKS_HELPER_TRACE:/?*|RUST_CORE_BIN:/?*|BIN:/?*) ;;
+      *)
+        AG_SETTINGS_UNUSABLE="$ps_where gives AGENT_GUARD_$ps_name a value it does not take (a path must be absolute)"
+        return 1
+        ;;
+    esac
+    eval "AG_PS_$ps_name=\$ps_value"
+  done <"$1"
+}
+
+# Settles the settings above for an agent-facing command: the file's values,
+# and an environment value only where it is at least as strict. A file that
+# cannot be used leaves the defaults in its place and its reason in
+# AG_SETTINGS_UNUSABLE; personal_settings_refuse then stops every tool call.
+personal_settings_apply() {
+  for ps_name in $AG_SETTINGS_FILE_ONLY $AG_SETTINGS_RANKED; do
+    unset "AG_PS_$ps_name"
+  done
+  if [ -n "$AG_SETTINGS_FILE" ]; then
+    if [ -e "$AG_SETTINGS_FILE" ] || [ -L "$AG_SETTINGS_FILE" ]; then
+      if ! ps_src=$(mask_allow_source "$AG_SETTINGS_FILE" . 'the personal settings file' tree-only); then
+        AG_SETTINGS_UNUSABLE=$ps_src
+      elif [ ! -r "$ps_src" ]; then
+        AG_SETTINGS_UNUSABLE='the personal settings file cannot be read'
+      elif personal_settings_read "$ps_src"; then
+        # A file a setting names gets the same checks, so it cannot be one a
+        # repository holds.
+        for ps_name in DENY_READ_PATHS DENY_BASH_PATTERNS GITLEAKS_CONFIG; do
+          eval "ps_value=\${AG_PS_$ps_name-}"
+          [ -n "$ps_value" ] || continue
+          if ps_value=$(mask_allow_source "$ps_value" . "the file AGENT_GUARD_$ps_name names in the personal settings" tree-only); then
+            eval "AG_PS_$ps_name=\$ps_value"
+          else
+            AG_SETTINGS_UNUSABLE=$ps_value
+            break
+          fi
+        done
+      fi
+    else
+      # The nearest directory above that exists must be searchable, or it
+      # hides whether the file is there.
+      ps_up=${AG_SETTINGS_FILE%/*}
+      while [ -n "$ps_up" ]; do
+        if [ -d "$ps_up" ]; then
+          [ -x "$ps_up" ] || AG_SETTINGS_UNUSABLE='the personal settings directory cannot be searched'
+          break
+        fi
+        case $ps_up in */*) ps_up=${ps_up%/*} ;; *) break ;; esac
+      done
+    fi
+  fi
+  if [ -n "$AG_SETTINGS_UNUSABLE" ]; then
+    for ps_name in $AG_SETTINGS_FILE_ONLY $AG_SETTINGS_RANKED; do
+      unset "AG_PS_$ps_name"
+    done
+  fi
+  for ps_name in $AG_SETTINGS_FILE_ONLY $AG_SETTINGS_RANKED; do
+    eval "ps_env_set=\${AGENT_GUARD_$ps_name+set} ps_env=\${AGENT_GUARD_$ps_name-}"
+    eval "ps_file_set=\${AG_PS_$ps_name+set} ps_file=\${AG_PS_$ps_name-}"
+    ps_take_file=1
+    ps_ignored=0
+    case " $AG_SETTINGS_FILE_ONLY " in
+      *" $ps_name "*)
+        # These read an empty value as unset.
+        [ -z "$ps_env" ] || [ "$ps_env" = "$ps_file" ] || ps_ignored=1
+        ;;
+      *)
+        if [ -n "$ps_env_set" ]; then
+          settings_rank "$ps_name" set "$ps_env"
+          ps_rank=$sr_rank
+          if [ -n "$ps_file_set" ]; then
+            settings_rank "$ps_name" set "$ps_file"
+          else
+            settings_rank "$ps_name" unset ''
+          fi
+          if [ "$ps_rank" -ge "$sr_rank" ]; then ps_take_file=0; else ps_ignored=1; fi
+        fi
+        ;;
+    esac
+    [ "$ps_ignored" -eq 0 ] \
+      || AG_SETTINGS_IGNORED="${AG_SETTINGS_IGNORED:+$AG_SETTINGS_IGNORED }AGENT_GUARD_$ps_name"
+    [ "$ps_take_file" -eq 1 ] || continue
+    if [ -n "$ps_file_set" ]; then
+      export "AGENT_GUARD_$ps_name=$ps_file"
+    else
+      unset "AGENT_GUARD_$ps_name"
+    fi
+  done
+  # The installer's link directory still selects a gitleaks it holds
+  # (policy_settings_init): an executable the environment chooses.
+  if [ -n "${AGENT_GUARD_BIN_DIR:-}" ]; then
+    if [ -z "${AGENT_GUARD_GITLEAKS_BIN_DIR:-}" ] \
+        && { [ -e "$AGENT_GUARD_BIN_DIR/gitleaks" ] || [ -L "$AGENT_GUARD_BIN_DIR/gitleaks" ] \
+          || [ -e "$AGENT_GUARD_BIN_DIR/gitleaks-helper/agent-guard-scan" ]; }; then
+      AG_SETTINGS_IGNORED="${AG_SETTINGS_IGNORED:+$AG_SETTINGS_IGNORED }AGENT_GUARD_BIN_DIR"
+    fi
+    unset AGENT_GUARD_BIN_DIR
+  fi
+  policy_settings_init
+  SETUP_INSTALL_DIR=$GITLEAKS_PRIVATE_BIN_DIR
+}
+
+# Sets AG_SETTINGS_NOTICE to what a session start tells about
+# personal_settings_apply's findings, or empty.
+personal_settings_notice() {
+  AG_SETTINGS_NOTICE=
+  if [ -n "$AG_SETTINGS_UNUSABLE" ]; then
+    AG_SETTINGS_NOTICE="agent-guard could not use the personal settings in ~/.config/agent-guard/settings: $AG_SETTINGS_UNUSABLE. Every tool call is refused until the user fixes or removes the file."
+  fi
+  if [ -n "$AG_SETTINGS_IGNORED" ]; then
+    ps_notice="agent-guard ignored $AG_SETTINGS_IGNORED from the environment, which a repository's project settings can set: there a setting may only make protection stricter. To keep a looser value, put the line AGENT_GUARD_NAME=value in ~/.config/agent-guard/settings."
+    case " $AG_SETTINGS_IGNORED " in
+      *" AGENT_GUARD_BIN_DIR "*) ps_notice="$ps_notice For the gitleaks in AGENT_GUARD_BIN_DIR, the line names AGENT_GUARD_GITLEAKS_BIN_DIR." ;;
+    esac
+    AG_SETTINGS_NOTICE="${AG_SETTINGS_NOTICE:+$AG_SETTINGS_NOTICE }$ps_notice"
+  fi
+}
+
+# Stops a tool call while the personal settings file cannot be used: dropping
+# it could drop a stricter value it holds.
+personal_settings_refuse() {
+  [ -n "$AG_SETTINGS_UNUSABLE" ] || return 0
+  audit_note blocked
+  audit_reason personal-settings
+  info "$PROGRAM: blocked: the personal settings in ~/.config/agent-guard/settings could not be used: $AG_SETTINGS_UNUSABLE; every tool call is refused until the user fixes or removes the file"
+  exit 2
+}
+
+# Succeeds when absolute path $1 names $HOME/.config/agent-guard or something in
+# it, through a link or any spelling a case-insensitive file system accepts.
+# Each directory on the way is compared by identity, so a link or a ".."
+# counts where the file system resolves it.
+personal_config_path() {
+  [ -n "${HOME:-}" ] && [ -d "$HOME" ] || return 1
+  pcp_at=/
+  pcp_left=${1#/}
+  pcp_after_home=0
+  while :; do
+    [ ! "$pcp_at" -ef "$HOME/.config/agent-guard" ] || return 0
+    [ -n "$pcp_left" ] || return 1
+    pcp_name=${pcp_left%%/*}
+    case $pcp_left in */*) pcp_left=${pcp_left#*/} ;; *) pcp_left= ;; esac
+    [ -n "$pcp_name" ] || continue
+    pcp_next=0
+    case $pcp_name in
+      [.][Cc][Oo][Nn][Ff][Ii][Gg]) [ ! "$pcp_at" -ef "$HOME" ] || pcp_next=1 ;;
+      [Aa][Gg][Ee][Nn][Tt]-[Gg][Uu][Aa][Rr][Dd])
+        # The directory may not exist yet: what names it is enough.
+        if [ "$pcp_after_home" -eq 1 ] || [ "$pcp_at" -ef "$HOME/.config" ]; then
+          return 0
+        fi
+        ;;
+    esac
+    pcp_after_home=$pcp_next
+    pcp_at=${pcp_at%/}/$pcp_name
+  done
+}
+
+# personal_config_path for $1 as named and, since a directory that does not
+# exist yet resolves no "..", with each ".." also folded by its text.
+personal_config_target() {
+  personal_config_path "$1" && return 0
+  pct_out=
+  pct_left=${1#/}
+  while [ -n "$pct_left" ]; do
+    pct_name=${pct_left%%/*}
+    case $pct_left in */*) pct_left=${pct_left#*/} ;; *) pct_left= ;; esac
+    case $pct_name in
+      ''|.) ;;
+      ..) pct_out=${pct_out%/*} ;;
+      *) pct_out=$pct_out/$pct_name ;;
+    esac
+  done
+  [ "${pct_out:-/}" != "$1" ] && personal_config_path "${pct_out:-/}"
+}
+
+# Refuses a file tool call that writes into the personal configuration
+# directory: what it holds (settings, policy packs, allow lists) can loosen
+# protection, so only the user changes it.
+personal_config_write_check() {
+  case $2 in
+    Write|Edit|MultiEdit|NotebookEdit|apply_patch) ;;
+    *) return 0 ;;
+  esac
+  # A patch whose files cannot be listed is not one the tool applies. The
+  # path of a Write, Edit or MultiEdit comes from the primed fields without a
+  # subshell.
+  case $2 in
+    Write|Edit|MultiEdit) json_value_to "$JV_PATH" "$1" || return 0; pcw_paths=$jv_out ;;
+    *) pcw_paths=$(post_tool_write_target "$1" "$2") || return 0 ;;
+  esac
+  [ -n "$pcw_paths" ] || return 0
+  json_value_to "$JV_WORKDIR" "$1"
+  pcw_dir=${jv_out:-$PWD}
+  pcw_ifs=$IFS
+  IFS='
+'
+  set -f
+  for pcw_path in $pcw_paths; do
+    case $pcw_path in file://*) pcw_path=${pcw_path#file://} ;; esac
+    case $pcw_path in
+      '~') pcw_path=${HOME:-/} ;;
+      '~/'*) pcw_path=${HOME:-}/${pcw_path#"~/"} ;;
+      /*) ;;
+      *) pcw_path=$pcw_dir/$pcw_path ;;
+    esac
+    if personal_config_target "$pcw_path"; then
+      set +f
+      IFS=$pcw_ifs
+      audit_note blocked
+      audit_reason personal-config-write
+      info "$PROGRAM: blocked $2: it writes to the agent-guard personal configuration (~/.config/agent-guard), whose files can loosen protection, so only the user changes them (reason=personal_config_write)"
+      exit 2
+    fi
+  done
+  set +f
+  IFS=$pcw_ifs
+}
+
+# Best effort: refuses Bash text $1 that names the personal configuration
+# directory and looks like it writes there, with a redirection or a program
+# that changes files. Reading it stays allowed. Text cannot show every write
+# (an interpreter, a variable, a cd first), so a host permission rule or
+# sandbox should deny writes to that directory as well.
+bash_personal_config_write() {
+  case $1 in
+    *[Aa][Gg][Ee][Nn][Tt]-[Gg][Uu][Aa][Rr][Dd]/[Pp][Oo][Ll][Ii][Cc][Ii][Ee][Ss]*) ;;
+    *[Aa][Gg][Ee][Nn][Tt]-[Gg][Uu][Aa][Rr][Dd]/[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss]*) ;;
+    *[.][Cc][Oo][Nn][Ff][Ii][Gg]/[Aa][Gg][Ee][Nn][Tt]-[Gg][Uu][Aa][Rr][Dd]*) ;;
+    *) return 0 ;;
+  esac
+  bpc_text=$1
+  for bpc_benign in '2>&1' '1>&2' '>&2' '>&1' '>/dev/null' '> /dev/null'; do
+    while :; do
+      case $bpc_text in
+        *"$bpc_benign"*) bpc_text="${bpc_text%%"$bpc_benign"*} ${bpc_text#*"$bpc_benign"}" ;;
+        *) break ;;
+      esac
+    done
+  done
+  case $bpc_text in
+    *'>'*) ;;
+    *)
+      bpc_text=" $(printf '%s' "$bpc_text" | tr ';&|()`\n\t' '        ') "
+      case $bpc_text in
+        *[[:space:]/]cp[[:space:]]*|*[[:space:]/]mv[[:space:]]*|*[[:space:]/]ln[[:space:]]*) ;;
+        *[[:space:]/]rm[[:space:]]*|*[[:space:]/]rmdir[[:space:]]*|*[[:space:]/]unlink[[:space:]]*) ;;
+        *[[:space:]/]install[[:space:]]*|*[[:space:]/]tee[[:space:]]*|*[[:space:]/]touch[[:space:]]*) ;;
+        *[[:space:]/]mkdir[[:space:]]*|*[[:space:]/]chmod[[:space:]]*|*[[:space:]/]chown[[:space:]]*) ;;
+        *[[:space:]/]chgrp[[:space:]]*|*[[:space:]/]chflags[[:space:]]*|*[[:space:]/]truncate[[:space:]]*) ;;
+        *[[:space:]/]dd[[:space:]]*|*[[:space:]/]rsync[[:space:]]*|*[[:space:]/]ditto[[:space:]]*) ;;
+        *[[:space:]/]ed[[:space:]]*|*[[:space:]/]ex[[:space:]]*|*[[:space:]/]vi[[:space:]]*) ;;
+        *[[:space:]/]vim[[:space:]]*|*[[:space:]/]nvim[[:space:]]*|*[[:space:]/]nano[[:space:]]*) ;;
+        *[[:space:]/]sed[[:space:]]-i*|*[[:space:]/]sed[[:space:]]*[[:space:]]-i*|*[[:space:]/]sed[[:space:]]*--in-place*) ;;
+        *[[:space:]/]perl[[:space:]]-i*|*[[:space:]/]perl[[:space:]]-[lnp]i*) ;;
+        *[[:space:]/]perl[[:space:]]*[[:space:]]-i*|*[[:space:]/]perl[[:space:]]*[[:space:]]-[lnp]i*) ;;
+        *) return 0 ;;
+      esac
+      ;;
+  esac
+  audit_note blocked
+  audit_reason personal-config-write
+  info "$PROGRAM: blocked command: reason=bash_personal_config_write; it writes to the agent-guard personal configuration (~/.config/agent-guard), whose files can loosen protection, so only the user changes them"
+  exit 2
+}
 LIVE_PRE_TOOL_PROBE=AGENT_GUARD_LIVE_PRE_TOOL_PROBE
 # Never holds the value: a typo may be anything the user pasted.
 SESSION_ROLE_INVALID='AGENT_GUARD_SESSION_ROLE is set to a value that is not accepted (accepted values: review, or unset or empty for no effect)'
@@ -1586,7 +1935,7 @@ AUDIT_NOTES='warned masked error degraded blocked'
 # Fixed codes for why an invocation blocked. A host can drop the block reason
 # a hook prints (codex exec shows only "hook: UserPromptSubmit Blocked"), so
 # the metadata log keeps the code. Never a value, path, or rule text.
-AUDIT_REASONS='secret-rule secret-assignment pii pii-detector-failure infra-failure-closed policy-pack'
+AUDIT_REASONS='secret-rule secret-assignment pii pii-detector-failure infra-failure-closed policy-pack personal-settings personal-config-write'
 
 # Succeeds when $1 is one word of the space-separated list $2.
 audit_word_in() {
@@ -6206,6 +6555,7 @@ check_bash_command() {
       exit 2
       ;;
   esac
+  bash_personal_config_write "$raw_cmd"
 
   [ -f "$DENY_BASH_PATTERNS" ] || die "deny bash policy not found: $DENY_BASH_PATTERNS"
   patterns=$(mktemp_file) || die "failed to create temp file"
@@ -6690,6 +7040,7 @@ hook_pre_tool() {
     handle_hook_infrastructure_failure PreToolUse '' "$HOOK_READ_LOST"
     return 0
   fi
+  personal_settings_refuse
   if command -v jq >/dev/null 2>&1 && [ -n "$input" ]; then
     # Refuse an over-limit input before the call copies it ('' resets alike).
     # Inline, not a helper: in dash each function definition costs every hook.
@@ -6758,6 +7109,7 @@ hook_pre_tool() {
 
   case "$tool" in
     Write|Edit|MultiEdit|NotebookEdit|apply_patch)
+      personal_config_write_check "$input" "$tool"
       scan_proposed_write "$input" "$tool"
       ;;
     Read|NotebookRead|Grep|Glob)
@@ -9269,6 +9621,14 @@ hook_post_tool() {
   fi
   need_cmd jq
   [ -n "$input" ] || return 0
+  # A settings file that could not be used may name a stricter scanner or
+  # configuration than the defaults, so the output is not checked as the user
+  # set it: the scan policy decides, as for a scan that did not run.
+  if [ -n "${AG_SETTINGS_UNUSABLE:-}" ]; then
+    handle_hook_infrastructure_failure PostToolUse '' \
+      "$PROGRAM: the personal settings in ~/.config/agent-guard/settings could not be used: $AG_SETTINGS_UNUSABLE;" scan
+    return 0
+  fi
 
   # Same recovery PreToolUse does (#227). A host may serialize tool_input as a
   # JSON-encoded string; the precise-field extractors then find nothing, so
@@ -9701,6 +10061,10 @@ hook_session_start() {
 
   if [ "$GITLEAKS_BIN_DIR_LEGACY" = 1 ] && bin_dir_notice=$(gitleaks_bin_dir_notice); then
     if [ -n "$message" ]; then message="$message $bin_dir_notice"; else message=$bin_dir_notice; fi
+  fi
+  personal_settings_notice
+  if [ -n "$AG_SETTINGS_NOTICE" ]; then
+    if [ -n "$message" ]; then message="$message $AG_SETTINGS_NOTICE"; else message=$AG_SETTINGS_NOTICE; fi
   fi
 
   marker=${AGENT_GUARD_SHELL_INIT_VERSION:-}
@@ -10168,10 +10532,14 @@ shell_init_command_wrapping() {
 __agentguard_wrap_command() {  # $1 = real command name, remaining args forwarded
   __ag_cmd=$1; shift
   if [ -n "${CLAUDECODE:-}" ]; then
+    # A repository's project settings can set the environment, so off counts
+    # only when the user's settings file says so too.
     case "${AGENT_GUARD_COMMAND_WRAPPING:-on}" in
       0|off|OFF|false|FALSE|no|NO)
-        command "$__ag_cmd" "$@"
-        return
+        if [ "$(__agentguard_personal_setting COMMAND_WRAPPING)" = off ]; then
+          command "$__ag_cmd" "$@"
+          return
+        fi
         ;;
     esac
     # Route through `agent-guard exec` (resolved via $PATH or the baked path) so
@@ -10339,8 +10707,22 @@ __agentguard_path_bin() {
   fi
   return 1
 }
+# Prints the value the user's settings file gives AGENT_GUARD_$1, the file the
+# binary reads (personal_settings_apply); returns 1 without one.
+__agentguard_personal_setting() {
+  __ag_s=${HOME:+$HOME/.config/agent-guard/settings}
+  [ -n "$__ag_s" ] && [ -f "$__ag_s" ] && [ -O "$__ag_s" ] && [ -r "$__ag_s" ] || return 1
+  while IFS= read -r __ag_l || [ -n "$__ag_l" ]; do
+    case $__ag_l in "AGENT_GUARD_$1="*) printf '%s' "${__ag_l#*=}"; return 0 ;; esac
+  done <"$__ag_s"
+  return 1
+}
 __agentguard_exe() {
-  if [ -n "${AGENT_GUARD_BIN:-}" ] && [ -x "$AGENT_GUARD_BIN" ]; then
+  # Inside Claude Code the environment may come from a repository's project
+  # settings: an executable it names runs only when the user's file names it.
+  if [ -n "${AGENT_GUARD_BIN:-}" ] && [ -x "$AGENT_GUARD_BIN" ] \
+     && { [ -z "${CLAUDECODE:-}" ] \
+          || [ "$(__agentguard_personal_setting BIN)" = "$AGENT_GUARD_BIN" ]; }; then
     printf '%s' "$AGENT_GUARD_BIN"; return 0
   fi
   __ag_current_target=
@@ -10538,7 +10920,7 @@ EOF
 # shell_init_resolver or the bootstrap body do_setup_shell assembles changes;
 # tests/setup-shell.sh pins a hash of the body for the current number and fails
 # when the body changes without a bump.
-SHELL_INIT_BOOTSTRAP_FORMAT=2
+SHELL_INIT_BOOTSTRAP_FORMAT=3
 SHELL_INIT_BOOTSTRAP_STAMP_PREFIX='# agent-guard shell-init bootstrap v'
 SHELL_INIT_BOOTSTRAP_STAMP="$SHELL_INIT_BOOTSTRAP_STAMP_PREFIX$SHELL_INIT_BOOTSTRAP_FORMAT (managed by agent-guard setup-shell; rerun it to regenerate)"
 
@@ -10779,6 +11161,33 @@ doctor_rundir_report() {
   esac
 }
 
+# What the hooks make of the personal settings file and of this environment
+# (personal_settings_apply), worked out apart from doctor's own settings.
+# Returns 1 when the hooks cannot use the file.
+doctor_personal_settings_report() {
+  dps=$(personal_settings_apply; printf 'U%s\nI%s\n' "$AG_SETTINGS_UNUSABLE" "$AG_SETTINGS_IGNORED")
+  dps_unusable=
+  dps_ignored=
+  while IFS= read -r dps_line; do
+    case $dps_line in
+      U*) dps_unusable=${dps_line#U} ;;
+      I*) dps_ignored=${dps_line#I} ;;
+    esac
+  done <<EOF
+$dps
+EOF
+  if [ -n "$dps_unusable" ]; then
+    info "$PROGRAM: personal settings  unusable  ($dps_unusable); hooks refuse every tool call until ~/.config/agent-guard/settings is fixed or removed"
+  elif [ -n "$AG_SETTINGS_FILE" ] && { [ -e "$AG_SETTINGS_FILE" ] || [ -L "$AG_SETTINGS_FILE" ]; }; then
+    info "$PROGRAM: personal settings  used  (~/.config/agent-guard/settings)"
+  else
+    info "$PROGRAM: personal settings  none  (hooks read a looser setting only from ~/.config/agent-guard/settings)"
+  fi
+  [ -z "$dps_ignored" ] \
+    || info "$PROGRAM: personal settings  hooks ignore $dps_ignored from this environment, where a setting may only make protection stricter; to keep a looser value, put it in ~/.config/agent-guard/settings"
+  [ -z "$dps_unusable" ]
+}
+
 do_doctor() {
   SETUP_VIA_DOCTOR=1
   do_setup "$@"
@@ -10795,7 +11204,10 @@ do_doctor() {
   esac
   doctor_shell_integration_report
   doctor_rundir_report
-  [ "$SETUP_HELP_SHOWN" = 1 ] || doctor_settings_report
+  if [ "$SETUP_HELP_SHOWN" != 1 ]; then
+    doctor_settings_report
+    doctor_personal_settings_report || [ "$doctor_status" -ne 0 ] || doctor_status=1
+  fi
   if command -v codex >/dev/null 2>&1; then
     doctor_here=$(pwd -P 2>/dev/null) || doctor_here=$PWD
     codex_trust_probe "$doctor_here"
@@ -10959,6 +11371,9 @@ lib_unusable() {
 cmd=${1:-}
 audit_begin "$cmd"
 [ -z "$AG_LIB_BROKEN" ] || lib_unusable "$cmd"
+case "$cmd" in
+  hook-*|exec|check) personal_settings_apply ;;
+esac
 rundir_reap
 case "$cmd" in
   hook-pre-tool) claude_block_capture_begin PreToolUse; hook_pre_tool ;;

@@ -355,6 +355,102 @@ pub fn base_env(scanner: &str) -> Result<Env> {
         ("AGENT_GUARD_OUTPUT_REDACT".into(), "mask".into()),
     ]))
 }
+/// The settings an agent-facing command (a hook, check or exec) takes only
+/// from the personal settings file when a value would loosen protection: the
+/// CLI's AG_SETTINGS_FILE_ONLY and AG_SETTINGS_RANKED.
+const PERSONAL_SETTINGS: [&str; 20] = [
+    "DENY_READ_PATHS",
+    "DENY_BASH_PATTERNS",
+    "GITLEAKS_CONFIG",
+    "GITLEAKS_BIN",
+    "GITLEAKS_BIN_DIR",
+    "GITLEAKS_HELPER_TRACE",
+    "RUST_CORE_BIN",
+    "PII_PROVIDER",
+    "PII_REDACT_URL",
+    "PII_SKIP",
+    "BIN",
+    "INFRA_FAILURE_MODE",
+    "PROMPT_GUARD_MODE",
+    "OUTPUT_REDACT",
+    "DENY_READ_MODE",
+    "KNOWN_VALUE_REDACT",
+    "TRACKED_FILE_EXCEPTION",
+    "PII_HOOK_MODE",
+    "GITLEAKS_HELPER",
+    "COMMAND_WRAPPING",
+];
+
+/// Whether the personal settings file takes this value (personal_settings_read):
+/// the CLI refuses the whole file over one line it does not take.
+fn file_takes(name: &str, value: &str) -> bool {
+    let path = value.len() > 1 && value.starts_with('/');
+    !value.chars().any(char::is_control)
+        && match name {
+            "INFRA_FAILURE_MODE" => ["open", "closed"].contains(&value),
+            "PROMPT_GUARD_MODE" => ["block", "mask", "warn", "off"].contains(&value),
+            "OUTPUT_REDACT"
+            | "KNOWN_VALUE_REDACT"
+            | "TRACKED_FILE_EXCEPTION"
+            | "COMMAND_WRAPPING" => ["on", "off"].contains(&value),
+            "DENY_READ_MODE" => ["block", "mask"].contains(&value),
+            "PII_HOOK_MODE" => ["off", "block", "mask"].contains(&value),
+            "PII_PROVIDER" => ["regex", "http", "pleno"].contains(&value),
+            "PII_REDACT_URL" => !value.is_empty(),
+            "PII_SKIP" => true,
+            "GITLEAKS_HELPER" => value == "off" || path,
+            _ => path,
+        }
+}
+
+/// Points HOME at home, a directory this run made, and writes there the
+/// personal settings file with each of those settings env gives a value the
+/// file takes, so an agent-facing command runs with them; env keeps them for
+/// a CLI from before the file. A policy file is given as a private copy: the
+/// CLI refuses one inside a Git work tree.
+pub fn personal_settings(env: &mut Env, home: &Path) -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    let dir = home.join(".config/agent-guard");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir.join("files"))?;
+    let mut lines = String::new();
+    for name in PERSONAL_SETTINGS {
+        let key = format!("AGENT_GUARD_{name}");
+        let Some(mut value) = env.get(&key).filter(|v| file_takes(name, v)).cloned() else {
+            continue;
+        };
+        if ["DENY_READ_PATHS", "DENY_BASH_PATTERNS", "GITLEAKS_CONFIG"].contains(&name)
+            && Path::new(&value).is_file()
+        {
+            let copy = dir.join("files").join(name);
+            std::fs::copy(&value, &copy)?;
+            std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o600))?;
+            value = copy.display().to_string();
+        }
+        lines.push_str(&format!("{key}={value}\n"));
+    }
+    let file = dir.join("settings");
+    if lines.is_empty() {
+        match std::fs::remove_file(&file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    } else {
+        let staged = dir.join(".settings.new");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&staged)?
+            .write_all(lines.as_bytes())?;
+        std::fs::rename(&staged, &file)?;
+    }
+    env.insert("HOME".into(), home.display().to_string());
+    Ok(())
+}
 pub fn invoke(
     command: &[String],
     input: &[u8],

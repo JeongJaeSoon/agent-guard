@@ -2,7 +2,9 @@
 # O-1: AGENT_GUARD_BIN_DIR is the installer's public link directory. The CLI
 # stops reading it as the private gitleaks directory; during the deprecation
 # period a gitleaks already in it is still used, with a notice that names the
-# settings but never their values. Every case runs a real hook scan through a
+# settings but never their values. Agent-facing commands (the hooks, check and
+# exec) do not read it at all, since a repository's settings can set it, and a
+# session start says so. Every case runs a real hook scan through a
 # logging stand-in gitleaks, so the scanner that ran is observed, not inferred.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -11,6 +13,10 @@ CASE=$(mktemp -d "${TMPDIR:-/tmp}/ag-bindir.XXXXXX") || exit 1
 CASE=$(CDPATH= cd -- "$CASE" && pwd -P)
 trap 'rm -rf "$CASE"' 0
 trap 'exit 1' HUP INT TERM
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under the case's HOME.
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$1"; }
 bad() {
@@ -19,13 +25,13 @@ bad() {
   [ ! -s "$CASE/out" ] || sed 's/^/  stdout: /' "$CASE/out"
 }
 expect() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
-VERSION=$(sed -n 's/^VERSION=//p' "$GUARD")
+VERSION=$(sed -n 's/^VERSION=//p' "$AG_TEST_CLI")
 
 # Tools without any gitleaks, so only the directories under test can supply one.
 TOOLS="$CASE/tools"
 mkdir -p "$TOOLS"
 for tool in sh dirname pwd jq git awk mktemp rm mkdir rmdir wc tr sleep head tail grep sed cat chmod \
-  uname shasum tar mv cp ln date env od cut sort tee touch setsid perl gzip ps kill basename stat id find xargs; do
+  uname shasum tar mv cp ln date env od cut sort tee touch setsid perl gzip ps kill basename stat id find xargs ls; do
   tool_path=$(command -v "$tool" 2>/dev/null || true)
   case $tool_path in /*) ln -s "$tool_path" "$TOOLS/$tool" ;; esac
 done
@@ -87,8 +93,9 @@ notice_is_value_free() {
 
 # --- which gitleaks a hook scan runs ---------------------------------------
 H="$CASE/home-a"
+make_gitleaks "$H/.agent-guard/bin"
 scan "$H" AGENT_GUARD_BIN_DIR="$LEGACY"
-expect "deprecated: a gitleaks already in AGENT_GUARD_BIN_DIR is still the one scans run" 'scanned_with "$LEGACY"'
+expect "a hook ignores a gitleaks in AGENT_GUARD_BIN_DIR: the default private one scans" 'scanned_with "$H/.agent-guard/bin"'
 
 H="$CASE/home-b"
 make_gitleaks "$H/.agent-guard/bin"
@@ -98,7 +105,7 @@ expect "an AGENT_GUARD_BIN_DIR without gitleaks is not the gitleaks directory: t
 
 H="$CASE/home-c"
 scan "$H" AGENT_GUARD_BIN_DIR="$LEGACY" AGENT_GUARD_GITLEAKS_BIN_DIR="$NEW"
-expect "with both set, AGENT_GUARD_GITLEAKS_BIN_DIR is used, as before" 'scanned_with "$NEW"'
+expect "with both set, AGENT_GUARD_GITLEAKS_BIN_DIR from the personal settings file is used" 'scanned_with "$NEW"'
 
 H="$CASE/home-d"
 make_gitleaks "$H/.agent-guard/bin"
@@ -111,7 +118,7 @@ for host in claude codex; do
   make_gitleaks "$H/.agent-guard/bin"
   run "$H" AGENT_GUARD_HOOK_HOST=$host AGENT_GUARD_SHELL_INIT_VERSION="$VERSION" AGENT_GUARD_BIN_DIR="$LEGACY" \
     "$GUARD" hook-session-start
-  expect "$host SessionStart tells a user of the deprecated directory to move to AGENT_GUARD_GITLEAKS_BIN_DIR" \
+  expect "$host SessionStart says AGENT_GUARD_BIN_DIR was ignored and names AGENT_GUARD_GITLEAKS_BIN_DIR" \
     '[ "$(cat "$CASE/status")" = 0 ] && jq -e .systemMessage "$CASE/out" >/dev/null && notice_is_value_free "$CASE/out"'
   if [ "$host" = codex ]; then
     expect "codex SessionStart context carries the same value-free notice" \

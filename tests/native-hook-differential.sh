@@ -20,15 +20,20 @@ python3 -I native/hook-core/corpus.py tests/fixtures/cli-differential.json \
 cmp "$out/native-hook-corpus.json" tests/fixtures/native-hook-differential.json
 cmp "$out/native-hook-control-corpus.json" tests/fixtures/native-hook-helper-control.json
 cmp "$out/native-hook-policy-pack-corpus.json" tests/fixtures/native-hook-policy-pack.json
+# A case installs a helper stand-in as setup --install-gitleaks-helper installs
+# the warm helper, so both sides run a copy of the plugin that also pins the
+# checksums such an install records.
+cp -R plugins/agent-guard "$out/plugin"
+cat tests/fixtures/native-hook-helper-pins.sha256 >>"$out/plugin/config/gitleaks-helper.sha256"
 "$devtools" cli-differential \
-  --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
+  --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
   --scanner "$scanner" --entry manifest --candidate-native \
   --native-allow Read --native-allow Write --native-allow Edit \
   --corpus tests/fixtures/native-hook-differential.json --out "$out/native-hook-differential.json"
 # The control: a helper stand-in that records its calls outside the
 # helper allowlist must make the comparison fail, on that case alone.
 if "$devtools" cli-differential \
-  --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
+  --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
   --scanner "$scanner" --entry manifest --candidate-native \
   --corpus tests/fixtures/native-hook-helper-control.json --out "$out/native-hook-helper-control.json"; then
   echo '::error::the helper control found no difference: helper state outside the allowlist is no longer compared'
@@ -49,7 +54,7 @@ fi
 # while a pack may be installed (the launcher's own check is the
 # other defense).
 cp -R plugins/agent-guard "$out/pack-plugin"
-sed 's/^  on:claude:hook-pre-tool) policy_packs_present || native_run ;;$/  on:claude:hook-pre-tool) native_run ;;/' \
+sed 's/^  on:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;$/  on:claude:hook-pre-tool) native_run ;;/' \
   plugins/agent-guard/hooks/launch.sh >"$out/pack-plugin/hooks/launch.sh"
 if cmp -s plugins/agent-guard/hooks/launch.sh "$out/pack-plugin/hooks/launch.sh"; then
   echo '::error::the launcher no longer has the pack check this step removes'

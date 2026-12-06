@@ -25,6 +25,12 @@ export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 export AGENT_GUARD_WARNING_DIR="$CASE/warnings"
 export AGENT_GUARD_PII_HOOK_MODE=off
 export AGENT_GUARD_INFRA_FAILURE_MODE=open
+# A looser setting reaches agent-facing commands only from the personal
+# settings file; the shim writes each call's settings under this HOME.
+export HOME="$CASE/home"
+mkdir -p "$HOME"
+export AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE"
+GUARD="$ROOT/tests/helpers/agent-guard-personal"
 pass=0; fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$1"; }
 bad() { fail=$((fail + 1)); printf 'not ok - %s\n' "$1"; }
@@ -331,7 +337,7 @@ check 'retention never recurses into foreign directories' test -f "$XDG_STATE_HO
 # constant, so "the probe came back masked" cannot be told apart from a report
 # that was written without running anything. Read the sentinel out of the binary
 # so this file never carries a second copy of it.
-probe_marker=$(sed -n 's/^LIVE_POST_TOOL_PROBE=//p' "$GUARD" | head -1)
+probe_marker=$(sed -n 's/^LIVE_POST_TOOL_PROBE=//p' "$AG_TEST_CLI" | head -1)
 check 'the live post-tool sentinel is readable from the binary' test -n "$probe_marker"
 probe_secret=supersecretvalue123
 for host in claude codex; do

@@ -49,7 +49,8 @@ pii AGENT_GUARD_PII_HOOK_REQUEST=0
 expect "a value other than 1 changes nothing and is not warned about" '[ "$(cat "$CASE/times")" = 30 ] && ! warned'
 
 # Each host's hook caps its own request, and the flag never reaches the
-# provider request's environment.
+# provider request's environment. The hook takes the provider and scanner only
+# from the personal settings file the shim writes under HOME.
 for host in claude codex; do
   : >"$CASE/times"; : >"$CASE/flag"
   jq -nc --arg s "pii-request-$host-$$" '{hook_event_name:"UserPromptSubmit",session_id:$s,prompt:"plain text"}' \
@@ -57,7 +58,8 @@ for host in claude codex; do
       AGENT_GUARD_LOG_MODE=off AGENT_GUARD_HOOK_HOST=$host AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks" \
       AGENT_GUARD_PII_HOOK_MODE=block AGENT_GUARD_PII_PROVIDER=http AGENT_GUARD_PII_REDACT_URL=http://pii.example.invalid/redact \
       AGENT_GUARD_PII_TIMEOUT_SECONDS=30 AGENT_GUARD_WARNING_DIR="$CASE/warn" \
-      "$GUARD" hook-user-prompt >"$CASE/out" 2>"$CASE/err"
+      AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE" \
+      "$ROOT/tests/helpers/agent-guard-personal" hook-user-prompt >"$CASE/out" 2>"$CASE/err"
   hook_status=$?
   expect "$host: a hook's PII request is capped at 5 seconds and warns about nothing" \
     '[ "$hook_status" = 0 ] && [ -s "$CASE/times" ] && ! grep -qvx 5 "$CASE/times" && ! warned'

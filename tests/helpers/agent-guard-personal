@@ -1,0 +1,100 @@
+#!/bin/sh
+# Runs the CLI after copying the AGENT_GUARD_ settings that agent-facing
+# commands take only from the personal settings file into that file, so a
+# suite can keep setting them per call in the environment. It writes only
+# under a HOME inside AG_TEST_HOME_ROOT; any other HOME runs the CLI unchanged.
+set -u
+cli=${AG_TEST_CLI:-$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)/plugins/agent-guard/bin/agent-guard}
+root=${AG_TEST_HOME_ROOT:-}
+# --run COMMAND... runs that command, such as a hook manifest line, instead.
+# AG_TEST_SHELL names a shell to run the CLI with, as `bash "$cli"` would.
+if [ "${1:-}" = --run ]; then
+  shift
+  run() { exec "$@"; }
+else
+  run() { exec ${AG_TEST_SHELL:+"$AG_TEST_SHELL"} "$cli" "$@"; }
+fi
+# AG_TEST_HOME_ROOT names one directory, or several separated by colons. HOME
+# counts as inside one through either spelling of a linked directory, such as
+# /var and /private/var on macOS.
+under_root() {
+  # Only an absolute HOME: the walk below would not end on a relative one.
+  case ${HOME:-} in /?*) ;; *) return 1 ;; esac
+  ur_list=$root
+  while [ -n "$ur_list" ]; do
+    ur_one=${ur_list%%:*}
+    case $ur_list in *:*) ur_list=${ur_list#*:} ;; *) ur_list= ;; esac
+    [ -n "$ur_one" ] || continue
+    case $HOME in "$ur_one"/?*) return 0 ;; esac
+    ur_root=$(CDPATH= cd -P -- "$ur_one" 2>/dev/null && pwd) || continue
+    ur_home=$(CDPATH= cd -P -- "$HOME" 2>/dev/null && pwd) || continue
+    case $ur_home in "$ur_root"/?*) return 0 ;; esac
+  done
+  return 1
+}
+under_root || run "$@"
+# The CLI refuses a settings file inside a Git work tree, so a case that moves
+# HOME into a repository runs with the environment alone.
+up=$HOME
+while [ -n "$up" ]; do
+  if [ -e "$up/.git" ] || [ -L "$up/.git" ]; then run "$@"; fi
+  up=${up%/*}
+done
+# A case may run the CLI with a PATH that lacks these tools.
+(
+  PATH="/usr/bin:/bin:${PATH:-}"
+  dir=$HOME/.config/agent-guard
+  # Only a directory it creates gets mode 700: a case may have made one unsafe
+  # on purpose.
+  private_dir() {
+    [ -d "${1%/*}" ] || private_dir "${1%/*}" || return 1
+    [ -d "$1" ] || { mkdir "$1" && chmod 700 "$1"; }
+  }
+  lines=
+  for name in DENY_READ_PATHS DENY_BASH_PATTERNS GITLEAKS_CONFIG GITLEAKS_BIN \
+    GITLEAKS_BIN_DIR GITLEAKS_HELPER_TRACE RUST_CORE_BIN PII_PROVIDER \
+    PII_REDACT_URL PII_SKIP BIN INFRA_FAILURE_MODE PROMPT_GUARD_MODE \
+    OUTPUT_REDACT DENY_READ_MODE KNOWN_VALUE_REDACT TRACKED_FILE_EXCEPTION \
+    PII_HOOK_MODE GITLEAKS_HELPER COMMAND_WRAPPING; do
+    eval "given=\${AGENT_GUARD_$name+x} value=\${AGENT_GUARD_$name-}"
+    [ -n "$given" ] || continue
+    # A value the file does not take stays in the environment only, where the
+    # CLI treats it as before.
+    case $value in *[[:cntrl:]]*) continue ;; esac
+    case $name:$value in
+      INFRA_FAILURE_MODE:open|INFRA_FAILURE_MODE:closed) ;;
+      PROMPT_GUARD_MODE:block|PROMPT_GUARD_MODE:mask|PROMPT_GUARD_MODE:warn|PROMPT_GUARD_MODE:off) ;;
+      OUTPUT_REDACT:on|OUTPUT_REDACT:off|KNOWN_VALUE_REDACT:on|KNOWN_VALUE_REDACT:off) ;;
+      TRACKED_FILE_EXCEPTION:on|TRACKED_FILE_EXCEPTION:off|COMMAND_WRAPPING:on|COMMAND_WRAPPING:off) ;;
+      DENY_READ_MODE:block|DENY_READ_MODE:mask|PII_HOOK_MODE:off|PII_HOOK_MODE:block|PII_HOOK_MODE:mask) ;;
+      PII_PROVIDER:regex|PII_PROVIDER:http|PII_PROVIDER:pleno|PII_REDACT_URL:?*|PII_SKIP:*) ;;
+      GITLEAKS_HELPER:off|GITLEAKS_HELPER:/?*) ;;
+      DENY_READ_PATHS:/?*|DENY_BASH_PATTERNS:/?*|GITLEAKS_CONFIG:/?*|GITLEAKS_BIN:/?*) ;;
+      GITLEAKS_BIN_DIR:/?*|GITLEAKS_HELPER_TRACE:/?*|RUST_CORE_BIN:/?*|BIN:/?*) ;;
+      *) continue ;;
+    esac
+    # The CLI refuses a policy file inside a Git work tree, as a repository's
+    # own would be, so a fixture there is given as a private copy.
+    case $name in
+      DENY_READ_PATHS|DENY_BASH_PATTERNS|GITLEAKS_CONFIG)
+        if [ -f "$value" ] && git -C "${value%/*}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+          private_dir "$dir/files" && cp "$value" "$dir/files/$name" \
+            && chmod 600 "$dir/files/$name" || exit 1
+          value=$dir/files/$name
+        fi
+        ;;
+    esac
+    lines="${lines}AGENT_GUARD_$name=$value
+"
+  done
+  if [ -z "$lines" ]; then
+    rm -f "$dir/settings"
+  else
+    private_dir "$dir" && tmp=$(mktemp "$dir/.settings.XXXXXX") \
+      && printf '%s' "$lines" >"$tmp" && chmod 600 "$tmp" \
+      && mv -f "$tmp" "$dir/settings"
+  fi
+# A case can make the directory unwritable on purpose; the CLI then finds no
+# file, or one it refuses, as a user's would be.
+) || rm -f "$HOME/.config/agent-guard/settings" 2>/dev/null
+run "$@"
