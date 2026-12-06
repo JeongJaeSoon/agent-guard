@@ -399,11 +399,14 @@ fi
 ss_start_home="$CASE_ROOT/sstart-home"
 mkdir -p "$ss_start_home"
 ss_start_path="$(dirname "$(command -v jq)"):$(dirname "$(command -v git)"):/usr/bin:/bin"
+# A hook takes the scanner only from the personal settings file, which the
+# shim writes under each HOME here.
 session_start_message() {  # $1 = HOME (default: $ss_start_home), $2 = inherited marker
   env -u AGENT_GUARD_SHELL_INIT_VERSION ${2:+AGENT_GUARD_SHELL_INIT_VERSION=$2} \
     HOME="${1:-$ss_start_home}" SHELL=/bin/zsh \
     AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks" \
-    PATH="$ss_start_path" "$PLUGIN_ROOT/bin/agent-guard" hook-session-start 2>/dev/null
+    PATH="$ss_start_path" AG_TEST_HOME_ROOT="$CASE_ROOT" AG_TEST_CLI="$PLUGIN_ROOT/bin/agent-guard" \
+    sh "$ROOT/tests/helpers/agent-guard-personal" hook-session-start 2>/dev/null
 }
 if PATH="$ss_start_path" command -v agent-guard >/dev/null 2>&1; then
   printf 'skip - agent-guard is on the minimal PATH; skipped SessionStart resolver-file checks\n'
@@ -447,7 +450,8 @@ else
   case "$(env -u AGENT_GUARD_SHELL_INIT_VERSION AGENT_GUARD_SHELL_INIT_VERSION="$ss_version" \
       HOME="$ss_fish_home" SHELL=/usr/bin/fish AGENT_GUARD_HOOK_HOST=claude \
       AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks" PATH="$ss_start_path" \
-      "$PLUGIN_ROOT/bin/agent-guard" hook-session-start 2>/dev/null)" in
+      AG_TEST_HOME_ROOT="$CASE_ROOT" AG_TEST_CLI="$PLUGIN_ROOT/bin/agent-guard" \
+      sh "$ROOT/tests/helpers/agent-guard-personal" hook-session-start 2>/dev/null)" in
     *'does not cover both'*) ok "SessionStart reports partial fish coverage despite an inherited marker" ;;
     *) not_ok "SessionStart reports partial fish coverage despite an inherited marker" ;;
   esac

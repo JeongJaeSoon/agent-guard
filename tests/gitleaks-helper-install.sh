@@ -922,7 +922,7 @@ if [ -n "$target" ]; then
   hint_text="agent-guard: the optional warm gitleaks helper makes hooks faster; install it with: "
   hint_is() { # $1 = the whole user message expected before the hint, if any
     hint_msg=$(jq -r ".systemMessage" "$CASE/ss.out") || return 1
-    for hint_ref in agent-guard "'$GUARD'"; do
+    for hint_ref in agent-guard "'$AG_TEST_CLI'"; do
       [ "$hint_msg" != "${1:+$1 }$hint_text$hint_ref setup --install-gitleaks-helper" ] || return 0
     done
     return 1
