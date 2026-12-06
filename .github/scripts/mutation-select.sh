@@ -154,7 +154,22 @@ done
 while IFS= read -r path; do
   case $path in
     '"'*) everything "a path git quotes: $path" ;;
-    .github/workflows/mutation-check.yml|.github/scripts/mutation-select.sh|tests/mutation-check.sh \
+    .github/workflows/mutation-check.yml)
+      # Adding a listed test adds a line to the pull request paths; that list
+      # changes which pull requests start the workflow, not what a run checks.
+      for wf_side in base head; do
+        eval "wf_rev=\$$wf_side"
+        git -C "$root" show "$wf_rev:$path" 2>/dev/null | awk '
+          /^  pull_request:$/ { on = 1; print; next }
+          on && /^    paths:$/ { list = 1; print; next }
+          list && /^      (- |#)/ { next }
+          { list = 0 }
+          on && /^  [^ ]/ { on = 0 }
+          { print }' >"$work/workflow.$wf_side" || everything "cannot read $path at $wf_side"
+      done
+      cmp -s "$work/workflow.base" "$work/workflow.head" || everything "$path changed beyond its paths"
+      ;;
+    .github/scripts/mutation-select.sh|tests/mutation-check.sh \
       |tests/helpers/*|tests/*.py|tests/fixtures/mock-gitleaks|plugins/agent-guard/config/deny-bash-patterns.txt)
       everything "$path changed" ;;
     tests/mutations.json)

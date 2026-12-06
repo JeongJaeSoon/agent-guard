@@ -21,8 +21,10 @@ export GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL
 printf '[user]\n\tname = t\n\temail = t@example.invalid\n[commit]\n\tgpgsign = false\n' >"$GIT_CONFIG_GLOBAL"
 
 repo=$tmp/repo
-mkdir -p "$repo/.github/scripts" "$repo/plugins/agent-guard/bin/lib" "$repo/tests/fixtures" "$repo/docs"
+mkdir -p "$repo/.github/scripts" "$repo/.github/workflows" "$repo/plugins/agent-guard/bin/lib" "$repo/tests/fixtures" "$repo/docs"
 cp "$SELECT" "$repo/.github/scripts/mutation-select.sh"
+printf '%s\n' 'on:' '  pull_request:' '    paths:' '      - tests/t-alpha.sh' 'jobs:' '  x:' '    runs-on: ubuntu-latest' \
+  >"$repo/.github/workflows/mutation-check.yml"
 # shellcheck disable=SC2016 # the fixture is shell text
 printf '%s\n' '#!/bin/sh' 'VERSION=1' \
   'alpha() {' '  echo alpha-rule' '  echo alpha-tail' '}' '' \
@@ -98,6 +100,12 @@ check 'a fixture a listed test names runs that test'\''s mutants' 'm-alpha m-eps
 check 'a fixture no listed test names runs none' '' \
   replace tests/fixtures/other.txt other other2
 check 'documentation runs none' '' replace docs/x.md doc doc2
+check 'a new pull request path in the workflow runs none' '' \
+  replace .github/workflows/mutation-check.yml '      - tests/t-alpha.sh' '      - tests/t-alpha.sh\n      # A comment.\n      - tests/t-new.sh'
+check 'any other workflow edit runs every mutant' all \
+  replace .github/workflows/mutation-check.yml '    runs-on: ubuntu-latest' '    runs-on: ubuntu-24.04'
+check 'a workflow edit right after the paths runs every mutant' all \
+  replace .github/workflows/mutation-check.yml 'jobs:' 'env: {}\njobs:'
 edit_list() { jq "$1" "$repo/tests/mutations.json" >"$tmp/list" && mv "$tmp/list" "$repo/tests/mutations.json"; }
 check 'an edited list entry runs that mutant' m-beta edit_list '(.[] | select(.id == "m-beta") | .new) = "true"'
 check 'a new list entry runs that mutant' m-new \
