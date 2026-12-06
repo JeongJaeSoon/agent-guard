@@ -194,6 +194,98 @@ for name, step_input, native, env, *helper in write_cases:
     if helper:
         c["helper"] = helper[0]
     cases.append(c)
+# UserPromptSubmit on both hosts: the core answers a prompt that gitleaks and
+# the assignment probe both find clean, and defers anything else.
+def pr(prompt, drop=False):
+    p = {"hook_event_name": "UserPromptSubmit", "session_id": "parity", "cwd": "{{REPO}}"}
+    if not drop:
+        p["prompt"] = prompt
+    return p
+japanese = "".join(chr(c) for c in (0x65E5, 0x672C, 0x8A9E))
+prompt_cases = [
+    ("prompt-trailing-newlines", pr("fix the failing tests\n\n\n"), "allow", {}),
+    ("prompt-leading-newlines", pr("\n\nafter blank lines"), "allow", {}),
+    ("prompt-crlf", pr("one\r\ntwo\r\n"), "allow", {}),
+    ("prompt-tab", pr("a\tb"), "allow", {}),
+    ("prompt-unicode", pr(korean + " " + japanese + " " + chr(0x1F600)), "allow", {}),
+    ("prompt-code-block", pr("```sh\nls -la\n```\nwhat does this print?"), "allow", {}),
+    ("prompt-prose-password", pr("the password policy needs a minimum length of twelve"), "allow", {}),
+    ("prompt-prose-token", pr("rotate the token after the release and update the docs"), "allow", {}),
+    ("prompt-placeholder", pr("set API_KEY=<your api key> in the file"), "allow", {}),
+    ("prompt-task-notification", pr("<task-notification>\n<task-id>abc123</task-id>\ndone\n</task-notification>"),
+     "allow", {}),
+    ("prompt-65537", pr("{{TEXT_65537}}"), "allow", {}),
+    ("prompt-over-input-limit", pr("{{TEXT_270000}}"), "defer input-size", {}),
+    ("prompt-token", pr("use {{TOKEN}} now"), "defer scan-finding", {}),
+    ("prompt-key-block", pr("{{KEY_BLOCK}}"), "defer scan-finding", {}),
+    # The values are low-entropy words gitleaks has no rule for: only the
+    # assignment probe finds them.
+    ("prompt-env-assignment", pr("DB_PASSWORD=swordfish-swordfish"), "defer probe-finding", {}),
+    ("prompt-export-assignment", pr("export API_TOKEN=swordfish-swordfish"), "defer probe-finding", {}),
+    ("prompt-colon-assignment", pr("client_secret: swordfish-swordfish"), "defer probe-finding", {}),
+    ("prompt-json-assignment", pr('{"api_key":"swordfish-swordfish"}'), "defer probe-finding", {}),
+    ("prompt-cr-before-key", pr("progress 100%\rAPI_KEY=swordfish-swordfish"), "defer probe-finding", {}),
+    ("prompt-assignment-after-lines", pr("deploy notes\n\nDB_PASSWORD=swordfish-swordfish\n"), "defer probe-finding", {}),
+    ("prompt-injected-assignment", pr("<task-notification>\n<task-id>abc123</task-id>\nDB_PASSWORD=swordfish-swordfish\n"
+                                      "</task-notification>"), "defer probe-finding", {}),
+    ("prompt-empty", pr(""), "defer prompt-empty", {}),
+    ("prompt-only-newlines", pr("\n\n"), "defer prompt-empty", {}),
+    ("prompt-null", pr(None), "defer prompt-empty", {}),
+    ("prompt-missing", pr(None, drop=True), "defer prompt-empty", {}),
+    ("prompt-false", pr(False), "defer prompt-empty", {}),
+    ("prompt-number", pr(3), "defer prompt-type", {}),
+    ("prompt-object", pr({"text": "hi"}), "defer prompt-type", {}),
+    ("prompt-nul", pr("a" + chr(0) + "b"), "defer prompt-bytes", {}),
+    ("prompt-escape", pr("a" + chr(27) + "[0m b"), "defer prompt-bytes", {}),
+    ("prompt-record-separator", pr("a" + chr(30) + "b" + chr(31) + "c"), "defer prompt-bytes", {}),
+    ("prompt-delete", pr("a" + chr(127) + "b"), "defer prompt-bytes", {}),
+    ("prompt-pii-mode", pr("plain"), "defer env-setting", {"AGENT_GUARD_PII_HOOK_MODE": "block"}),
+    ("prompt-guard-warn", pr("plain"), "defer env-setting", {"AGENT_GUARD_PROMPT_GUARD_MODE": "warn"}),
+    ("prompt-guard-off", pr("plain"), "defer env-setting", {"AGENT_GUARD_PROMPT_GUARD_MODE": "off"}),
+    ("prompt-key-name-redact", pr("plain"), "defer env-setting", {"AGENT_GUARD_KEY_NAME_REDACT": "on"}),
+    ("prompt-warning-dir", pr("plain"), "defer env-setting", {"AGENT_GUARD_WARNING_DIR": "/nonexistent/warnings"}),
+    ("prompt-shell-init-marker", pr("plain"), "allow", {"AGENT_GUARD_SHELL_INIT_VERSION": "3.0.0"}),
+    ("prompt-helper-clean", pr("plain"), "allow", {}, "listed"),
+    ("prompt-helper-finding", pr("use {{TOKEN}} now"), "defer scan-finding", {}, "listed"),
+]
+# Each clean prompt runs again through the helper stand-in that records the
+# bytes it was given, so the core must scan the same bytes as the shell.
+prompt_cases += [(name + "-bytes", step_input, native, {}, "unlisted")
+                 for name, step_input, native, env, *helper in prompt_cases if native == "allow" and not env and not helper]
+for host in ("claude", "codex"):
+    for name, step_input, native, env, *helper in prompt_cases:
+        c = {"name": ("codex-" if host == "codex" else "") + name,
+             "steps": [warm, {"args": ["hook-user-prompt"], "input": step_input, "native": native}]}
+        if host == "codex":
+            c["host"] = "codex"
+        if env:
+            c["env"] = env
+        if helper:
+            c["helper"] = helper[0]
+        cases.append(c)
+# A blocked injected message queues a notice that the CLI prints with the next
+# prompt that passes, so the core leaves that prompt to it; the one after it
+# finds the queue empty again.
+injected = "<task-notification>\n<task-id>abc123</task-id>\n{{KEY_BLOCK}}\n</task-notification>"
+for host in ("claude", "codex"):
+    c = {"name": ("codex-" if host == "codex" else "") + "prompt-after-blocked-injection", "steps": [warm,
+         {"args": ["hook-user-prompt"], "input": pr(injected), "native": "defer scan-finding"},
+         {"args": ["hook-user-prompt"], "input": pr("continue"), "native": "defer notice-queue"},
+         {"args": ["hook-user-prompt"], "input": pr("continue"), "native": "allow"}]}
+    if host == "codex":
+        c["host"] = "codex"
+    cases.append(c)
+# The prompts taken from the CLI corpus.
+for name, index, native in (("warm-prompt-clean", -1, "allow"), ("warm-prompt-long", -1, "allow"),
+                            ("warm-unicode-prompt-clean", -1, "allow"),
+                            ("warm-prompt-token", -1, "defer scan-finding"),
+                            ("warm-prompt-key-block", -1, "defer scan-finding"),
+                            ("warm-codex-prompt-key-block", -1, "defer scan-finding"),
+                            ("warm-unicode-prompt-key-block", -1, "defer scan-finding"),
+                            ("warm-sequence-block-then-prompt-then-stop", 2, "allow")):
+    step = named[name]["steps"][index]
+    assert step["args"] == ["hook-user-prompt"], name
+    step["native"] = native
 # The clean Write and Edit cases taken from the CLI corpus are answered too.
 for name in ("warm-pre-write-clean", "warm-pre-edit-clean", "warm-pre-write-protected-path",
              "warm-unicode-pre-write-clean"):
@@ -229,7 +321,11 @@ for name, script, native in [
      "defer personal-settings"),
     ("pack-empty-directory", 'mkdir -p "$p"', "allow"),
 ]:
+    # The CLI applies a pack to PreToolUse alone, so a prompt is answered
+    # beside one; the settings file still leaves it to the CLI.
+    prompt_native = native if native == "defer personal-settings" else "allow"
     pack_cases.append({"name": name, "steps": [warm, packs_setup(script)] +
-                       [{"args": ["hook-pre-tool"], "input": step, "native": native} for step in pack_steps]})
+                       [{"args": ["hook-pre-tool"], "input": step, "native": native} for step in pack_steps] +
+                       [{"args": ["hook-user-prompt"], "input": pr("plain"), "native": prompt_native}]})
 json.dump(pack_cases, open(packs, "w"), indent=1, ensure_ascii=True)
 open(packs, "a").write("\n")

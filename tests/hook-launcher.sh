@@ -1137,8 +1137,8 @@ for shell in $shells; do
   fi
 done
 
-# 19. AGENT_GUARD_NATIVE_HOOKS=on offers a Claude PreToolUse call to the native
-# core in libexec when its .sha256 matches; the core's 0 or 2 is the answer,
+# 19. AGENT_GUARD_NATIVE_HOOKS=on offers a Claude PreToolUse call, or a prompt
+# from either host, to the native core in libexec when its .sha256 matches; the core's 0 or 2 is the answer,
 # and anything else (3, a crash, a hang) runs the binary on an unread copy of
 # the same input. Off, nothing changes and no extra command runs.
 # shellcheck disable=SC2016 # expanded by the fake binary, not here
@@ -1306,10 +1306,29 @@ for shell in $shells; do
     fi
   done
 
+  # A prompt from either host is offered too, with the host and hook as
+  # arguments, unless a personal settings file is there (the shim writes
+  # one for a setting the file takes, here the default policy).
+  prompt_ok=yes
+  for h in claude codex; do
+    native allow on "$h" hook-user-prompt
+    [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ "$(cat "$CL")" = "$NC/3.0.9 $h hook-user-prompt|$payload" ] \
+      && no_leftover && [ ! -e "$HOME/.config/agent-guard/settings" ] || prompt_ok="no ($h)"
+    native allow on "$h" hook-user-prompt AGENT_GUARD_INFRA_FAILURE_MODE=closed
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] \
+      && [ -f "$HOME/.config/agent-guard/settings" ] || prompt_ok="no ($h settings)"
+  done
+  if [ "$prompt_ok" = yes ]; then
+    ok "$shell: the native core is offered a prompt from either host, but not beside a settings file"
+  else
+    bad "$shell: the native core is offered a prompt from either host, but not beside a settings file: $prompt_ok"
+  fi
+
   # The core is not offered the call: another host or hook, the open policy,
   # or a core that does not match its checksum.
   skip_ok=yes
-  for c in codex:hook-pre-tool:closed claude:hook-user-prompt:closed claude:hook-pre-tool:open; do
+  for c in codex:hook-pre-tool:closed claude:hook-post-tool:closed codex:hook-post-tool:closed \
+      claude:hook-pre-tool:open codex:hook-user-prompt:open; do
     IFS=: read -r h k m <<EOF
 $c
 EOF
@@ -1322,9 +1341,9 @@ EOF
   [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] || skip_ok="no (checksum)"
   cp "$CASE/native-pin" "$NX/agent-guard-hook.sha256"
   if [ "$skip_ok" = yes ]; then
-    ok "$shell: the native core is offered only a matching Claude PreToolUse call that blocks"
+    ok "$shell: the native core is offered only a matching Claude PreToolUse call or prompt that blocks"
   else
-    bad "$shell: the native core is offered only a matching Claude PreToolUse call that blocks: $skip_ok"
+    bad "$shell: the native core is offered only a matching Claude PreToolUse call or prompt that blocks: $skip_ok"
   fi
 
   # A core that cannot start here (another architecture's file) is a failed

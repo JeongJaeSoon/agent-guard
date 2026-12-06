@@ -276,15 +276,38 @@ struct Env {
     gitleaks_dir: String,
 }
 
-fn run(args: &[OsString]) -> Step<()> {
-    if args.len() != 4 || args[2] != "claude" || args[3] != "hook-pre-tool" {
+// The launcher's host and hook arguments, as the CLI records them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Hook {
+    host: &'static str,
+    command: &'static str,
+}
+
+// A Claude PreToolUse call, or a prompt from either host.
+fn hook_of(args: &[OsString]) -> Step<Hook> {
+    if args.len() != 4 {
         return Err("unsupported-call");
     }
+    let host = match args[2].to_str() {
+        Some("claude") => "claude",
+        Some("codex") => "codex",
+        _ => return Err("unsupported-call"),
+    };
+    let command = match args[3].to_str() {
+        Some("hook-pre-tool") if host == "claude" => "hook-pre-tool",
+        Some("hook-user-prompt") => "hook-user-prompt",
+        _ => return Err("unsupported-call"),
+    };
+    Ok(Hook { host, command })
+}
+
+fn run(args: &[OsString]) -> Step<()> {
+    let hook = hook_of(args)?;
     if !cfg!(target_os = "macos") {
         // The stat formats and probe-cache identity below are the BSD ones.
         return Err("platform");
     }
-    let env = read_env()?;
+    let env = read_env(hook.host)?;
     let start = now()?;
 
     let mut input = Vec::new();
@@ -295,10 +318,17 @@ fn run(args: &[OsString]) -> Step<()> {
     if input.is_empty() || input.len() > INPUT_LIMIT {
         return Err("input-size");
     }
-    let call = parse_call(&input)?;
+    let call = if hook.command == "hook-pre-tool" {
+        parse_call(&input)?
+    } else {
+        parse_prompt(&input)?
+    };
 
     let root = plugin_root(&args[1])?;
-    policy_packs_absent(&env.home)?;
+    // The CLI applies a policy pack to PreToolUse alone.
+    if hook.command == "hook-pre-tool" {
+        policy_packs_absent(&env.home)?;
+    }
     personal_settings_absent(&env.home)?;
     let patterns = deny_patterns(&root)?;
     for tool in ["awk", "mktemp", "date", "id", "uname"] {
@@ -323,8 +353,18 @@ fn run(args: &[OsString]) -> Step<()> {
         }
         Call::Scan(Some(text)) => scan_clean(&env, &root, &gitleaks, &version, text)?,
         Call::Scan(None) => {}
+        Call::Prompt(text) => {
+            // A notice the CLI would print with this prompt, checked before
+            // any scan so a deferred prompt starts no helper.
+            injection_notices_absent(&env.tmpdir, uid)?;
+            // scan_text_direct: printf '%s\n'.
+            let mut scanned = text.clone();
+            scanned.push(b'\n');
+            scan_clean(&env, &root, &gitleaks, &version, &scanned)?;
+            probe_clean(&path_lookup(&env.path, "awk")?, &rundir()?, text)?;
+        }
     }
-    commit(&env.state_dir, uid, start)?;
+    commit(&env.state_dir, uid, start, hook)?;
     cleanup();
     Ok(())
 }
@@ -344,7 +384,7 @@ fn printable_ascii(s: &[u8]) -> bool {
     s.iter().all(|b| (0x20..0x7f).contains(b))
 }
 
-fn read_env() -> Step<Env> {
+fn read_env(host: &str) -> Step<Env> {
     let mut home = None;
     let mut path = None;
     let mut xdg = None;
@@ -355,7 +395,7 @@ fn read_env() -> Step<Env> {
         if let Some(name) = k.strip_prefix(b"AGENT_GUARD_") {
             // Every other setting can change what the CLI does or prints.
             let ok = match name {
-                b"HOOK_HOST" => v == b"claude",
+                b"HOOK_HOST" => v == host.as_bytes(),
                 // Read by the launcher, the gitleaks helper client, or only by
                 // commands other than this hook. The shell integration exports
                 // SHELL_INIT_VERSION into every hook of a session started from
@@ -393,7 +433,7 @@ fn read_env() -> Step<Env> {
             _ => {}
         }
     }
-    if std::env::var_os("AGENT_GUARD_HOOK_HOST").as_deref() != Some(OsStr::new("claude")) {
+    if std::env::var_os("AGENT_GUARD_HOOK_HOST").as_deref() != Some(OsStr::new(host)) {
         return Err("env-host");
     }
     // The CLI runs under set -u and reads $HOME unguarded.
@@ -439,6 +479,34 @@ enum Call {
     Read(Vec<String>),
     // The bytes scan_proposed_write gives gitleaks, or None when it scans nothing.
     Scan(Option<Vec<u8>>),
+    // The prompt hook_user_prompt reads, never empty.
+    Prompt(Vec<u8>),
+}
+
+// '.prompt // empty' read with jq -r into a command substitution: a string
+// with every trailing newline removed. An empty one (the CLI then checks
+// nothing), another type (printed as JSON text), or a control byte other than
+// tab, newline and carriage return (a NUL the shell drops, a US or RS the
+// assignment framing escapes) defers.
+fn parse_prompt(input: &[u8]) -> Step<Call> {
+    let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
+    let obj = value.as_object().ok_or("json-object")?;
+    let text = match obj.get("prompt") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => return Err("prompt-empty"),
+        Some(Value::String(text)) => text,
+        Some(_) => return Err("prompt-type"),
+    };
+    if text
+        .bytes()
+        .any(|b| (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')) || b == 0x7f)
+    {
+        return Err("prompt-bytes");
+    }
+    let text = text.trim_end_matches('\n');
+    if text.is_empty() {
+        return Err("prompt-empty");
+    }
+    Ok(Call::Prompt(text.as_bytes().to_vec()))
 }
 
 fn parse_call(input: &[u8]) -> Step<Call> {
@@ -771,11 +839,7 @@ fn jq_accepts(jq: &Path, input: &[u8]) -> Step<()> {
 // select one. Only exit 0 with no output is clean; a finding, an error, a
 // signal or a scan past SCAN_LIMIT defers, and the CLI scans and reports.
 fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]) -> Step<()> {
-    let dir = RUNDIR
-        .lock()
-        .ok()
-        .and_then(|guard| guard.clone())
-        .ok_or("scan-dir")?;
+    let dir = rundir()?;
     match fs::symlink_metadata(dir.join(".gitleaksignore")) {
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         _ => return Err("scan-dir"),
@@ -806,22 +870,47 @@ fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]
         .env("PWD", fs::canonicalize(&dir).map_err(|_| "scan-dir")?)
         .env("OLDPWD", shell_pwd()?)
         .env_remove("_")
-        .process_group(0)
         .stdin(input)
         .stdout(output.try_clone().map_err(|_| "scan-file")?)
         .stderr(output.try_clone().map_err(|_| "scan-file")?);
-    let mut child = {
-        let mut guard = CHILD.lock().map_err(|_| "scan")?;
-        let child = command.spawn().map_err(|_| "scan-start")?;
-        *guard = Some(child.id() as c_int);
+    let status = run_limited(&mut command, ["scan-start", "scan-timeout"], || {
         // The client ran, and the CLI's scan after a defer runs it again.
         if helper.is_some() {
             trace("helper");
         }
+    })?;
+    match status.code() {
+        Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => Ok(()),
+        Some(0) => Err("scan-output"),
+        Some(1) => Err("scan-finding"),
+        _ => Err("scan-status"),
+    }
+}
+
+fn rundir() -> Step<PathBuf> {
+    RUNDIR
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+        .ok_or("scan-dir")
+}
+
+// Runs a child in its own process group, which is killed past SCAN_LIMIT
+// (reasons[1]); the deadline finds it in CHILD. started runs once it exists.
+fn run_limited(
+    command: &mut std::process::Command,
+    reasons: [&'static str; 2],
+    started: impl FnOnce(),
+) -> Step<std::process::ExitStatus> {
+    let mut child = {
+        let mut guard = CHILD.lock().map_err(|_| "scan")?;
+        let child = command.process_group(0).spawn().map_err(|_| reasons[0])?;
+        *guard = Some(child.id() as c_int);
+        started();
         child
     };
-    let started = std::time::Instant::now();
-    let status = loop {
+    let begun = std::time::Instant::now();
+    loop {
         {
             // Reaped and forgotten under one lock: the deadline never signals
             // a process id the system may have given to another process.
@@ -829,25 +918,113 @@ fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]
             match child.try_wait() {
                 Ok(Some(status)) => {
                     *guard = None;
-                    break status;
+                    return Ok(status);
                 }
-                Ok(None) if started.elapsed() < SCAN_LIMIT => {}
+                Ok(None) if begun.elapsed() < SCAN_LIMIT => {}
                 _ => {
                     unsafe { kill(-(child.id() as c_int), SIGKILL) };
                     let _ = child.wait();
                     *guard = None;
-                    return Err("scan-timeout");
+                    return Err(reasons[1]);
                 }
             }
         }
         std::thread::sleep(Duration::from_millis(1));
-    };
+    }
+}
+
+// prompt_has_secretish_assignment: frame_plaintext_leaf's framing (the text,
+// then RS; parse_prompt left no US or RS to escape) read by
+// secretish_env_values's awk program in probe mode. The CLI takes any output
+// as a finding and lets the stderr through to the host, so only exit 0 with
+// nothing on either stream is clean.
+fn probe_clean(awk: &Path, dir: &Path, text: &[u8]) -> Step<()> {
+    let program = probe_program()?;
+    let mut input = private_scan_file(dir, SCAN_FILES[0])?;
+    input.write_all(text).map_err(|_| "scan-file")?;
+    input.write_all(&[0x1e]).map_err(|_| "scan-file")?;
+    std::io::Seek::rewind(&mut input).map_err(|_| "scan-file")?;
+    let output = private_scan_file(dir, SCAN_FILES[1])?;
+    let mut command = std::process::Command::new(awk);
+    command
+        .args(["-v", "record_mode=probe"])
+        .arg(OsStr::from_bytes(&program))
+        .env("LC_ALL", "C")
+        .current_dir(dir)
+        .stdin(input)
+        .stdout(output.try_clone().map_err(|_| "scan-file")?)
+        .stderr(output.try_clone().map_err(|_| "scan-file")?);
+    let status = run_limited(&mut command, ["probe-start", "probe-timeout"], || {})?;
     match status.code() {
         Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => Ok(()),
-        Some(0) => Err("scan-output"),
-        Some(1) => Err("scan-finding"),
-        _ => Err("scan-status"),
+        Some(0) => Err("probe-finding"),
+        _ => Err("probe-status"),
     }
+}
+
+// secretish_env_values's awk program as sh passes it: the single-quoted word
+// that opens at the end of its awk line in the embedded masking.sh, read as
+// the shell reads it ('\'' is one quote, '' is nothing). A masking.sh without
+// exactly one such line, or a word with anything else unquoted, defers.
+fn probe_program() -> Step<Vec<u8>> {
+    let lib = CLI_LIB
+        .iter()
+        .find(|(name, _)| *name == "masking.sh")
+        .map(|(_, bytes)| *bytes)
+        .ok_or("probe-program")?;
+    awk_program_in(lib)
+}
+
+fn awk_program_in(lib: &[u8]) -> Step<Vec<u8>> {
+    const LINE: &[u8] = b"\n  LC_ALL=C awk -v record_mode=\"$record_mode\" '\n";
+    let mut found = lib
+        .windows(LINE.len())
+        .enumerate()
+        .filter(|(_, window)| *window == LINE)
+        .map(|(at, _)| at);
+    let (Some(at), None) = (found.next(), found.next()) else {
+        return Err("probe-program");
+    };
+    let mut program = Vec::new();
+    let mut quoted = true;
+    let mut rest = lib[at + LINE.len() - 1..].iter();
+    while let Some(&b) = rest.next() {
+        match (quoted, b) {
+            (true, b'\'') => quoted = false,
+            (true, _) => program.push(b),
+            (false, b'\'') => quoted = true,
+            (false, b'\\') => match rest.next() {
+                Some(&b'\'') => program.push(b'\''),
+                _ => return Err("probe-program"),
+            },
+            (false, b'\n') => return Ok(program),
+            (false, _) => return Err("probe-program"),
+        }
+    }
+    Err("probe-program")
+}
+
+// take_blocked_injection_notice: with a blocked-injection-* entry in the
+// warning directory the CLI prints a notice with this prompt. Any such name,
+// or a directory that cannot be listed, leaves the prompt to it.
+fn injection_notices_absent(tmpdir: &str, uid: u32) -> Step<()> {
+    let dir = format!("{tmpdir}/agent-guard-warnings-{uid}");
+    let entries = match fs::read_dir(&dir) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("notice-dir"),
+        Ok(entries) => entries,
+    };
+    for entry in entries {
+        let entry = entry.map_err(|_| "notice-dir")?;
+        if entry
+            .file_name()
+            .as_bytes()
+            .starts_with(b"blocked-injection-")
+        {
+            return Err("notice-queue");
+        }
+    }
+    Ok(())
 }
 
 // The directory sh starts in: the inherited PWD when it is absolute and names
@@ -1369,6 +1546,7 @@ fn deny_read_clear(value: &str, home: &str, patterns: &[Vec<u8>]) -> Step<()> {
 }
 
 fn audit_record(
+    hook: Hook,
     run_id: &str,
     time: u64,
     phase: &str,
@@ -1376,14 +1554,15 @@ fn audit_record(
     exit: &str,
     duration: u64,
 ) -> String {
+    let Hook { host, command } = hook;
     format!(
-        "{{\"schema\":1,\"run_id\":\"{run_id}\",\"time\":{time},\"version\":\"{CLI_VERSION}\",\"command\":\"hook-pre-tool\",\"host\":\"claude\",\"phase\":\"{phase}\",\"outcome\":\"{outcome}\",\"exit_code\":{exit},\"duration_seconds\":{duration},\"reason\":null}}\n"
+        "{{\"schema\":1,\"run_id\":\"{run_id}\",\"time\":{time},\"version\":\"{CLI_VERSION}\",\"command\":\"{command}\",\"host\":\"{host}\",\"phase\":\"{phase}\",\"outcome\":\"{outcome}\",\"exit_code\":{exit},\"duration_seconds\":{duration},\"reason\":null}}\n"
     )
 }
 
 // The one state change of an allowed call: the audit event audit_begin and
 // audit_finish would leave. A failure removes the file and defers.
-fn commit(state_dir: &str, uid: u32, start: u64) -> Step<()> {
+fn commit(state_dir: &str, uid: u32, start: u64, hook: Hook) -> Step<()> {
     let mut committed = COMMIT.lock().map_err(|_| "commit")?;
     if START.get().is_some_and(|start| start.elapsed() > COMMIT_BY) {
         return Err("late");
@@ -1404,8 +1583,9 @@ fn commit(state_dir: &str, uid: u32, start: u64) -> Step<()> {
             return Err("audit-mode");
         }
         let end = now()?.max(start);
-        let mut text = audit_record(&run_id, start, "started", "pending", "null", 0);
+        let mut text = audit_record(hook, &run_id, start, "started", "pending", "null", 0);
         text.push_str(&audit_record(
+            hook,
             &run_id,
             end,
             "finished",
@@ -1853,6 +2033,7 @@ mod tests {
         let scanned = |text: &str| match call(text) {
             Ok(Call::Scan(bytes)) => Ok(bytes),
             Ok(Call::Read(_)) => Err("read"),
+            Ok(Call::Prompt(_)) => Err("prompt"),
             Err(reason) => Err(reason),
         };
         assert_eq!(
@@ -1912,6 +2093,281 @@ mod tests {
         assert_eq!(
             scanned(r#"{"tool_name":"Write","tool_input":"{\"content\":\"x\"}"}"#),
             Err("tool-input")
+        );
+    }
+
+    #[test]
+    fn only_a_claude_pre_tool_call_or_a_prompt_is_taken() {
+        let of = |words: &[&str]| hook_of(&words.iter().map(OsString::from).collect::<Vec<_>>());
+        let hook = |host, command| Ok(Hook { host, command });
+        assert_eq!(
+            of(&["core", "/r", "claude", "hook-pre-tool"]),
+            hook("claude", "hook-pre-tool")
+        );
+        assert_eq!(
+            of(&["core", "/r", "claude", "hook-user-prompt"]),
+            hook("claude", "hook-user-prompt")
+        );
+        assert_eq!(
+            of(&["core", "/r", "codex", "hook-user-prompt"]),
+            hook("codex", "hook-user-prompt")
+        );
+        for (host, command) in [
+            ("codex", "hook-pre-tool"),
+            ("claude", "hook-post-tool"),
+            ("claude", "hook-stop"),
+            ("Claude", "hook-user-prompt"),
+            ("other", "hook-user-prompt"),
+        ] {
+            assert_eq!(of(&["core", "/r", host, command]), Err("unsupported-call"));
+        }
+        assert_eq!(of(&["core", "/r", "claude"]), Err("unsupported-call"));
+        assert_eq!(
+            of(&["core", "/r", "claude", "hook-user-prompt", "x"]),
+            Err("unsupported-call")
+        );
+    }
+
+    #[test]
+    fn prompts_like_jq_and_the_shell() {
+        let prompt = |json: &str| match parse_prompt(json.as_bytes()) {
+            Ok(Call::Prompt(text)) => Ok(text),
+            Ok(_) => Err("call"),
+            Err(reason) => Err(reason),
+        };
+        assert_eq!(prompt(r#"{"prompt":"a\n\n"}"#), Ok(b"a".to_vec()));
+        assert_eq!(prompt(r#"{"prompt":"\n a\r\n"}"#), Ok(b"\n a\r".to_vec()));
+        assert_eq!(
+            prompt(r#"{"prompt":"a\tb\r\nc"}"#),
+            Ok(b"a\tb\r\nc".to_vec())
+        );
+        assert_eq!(
+            prompt("{\"prompt\":\"\u{d55c} \u{1f600}\"}"),
+            Ok("\u{d55c} \u{1f600}".as_bytes().to_vec())
+        );
+        for empty in [
+            r#"{"prompt":""}"#,
+            r#"{"prompt":"\n\n"}"#,
+            r#"{"prompt":null}"#,
+            r#"{"prompt":false}"#,
+            r#"{}"#,
+        ] {
+            assert_eq!(prompt(empty), Err("prompt-empty"), "{empty}");
+        }
+        for other in [
+            r#"{"prompt":3}"#,
+            r#"{"prompt":true}"#,
+            r#"{"prompt":{}}"#,
+            r#"{"prompt":["a"]}"#,
+        ] {
+            assert_eq!(prompt(other), Err("prompt-type"), "{other}");
+        }
+        for byte in ["0000", "0001", "001b", "001e", "001f", "007f"] {
+            let json = ["{\"prompt\":\"a", "\\u", byte, "b\"}"].concat();
+            assert_eq!(prompt(&json), Err("prompt-bytes"), "{json}");
+        }
+        assert_eq!(prompt("[]"), Err("json-object"));
+        assert_eq!(prompt("{"), Err("json"));
+    }
+
+    const MASKING: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../plugins/agent-guard/bin/lib/masking.sh"
+    );
+
+    // An executable sh script in dir, through script.
+    fn sh_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let path = dir.join(name);
+        script(&path, &format!("#!/bin/sh\n{body}"));
+        path
+    }
+
+    // masking.sh's function run by sh with the text on stdin: its stdout.
+    fn masking_sh(function: &str, path: &str, text: &[u8]) -> Vec<u8> {
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!(". \"$1\" && {function}"), "sh", MASKING])
+            .env("PATH", path)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(text).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{function}");
+        output.stdout
+    }
+
+    #[test]
+    fn the_probe_program_is_the_one_sh_passes() {
+        // An awk that saves the arguments and LC_ALL sh gives it.
+        let dir = fresh_dir("probe-program");
+        sh_script(
+            &dir,
+            "awk",
+            "printf '%s' \"$#\" >\"$0.n\"; printf '%s' \"$1\" >\"$0.1\"\nprintf '%s' \"$2\" >\"$0.2\"; printf '%s' \"$3\" >\"$0.3\"\nprintf '%s' \"$LC_ALL\" >\"$0.lc\"\n",
+        );
+        masking_sh(
+            "secretish_env_values probe",
+            &format!("{}:/usr/bin:/bin", dir.display()),
+            b"",
+        );
+        let saved = |ext: &str| fs::read(dir.join(format!("awk.{ext}"))).unwrap();
+        assert_eq!(saved("n"), b"3");
+        assert_eq!(saved("1"), b"-v");
+        assert_eq!(saved("2"), b"record_mode=probe");
+        assert_eq!(saved("lc"), b"C");
+        let program = probe_program().unwrap();
+        assert_eq!(saved("3"), program);
+        // The quotes the shell removes are back as the one quote they spell.
+        assert!(program.contains(&b'\''));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_program_word_is_read_as_sh_reads_it() {
+        let lib = |word: &str| {
+            awk_program_in(
+                format!("f() {{\n  LC_ALL=C awk -v record_mode=\"$record_mode\" '{word}\n}}\n")
+                    .as_bytes(),
+            )
+        };
+        assert_eq!(lib("\n  a\n  '"), Ok(b"\n  a\n  ".to_vec()));
+        assert_eq!(lib("\n  x = \"'\\''\"\n'"), Ok(b"\n  x = \"'\"\n".to_vec()));
+        assert_eq!(lib("\n  a''b\n'"), Ok(b"\n  ab\n".to_vec()));
+        // Anything else outside the quotes, or no closing quote.
+        assert_eq!(lib("\n  a\n' x"), Err("probe-program"));
+        assert_eq!(lib("\n  a\n'\\x"), Err("probe-program"));
+        assert_eq!(lib("\n  a\n'\"b\""), Err("probe-program"));
+        assert_eq!(
+            awk_program_in(b"\n  LC_ALL=C awk -v record_mode=\"$record_mode\" '\nno end"),
+            Err("probe-program")
+        );
+        // Exactly one such line.
+        let line = "\n  LC_ALL=C awk -v record_mode=\"$record_mode\" '\n'\n";
+        assert_eq!(awk_program_in(line.as_bytes()), Ok(b"\n".to_vec()));
+        assert_eq!(
+            awk_program_in(line.repeat(2).as_bytes()),
+            Err("probe-program")
+        );
+        assert_eq!(awk_program_in(b"no line"), Err("probe-program"));
+    }
+
+    #[test]
+    fn the_framing_is_the_text_then_rs() {
+        for text in [
+            "a",
+            "a\nb",
+            "\n\nafter blank lines",
+            "one\r\ntwo\r",
+            "a\tb",
+            "\u{d55c}\u{ad6d}\u{c5b4}",
+        ] {
+            let framed = masking_sh("frame_plaintext_leaf", "/usr/bin:/bin", text.as_bytes());
+            assert_eq!(framed, [text.as_bytes(), b"\x1e"].concat(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_probe_finds_what_the_shell_probe_finds() {
+        let dir = fresh_dir("probe");
+        // Words gitleaks has no rule for, split so no file holds an assignment.
+        let value = ["sword", "fish-sword", "fish"].concat();
+        let cases = [
+            ("fix the failing tests".to_string(), false),
+            (
+                "the password policy needs twelve characters".to_string(),
+                false,
+            ),
+            ("set API_KEY=<your api key> in the file".to_string(), false),
+            (format!("DB_PASS{}={value}", "WORD"), true),
+            (
+                format!("deploy notes\n\nexport API_TOK{}={value}", "EN"),
+                true,
+            ),
+            (format!("progress 100%\rclient_sec{}: {value}", "RET"), true),
+        ];
+        let awk = Path::new("/usr/bin/awk");
+        for (text, found) in &cases {
+            let framed = [text.as_bytes(), b"\x1e"].concat();
+            let shell = masking_sh("secretish_env_values probe", "/usr/bin:/bin", &framed);
+            assert_eq!(!shell.is_empty(), *found, "{text:?}");
+            let expected = if *found { Err("probe-finding") } else { Ok(()) };
+            assert_eq!(
+                probe_clean(awk, &dir, text.as_bytes()),
+                expected,
+                "{text:?}"
+            );
+        }
+        // An awk that fails, one that only writes to stderr, and one that does
+        // not end within the limit.
+        let failing = sh_script(&dir, "failing-awk", "exit 1\n");
+        assert_eq!(probe_clean(&failing, &dir, b"a"), Err("probe-status"));
+        let noisy = sh_script(&dir, "noisy-awk", "echo warning >&2\n");
+        assert_eq!(probe_clean(&noisy, &dir, b"a"), Err("probe-finding"));
+        let slow = sh_script(&dir, "slow-awk", "sleep 5\n");
+        assert_eq!(probe_clean(&slow, &dir, b"a"), Err("probe-timeout"));
+        assert_eq!(
+            probe_clean(&dir.join("missing-awk"), &dir, b"a"),
+            Err("probe-start")
+        );
+        // The awk gets sh's arguments and locale, and reads the framed text
+        // from a file this call made and unlinked.
+        let reader = sh_script(
+            &dir,
+            "reader-awk",
+            "printf '%s|%s|%s|%s' \"$#\" \"$1\" \"$2\" \"$LC_ALL\" >\"$0.args\"\ncat >\"$0.in\"; ls -A >\"$0.ls\"\n",
+        );
+        assert_eq!(probe_clean(&reader, &dir, b"a\nb"), Ok(()));
+        assert_eq!(
+            fs::read_to_string(dir.join("reader-awk.args")).unwrap(),
+            "3|-v|record_mode=probe|C"
+        );
+        assert_eq!(fs::read(dir.join("reader-awk.in")).unwrap(), b"a\nb\x1e");
+        let left = fs::read_to_string(dir.join("reader-awk.ls")).unwrap();
+        assert!(!left.contains("native-scan"), "{left}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_queued_injection_notice_defers() {
+        let base = fresh_dir("notice");
+        let tmp = base.to_str().unwrap();
+        assert_eq!(injection_notices_absent(tmp, 501), Ok(()));
+        let dir = base.join("agent-guard-warnings-501");
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        fs::write(dir.join("open-warning-x"), b"").unwrap();
+        fs::write(dir.join("x-blocked-injection-x"), b"").unwrap();
+        assert_eq!(injection_notices_absent(tmp, 501), Ok(()));
+        // Another user's directory is not this one's.
+        fs::write(dir.join("blocked-injection-abc"), b"").unwrap();
+        assert_eq!(injection_notices_absent(tmp, 502), Ok(()));
+        assert_eq!(injection_notices_absent(tmp, 501), Err("notice-queue"));
+        fs::remove_file(dir.join("blocked-injection-abc")).unwrap();
+        // A link the CLI's test -e would skip still defers.
+        std::os::unix::fs::symlink("missing", dir.join("blocked-injection-l")).unwrap();
+        assert_eq!(injection_notices_absent(tmp, 501), Err("notice-queue"));
+        fs::remove_file(dir.join("blocked-injection-l")).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = injection_notices_absent(tmp, 501);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if unsafe { geteuid() } != 0 {
+            assert_eq!(unreadable, Err("notice-dir"));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        fs::write(&dir, b"").unwrap();
+        assert_eq!(injection_notices_absent(tmp, 501), Err("notice-dir"));
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn audit_records_name_the_host_and_hook() {
+        let hook = Hook {
+            host: "codex",
+            command: "hook-user-prompt",
+        };
+        assert_eq!(
+            audit_record(hook, "1-AbC123", 1, "finished", "pass", "0", 0),
+            format!("{{\"schema\":1,\"run_id\":\"1-AbC123\",\"time\":1,\"version\":\"{CLI_VERSION}\",\"command\":\"hook-user-prompt\",\"host\":\"codex\",\"phase\":\"finished\",\"outcome\":\"pass\",\"exit_code\":0,\"duration_seconds\":0,\"reason\":null}}\n")
         );
     }
 
