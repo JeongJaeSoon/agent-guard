@@ -18,9 +18,9 @@ for function do
   # shellcheck disable=SC2086
   (IFS='
 ' && set -f && awk -v name="$function" '
-    $0 == name "() {" { starts++; copying=1 }
+    $0 == name "() {" || $0 == name "() (" { starts++; copying=1; closer = substr($0, length($0)) == "{" ? "}" : ")" }
     copying { print }
-    copying && $0 == "}" { ends++; copying=0 }
+    copying && $0 == closer { ends++; copying=0 }
     END { if (starts != 1 || ends != 1 || copying) exit 1 }
   ' $FILES) >"$OUTPUT/$function.sh" || {
     printf 'not ok - cannot isolate %s exactly once\n' "$function" >&2

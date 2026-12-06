@@ -251,6 +251,8 @@ for file in \
   "$PLUGIN_ROOT/bin/agent-guard" \
   "$ROOT/tests/helpers/agent-guard-personal" \
   "$ROOT/tests/personal-settings.sh" \
+  "$ROOT/tests/mask-allow-source.sh" \
+  "$ROOT/tests/helpers/mask-allow-source-reference.sh" \
   "$ROOT/install.sh" \
   "$ROOT/bootstrap.sh" \
   "$ROOT/scripts/build-release-tarball.sh" \
@@ -8839,6 +8841,8 @@ run_expect 0 "a secret scan that did not run blocks by default and other infrast
   "$REAL_SH" "$ROOT/tests/scan-failure-default.sh"
 run_expect 0 "agent-facing commands take a looser setting only from the personal settings file" \
   "$REAL_SH" "$ROOT/tests/personal-settings.sh"
+run_expect 0 "personal file checks read each node with one ls and give the earlier verdicts" \
+  "$REAL_SH" "$ROOT/tests/mask-allow-source.sh"
 run_expect 0 "completed scanner probes retain their status after parent scheduling delay" \
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-completion.sh"
 run_expect 0 "unreaped completed scanner probes retain their exit status" \

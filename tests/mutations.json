@@ -7321,5 +7321,75 @@
     "tests": [
       "tests/jq-program-segments.sh"
     ]
+  },
+  {
+    "id": "mask-allow-source-darwin-acl-ignored",
+    "rule": "mask_allow_source: on macOS an allow entry in the ls output is an ACL that refuses the file",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      Darwin) case $ma_ls in *\"$ma_nl\"*' allow '*) printf '%s' \"$ma_acl\"; return 1 ;; esac ;;\n",
+    "new": "      Darwin) ;;\n",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-posix-acl-ignored",
+    "rule": "mask_allow_source: elsewhere a + after the permission string is an ACL that refuses the file",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      *) case ${ma_line%% *} in ??????????+*) printf '%s' \"$ma_acl\"; return 1 ;; esac ;;\n",
+    "new": "      *) ;;\n",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-owner-unparsed",
+    "rule": "mask_allow_source: an owner field that is not a number cannot be checked",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "    case $ma_owner in ''|*[!0-9]*) printf '%s' \"$ma_unchecked\"; return 1 ;; esac\n",
+    "new": "",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-perm-unparsed",
+    "rule": "mask_allow_source: a permission string it cannot read cannot be checked",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      *) printf '%s' \"$ma_unchecked\"; return 1 ;;\n    esac\n    case $ma_owner in",
+    "new": "      *) ;;\n    esac\n    case $ma_owner in",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-group-write-ignored",
+    "rule": "mask_allow_source: a group write bit makes a node shared",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "    case $ma_perm in ?????w*|????????w*) return 0 ;; esac\n",
+    "new": "    case $ma_perm in ????????w*) return 0 ;; esac\n",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-shared-file-used",
+    "rule": "mask_allow_source: a file or directory that others may write is refused",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "    if ma_shared; then\n",
+    "new": "    if false; then\n",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
+  },
+  {
+    "id": "mask-allow-source-sticky-ignored",
+    "rule": "mask_allow_source: a directory above that others may write is used only when sticky",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "    if ma_shared && [ ! -k \"$ma_node\" ]; then\n",
+    "new": "    if ma_shared && [ -k \"$ma_node\" ]; then\n",
+    "tests": [
+      "tests/mask-allow-source.sh"
+    ]
   }
 ]

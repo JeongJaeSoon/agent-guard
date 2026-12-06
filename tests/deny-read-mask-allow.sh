@@ -317,16 +317,20 @@ else
   ok "# skip access control lists: no chmod +a or working setfacl"
 fi
 
-# Another owner cannot be made without root, so stat answers for one.
-mkdir -p "$CASE/stat-other" "$CASE/stat-fail"
-printf '#!/bin/sh\necho 4242:600\n' >"$CASE/stat-other/stat"
-printf '#!/bin/sh\nexit 1\n' >"$CASE/stat-fail/stat"
-chmod 755 "$CASE/stat-other/stat" "$CASE/stat-fail/stat"
+# Another owner cannot be made without root, so ls answers for one.
+mkdir -p "$CASE/ls-other" "$CASE/ls-fail"
+cat >"$CASE/ls-other/ls" <<'EOF'
+#!/bin/sh
+for last do :; done
+printf -- '-rw-------  1 4242  0  0 Dec  6 13:54 %s\n' "$last"
+EOF
+printf '#!/bin/sh\nexit 1\n' >"$CASE/ls-fail/ls"
+chmod 755 "$CASE/ls-other/ls" "$CASE/ls-fail/ls"
 no_view "an allow file owned by another user" "$(warned "$W/$DOT" \
   'mask-allow-keys.txt or its directory is not owned by the current user' "$ENV_MASKED")" "$W/$DOT" \
-  PATH="$CASE/stat-other:$PATH"
+  PATH="$CASE/ls-other:$PATH"
 no_view "an allow file whose owner cannot be read" "$(warned "$W/$DOT" \
-  'mask-allow-keys.txt could not be checked' "$ENV_MASKED")" "$W/$DOT" PATH="$CASE/stat-fail:$PATH"
+  'mask-allow-keys.txt could not be checked' "$ENV_MASKED")" "$W/$DOT" PATH="$CASE/ls-fail:$PATH"
 
 chmod 000 "$ALLOW"
 if [ -r "$ALLOW" ]; then
