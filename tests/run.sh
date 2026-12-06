@@ -3923,6 +3923,10 @@ fi
 # macOS limit (see CONTRIBUTING.md#test-partitions).
 run_expect 0 "policy packs deny, warn, audit and count on both hosts from the organization and personal layers, stop a call when a pack cannot be used, and keep the native core from answering while one is installed" \
   sh "$ROOT/tests/policy-packs.sh"
+# Moved from partition 6 to make room for deny-path-regex-cache.sh there; about
+# 3 minutes on macOS.
+run_expect 0 "grep/rg search patterns and new openssl outputs leave out no protected read" \
+  sh "$ROOT/tests/search-operand-ground-truth.sh"
 
 fi # end of shard 1
 
@@ -3937,8 +3941,6 @@ run_expect 0 "large hook inputs stay within a control-relative budget" env AGENT
 run_expect 0 "host plugin lifecycle delegates safely" sh "$ROOT/tests/plugin-management.sh"
 run_expect 0 "every tool a shipped PreToolUse matcher sends reaches a check" \
   sh "$ROOT/tests/tool-coverage.sh"
-run_expect 0 "grep/rg search patterns and new openssl outputs leave out no protected read" \
-  sh "$ROOT/tests/search-operand-ground-truth.sh"
 run_expect 0 "runtime environment objects and jq interpolation leave out no protected read" \
   sh "$ROOT/tests/runtime-global-text.sh"
 run_expect 0 "CLAUDE_JOB_DIR lookups pass while ORCA_ lookups and secret dumps stay blocked" \
@@ -3961,6 +3963,10 @@ run_expect 0 "a jq in any segment or loop body reads its program as jq text whil
   sh "$ROOT/tests/jq-program-segments.sh"
 run_expect 0 "a gh query program in any segment or loop body reads as program text while nothing can change which gh runs; real reads stay blocked" \
   sh "$ROOT/tests/gh-program-segments.sh"
+# Moved from partition 3, whose macOS job took 22 of the 25 minutes; this suite
+# took about 6 minutes of it.
+run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
+  sh "$ROOT/tests/deny-path-regex-cache.sh"
 fi # end of shard 6
 
 if in_shard 2; then
@@ -5363,12 +5369,6 @@ grep -E 'mode [0-9]|owned|owner|access control|directory above|work tree|HOME in
 fi # end of shard 2
 
 if in_shard 3; then
-# This fixture suite runs here rather than beside the other protected-path
-# suites in partition 1. On macOS each partition has a runner of its own, and
-# partition 1 alone took 20 minutes 37 seconds of the 25 allowed while
-# partition 3 took under seven.
-run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
-  sh "$ROOT/tests/deny-path-regex-cache.sh"
 run_expect 0 "the commit/push gate reads a word that may be git, =git and a git-commit or git-push file as git" \
   sh "$ROOT/tests/gate-git-words.sh"
 
@@ -5790,6 +5790,9 @@ run_expect 0 "program text of known tools is not a path operand; operands, liter
   sh "$ROOT/tests/path-operands-only.sh"
 run_expect 0 "bracketed values mask whole and spaced angle placeholders are judged as one value on both hosts" \
   sh "$ROOT/tests/redaction-wrapped-values.sh"
+# Moved from partition 7, whose macOS job ran 24 minutes of the 25 allowed.
+run_expect 0 "hand-back reports that name credential settings without values pass, real values still block" \
+  sh "$ROOT/tests/handback-values.sh"
 # A git alias runs the git command it expands to, read from the configuration
 # that command reads: its -c options and GIT_CONFIG_* variables, the repository
 # it runs in, include files and the global file. The hook runs with cwd=a and
@@ -5978,8 +5981,6 @@ if in_shard 7; then
 # 25-minute job limit. tests/partition-membership.sh keeps these two here.
 run_expect 0 "sed addresses, echo words and plain heredoc expansions are data; real reads stay blocked" \
   sh "$ROOT/tests/bash-path-text-data.sh"
-run_expect 0 "hand-back reports that name credential settings without values pass, real values still block" \
-  sh "$ROOT/tests/handback-values.sh"
 # Moved from partition 3, whose macOS job ran 23 to 25 minutes against the
 # 25-minute job limit; this suite took 457 seconds of it. Not partition 8:
 # on Linux it shares the command runner with this partition, and
