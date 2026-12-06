@@ -280,7 +280,26 @@ When a review finds a loosened copy of a rule that passes the suite, add the
 missing test row and the mutant. Never weaken a mutant to make it pass. The
 `Rule mutation check` workflow runs on pull requests that touch the bin, the
 list or a listed test; `tests/run.sh` checks that the workflow lists every
-test file the list names.
+test file the list names, and that each `old` still occurs exactly once.
+
+A pull request runs only the mutants that
+`.github/scripts/mutation-select.sh` selects for its change: those inside a
+shell function, or a top-level assignment of a literal, that the change edits
+(on either side of the diff), those whose listed test, or a file such a test
+names by path, changed, and new or edited entries of the list. A change to
+the checker, the selector, the workflow (beyond its pull request paths),
+shared test code (`tests/helpers/`, `tests/*.py`, the scanner stub), the deny
+patterns, other code under `bin/`, or other top-level code of a mutated file
+selects every mutant, and so does a selection that fails. A function is a
+`NAME()` line whose text through a later `}` or `)` line, and the text
+between it and the previous function, both parse as complete shell code, so
+a definition inside a string or here-document is not one. A literal is a
+plain word, a single-quoted string, or a double-quoted one whose only
+expansions are `$NAME`. Mutants in a function the change only calls, or that
+reads a changed literal, are not selected; the nightly run on main and
+release verification run every group. `sh tests/mutation-select.sh` tests the
+selector. Release PRs run none, since release verification
+dispatches every group at the same SHA.
 
 ## Red, green, then refactor
 
@@ -329,14 +348,14 @@ matrix can be verified before merging a CI change.
 | --- | --- |
 | Agent Guard | Real scanner against the checked-out tree |
 | Named suites (ubuntu-latest) | All suite partitions on Linux; real scanner integration and smoke test in partition 4; the real-scanner rule suites as a step of Shell navigation (Codex) |
-| Named suites (macos-latest) | Core, host adapters and Git as three jobs (partition 1 under that name, partitions 3 and 6 as `Core, host adapters and Git (partition 3)` and `(partition 6)`) and Command policies as three (partition 2 under that name, partitions 7 and 8 as `Command policies (partition 7)` and `(partition 8)`), plus every other partition, on release merges, the nightly run, manual dispatch and `release/` PRs, with the mock scanner |
-| Test (ubuntu-latest), Test (macos-latest) | Full-matrix aggregate on release merges, the nightly run, release PRs and manual dispatch; names consumed by release |
+| Named suites (macos-latest) | Core, host adapters and Git as three jobs (partition 1 under that name, partitions 3 and 6 as `Core, host adapters and Git (partition 3)` and `(partition 6)`) and Command policies as three (partition 2 under that name, partitions 7 and 8 as `Command policies (partition 7)` and `(partition 8)`), plus every other partition, on release merges, the nightly run and manual dispatch (release verification dispatches it at the release PR's SHA), with the mock scanner |
+| Test (ubuntu-latest), Test (macos-latest) | Full-matrix aggregate on release merges, the nightly run and manual dispatch; names consumed by release |
 | Main subset test (ubuntu-latest), Main subset test (macos-latest) | Linux aggregate on a main push of an ordinary PR merge |
-| PR subset test (ubuntu-latest), PR subset test (macos-latest) | Ordinary PR aggregate of every selected shard, including cancelled/failed jobs |
+| PR subset test (ubuntu-latest), PR subset test (macos-latest) | PR aggregate (release PRs included) of every selected shard, including cancelled/failed jobs |
 | Lint | ShellCheck on tracked shell scripts and actionlint on workflows |
 | Plugin Layout | Codex, Claude, marketplaces, release archive, and submission metadata |
 | HOL Plugin Scanner | Independent plugin scanner |
-| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; runs on pull requests that change the CLI, the mutation list, the checker or test code, and release verification dispatches every group at the release SHA |
+| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; a pull request that changes the CLI, the mutation list, the checker or test code runs the groups holding its selected mutants, the nightly run checks every group once per main commit, and release verification dispatches every group at the release SHA |
 
 Only the Linux scanner job (partition 4) and the Linux Codex navigation job
 install the pinned, checksum-verified real scanner, the second for the rule
@@ -516,8 +535,8 @@ success on the same SHA cannot replace full macOS evidence, and the full
 `Test` names are never emitted by a reduced run. Coverage and check identity
 share one scope decision in the Agent Guard job; test shards start after that
 job succeeds. `sh tests/ci-scope.sh` tests that decision and its workflow
-wiring. Ordinary PRs and their merges defer macOS coverage to the nightly
-run and the release PR, so macOS-specific failures are found up to a day
+wiring. PRs and ordinary merges defer macOS coverage to the nightly run
+and release verification, so macOS-specific failures are found up to a day
 later.
 
 Legacy jq/awk and Rust contracts also run after relevant changes merge to

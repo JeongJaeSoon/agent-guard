@@ -7,8 +7,8 @@ on:
     branches:
       - main
   # An ordinary merge runs Linux only, so the macOS legs run nightly on main
-  # (skipped when main has not changed since the last green nightly run), on
-  # release PRs and on manual runs.
+  # (skipped when main has not changed since the last green nightly run) and
+  # on manual runs, which include release verification at the release SHA.
   schedule:
     - cron: '41 18 * * *'
 

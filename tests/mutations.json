@@ -6673,8 +6673,8 @@
   {
     "id": "policy-pack-audit-batch-cap",
     "rule": "policy packs: a log that cannot move takes no batch that would pass twice the limit",
-    "old": "    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0\n",
-    "new": "    [ \"$ag_pa_size\" -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0\n",
+    "old": "    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return \"$ag_pa_fail\"\n",
+    "new": "    [ \"$ag_pa_size\" -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return \"$ag_pa_fail\"\n",
     "tests": [
       "tests/policy-packs.sh"
     ]
