@@ -1,3 +1,8 @@
+## v3.18.0 - 2026-12-06
+
+- feat(policy): 개인 policy pack에 Read 허용과 Edit/Write 비밀 검사 예외 규칙을 더한다 (#798)
+- ci: PR mutation check를 바뀐 함수의 mutant로 좁히고 릴리스 PR의 중복 run을 없앤다 (#796)
+
 ## v3.17.8 - 2026-12-06
 
 - test(helper): 상대 HOME 케이스가 실제 client에서는 trace로, 캐시되지 않은 명령으로 확인한다 (#800)
