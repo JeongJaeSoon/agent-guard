@@ -2,11 +2,15 @@ name: Rule mutation check
 
 # Hand-written mutants of the core detection rules (tests/mutations.json) must
 # each fail a listed test (#590). It is not a required check on pull requests.
-# A pull request runs it when the rules, the list, the checker or test code
-# change; release verification dispatches every group at the release SHA
-# (.github/release-checks.tsv), which also covers fixtures-only changes.
+# A pull request runs only the mutants .github/scripts/mutation-select.sh
+# picks for its change (every one when the selection cannot be made), and a
+# release PR none, since release verification dispatches every group at the
+# release SHA (.github/release-checks.tsv). A manual run runs every group, and
+# so does the nightly run unless that commit already passed one.
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 19 * * *'
   pull_request:
     paths:
       - plugins/agent-guard/bin/agent-guard
@@ -14,12 +18,17 @@ on:
       - plugins/agent-guard/config/deny-bash-patterns.txt
       - tests/mutations.json
       - tests/mutation-check.sh
+      - .github/scripts/mutation-select.sh
       - .github/workflows/mutation-check.yml
       - 'tests/*.sh'
       - 'tests/*.py'
       - 'tests/helpers/**'
       # An executable scanner stub the listed tests run, not fixture data.
       - tests/fixtures/mock-gitleaks
+      # Data a listed test may name by path; the selector runs that test's
+      # mutants.
+      - 'tests/fixtures/**'
+      - 'plugins/agent-guard/config/**'
       # tests/*.sh covers the listed tests below; --lint requires each by name.
       - tests/assignment-leftmost.sh
       - tests/bash-path-text-data.sh
@@ -73,8 +82,73 @@ permissions:
   contents: read
 
 jobs:
+  select:
+    name: Select rule mutations
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      ids: ${{ steps.select.outputs.ids }}
+      exclude: ${{ steps.select.outputs.exclude }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request checks out its merge commit; its first parent is
+          # the base, so the two commits give the pull request's changes.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select the mutations this run checks
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          # Prints mode=all|some|none; anything unexpected selects all.
+          mode=all
+          case $EVENT_NAME in
+            pull_request)
+              case $HEAD_REF in
+                release/*) mode=none ;;
+                *)
+                  if sh .github/scripts/mutation-select.sh HEAD^1 HEAD >"$RUNNER_TEMP/selected"; then
+                    if [ "$(head -n 1 "$RUNNER_TEMP/selected")" = all ]; then mode=all
+                    elif [ -s "$RUNNER_TEMP/selected" ]; then mode=some
+                    else mode=none
+                    fi
+                  fi ;;
+              esac ;;
+            schedule)
+              # The nightly run checks main once per commit.
+              passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mutation-check.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=100" \
+                --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")] | length') || passed=0
+              [ "$passed" != 0 ] && mode=none ;;
+          esac
+          exclude='[]'
+          ids=
+          if [ "$mode" = some ]; then
+            ids=$(tr '\n' ' ' <"$RUNNER_TEMP/selected")
+            exclude=$(sh tests/mutation-check.sh --idle-groups <"$RUNNER_TEMP/selected" | jq -Rnc '[inputs | {group: .}]') || exclude='[]'
+          fi
+          {
+            echo "mode=$mode"
+            echo "ids=$ids"
+            echo "exclude=$exclude"
+          } >>"$GITHUB_OUTPUT"
+          printf 'mode=%s\n' "$mode"
+          [ "$mode" != some ] || { printf 'selected:\n'; sed 's/^/  /' "$RUNNER_TEMP/selected"; }
+
   mutation-check:
     name: Rule mutations fail a test (${{ matrix.group }})
+    needs: select
+    # A failed selection runs every group.
+    if: ${{ !cancelled() && (needs.select.result != 'success' || needs.select.outputs.mode != 'none') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -86,6 +160,7 @@ jobs:
         # and core-N shards. Keep each shard under about 35 minutes; add a
         # core-N, bash-N or deny-chars-N entry when one grows past that.
         group: [core-1, core-2, core-3, core-4, core-5, core-6, handback, bash-1, bash-2, bash-3, bash-4, bash-5, bash-6, bash-7, deny-chars-1, deny-chars-2, deny-chars-3]
+        exclude: ${{ fromJSON(needs.select.result == 'success' && needs.select.outputs.exclude || '[]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,6 +171,12 @@ jobs:
         env:
           GROUP: ${{ matrix.group }}
           AGENT_GUARD_MUTATION_JOBS: '4'
+          MODE: ${{ needs.select.result == 'success' && needs.select.outputs.mode || 'all' }}
+          IDS: ${{ needs.select.outputs.ids }}
         run: |
           set -eu
-          sh tests/mutation-check.sh --group "$GROUP"
+          if [ "$MODE" = some ]; then
+            AGENT_GUARD_MUTATION_IDS=$IDS sh tests/mutation-check.sh --group "$GROUP"
+          else
+            sh tests/mutation-check.sh --group "$GROUP"
+          fi

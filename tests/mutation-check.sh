@@ -14,7 +14,10 @@
 #   --lint  only validate the list and the workflow that runs it, run no test.
 #   --group NAME  check the mutations of one workflow group (core-N, handback,
 #           bash-N, deny-chars-N); --lint proves the workflow's groups cover
-#           each id once.
+#           each id once. With AGENT_GUARD_MUTATION_IDS set (blank-separated
+#           ids), only those of the group, and none is a pass.
+#   --idle-groups  print the workflow groups that hold none of the ids read
+#           from standard input, one per line.
 #   ID      check only these mutations.
 # AGENT_GUARD_MUTATION_JOBS (default 2) sets how many tree copies run side by
 # side. A test stops at its first "not ok" line once it has caught a mutation.
@@ -50,6 +53,10 @@ elif [ "${1-}" = --group ]; then
   [ "$#" -eq 2 ] || die "--group takes exactly one group name"
   group=$2
   shift 2
+elif [ "${1-}" = --idle-groups ]; then
+  [ "$#" -eq 1 ] || die "--idle-groups takes no argument"
+  lint=2
+  shift
 fi
 
 # The groups the workflow matrix runs, one per line.
@@ -112,6 +119,15 @@ for test_path in $(jq -r '[.[].tests[]] | unique | .[]' "$LIST"); do
   grep -qxF "      - $test_path" "$WORKFLOW" || die "$test_path is missing from the paths of $WORKFLOW"
 done
 
+if [ "$lint" -eq 2 ]; then
+  wanted=$(cat) || die "cannot read the ids"
+  for g in $(workflow_groups); do
+    ids=$(group_ids "$g") || die "cannot compute group $g"
+    printf '%s\n' "$ids" | grep -Fxq -e "$wanted" || printf '%s\n' "$g"
+  done
+  exit 0
+fi
+
 if [ "$lint" -eq 1 ]; then
   for id in "$@"; do die "--lint takes no mutation id: $id"; done
   groups=$(workflow_groups)
@@ -127,6 +143,14 @@ if [ "$lint" -eq 1 ]; then
   done
   covered=$(for g in $groups; do group_ids "$g" || exit 1; done | sort) || die "cannot compute the groups"
   [ "$covered" = "$(jq -r '.[].id' "$LIST" | sort)" ] || die "the workflow groups do not cover every mutation exactly once"
+  # A pull request runs only the mutations of the functions it changes, so an
+  # edit elsewhere that breaks another mutation's anchor must fail here.
+  for mutated_rel in $(jq -r --arg bin "$BIN_REL" '[.[] | .file // $bin] | unique | .[]' "$LIST"); do
+    stale=$(jq -r --rawfile text "$ROOT/$mutated_rel" --arg f "$mutated_rel" --arg bin "$BIN_REL" '
+      .[] | select((.file // $bin) == $f) | . as $m | select(($text | split($m.old) | length) != 2) | .id' "$LIST") \
+      || die "cannot count the old texts in $mutated_rel"
+    [ -z "$stale" ] || die "old text does not occur exactly once in $mutated_rel: $(printf '%s ' $stale)"
+  done
   printf 'mutation-check: list and workflow paths are valid (%s mutations)\n' "$(jq length "$LIST")"
   exit 0
 fi
@@ -141,6 +165,18 @@ done
 if [ -n "$group" ]; then
   set -- $(group_ids "$group")
   [ "$#" -gt 0 ] || die "no mutation in group $group"
+  if [ -n "${AGENT_GUARD_MUTATION_IDS+set}" ]; then
+    # shellcheck disable=SC2086 # blank-separated on purpose
+    wanted=$(printf '%s\n' $AGENT_GUARD_MUTATION_IDS)
+    for id in "$@"; do
+      shift
+      if printf '%s\n' "$wanted" | grep -Fxq -e "$id"; then set -- "$@" "$id"; fi
+    done
+    if [ "$#" -eq 0 ]; then
+      printf 'mutation-check: no selected mutation in group %s\n' "$group"
+      exit 0
+    fi
+  fi
 fi
 
 if [ "$#" -gt 0 ]; then

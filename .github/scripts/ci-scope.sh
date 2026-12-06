@@ -3,27 +3,31 @@
 #
 #   sh .github/scripts/ci-scope.sh EVENT HEAD_REF [ORDINARY] < changed-paths
 #
-# Pull requests (except release/*) run Linux only, and a pull request that
-# changes only documentation skips the suites. A push of an ordinary PR merge
-# (ORDINARY=true from reuse-tested-tree.sh) runs every suite on Linux only.
-# Other pushes, release pull requests, schedule and manual runs run
-# everything. Changed paths are read only for the pull
-# requests that can use them; an unreadable list never skips a suite.
+# Pull requests run Linux only, and a pull request other than release/* that
+# changes only documentation skips the suites. A release pull request needs no
+# macOS legs here: release verification dispatches this workflow at the same
+# SHA, and only that run counts for the release. A push of an ordinary PR
+# merge (ORDINARY=true from reuse-tested-tree.sh) runs every suite on Linux
+# only. Other pushes, schedule and manual runs run everything. Changed paths
+# are read only for the pull requests that can use them; an unreadable list
+# never skips a suite.
 set -eu
 export LC_ALL=C
 
 scope=full
+docs_skip=false
 if [ "$1" = pull_request ]; then
+  scope=subset
   case "$2" in
     release/*) ;;
-    *) scope=subset ;;
+    *) docs_skip=true ;;
   esac
 elif [ "$1" = push ] && [ "${3-}" = true ]; then
   scope=main
 fi
 
 tests=true
-if [ "$scope" = subset ]; then
+if [ "$docs_skip" = true ]; then
   changed=$(cat)
   # A path git still quotes starts with a quote and never matches.
   if [ -n "$changed" ] && ! printf '%s\n' "$changed" \
