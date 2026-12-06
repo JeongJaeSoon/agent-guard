@@ -286,8 +286,8 @@ A pull request runs only the mutants that
 `.github/scripts/mutation-select.sh` selects for its change: those inside a
 shell function the change edits (on either side of the diff), those whose
 listed test, or a file such a test names by path, changed, and new or edited
-entries of the list. A change to the checker, the selector, the workflow,
-shared test code (`tests/helpers/`, `tests/*.py`, the scanner stub), the
+entries of the list. A change to the checker, the selector, the workflow
+(beyond its pull request paths), shared test code (`tests/helpers/`, `tests/*.py`, the scanner stub), the
 deny patterns, other code under `bin/`, or code outside every function of a
 mutated file selects every mutant, and so does a selection that fails. A
 function is a `NAME()` line whose text through a later `}` or `)` line, and
