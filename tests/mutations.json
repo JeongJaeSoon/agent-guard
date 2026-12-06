@@ -7216,8 +7216,8 @@
     "id": "git-gate-split-hooks-record",
     "rule": "a commit-only short flag behind a split -C value is the S record, not N",
     "file": "plugins/agent-guard/bin/lib/git-gate.sh",
-    "old": "                      10-[!-]*) git_split_hooks=1 ;;\n",
-    "new": "                      10-[!-]*) git_hooks_off=1 ;;\n",
+    "old": "            10-[!-]*) git_split_hooks=1 ;;\n",
+    "new": "            10-[!-]*) git_hooks_off=1 ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -7256,8 +7256,8 @@
     "id": "git-gate-spec-config-value",
     "rule": "a -c or --config-env value behind a speculative commit that moves hooks is refused",
     "file": "plugins/agent-guard/bin/lib/git-gate.sh",
-    "old": "                        -c|--config-env) git_config_skips_hooks \"${git_arg#?}\" && git_hooks_off=1 ;;\n",
-    "new": "                        -c|--config-env) : ;;\n",
+    "old": "              -c|--config-env) git_config_skips_hooks \"${git_arg#?}\" && git_hooks_off=1 ;;\n",
+    "new": "              -c|--config-env) : ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -7266,8 +7266,8 @@
     "id": "git-gate-spec-config-env-glued",
     "rule": "--config-env=KEY=VAR behind a speculative commit that moves hooks is refused",
     "file": "plugins/agent-guard/bin/lib/git-gate.sh",
-    "old": "                        [04]--config-env=*) git_config_skips_hooks \"${git_arg#?--config-env=}\" && git_hooks_off=1 ;;\n",
-    "new": "                        [04]--config-env=*) ;;\n",
+    "old": "              [04]--config-env=*) git_config_skips_hooks \"${git_arg#?--config-env=}\" && git_hooks_off=1 ;;\n",
+    "new": "              [04]--config-env=*) ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -7276,8 +7276,8 @@
     "id": "git-gate-spec-stop",
     "rule": "git options end at the first literal word that may be the subcommand",
     "file": "plugins/agent-guard/bin/lib/git-gate.sh",
-    "old": "                        0[A-Za-z]*) git_spec=0 ;;\n",
-    "new": "                        0[A-Za-z]*) ;;\n",
+    "old": "              0[A-Za-z]*) git_spec=0 ;;\n",
+    "new": "              0[A-Za-z]*) ;;\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -7286,8 +7286,8 @@
     "id": "git-gate-spec-redirect-target",
     "rule": "a redirection target is no subcommand",
     "file": "plugins/agent-guard/bin/lib/git-gate.sh",
-    "old": "                        0*[\\<\\>]) git_cfg_prev='>' ;;\n",
-    "new": "                        0*[\\<\\>]) ;;\n",
+    "old": "            [ \"$1\" = '3&' ] || [ \"$git_redir_bare\" -eq 0 ] || gws_target=1\n",
+    "new": "            :\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -7320,6 +7320,156 @@
     "new": "          after:*'>'|after:*'<'|ghopt:*'>'|ghopt:*'<'|other:*'>'|other:*'<') continue ;;",
     "tests": [
       "tests/jq-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-amp-after-operator",
+    "rule": "git_record_ends_command: the & of 2>&1 or >&2 does not end the command",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "        *'>:'*|*'<:'*|*:?'>'*|*:?'<'*) return 1 ;;\n",
+    "new": "        *:?'>'*|*:?'<'*) return 1 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-amp-before-operator",
+    "rule": "git_record_ends_command: the & of &>log does not end the command",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "        *'>:'*|*'<:'*|*:?'>'*|*:?'<'*) return 1 ;;\n",
+    "new": "        *'>:'*|*'<:'*) return 1 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-brace-words",
+    "rule": "git_words_skip_hooks: the words of a brace expansion are read",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "      3'{'|3'}') ;;\n      *)\n        git_record_ends_command \"$gws_prev\"",
+    "new": "      *)\n        git_record_ends_command \"$gws_prev\"",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-fd-name",
+    "rule": "git_redirect_word: a {name} before the operator is no word",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "    '{'*'}'[\\<\\>]*) git_redir_op=${git_redir_op#*'}'} ;;\n",
+    "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-heredoc-target",
+    "rule": "git_redirect_word: the target of << and <<< is the next word",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "    *:'>'|*:'>>'|*:'<'|*:'<>'|*:'>|'|*:'<<'|*:'<<-'|*:'<<<') git_redir_bare=1 ;;\n",
+    "new": "    *:'>'|*:'>>'|*:'<'|*:'<>'|*:'>|') git_redir_bare=1 ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-leading-amp",
+    "rule": "git_redirects_ahead: &>log starts with its &",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "      '3&:'?'>'*|'3&:'?'<'*)\n        shift\n        git_redir_n=$((git_redir_n + 1))\n",
+    "new": "      '3&:'?'>'*x|'3&:'?'<'*x)\n        shift\n        git_redir_n=$((git_redir_n + 1))\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-option-value",
+    "rule": "git options: a redirection before an option value is skipped",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "            if git_option_takes_value \"$token\"; then\n              git_redirects_ahead \"$@\"\n              shift \"$git_redir_n\"\n",
+    "new": "            if git_option_takes_value \"$token\"; then\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-config-words",
+    "rule": "git_config_sets_hooks: redirections are skipped",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "    git_redirects_ahead \"$@\"\n    shift \"$git_redir_n\"\n    gch_word=${1-}\n",
+    "new": "    gch_word=${1-}\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-config-glued",
+    "rule": "git_config_sets_hooks: a redirection glued to the key is taken off",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "    gch_word=${gch_word%%[<>]*}\n",
+    "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-stage-amp-kind",
+    "rule": "git_commit_stage_records: &>$LOG keeps the words behind it",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "          [ \"$stage_skip_next\" -ne 0 ] && continue\n          case \"${1-}\" in\n            ?'>'*|?'<'*) continue ;;\n",
+    "new": "          [ \"$stage_skip_next\" -ne 0 ] && continue\n          case \"${1-}\" in\n            0'>'*|0'<'*) continue ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-add-amp-kind",
+    "rule": "git_add_is_forced: &>$LOG keeps the words behind it",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "        [ \"$add_after_redirect\" -eq 1 ] && continue\n        case \"${1-}\" in\n          ?'>'*|?'<'*) continue ;;\n",
+    "new": "        [ \"$add_after_redirect\" -eq 1 ] && continue\n        case \"${1-}\" in\n          0'>'*|0'<'*) continue ;;\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-fallback-amp",
+    "rule": "git_gate_fallback_scan: the & of a redirection does not end the command",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "        git_record_ends_command \"$gfb_prev\" \"$gfb_kind$gfb_word\" \"${1-}\" || continue\n",
+    "new": "",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-fallback-git-words",
+    "rule": "git_gate_fallback_scan: a redirection is no word of the git a command runs",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "    if [ \"$gfb_git\" -ne 0 ] && git_redirect_word \"$gfb_kind$gfb_word\"; then\n",
+    "new": "    if false && git_redirect_word \"$gfb_kind$gfb_word\"; then\n",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-tokenizer-clobber",
+    "rule": "git_command_records gate: the | of >| stays with its redirection",
+    "file": "plugins/agent-guard/bin/lib/shell-words.sh",
+    "old": "if (gate != \"\" && c == \"|\" && n != \"|\" && redir_at == NR \":\" (i - 1)",
+    "new": "if (0 && c == \"|\" && n != \"|\" && redir_at == NR \":\" (i - 1)",
+    "tests": [
+      "tests/gate-git-words.sh"
+    ]
+  },
+  {
+    "id": "bash-gate-redir-tokenizer-fd-name",
+    "rule": "git_command_records gate: {fd}> is one redirection word",
+    "file": "plugins/agent-guard/bin/lib/shell-words.sh",
+    "old": "if (gate != \"\" && c == \"{\" && !started",
+    "new": "if (0 && c == \"{\" && !started",
+    "tests": [
+      "tests/gate-git-words.sh"
     ]
   },
   {

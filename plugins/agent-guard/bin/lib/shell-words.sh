@@ -488,6 +488,15 @@ git_command_records() {
           heredoc_expect = 1; heredoc_mark = length(word); heredoc_line = NR
           continue
         }
+        # In gate mode the `|` of `>|` stays with its redirection: it is no
+        # pipe, though a here-document decision still reads it as one.
+        if (gate != "" && c == "|" && n != "|" && redir_at == NR ":" (i - 1) && substr($0, i - 1, 1) == ">") {
+          stdin_shared(); word = word c; started = 1; continue
+        }
+        # `{fd}>log` (bash, zsh) names the descriptor it opens.
+        if (gate != "" && c == "{" && !started && match(substr($0, i), /^\{[A-Za-z_][A-Za-z0-9_]*\}[<>]/)) {
+          word = word substr($0, i, RLENGTH - 1); started = 1; i += RLENGTH - 2; continue
+        }
         if (c == ";" || c == "|" || (c == "&" && n == "&")) {
           emit()
           if (c == "|" && n != "|") stdin_shared()

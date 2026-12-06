@@ -152,6 +152,142 @@ flag - 'git -C /tmp -c commit.gpgsign=false commit -m x'
 flag - 'git -C /tmp grep -n foo | head; grep -c . a.ts; git -c core.hooksPath=/dev/null commit -m x'
 flag - 'git -C /tmp log -n 3 && git commit --no-gpg-sign -m x'
 
+# A redirection is no word of git, wherever it stands: the shell takes it off
+# before git runs, and the words behind it are still git's. Ground truth with
+# the git at hand: in RTRUTH a pre-commit hook notes that it ran and refuses,
+# and in RSIGN signing runs a program that fails. Each shape that bash or zsh
+# runs past them must be blocked. The controls without the flag show that
+# git ran the commit behind the redirection and the hook or signing stopped
+# it; a shape that no shell here runs is skipped.
+nl='
+'
+RTRUTH=$CASE/rtruth
+RSIGN=$CASE/rsign
+mkdir "$RTRUTH" "$RSIGN" || exit 1
+for redir_repo in "$RTRUTH" "$RSIGN"; do
+  (cd "$redir_repo" && git init -q && git config user.email t@e && git config user.name t \
+    && git config commit.gpgsign false && git commit -q --allow-empty -m init) || bad "sandbox $redir_repo"
+done
+printf '#!/bin/sh\n: >.git/hook-ran\nexit 1\n' >"$RTRUTH/.git/hooks/pre-commit" \
+  && chmod +x "$RTRUTH/.git/hooks/pre-commit" || bad "hook of $RTRUTH"
+(cd "$RSIGN" && git config commit.gpgsign true && git config gpg.program false) || bad "signing of $RSIGN"
+redir_shells=
+command -v bash >/dev/null 2>&1 && redir_shells=bash
+# -f: the caller's zsh startup files may change PATH.
+command -v zsh >/dev/null 2>&1 && redir_shells="$redir_shells zsh"
+LOG=$CASE/redir-log
+export LOG
+# Succeeds when shell $1 running command $3 in repository $2 makes a commit.
+redir_commits() {
+  redir_before=$(cd "$2" && git rev-parse HEAD)
+  rm -f "$2/.git/hook-ran"
+  if [ "$1" = zsh ]; then
+    (cd "$2" && zsh -f -c "$3") >/dev/null 2>&1 </dev/null
+  else
+    (cd "$2" && "$1" -c "$3") >/dev/null 2>&1 </dev/null
+  fi
+  redir_after=$(cd "$2" && git rev-parse HEAD)
+  (cd "$2" && git config --unset core.hooksPath) >/dev/null 2>&1
+  [ "$redir_after" != "$redir_before" ]
+}
+# $1 repository, $2 the command with the flag, $3 without it, $4 the command
+# the gate gets: blocked with the flag when a shell here commits with $2 and
+# not with $3; $5 is the text the gate says.
+redir_truth() {
+  redir_ran=0
+  for redir_sh in $redir_shells; do
+    if redir_commits "$redir_sh" "$1" "$3"; then
+      bad "control: $redir_sh commits past the hook or signing without the flag: $3"
+      continue
+    fi
+    # Git ran no commit behind the redirection in this shell.
+    [ "$1" = "$RSIGN" ] || [ -f "$RTRUTH/.git/hook-ran" ] || continue
+    redir_commits "$redir_sh" "$1" "$2" && redir_ran=1
+  done
+  if [ "$redir_ran" -eq 1 ]; then
+    says closed - "$CLEAN" 2 "$5" '' "$4"
+  else
+    ok "skipped, no shell here commits past the hook with: $2"
+  fi
+}
+# The plainest form must run in every shell, or the rows prove nothing.
+if redir_commits bash "$RTRUTH" 'git commit --allow-empty -q -m x 2>&1 -n'; then
+  ok "control: bash commits past the hook with -n behind 2>&1"
+else
+  bad "control: bash commits past the hook with -n behind 2>&1"
+fi
+for redir_form in '2>&1' '>&2' '1>&2-' '2<&-' '<&0' '&>/dev/null' '&>>log' '&>$LOG' '>|out' '2>| out' \
+  '{fd}>out' '{fd}>&2' '> out' '2>>log' '<<<text' '<<< text' '<>f' '<<E' '<< E'; do
+  case "$redir_form" in
+    '<<<'*) redir_tail= ;;
+    '<<'*) redir_tail="${nl}body${nl}E" ;;
+    *) redir_tail= ;;
+  esac
+  redir_truth "$RTRUTH" "git commit --allow-empty -q -m x $redir_form -n$redir_tail" \
+    "git commit --allow-empty -q -m x $redir_form$redir_tail" "git commit -m x $redir_form -n$redir_tail" "$FLAG"
+  redir_truth "$RSIGN" "git commit --allow-empty -q -m x $redir_form --no-gpg$redir_tail" \
+    "git commit --allow-empty -q -m x $redir_form$redir_tail" "git commit -m x $redir_form --no-gpg$redir_tail" "$FLAG"
+  redir_truth "$RTRUTH" "git -c $redir_form core.hooksPath=/dev/null commit --allow-empty -q -m x$redir_tail" \
+    "git -c $redir_form user.name=t commit --allow-empty -q -m x$redir_tail" \
+    "git -c $redir_form core.hooksPath=/dev/null commit -m x$redir_tail" "$FLAG"
+  redir_truth "$RTRUTH" "git $redir_form commit --allow-empty -q -m x --no-verify$redir_tail" \
+    "git $redir_form commit --allow-empty -q -m x$redir_tail" "git $redir_form commit -m x -n$redir_tail" "$FLAG"
+  redir_truth "$RTRUTH" "git config $redir_form core.hooksPath /dev/null && git commit --allow-empty -q -m x$redir_tail" \
+    "git config $redir_form user.name t && git commit --allow-empty -q -m x$redir_tail" \
+    "git config $redir_form core.hooksPath /dev/null && git commit -m x$redir_tail" "$FLAG"
+  # The staged scan follows a commit behind the redirection.
+  says closed - "$DIRTY" 2 "$SCAN" "$MAY" "git $redir_form commit -m x$redir_tail"
+done
+redir_truth "$RTRUTH" 'git commit --allow-empty -q -m{x,y} -n' 'git commit --allow-empty -q -m{x,y}' \
+  'git commit -m{x,y} -n' "$FLAG"
+redir_truth "$RTRUTH" 'git config core.hooksPath>out /dev/null && git commit --allow-empty -q -m x' \
+  'git config user.name>out t && git commit --allow-empty -q -m x' \
+  'git config core.hooksPath>out /dev/null && git commit -m x' "$FLAG"
+for redir_form in '2>&1' '&>/dev/null' '>|out' '{fd}>out'; do
+  flag - "git push $redir_form --no-veri"
+  flag - "git $redir_form -c core.hooksPath=/dev/null push"
+done
+# Behind a -C value only run time knows, git's own options still follow.
+R=$RTRUTH
+export R
+for redir_form in '2>&1' '&>/dev/null' '>|out' '{fd}>out' '> out' '<<< text' "<< E" '<&0'; do
+  case "$redir_form" in
+    '<< E') redir_tail="${nl}body${nl}E" ;;
+    *) redir_tail= ;;
+  esac
+  redir_truth "$RTRUTH" "git -C \$R $redir_form -c core.hooksPath=/dev/null commit --allow-empty -q -m x$redir_tail" \
+    "git -C \$R $redir_form -c user.name=t commit --allow-empty -q -m x$redir_tail" \
+    "git -C \$R $redir_form -c core.hooksPath=/dev/null commit -m x$redir_tail" "$FLAG"
+  redir_truth "$RTRUTH" "git -C \$R -c $redir_form core.hooksPath=/dev/null commit --allow-empty -q -m x$redir_tail" \
+    "git -C \$R -c $redir_form user.name=t commit --allow-empty -q -m x$redir_tail" \
+    "git -C \$R -c $redir_form core.hooksPath=/dev/null commit -m x$redir_tail" "$FLAG"
+done
+unset R
+# Work-tree changes that git commit -a or a forced add takes are scanned too.
+WTREE=$CASE/wtree
+IGNORED=$CASE/ignored
+mkdir "$WTREE" "$IGNORED" || exit 1
+(cd "$WTREE" && git init -q && printf 'clean\n' >a.txt && git add a.txt \
+  && git -c user.name=t -c user.email=t@e commit -q -m init && printf 'PRIVATE %s\n' KEY >a.txt) || bad "sandbox $WTREE"
+(cd "$IGNORED" && git init -q && printf 'b.txt\n' >.gitignore && git add .gitignore \
+  && printf 'PRIVATE %s\n' KEY >b.txt) || bad "sandbox $IGNORED"
+for redir_form in '&>$LOG' '&>/dev/null' '>|out' '{fd}>out'; do
+  says closed - "$WTREE" 2 "$SCAN" '' "git commit $redir_form -a -m x"
+  says closed - "$IGNORED" 2 "$SCAN" '' "git add $redir_form -f b.txt && git commit -m x"
+done
+says closed - "$WTREE" 0 '' agent-guard 'git commit -m x'
+says closed - "$IGNORED" 0 '' agent-guard 'git add b.txt; git commit -m x'
+# Ordinary redirections and quoted text that only looks like one.
+for redir_cmd in 'git commit -m x 2>&1' 'git commit -m x >/dev/null 2>&1' 'git commit &>/dev/null -m x' \
+  'git commit -m x >|/tmp/o' 'git commit -m x 2>&1 | tail -n 5' 'git commit -m x &> log; tail -n 3 log' \
+  'git commit -m x {fd}>/tmp/o' 'git commit -m "x" src/{a,b}.txt' 'git commit -m "2>&1 -n"' \
+  "git commit -m '&>' x" "git commit -m '>|' x" 'git commit -m "{fd}>o -n"' 'git commit -F - <<<"msg -n"' \
+  'git push origin main &>/dev/null' 'git push origin {a,b}' 'git config --get core.hooksPath &>/dev/null' \
+  'git -c user.name=x 2>&1 commit -m x' "git log --format='%s >| x' -n 3" 'git commit -m x & wait; echo -n done' \
+  'git commit -m x &> /dev/null & echo -n bg' 'git commit -m x 2>&1 | cat -n'; do
+  plain "$redir_cmd"
+done
+
 # A text command is one by its bare name, which the shell finds on PATH, or
 # by a path in a system directory. A file of that name anywhere else may be
 # any program, one that runs its arguments included: it is read as a command
@@ -777,7 +913,21 @@ done
 # starts; zsh keeps the empty word and reads a group there.
 truth bash - 'git-ran push --no-verify' 'runner {,git} push --no-verify'
 truth bash - 'git-ran push --no-verify' '{git,push,--no-verify}'
-TRUTH_AT=$CLEAN
+# A redirection among the words of a command the gate does not know is the
+# shell's: the command runs git with the words around it.
+TRUTH_AT=$CASE
+for words_form in '2>&1' '2>/dev/null' '<<<x' '<&0' '2>|e' '2>>e' '<>e'; do
+  for words_shell in bash zsh; do
+    truth "$words_shell" - 'git-ran commit -n' "runner git $words_form commit -n"
+    truth "$words_shell" - 'git-ran -c core.hooksPath=/x commit' "runner git -c $words_form core.hooksPath=/x commit"
+    truth "$words_shell" - 'git-ran push --no-veri' "runner git push $words_form --no-veri"
+  done
+  flag - "runner git $words_form commit -n"
+  flag - "runner git -c $words_form core.hooksPath=/x commit"
+  flag - "runner git push $words_form --no-veri"
+done
+flag - 'runner git &>/dev/null commit -n'
+flag - 'runner git push &>/dev/null --no-veri'
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
