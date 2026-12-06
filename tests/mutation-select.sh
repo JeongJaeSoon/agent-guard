@@ -26,7 +26,7 @@ cp "$SELECT" "$repo/.github/scripts/mutation-select.sh"
 printf '%s\n' 'on:' '  pull_request:' '    paths:' '      - tests/t-alpha.sh' 'jobs:' '  x:' '    runs-on: ubuntu-latest' \
   >"$repo/.github/workflows/mutation-check.yml"
 # shellcheck disable=SC2016 # the fixture is shell text
-printf '%s\n' '#!/bin/sh' 'VERSION=1' \
+printf '%s\n' '#!/bin/sh' 'VERSION=1' 'umask 077' 'TABLE="a $VERSION b"' 'COUNT=$(echo 1)' \
   'alpha() {' '  echo alpha-rule' '  echo alpha-tail' '}' '' \
   '# A comment between functions.' \
   'beta() (' '  echo beta-rule' ')' \
@@ -88,9 +88,19 @@ check 'an edit that repeats another mutant old text runs that mutant too' 'm-alp
 check 'a comment outside every function runs none' '' \
   replace plugins/agent-guard/bin/agent-guard '# A comment between functions.' '# Another comment.'
 check 'top-level code runs every mutant' all \
+  replace plugins/agent-guard/bin/agent-guard 'umask 077' 'umask 022'
+check 'a top-level assignment that runs a command is top-level code' all \
+  replace plugins/agent-guard/bin/agent-guard 'COUNT=$(echo 1)' 'COUNT=$(echo 2)'
+check 'a literal assignment runs the mutants inside it only' '' \
   replace plugins/agent-guard/bin/agent-guard 'VERSION=1' 'VERSION=2'
-check 'a function inside a top-level string is top-level code' all \
-  replace plugins/agent-guard/bin/agent-guard '  echo gamma-embedded' '  echo gamma-other'
+check 'a double-quoted literal with a plain expansion is a literal' '' \
+  replace plugins/agent-guard/bin/agent-guard 'TABLE="a $VERSION b"' 'TABLE="a $VERSION c"'
+check 'a function inside a top-level string belongs to the string' m-gamma \
+  replace plugins/agent-guard/bin/agent-guard '  echo gamma-embedded' '  echo gamma-embedded\n  :'
+check 'an assignment-shaped line inside a top-level string is not an assignment' m-gamma \
+  replace plugins/agent-guard/bin/agent-guard 'gamma() {' 'Y=1\ngamma() {'
+check 'a new top-level command between functions runs every mutant' all \
+  replace plugins/agent-guard/bin/agent-guard '# A comment between functions.' 'trap "" PIPE'
 check 'a function that does not end in a closing line runs every mutant' all \
   replace plugins/agent-guard/bin/agent-guard 'alpha() {' 'eta() {\n  echo eta\n  }\nalpha() {'
 check 'a listed test runs the mutants that list it' 'm-beta m-gamma' \

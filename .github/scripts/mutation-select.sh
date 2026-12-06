@@ -5,12 +5,13 @@
 #
 # Prints "all", or the selected ids at HEAD, one per line (no line: none). A
 # mutation is selected when the change between BASE and HEAD
-#   - edits the shell function its old text lies in (either side of the diff),
+#   - edits the shell function, or the top-level assignment of a literal, its
+#     old text lies in (either side of the diff),
 #   - edits one of its listed tests, or a file a listed test names by path,
 #   - adds or edits its entry in tests/mutations.json.
 # Everything is selected for a change to the checker, this script, the
-# workflow, shared test code, the deny patterns, other code under bin/, or
-# top-level code of a mutated file (code outside every function).
+# workflow beyond its pull request paths, shared test code, the deny
+# patterns, other code under bin/, or other top-level code of a mutated file.
 # A function is a "NAME()" line whose text through a later "}" or ")" line, and the
 # text before it back to the previous function, each parse as complete shell
 # code; a header inside a string or here-document fails that test.
@@ -83,9 +84,53 @@ regions() {
         return 1
       fi
     done <"$work/headers"
+    assignments "$1" "$rg_pos" "$((rg_line - 1))"
     printf '%s %s %s\n' "$rg_line" "$rg_end" "$rg_name"
     rg_pos=$((rg_end + 1))
   done <"$work/headers"
+  assignments "$1" "$rg_pos" "$(($(wc -l <"$1")))"
+}
+
+# assignments FILE FROM TO: "START END var:NAME" for each assignment of a
+# literal in lines FROM..TO, which hold code outside every function. A literal
+# is a word with no quoting or expansion, a single-quoted string, or a
+# double-quoted one whose only expansions are $NAME: assigning it runs
+# nothing. Such a line counts only when the text before it in the range is
+# complete, so a line inside a string or here-document never does.
+assignments() {
+  as_from=$2
+  grep -nE '^[A-Za-z_][A-Za-z0-9_]*=' "$1" | cut -d: -f1 >"$work/assign-lines" || :
+  # A literal ends on its first line or on a line that ends in a quote. Text
+  # through a later such line that holds more than one command is never a
+  # literal below, since a literal holds no newline outside its quotes.
+  grep -nE "['\"]\$" "$1" | cut -d: -f1 >"$work/quote-ends" || :
+  while read -r as_line; do
+    [ "$as_line" -ge "$as_from" ] && [ "$as_line" -le "$3" ] || continue
+    complete "$1" "$as_from" "$((as_line - 1))" || continue
+    as_end=
+    if complete "$1" "$as_line" "$as_line"; then
+      as_end=$as_line
+    else
+      while read -r as_quote; do
+        [ "$as_quote" -gt "$as_line" ] || continue
+        [ "$as_quote" -le "$3" ] || break
+        if complete "$1" "$as_line" "$as_quote"; then as_end=$as_quote; break; fi
+      done <"$work/quote-ends"
+    fi
+    [ -n "$as_end" ] || continue
+    # The text through as_end is complete either way.
+    as_from=$((as_end + 1))
+    sed -n "$as_line,${as_end}p" "$1" >"$work/assign"
+    awk -v q="'" 'BEGIN { RS = "\001" } {
+      v = $0; sub(/\n+$/, "", v)
+      name = v; sub(/=.*/, "", name)
+      sub(/^[A-Za-z_][A-Za-z0-9_]*=/, "", v)
+      if (v ~ /^[A-Za-z0-9_.\/:%@+,=-]*$/ || v ~ ("^" q "[^" q "]*" q "$") \
+          || v ~ /^"([^"`$\\]|[$][A-Za-z_][A-Za-z0-9_]*)*"$/) print name
+    }' "$work/assign" >"$work/assign-name"
+    [ -s "$work/assign-name" ] || continue
+    printf '%s %s var:%s\n' "$as_line" "$as_end" "$(cat "$work/assign-name")"
+  done <"$work/assign-lines"
 }
 
 # touched SIDE FILE REGIONS LINES: the function names the listed lines of
@@ -154,6 +199,10 @@ done
 while IFS= read -r path; do
   case $path in
     '"'*) everything "a path git quotes: $path" ;;
+    # A shared helper directly under tests/; a script deeper down is data a
+    # test may name, below.
+    tests/*/*.py) ;;
+    tests/*.py) everything "$path changed" ;;
     .github/workflows/mutation-check.yml)
       # Adding a listed test adds a line to the pull request paths; that list
       # changes which pull requests start the workflow, not what a run checks.
@@ -170,7 +219,7 @@ while IFS= read -r path; do
       cmp -s "$work/workflow.base" "$work/workflow.head" || everything "$path changed beyond its paths"
       ;;
     .github/scripts/mutation-select.sh|tests/mutation-check.sh \
-      |tests/helpers/*|tests/*.py|tests/fixtures/mock-gitleaks|plugins/agent-guard/config/deny-bash-patterns.txt)
+      |tests/helpers/*|tests/fixtures/mock-gitleaks|plugins/agent-guard/config/deny-bash-patterns.txt)
       everything "$path changed" ;;
     tests/mutations.json)
       git -C "$root" show "$base:$path" >"$work/base-list" 2>/dev/null || everything "no mutation list at the base"

@@ -284,18 +284,21 @@ test file the list names, and that each `old` still occurs exactly once.
 
 A pull request runs only the mutants that
 `.github/scripts/mutation-select.sh` selects for its change: those inside a
-shell function the change edits (on either side of the diff), those whose
-listed test, or a file such a test names by path, changed, and new or edited
-entries of the list. A change to the checker, the selector, the workflow
-(beyond its pull request paths), shared test code (`tests/helpers/`, `tests/*.py`, the scanner stub), the
-deny patterns, other code under `bin/`, or code outside every function of a
-mutated file selects every mutant, and so does a selection that fails. A
-function is a `NAME()` line whose text through a later `}` or `)` line, and
-the text between it and the previous function, both parse as complete shell
-code, so a definition inside a string or here-document is not one. Mutants
-in a function the change only calls are not selected; the nightly run on main
-and release verification run every group. `sh tests/mutation-select.sh`
-tests the selector. Release PRs run none, since release verification
+shell function, or a top-level assignment of a literal, that the change edits
+(on either side of the diff), those whose listed test, or a file such a test
+names by path, changed, and new or edited entries of the list. A change to
+the checker, the selector, the workflow (beyond its pull request paths),
+shared test code (`tests/helpers/`, `tests/*.py`, the scanner stub), the deny
+patterns, other code under `bin/`, or other top-level code of a mutated file
+selects every mutant, and so does a selection that fails. A function is a
+`NAME()` line whose text through a later `}` or `)` line, and the text
+between it and the previous function, both parse as complete shell code, so
+a definition inside a string or here-document is not one. A literal is a
+plain word, a single-quoted string, or a double-quoted one whose only
+expansions are `$NAME`. Mutants in a function the change only calls, or that
+reads a changed literal, are not selected; the nightly run on main and
+release verification run every group. `sh tests/mutation-select.sh` tests the
+selector. Release PRs run none, since release verification
 dispatches every group at the same SHA.
 
 ## Red, green, then refactor
