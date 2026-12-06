@@ -219,7 +219,9 @@ that a scanner must report, so the corpus itself holds none.
 `--candidate-native` turns on `AGENT_GUARD_NATIVE_HOOKS` for the candidate
 and records the line the native core traced for each step; a step's
 `native` field names the line it must trace, and each `--native-allow TOOL`
-requires the core to have answered at least one call of that tool. A core
+requires the core to have answered at least one call of that tool (a call
+with no tool, such as a prompt, counts under its `hook_event_name`, for
+example `UserPromptSubmit`). A core
 that allows a call the CLI does not allow cleanly fails the run. A call the
 core leaves to the CLI after the core started the gitleaks helper client (it
 traces `helper` then) runs the client twice, so for that step alone the

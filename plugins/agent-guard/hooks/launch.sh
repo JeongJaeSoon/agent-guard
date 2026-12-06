@@ -676,6 +676,8 @@ native_run() {
 }
 case "${AGENT_GUARD_NATIVE_HOOKS:-}:$host:$sub" in
   on:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;
+  # A pack decides PreToolUse alone.
+  on:claude:hook-user-prompt|on:codex:hook-user-prompt) settings_file_present || native_run ;;
 esac
 "$x" "$sub" <&3 3<&- 6<&- &
 child=$!
