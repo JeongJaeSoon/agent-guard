@@ -2552,6 +2552,9 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
           shift
           git_alias_depth=0
           git_option_unlisted=
+          git_split_c=0
+          git_split_hooks=0
+          git_spec=0
           [ "$shell_cd_mutable" -eq 0 ] || git_config_mutable=1
           while [ "$#" -gt 0 ]; do
             git_arg_record "$1"
@@ -2601,8 +2604,16 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
               case "$git_value" in
                 0*|4*) continue ;;
               esac
+              # Only a split of an unquoted -C value makes the subcommand
+              # commit here: git_split_c keeps the refusal of a flag that
+              # skips hooks for commit alone apart (S).
+              case "$token:$git_value:${1-}" in
+                -C:1*:0commit) ;;
+                -C:1*) git_split_c=1 ;;
+              esac
               token=commit
               effective_c_dynamic=1
+              git_spec=1
             else
               case "$record" in
                 0--git-dir=*|0--bare) git_config_args="$git_config_args$token
@@ -2639,6 +2650,7 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
               if [ "${record%"$token"}" != 0 ]; then
                 token=commit
                 effective_c_dynamic=1
+                git_spec=1
               fi
             fi
 
@@ -2671,14 +2683,43 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                 # N: a flag that disables hooks or signing, also from code
                 # that is_git_hook_bypass cannot see in the command line.
                 git_skip_state=
+                git_cfg_prev=
                 for git_word in "$@"; do
                   case "$git_word" in
                     3*|0';'|0'&&'|0'||'|0'|') break ;;
                   esac
                   git_arg_record "$git_word"
-                  git_skip_flag "$token" "$git_arg" && git_hooks_off=1
+                  # Behind a subcommand only run time knows, the words up to
+                  # a literal one that may be the subcommand may still be
+                  # options of git itself, as -c is.
+                  if [ "$git_spec" -eq 1 ]; then
+                    if [ -n "$git_cfg_prev" ]; then
+                      case "$git_cfg_prev" in
+                        -c|--config-env) git_config_skips_hooks "${git_arg#?}" && git_hooks_off=1 ;;
+                      esac
+                      git_cfg_prev=
+                    else
+                      case "$git_arg" in
+                        [04]--config-env=*) git_config_skips_hooks "${git_arg#?--config-env=}" && git_hooks_off=1 ;;
+                        [04]-*) git_option_takes_value "${git_arg#?}" && git_cfg_prev=${git_arg#?} ;;
+                        # A redirection operator alone: its target follows.
+                        0*[\<\>]) git_cfg_prev='>' ;;
+                        0[A-Za-z]*) git_spec=0 ;;
+                      esac
+                    fi
+                  fi
+                  if git_skip_flag "$token" "$git_arg"; then
+                    case "$git_split_c$git_arg" in
+                      10-[!-]*) git_split_hooks=1 ;;
+                      *) git_hooks_off=1 ;;
+                    esac
+                  fi
                 done
-                [ "$git_hooks_off$git_hooks_moved" = 00 ] || printf 'N\n'
+                if [ "$git_hooks_off$git_hooks_moved" != 00 ]; then
+                  printf 'N\n'
+                elif [ "$git_split_hooks" -eq 1 ]; then
+                  printf 'S\n'
+                fi
                 if [ "$token" = commit ]; then
                   [ "$xargs_wrapped" -eq 1 ] && printf 'I\n'
                   [ "$git_index_changed" -eq 1 ] && printf 'I\n'
@@ -2909,6 +2950,16 @@ check_git_command() {
       info "$PROGRAM: blocked git command that disables hooks/signing"
       exit 2
     fi
+    case "
+$git_c_records
+" in
+      *'
+S
+'*)
+        info "$PROGRAM: blocked git command that may disable hooks: an unquoted git -C value is only known at run time and may split into more words, one of them the subcommand commit, which reads -n as --no-verify; quote the value (git -C \"\$DIR\") or write the path out"
+        exit 2
+        ;;
+    esac
     if ! command -v git >/dev/null 2>&1; then
       handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
         "$PROGRAM: git is unavailable, so staged changes could not be scanned;"
