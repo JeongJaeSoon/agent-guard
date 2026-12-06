@@ -755,7 +755,8 @@ A directory may hold at most 32 packs; more stops the call.
   [Count mode](#count-mode).
 - `classifiers` maps `tool.kind=<name>` to a list of conditions; a tool is of
   that kind when any of them holds. A classifier cannot test `tool.kind`.
-- `rules` lists 1 to 128 rules. A rule has `id`, `events`, `when` and
+- `rules` lists 1 to 128 rules. A rule other than an `allow` rule (see
+  [Personal exceptions](#personal-exceptions)) has `id`, `events`, `when` and
   `effect`, and may have `message` (up to 200 characters, no control
   characters), `on_unknown`, `mode` and `description`. `events` lists
   `PreToolUse` or `PostToolUse`; a `deny`, `warn` or `audit` rule lists only
@@ -806,6 +807,7 @@ cannot be read leads to the stricter outcome.
 | `warn` | `PreToolUse` | The call goes on; the warning reaches the model in `additionalContext` and, on Claude Code, the user as `systemMessage`, in the hook's one response |
 | `audit` | `PreToolUse` | The call goes on and is recorded |
 | `mask`, `show`, `pass-by-ref` | reserved | Accepted and skipped: default masking applies. `sinks` and `ttl` are accepted on `pass-by-ref` only |
+| `allow` | `PreToolUse`, `PostToolUse` | Personal packs only: lets one finding through a read or secret check; see [Personal exceptions](#personal-exceptions) |
 
 Rules from both layers are evaluated together and the strictest effect of an
 enforced rule wins: `deny`, then `warn`, then `audit`. A personal pack can add to the
@@ -934,6 +936,135 @@ read. A tool name outside `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-` is recorded
 `other`. No tool input or value is recorded. With
 `AGENT_GUARD_LOG_MODE=off` nothing is written; deny and warn still apply.
 `agent-guard logs export` does not include these records.
+
+### Personal exceptions
+
+A personal pack can let one known finding through a check that would block
+it, with an `allow` rule. Two checks take an exception:
+
+- `read`: a [deny-read-paths](#policy-files-and-shell-integration) entry on
+  the path a file tool reads (`Read`, `NotebookRead` and the `path` of
+  `Grep`);
+- `secret`: a heuristic finding of the secret scan in what a file tool
+  writes (`Write`, `Edit`, `MultiEdit` and `NotebookEdit` on
+  `PreToolUse`, and on `PostToolUse` the one file such a call wrote when
+  the working-tree backstop does not cover it).
+
+```json
+{
+  "id": "werft-fixtures",
+  "version": 1,
+  "rules": [
+    {
+      "id": "test-uuid",
+      "events": ["PreToolUse", "PostToolUse"],
+      "effect": "allow",
+      "check": "secret",
+      "scope": {
+        "repository": { "remote": "github.com/example-org/werft" },
+        "path": "*.test.ts",
+        "finding": { "rule": "generic-api-key", "value": "3f2a9c1e-7b4d-4e8a-9c21-5d7e0b6a4f13" }
+      },
+      "expires": "2027-06-30",
+      "message": "fixed fixture id in the Werft tests"
+    },
+    {
+      "id": "dummy-cert",
+      "events": ["PreToolUse"],
+      "effect": "allow",
+      "check": "read",
+      "scope": {
+        "repository": { "root": "/Users/me/src/werft" },
+        "path": "test/fixtures/dummy-*.pem",
+        "deny_rule": "*.pem"
+      }
+    }
+  ]
+}
+```
+
+An allow rule has `id`, `events`, `effect`, `check` and `scope`, and may
+have `expires`, `message` and `description`; it takes no `when` or `mode`.
+Each part of `scope` must hold for the file:
+
+- `repository`: the work tree that holds the file's real directory.
+  `root` is the real absolute path of its top (`git rev-parse
+  --show-toplevel`); only its last name may be a pattern, such as
+  `/Users/me/src/werft-*` for sibling worktrees, and that name needs one
+  character that is not `*`, `?` or a bracket expression. `remote` is
+  `host/owner/repository` of the `origin` remote, read from the work tree's
+  Git config. With both, both must match. A `read` exception needs `root`:
+  the agent can change a remote, and a read exception has no value to pin.
+- `path`: a shell pattern for the file's path in that work tree, in which
+  `*` also matches `/`. It must not be absolute or hold a `.` or `..`
+  part, and it needs one character that is not `*`, `?` or `/` outside a
+  bracket expression, so `*` and `**` are refused.
+- `finding` (`secret`): `rule` is the gitleaks rule id, and either
+  `value`, the exact value the scanner reports, or `value_sha256`, its
+  SHA-256 in lowercase hexadecimal, so the pack need not hold the value.
+  Only the heuristic rules `generic-api-key` and
+  `agent-guard-reference-id-concatenation` can be named. A provider rule
+  (GitHub, AWS, Slack, private keys and every other one, including rules a
+  later gitleaks adds) makes the pack invalid.
+- `deny_rule` (`read`): one deny-read-paths entry, exactly as written in
+  the list. When another entry also matches the path, that entry still
+  blocks unless an exception names it too.
+
+`expires` is a date, `YYYY-MM-DD`; the exception applies through the end of
+that day in UTC. After it, the exception is not applied and the block says
+`agent-guard: personal exception <pack>/<rule> expired on <date>`. An
+exception applies to the `events` it lists, and a pack in count mode applies
+none.
+
+An exception is looked at only when a check is about to block, and only for
+that check's finding:
+
+- A pack `deny` refuses the call before any check runs, so an organization
+  or personal `deny` always wins. An organization pack with
+  `"personal_exceptions": "forbid"` at its top level turns every personal
+  exception off; the block then says so. An `allow` rule in an
+  organization pack, or `personal_exceptions` in a personal one, makes that
+  pack invalid.
+- `secret`: when an exception takes the file, the scan reads the scanner's
+  report of the text it is given, in the private run directory, and lets the
+  call through only when an exception names every finding by rule and value.
+  One more finding keeps the usual block. `gitleaks:allow` comments and a
+  repository's `.gitleaksignore` change nothing: hook input is scanned
+  without them.
+- `read`: the path must be the tool's own path field, as written, with no
+  `..` part and only plain path characters; the path is placed in the
+  event's working directory and its links are followed before the scope is
+  compared.
+- Each use adds an audit record with `"effect":"allow"`, the check, the
+  pack, the rule, the finding's rule id and the expiry date, never a value
+  or a path. The record is written first: when it cannot be written
+  (`AGENT_GUARD_LOG_MODE=off`, an unusable state directory or audit file,
+  or the 2 MiB limit), the exception is not applied. An expired or
+  forbidden exception that took the file is recorded with `"decision"`
+  `expired` or `forbidden`.
+
+```json
+{"schema":1,"time":1796000000,"run_id":"1796000000-Ab3dE6","host":"claude","event":"PreToolUse","tool":"Write","layer":"personal","pack":"werft-fixtures","pack_version":1,"rule":"test-uuid","effect":"allow","check":"secret","finding_rule":"generic-api-key","expires":"2027-06-30","decision":"allow"}
+```
+
+Exceptions do not reach the Bash command text, deny-bash-patterns, the
+lines `apply_patch` adds, output masking, or the repository scans
+(`scan-staged`, `scan-working-tree`, `scan-path`, the commit check and
+CI). The `PostToolUse` working-tree backstop is one of those repository
+scans: it reads the added lines of every changed file as one text and cannot
+tell which file a finding came from, so it cannot hold a finding to a path.
+A value an exception lets into a file of a Git work tree is therefore still
+reported after the call, as `changed files contain secret-like values after
+tool execution`, until the repository itself allows it, for example with a
+`.gitleaksignore` entry or an allowlist in its gitleaks configuration. That
+decision belongs to the repository, whose other contributors and CI scan the
+same files; the commit check would stop the commit without it anyway. A
+file the backstop does not cover, such as a gitignored path, gets the
+exception on `PostToolUse` as well.
+
+`agent-guard doctor` lists the exceptions it would read by pack and rule
+name, those without an expiry date, those that have expired, and whether an
+organization pack forbids them.
 
 ## Personal settings
 

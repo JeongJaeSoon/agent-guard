@@ -5444,7 +5444,8 @@ check_sensitive_reads() {
         *) tool_path_field= ;;
       esac
       if [ -n "$tool_path_field" ] \
-        && tool_path_tracked_exception "$value" "$input" "$tool_path_field"; then
+        && { tool_path_tracked_exception "$value" "$input" "$tool_path_field" \
+             || personal_read_exception "$value" "$input" "$tool_path_field"; }; then
         continue
       fi
       rm -f "$tmp"
@@ -6964,12 +6965,16 @@ scan_proposed_write() {
       scan_text_direct "proposed apply_patch added lines" "$content" ;;
     Write)
       path=$(tool_write_path "$input" "$tool")
+      personal_secret_scope "$input" "$path"
       scan_file_text_direct "proposed Write content" "$path" "$content" ;;
     *)
       path=$(tool_write_path "$input" "$tool")
+      personal_secret_scope "$input" "$path"
       scan_file_fragment_direct "proposed $tool content" "$path" "$content" ;;
   esac
-  block_on_scan_status "$?" "proposed $tool contains secret-like values"
+  psw_status=$?
+  AG_SECRET_EXCEPTIONS=
+  block_on_scan_status "$psw_status" "proposed $tool contains secret-like values"
 }
 
 is_broad_search_path() {
@@ -8766,6 +8771,7 @@ POLICY_PACK_WARN=
 # 1 once this call's packs were evaluated (or none is installed); 1 in
 # POLICY_PACK_FINAL once every other PreToolUse check has passed.
 POLICY_PACK_CHECKED=0
+POLICY_PACK_EXCEPTIONS=
 POLICY_PACK_FINAL=0
 
 # Succeeds when a pack may be installed: a *.json name in a policy directory,
@@ -8934,17 +8940,20 @@ policy_pack_jq() (
 
 # Appends the audit records in $1 (one JSON object per line) to the private
 # state directory. Only while the metadata log is on; never a value or input.
+# With $2 = required, records that could not be appended return 1.
 policy_pack_audit() {
-  [ -n "$1" ] && [ -n "$AG_AUDIT_FILE" ] && [ -n "$AG_STATE_DIR" ] || return 0
+  ag_pa_fail=0
+  [ "${2:-}" != required ] || ag_pa_fail=1
+  [ -n "$1" ] && [ -n "$AG_AUDIT_FILE" ] && [ -n "$AG_STATE_DIR" ] || return "$ag_pa_fail"
   ag_pa_file="$AG_STATE_DIR/policy-audit.jsonl"
   if [ -L "$ag_pa_file" ] || { [ -e "$ag_pa_file" ] && [ ! -f "$ag_pa_file" ]; }; then
-    return 0
+    return "$ag_pa_fail"
   fi
   if [ -e "$ag_pa_file" ]; then
-    [ "$(file_stat access -P "$ag_pa_file")" = "${AG_UID:-$(id -u)}:600" ] || return 0
+    [ "$(file_stat access -P "$ag_pa_file")" = "${AG_UID:-$(id -u)}:600" ] || return "$ag_pa_fail"
     ag_pa_size=$(wc -c <"$ag_pa_file" 2>/dev/null | tr -d ' ')
     case $ag_pa_size in
-      ''|*[!0-9]*) return 0 ;;
+      ''|*[!0-9]*) return "$ag_pa_fail" ;;
     esac
     # Past the limit the file moves to .1, one hook at a time: a hook that
     # finds the lock taken leaves the move to its holder and still appends.
@@ -8975,9 +8984,9 @@ policy_pack_audit() {
       fi
     fi
     # The whole batch must fit; the records are ASCII.
-    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return 0
+    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return "$ag_pa_fail"
   fi
-  (umask 077; printf '%s\n' "$1" >>"$ag_pa_file") 2>/dev/null || :
+  (umask 077; printf '%s\n' "$1" >>"$ag_pa_file") 2>/dev/null || return "$ag_pa_fail"
   return 0
 }
 
@@ -8987,6 +8996,7 @@ policy_pack_audit() {
 # only audited, so the call goes on as if it were not there.
 policy_pack_check() {
   POLICY_PACK_CHECKED=1
+  POLICY_PACK_EXCEPTIONS=
   policy_packs_present || return 0
   command -v jq >/dev/null 2>&1 || policy_pack_refuse 'jq is not available'
   [ -n "$1" ] || policy_pack_refuse 'the hook input is empty'
@@ -9079,9 +9089,12 @@ policy_pack_check() {
   pc_deny=
   pc_audit=
   pc_warn=
+  pc_exceptions=
   while IFS= read -r pc_line || [ -n "$pc_line" ]; do
     case $pc_line in
       'E '*) policy_pack_refuse "${pc_line#E }" ;;
+      'X '*) pc_exceptions="$pc_exceptions${pc_exceptions:+
+}${pc_line#X }" ;;
       'D '*) pc_deny=${pc_line#D } ;;
       'W '*) pc_warn=${pc_line#W } ;;
       'J '*) POLICY_PACK_NOTICE=${pc_line#J } ;;
@@ -9090,6 +9103,7 @@ policy_pack_check() {
     esac
   done <"$pc_out"
   policy_pack_audit "$pc_audit"
+  POLICY_PACK_EXCEPTIONS=$pc_exceptions
   if [ -n "$pc_deny" ]; then
     POLICY_PACK_NOTICE=
     audit_note blocked
@@ -9122,6 +9136,207 @@ policy_pack_emit_notice() {
   POLICY_PACK_NOTICE=
   audit_note warned
   info "$POLICY_PACK_WARN"
+}
+
+# --- personal exceptions ----------------------------------------------------
+# An allow rule of a personal pack lets one check that is about to block let
+# its finding through: a deny-read entry on the path a file tool reads, or a
+# heuristic secret finding, by rule and exact value, in what a file tool
+# writes. Only the personal policy directory holds them (policy_pack_check),
+# an organization pack can forbid them, and a use is audited before it is
+# made: one that cannot be recorded is not made. POLICY_PACK_EXCEPTIONS holds
+# one JSON object per line, for this hook's event.
+
+# Loads the exceptions of event $2 for hook input $1 where policy_pack_check
+# has not run. A pack that cannot be used leaves none, so the block stands.
+personal_exceptions_load() {
+  POLICY_PACK_EXCEPTIONS=
+  policy_packs_present || return 1
+  POLICY_PACK_EXCEPTIONS=$( { policy_pack_check "$1" "$2" && printf '%s' "$POLICY_PACK_EXCEPTIONS"; } 2>/dev/null )
+  [ -n "$POLICY_PACK_EXCEPTIONS" ]
+}
+
+# host/owner/repository of the origin remote of work tree $1, or nothing.
+git_origin_name() {
+  gon_url=$(git -C "$1" config --get remote.origin.url 2>/dev/null) || return 0
+  case $gon_url in
+    *://*/*) gon_url=${gon_url#*://}; gon_host=${gon_url%%/*}; gon_path=${gon_url#*/} ;;
+    /*|.*|*://*) return 0 ;;
+    *:*) gon_host=${gon_url%%:*}; gon_path=${gon_url#*:} ;;
+    *) return 0 ;;
+  esac
+  gon_path=${gon_path%/}
+  printf '%s/%s' "${gon_host##*@}" "${gon_path%.git}"
+}
+
+# Sets pe_scoped to the JSON array of the exceptions of check $1 whose
+# repository and path take file $2, an absolute path that is not a link, and
+# pe_rel to its path in the work tree; status 1 when there are none. The
+# repository is the work tree that holds the file's real directory; its root
+# is compared with the pattern's last name alone, so it never takes a
+# repository further down.
+personal_exception_scope() {
+  pe_scoped=
+  case $POLICY_PACK_EXCEPTIONS in *'"check":"'"$1"'"'*) ;; *) return 1 ;; esac
+  case $2 in /?*) ;; *) return 1 ;; esac
+  [ ! -L "$2" ] || return 1
+  pe_dir=$(CDPATH= cd -P -- "${2%/*}/" 2>/dev/null && pwd -P) || return 1
+  pe_root=$(git -C "$pe_dir" rev-parse --show-toplevel 2>/dev/null) || return 1
+  pe_file="${pe_dir%/}/${2##*/}"
+  case $pe_file in "$pe_root"/?*) pe_rel=${pe_file#"$pe_root"/} ;; *) return 1 ;; esac
+  pe_us=$(printf '\037')
+  pe_rows=$(printf '%s\n' "$POLICY_PACK_EXCEPTIONS" | jq -r --arg check "$1" --arg us "$pe_us" '
+    select(.check == $check)
+    | [.pack + "/" + .rule, .scope.repository.root // "", .scope.repository.remote // "", .scope.path]
+    | join($us)') || return 1
+  pe_keys=
+  pe_origin=
+  pe_origin_read=0
+  while IFS=$pe_us read -r pe_key pe_proot pe_premote pe_ppath; do
+    [ -n "$pe_key" ] || continue
+    if [ -n "$pe_proot" ]; then
+      [ "${pe_root%/*}" = "${pe_proot%/*}" ] || continue
+      case ${pe_root##*/} in ${pe_proot##*/}) ;; *) continue ;; esac
+    fi
+    if [ -n "$pe_premote" ]; then
+      [ "$pe_origin_read" = 1 ] || { pe_origin=$(git_origin_name "$pe_root"); pe_origin_read=1; }
+      [ -n "$pe_origin" ] && [ "$pe_origin" = "$pe_premote" ] || continue
+    fi
+    case $pe_rel in $pe_ppath) ;; *) continue ;; esac
+    pe_keys="$pe_keys$pe_key$pe_us"
+  done <<EOF
+$pe_rows
+EOF
+  [ -n "$pe_keys" ] || return 1
+  pe_scoped=$(printf '%s\n' "$POLICY_PACK_EXCEPTIONS" | jq -sc --arg check "$1" --arg keys "$pe_keys" --arg us "$pe_us" '
+    ($keys | split($us)) as $k
+    | map(select(.check == $check and ((.pack + "/" + .rule) as $x | any($k[]; . == $x))))') || return 1
+  [ -n "$pe_scoped" ] && [ "$pe_scoped" != '[]' ]
+}
+
+# Audits exceptions $2 (a JSON array) of check $1 with decision $3: allow,
+# which must be recorded before it is made, or empty for exceptions that took
+# the file but were expired or forbidden. Never a value or a path.
+personal_exception_audit() {
+  pea_records=$(printf '%s' "$2" | jq -c --arg check "$1" --arg decision "$3" \
+      --arg run_id "${AG_AUDIT_ID:-}" --arg time "${AG_AUDIT_START:-0}" \
+      --arg host "${AGENT_GUARD_HOOK_HOST:-claude}" --arg event "${HOOK_EVENT:-}" --arg tool "${tool:-}" '
+    .[] | {schema: 1, time: ($time | tonumber), run_id: $run_id, host: $host, event: $event,
+           tool: ($tool | if test("\\A[A-Za-z0-9_.:-]{1,128}\\z") then . else "other" end),
+           layer: "personal", pack, pack_version, rule, effect: "allow", check: $check,
+           finding_rule: (.scope.finding.rule // null), expires,
+           decision: (if $decision != "" then $decision elif .forbidden then "forbidden" else "expired" end)}') \
+    && [ -n "$pea_records" ] || return 1
+  if [ "$3" = allow ]; then
+    policy_pack_audit "$pea_records" required
+  else
+    policy_pack_audit "$pea_records"
+  fi
+}
+
+# Says why exceptions $2 (a JSON array) of check $1 that took the file did not
+# apply, and audits it.
+personal_exception_unusable() {
+  printf '%s' "$2" | jq -r --arg p "$PROGRAM" '.[]
+    | if .forbidden then "\($p): personal exception \(.pack)/\(.rule) was not applied: an organization policy pack forbids personal exceptions"
+      else "\($p): personal exception \(.pack)/\(.rule) expired on \(.expires)" end' >&2 2>/dev/null
+  personal_exception_audit "$1" "$2" ''
+}
+
+# $1 is a path a file tool was given, $2 the hook input and $3 the jq path of
+# the tool's own path field, as tool_path_tracked_exception takes them. Status
+# 0 when exceptions cover every deny-read entry $1 matches and their use was
+# audited.
+personal_read_exception() {
+  [ -n "$POLICY_PACK_EXCEPTIONS" ] || return 1
+  # As for the tracked-file exception: a path the host could open as another
+  # file keeps the block.
+  case "/$1/" in */../*|/file:*|/'~'*) return 1 ;; esac
+  case "$1" in *[!A-Za-z0-9_./@%+,=-]*) return 1 ;; esac
+  pre_dir=$(exception_workdir "$2" "$1" \
+    "(\$in | $3) == \$v and (\$in.cwd | type) == \"string\" and \$in.cwd != \"\"") || return 1
+  case $pre_dir in /*) ;; *) return 1 ;; esac
+  case $1 in /*) pre_file=$1 ;; *) pre_file=$pre_dir/$1 ;; esac
+  [ -e "$pre_file" ] || return 1
+  pre_file=$(resolve_path "$pre_file") || return 1
+  personal_exception_scope read "$pre_file" || return 1
+  pre_usable=$(printf '%s' "$pe_scoped" | jq -c 'map(select((.expired or .forbidden) | not))') || return 1
+  if [ "$pre_usable" = '[]' ]; then
+    personal_exception_unusable read "$pe_scoped"
+    return 1
+  fi
+  pre_skip=$(mktemp_file) || return 1
+  pre_list=$(mktemp_file) || { rm -f "$pre_skip"; return 1; }
+  # The same match without the entries the exceptions name: another entry, or
+  # a match that did not run, keeps the block.
+  if printf '%s' "$pre_usable" | jq -r '.[].scope.deny_rule' >"$pre_skip" \
+      && LC_ALL=C awk 'NR == FNR { skip[$0] = 1; next } !($0 in skip)' "$pre_skip" "$DENY_READ_PATHS" >"$pre_list" \
+      && [ -s "$pre_skip" ]; then
+    ( DENY_READ_PATHS=$pre_list; DENY_SCAN_FAILED=0; matches_deny_path "$1" )
+    pre_status=$?
+  else
+    pre_status=0
+  fi
+  rm -f "$pre_skip" "$pre_list"
+  [ "$pre_status" -eq 1 ] && personal_exception_audit read "$pre_usable" allow
+}
+
+# Sets AG_SECRET_EXCEPTIONS to the exceptions that take path $2, which the file
+# tool of hook input $1 writes, or to nothing.
+personal_secret_scope() {
+  AG_SECRET_EXCEPTIONS=
+  [ -n "$POLICY_PACK_EXCEPTIONS" ] || return 0
+  case "/$2/" in */../*|/file:*|/'~'*) return 0 ;; esac
+  case "$2" in ''|*[!A-Za-z0-9_./@%+,=-]*) return 0 ;; esac
+  case $2 in
+    /*) pss_file=$2 ;;
+    *)
+      pss_dir=$(exception_workdir "$1") || return 0
+      case $pss_dir in /*) pss_file=$pss_dir/$2 ;; *) return 0 ;; esac
+      ;;
+  esac
+  ! personal_exception_scope secret "$pss_file" || AG_SECRET_EXCEPTIONS=$pe_scoped
+}
+AG_SECRET_EXCEPTIONS=
+
+# Status 0 when every finding in gitleaks report $1 is a heuristic one that an
+# exception in AG_SECRET_EXCEPTIONS lets through by rule and exact value, and
+# their use was audited.
+personal_secret_covered() {
+  psc_sums='[]'
+  case $AG_SECRET_EXCEPTIONS in
+    *'"value_sha256"'*)
+      gitleaks_clean_cache_hasher || return 1
+      psc_sums=$(jq -r '.[] | .Secret
+          | if type == "string" and (test("[[:cntrl:]]") | not) then . else "" end' "$1" \
+        | while IFS= read -r psc_secret; do
+            psc_sum=
+            [ -z "$psc_secret" ] || psc_sum=$(printf '%s' "$psc_secret" | gitleaks_clean_cache_hash -) || psc_sum=
+            printf '%s\n' "${psc_sum%% *}"
+          done | jq -Rsc 'split("\n") | .[:-1]') || return 1
+      ;;
+  esac
+  psc_verdict=$(printf '%s' "$AG_SECRET_EXCEPTIONS" | jq -r --slurpfile report "$1" --argjson sums "$psc_sums" '
+    . as $ex | $report[0]
+    | if type != "array" or length == 0 then "N []"
+      else
+        [to_entries[] | .key as $i | .value as $f
+         | [$ex[] | select(($f.RuleID | type) == "string" and ($f.Secret | type) == "string"
+             and .scope.finding.rule == $f.RuleID
+             and (.scope.finding.value == $f.Secret
+                  or (.scope.finding.value_sha256 != null and .scope.finding.value_sha256 == $sums[$i])))]] as $m
+        | if all($m[]; any(.[]; (.expired or .forbidden) | not)) then
+            "Y " + ([$m[][] | select((.expired or .forbidden) | not)] | unique_by([.pack, .rule]) | tojson)
+          else
+            "N " + ([$m[][] | select(.expired or .forbidden)] | unique_by([.pack, .rule]) | tojson)
+          end
+      end') || return 1
+  case $psc_verdict in
+    'Y '*) personal_exception_audit secret "${psc_verdict#Y }" allow ;;
+    'N []') return 1 ;;
+    'N '*) personal_exception_unusable secret "${psc_verdict#N }"; return 1 ;;
+    *) return 1 ;;
+  esac
 }
 
 # The pack engine, one jq program. Input: the pack files; $evs the hook input;
@@ -9184,8 +9399,65 @@ def pk_cond($kinds; $params; $in_cls; $depth):
         else pk_fail("\"\($op)\" names no list in params") end
       else pk_fail("a condition uses an unknown operator") end
   else pk_fail("a condition has an unknown shape") end;
-def pk_rule($kinds; $params):
+# An allow rule is a personal exception. It names what it lets through
+# instead of a condition, so its scope stays narrow: one repository, a file
+# pattern that names less than every file, and one deny-read entry or one
+# heuristic finding with its exact value.
+def pk_dots: test("(\\A|/)\\.\\.?(/|\\z)");
+def pk_root: type == "string" and length <= 1024 and (pk_dots | not)
+  and test("\\A(/[^/*?\\[\\]\\\\[:cntrl:]]+)*/[^/\\\\[:cntrl:]]*[^*?/\\[\\]\\\\[:cntrl:]][^/\\\\[:cntrl:]]*\\z");
+def pk_relpath: type == "string" and length >= 1 and length <= 1024
+  and (test("[\\\\[:cntrl:]]") | not) and (startswith("/") | not) and (pk_dots | not)
+  and (gsub("\\[[^\\]]*\\]?"; "") | test("[^*?/]"));
+def pk_allow($layer):
+  .id as $id | .check as $c | .scope as $s
+  | if (.id | pk_id | not) then pk_fail("a rule id is missing or not of the form [a-z0-9][a-z0-9._-]{0,63}")
+    elif $layer != "personal" then pk_fail("rule \($id): allow rules belong to personal packs")
+    elif (keys - ["id", "description", "events", "effect", "check", "scope", "expires", "message"]) != []
+    then pk_fail("rule \($id): an allow rule has an unknown key")
+    elif has("description") and (.description | pk_text(512) | not) then
+      pk_fail("rule \($id): description must be text of up to 512 characters")
+    elif (.events | type) != "array" or (.events | length) < 1
+         or any(.events[]; (. == "PreToolUse" or . == "PostToolUse") | not)
+    then pk_fail("rule \($id): events must list PreToolUse or PostToolUse")
+    elif has("message") and (.message | pk_text(200) | not) then
+      pk_fail("rule \($id): message must be text of up to 200 characters")
+    elif $c != "secret" and $c != "read" then pk_fail("rule \($id): check must be secret or read")
+    elif has("expires") and (.expires | type == "string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}\\z")
+           and ((try (. + "T00:00:00Z" | fromdateiso8601 | todate | .[0:10]) catch null) == .) | not)
+    then pk_fail("rule \($id): expires must be a date written YYYY-MM-DD")
+    elif ($s | type) != "object"
+         or ($s | keys - ["repository", "path", (if $c == "read" then "deny_rule" else "finding" end)]) != []
+    then pk_fail("rule \($id): scope must hold only repository, path and \(if $c == "read" then "deny_rule" else "finding" end)")
+    elif ($s.repository | type) != "object" or ($s.repository | length) < 1
+         or ($s.repository | keys - ["root", "remote"]) != []
+    then pk_fail("rule \($id): scope.repository must name root, remote or both")
+    elif $c == "read" and ($s.repository | has("root") | not) then
+      pk_fail("rule \($id): a read exception needs scope.repository.root")
+    elif ($s.repository | has("root")) and ($s.repository.root | pk_root | not) then
+      pk_fail("rule \($id): scope.repository.root must be an absolute path whose last name alone may hold a pattern")
+    elif ($s.repository | has("remote")) and ($s.repository.remote | type == "string"
+           and test("\\A[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~-]{1,128}){2,8}\\z") | not)
+    then pk_fail("rule \($id): scope.repository.remote must be host/owner/repository")
+    elif ($s.path | pk_relpath | not) then
+      pk_fail("rule \($id): scope.path must be a pattern relative to the work tree, with no . or .. part, that names less than every file")
+    elif $c == "read" then
+      if ($s.deny_rule | pk_text(1024) and length >= 1 and (startswith("#") | not)) then empty
+      else pk_fail("rule \($id): scope.deny_rule must be one deny-read-paths entry") end
+    elif ($s.finding | type) != "object" or ($s.finding | keys - ["rule", "value", "value_sha256"]) != []
+         or (($s.finding | has("value")) == ($s.finding | has("value_sha256")))
+    then pk_fail("rule \($id): scope.finding must name rule and either value or value_sha256")
+    elif ($s.finding.rule | IN("generic-api-key", "agent-guard-reference-id-concatenation") | not) then
+      pk_fail("rule \($id): only generic-api-key and agent-guard-reference-id-concatenation findings can be allowed")
+    elif ($s.finding | has("value")) and ($s.finding.value | type == "string" and length >= 1 and length <= 1024 | not)
+    then pk_fail("rule \($id): scope.finding.value must be text of 1 to 1024 characters")
+    elif ($s.finding | has("value_sha256"))
+         and ($s.finding.value_sha256 | type == "string" and test("\\A[0-9a-f]{64}\\z") | not)
+    then pk_fail("rule \($id): scope.finding.value_sha256 must be 64 lowercase hexadecimal digits")
+    else empty end;
+def pk_rule($kinds; $params; $layer):
   if type != "object" then pk_fail("a rule is not an object")
+  elif .effect == "allow" then pk_allow($layer)
   elif (keys - ["id", "description", "events", "when", "effect", "mode", "message", "on_unknown", "sinks", "ttl"]) != []
   then pk_fail("a rule has an unknown key")
   elif (.id | pk_id | not) then pk_fail("a rule id is missing or not of the form [a-z0-9][a-z0-9._-]{0,63}")
@@ -9212,10 +9484,12 @@ def pk_rule($kinds; $params):
       elif has("when") | not then pk_fail("rule \($id): when is missing")
       else .when | pk_cond($kinds; $params; false; 0) end
   end;
-def pk_validate:
+def pk_validate($layer):
   if type != "object" then pk_fail("the pack is not a JSON object")
-  elif (keys - ["id", "version", "description", "mode", "classifiers", "rules", "params"]) != []
+  elif (keys - ["id", "version", "description", "mode", "classifiers", "rules", "params", "personal_exceptions"]) != []
   then pk_fail("the pack has an unknown key")
+  elif has("personal_exceptions") and ($layer != "organization" or .personal_exceptions != "forbid")
+  then pk_fail("personal_exceptions belongs to organization packs and takes only \"forbid\"")
   elif (.id | pk_id | not) then pk_fail("the pack id is missing or not of the form [a-z0-9][a-z0-9._-]{0,63}")
   elif (.version | type) != "number" or .version < 1 or .version > 999999999 or .version != (.version | floor)
   then pk_fail("version must be a positive integer")
@@ -9238,7 +9512,7 @@ def pk_validate:
         | if (.value | type) != "array" or (.value | length) < 1 or (.value | length) > 64
           then pk_fail("a classifier must list 1 to 64 conditions")
           else .value[] | pk_cond($kinds; $params; true; 0) end),
-      (.rules[] | pk_rule($kinds; $params)),
+      (.rules[] | pk_rule($kinds; $params; $layer)),
       (if ([.rules[].id] | unique | length) != (.rules | length) then pk_fail("two rules share an id") else empty end)
   end;
 # Three-valued and/or over the results of g, stopping at the first result
@@ -9305,7 +9579,7 @@ def pk_suffix: (if .message then ": " + .message else "" end)
    | {layer: $layer, label: ($path | pk_label),
       pack: (if ($values | length) == 1 then $values[0] else null end),
       error: (if ($values | length) != 1 then "the file is not one JSON object"
-              else [try ([$values[0] | pk_validate] | empty) catch .] | .[0] end)}] as $loaded
+              else [try ([$values[0] | pk_validate($layer)] | empty) catch .] | .[0] end)}] as $loaded
 | ([$loaded[] | select(.error != null)
     | "\(.layer) pack \(.label) is not a valid policy pack: \(.error)"]
    + [$loaded | group_by(.layer)[] | select(([.[].pack.id] | unique | length) != length)
@@ -9342,7 +9616,15 @@ def pk_suffix: (if .message then ": " + .message else "" end)
        else empty end),
       ($hits[] | "A " + ({schema: 1, time: ($time | tonumber), run_id: $run_id, host: $host, event: $event,
                           tool: $tool, subagent: $sub, layer, pack, pack_version, rule, effect, mode,
-                          unknown, decision: $decision} | tojson))
+                          unknown, decision: $decision} | tojson)),
+      # The exceptions of this event; the check about to block decides on them.
+      (($loaded | any(.[]; .layer == "organization" and .pack.personal_exceptions == "forbid")) as $forbid
+       | $loaded[] | select(.layer == "personal") | .pack as $p
+       | select(($p.mode // "enforce") == "enforce")
+       | $p.rules[] | select(.effect == "allow" and any(.events[]; . == $event))
+       | "X " + ({pack: $p.id, pack_version: $p.version, rule: .id, check, scope, expires: (.expires // null),
+                  expired: (has("expires") and ((.expires + "T00:00:00Z" | fromdateiso8601) + 86400 <= now)),
+                  forbidden: $forbid} | tojson))
   end
 '
 
@@ -9422,6 +9704,7 @@ git_backstop_covers_path() {
 scan_write_target_path() {
   target=$1
   scanned_root=$2
+  AG_SECRET_EXCEPTIONS=
   [ -n "$target" ] || return 0
   # Resolve first: a symlink parked in an ignored directory must not launder
   # its target, and a link to a device or fifo must not become a blocking read.
@@ -9443,6 +9726,12 @@ scan_write_target_path() {
     return "$SCAN_STATUS_UNAVAILABLE"
   fi
 
+  # The one file a file tool wrote ($3 = exceptions) may be one that a
+  # personal exception takes; files of a patch are not.
+  if [ "${3:-}" = exceptions ] && personal_exceptions_load "${HOOK_INPUT:-}" PostToolUse \
+      && personal_exception_scope secret "$target"; then
+    AG_SECRET_EXCEPTIONS=$pe_scoped
+  fi
   target_snapshot=$(mktemp_file) || return "$SCAN_STATUS_UNAVAILABLE"
   if cat -- "$target" >"$target_snapshot"; then
     scan_command_output "file written by the tool: $target" '' \
@@ -9457,12 +9746,12 @@ scan_write_target_path() {
 
 # Scan one written target from the tool's workdir in a subshell, so the cd and
 # every exit stay local: 0 = clean, 1 = findings, anything else = not scanned.
-post_tool_scan_target() (  # $1 = target, $2 = workdir, $3 = trust_git_backstop
+post_tool_scan_target() (  # $1 = target, $2 = workdir, $3 = trust_git_backstop, $4 as scan_write_target_path $3
   [ -z "$2" ] || CDPATH= cd -- "$2" 2>/dev/null \
     || exit "$SCAN_STATUS_UNAVAILABLE"
   scanned_root=
   [ "$3" -eq 1 ] && scanned_root=$(git rev-parse --show-toplevel 2>/dev/null) || scanned_root=
-  scan_write_target_path "$1" "$scanned_root"
+  scan_write_target_path "$1" "$scanned_root" "${4:-}"
 )
 
 # The working-tree backstop from the tool's workdir, with the same status
@@ -9503,7 +9792,7 @@ scan_post_tool_write_target() {
         return 0
       fi
       [ -n "$target" ] || return 0
-      post_tool_scan_target "$target" "$workdir" "$trust_git_backstop"
+      post_tool_scan_target "$target" "$workdir" "$trust_git_backstop" exceptions
       case "$?" in
         0) return 0 ;;
         1) info "$PROGRAM: the file this tool call wrote contains secret-like values"; return 1 ;;
@@ -11188,6 +11477,25 @@ EOF
   [ -z "$dps_unusable" ]
 }
 
+# The personal exceptions the hooks would read here, by name: which have no
+# expiry date, which have expired, and whether an organization pack forbids
+# them. Never a value or a scope.
+doctor_personal_exceptions_report() {
+  dpe_input=$(jq -nc --arg d "$PWD" '{tool_name: "doctor", tool_input: {}, cwd: $d}' 2>/dev/null) || return 0
+  dpe_list=$(for dpe_event in PreToolUse PostToolUse; do
+    ! personal_exceptions_load "$dpe_input" "$dpe_event" || printf '%s\n' "$POLICY_PACK_EXCEPTIONS"
+  done)
+  [ -n "$dpe_list" ] || return 0
+  printf '%s\n' "$dpe_list" | jq -rs --arg p "$PROGRAM" '
+    unique_by([.pack, .rule]) as $all
+    | "\($p): personal exceptions  \($all | length)  (\($all | group_by(.check) | map("\(length) \(.[0].check)") | join(", ")))",
+      ([$all[] | select(.expires == null) | "\(.pack)/\(.rule)"] | select(length > 0)
+       | "\($p): personal exceptions  no expiry date: \(join(", ")); an \"expires\" date ends them"),
+      ([$all[] | select(.expired) | "\(.pack)/\(.rule) (\(.expires))"] | select(length > 0)
+       | "\($p): personal exceptions  expired, no longer applied: \(join(", "))"),
+      (if any($all[]; .forbidden) then "\($p): personal exceptions  an organization policy pack forbids them; none is applied" else empty end)' >&2
+}
+
 do_doctor() {
   SETUP_VIA_DOCTOR=1
   do_setup "$@"
@@ -11207,6 +11515,7 @@ do_doctor() {
   if [ "$SETUP_HELP_SHOWN" != 1 ]; then
     doctor_settings_report
     doctor_personal_settings_report || [ "$doctor_status" -ne 0 ] || doctor_status=1
+    doctor_personal_exceptions_report
   fi
   if command -v codex >/dev/null 2>&1; then
     doctor_here=$(pwd -P 2>/dev/null) || doctor_here=$PWD
