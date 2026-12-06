@@ -1307,17 +1307,16 @@ for shell in $shells; do
   done
 
   # A prompt from either host is offered too, with the host and hook as
-  # arguments, unless a personal settings file is there.
+  # arguments, unless a personal settings file is there (the shim writes
+  # one for a setting the file takes, here the default policy).
   prompt_ok=yes
   for h in claude codex; do
     native allow on "$h" hook-user-prompt
     [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ "$(cat "$CL")" = "$NC/3.0.9 $h hook-user-prompt|$payload" ] \
-      && no_leftover || prompt_ok="no ($h)"
-    NH="$CASE/native-home-$shell"
-    mkdir -p "$NH/.config/agent-guard"
-    : >"$NH/.config/agent-guard/settings"
-    native allow on "$h" hook-user-prompt HOME="$NH"
-    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] || prompt_ok="no ($h settings)"
+      && no_leftover && [ ! -e "$HOME/.config/agent-guard/settings" ] || prompt_ok="no ($h)"
+    native allow on "$h" hook-user-prompt AGENT_GUARD_INFRA_FAILURE_MODE=closed
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] \
+      && [ -f "$HOME/.config/agent-guard/settings" ] || prompt_ok="no ($h settings)"
   done
   if [ "$prompt_ok" = yes ]; then
     ok "$shell: the native core is offered a prompt from either host, but not beside a settings file"
