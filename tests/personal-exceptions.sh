@@ -45,6 +45,9 @@ exit 1
 EOF
 chmod 755 "$CASE/scanner/gitleaks"
 export AGENT_GUARD_GITLEAKS_BIN="$CASE/scanner/gitleaks"
+# A call the shim leaves to the environment alone (a HOME in a Git work tree)
+# finds the scanner on PATH instead.
+PATH="$CASE/scanner:$PATH"
 printf '%s\n' '*.pem' '*secret*' '.env' >"$CASE/deny-read.txt"
 export AGENT_GUARD_DENY_READ_PATHS="$CASE/deny-read.txt"
 export AG_TEST_CLI="$ROOT/plugins/agent-guard/bin/agent-guard" AG_TEST_HOME_ROOT="$CASE"
