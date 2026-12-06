@@ -221,7 +221,8 @@ and records the line the native core traced for each step; a step's
 `native` field names the line it must trace, and each `--native-allow TOOL`
 requires the core to have answered at least one call of that tool (a call
 with no tool, such as a prompt, counts under its `hook_event_name`, for
-example `UserPromptSubmit`). A core
+example `UserPromptSubmit`, and a PostToolUse call as `PostToolUse:` and its
+tool, for example `PostToolUse:Read`). A core
 that allows a call the CLI does not allow cleanly fails the run. A call the
 core leaves to the CLI after the core started the gitleaks helper client (it
 traces `helper` then) runs the client twice, so for that step alone the
@@ -243,12 +244,18 @@ where the core started the client and then left the call to the CLI, the
 candidate's record must hold the baseline's calls twice, and they cannot be
 none. Each side's plugin root, in output and in that record, is read as a
 placeholder (every `<` already there doubled), its physical spelling apart
-from the one the CLI was named by.
+from the one the CLI was named by. So is the one argument after
+`--report-path` when it names a file under the sandbox's `TMPDIR` (the CLI's
+mktemp name, the core's run-directory report); any other argument or path
+is compared as it is. A scan of tool output runs under `ulimit -f 128`, so a
+record of more than 64 KiB of output is cut short: such outputs have no
+stand-in twin.
 `tests/fixtures/native-hook-policy-pack.json` puts a policy pack (or a
 policy path the CLI cannot read) in the personal layer and runs through a copy
 of the plugin whose launcher offers the core every call: the core must defer
-each call there (`defer policy-pack`), so its own check holds without the
-launcher's. All three corpora are written by `native/hook-core/corpus.py`.
+each PreToolUse call there (`defer policy-pack`), so its own check holds
+without the launcher's, and answer a prompt or a PostToolUse call of a tool
+that writes nothing as without a pack, since a pack decides neither. All three corpora are written by `native/hook-core/corpus.py`.
 
 Before trusting a result, qualify the comparison on the machine at hand: a
 build against itself must report no difference (run it twice), and

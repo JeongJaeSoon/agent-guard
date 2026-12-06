@@ -216,7 +216,9 @@ jobs:
     # macOS runners queue for hours: release PRs, main pushes and manual runs.
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The macOS native hook differential alone took 14 minutes for 371 cases
+    # (2026-12-06); runner speed varies up to 2x.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
