@@ -1,31 +1,9 @@
 name: Native platform artifacts
 on:
-  # Release consumes only the main push run; pull requests run this only
-  # when they change what the native, install or packaged jobs execute.
-  pull_request:
-    paths:
-      - '.github/workflows/native-platforms.yml'
-      - 'native/**'
-      - 'bench/native/**'
-      - 'plugins/agent-guard/**'
-      - 'scripts/**'
-      # Only the test files these jobs execute or read, directly or through
-      # agent-guard-devtools; tests/run.sh and other suites run in CI.
-      - 'tests/fixtures/**'
-      - 'tests/helpers/**'
-      - 'tests/native-*.sh'
-      - 'tests/gitleaks-helper.sh'
-      - 'tests/gitleaks-helper-corpus.sh'
-      - 'tests/gitleaks-helper-install.sh'
-      - 'tests/audit-log.sh'
-      - 'tests/redaction-plan.sh'
-      - 'tests/packaged-performance-gate.sh'
-      - 'tests/tempdir-failure.sh'
-      - 'tests/deny-read-mask-allow.sh'
-      - 'tests/bootstrap-update.sh'
-      - 'bootstrap.sh'
-      - 'install.sh'
-      - 'deployment/**'
+  # Release consumes the main push run and the run release verification
+  # dispatches at the release SHA. macOS and arm runners queue for hours, so
+  # no pull request runs this, a release PR included: its dispatch is the
+  # same tree.
   push:
     branches: [main]
   workflow_dispatch:
@@ -35,10 +13,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 jobs:
-  # macOS and arm runners queue for hours: pull requests run this workflow only
-  # when they are release PRs. Main pushes and manual runs still qualify.
   release-evidence:
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -235,7 +210,7 @@ jobs:
           if-no-files-found: error
   complete:
     name: Native platform artifacts
-    if: always() && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/'))
+    if: always()
     # Performance measurement runs in performance.yml (nightly, manual and
     # release PRs), so this run's conclusion is the release qualification.
     needs: [platform, installation, release-evidence]

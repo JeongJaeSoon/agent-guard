@@ -33,9 +33,10 @@ check pull_request prerelease/v1 subset
 check pull_request feature/release/v1 subset
 check pull_request Release/v1 subset
 check pull_request 'release-x/v1' subset
-check pull_request release/ full
-check pull_request release/v1.2.3 full
-check pull_request release/nested/version full
+# Release verification dispatches the full run at the release PR's SHA.
+check pull_request release/ subset
+check pull_request release/v1.2.3 subset
+check pull_request release/nested/version subset
 check push main full
 check push release/v1.2.3 full
 check push refs/tags/v1.2.3 full
@@ -55,16 +56,16 @@ check pull_request feature/docs subset 'CHANGELOG.md' true
 check pull_request feature/docs subset 'docs.sh' true
 check pull_request feature/docs subset '"docs/a\tb.md"' true
 check pull_request feature/docs subset '' true
-check pull_request release/v1.2.3 full 'docs/installation.md' true
+check pull_request release/v1.2.3 subset 'docs/installation.md' true
 check push main full 'docs/installation.md' true
 # A main push of an ordinary PR merge runs every suite on Linux only; the
-# macOS legs run on release PRs, release merges, manual runs and the nightly
-# run. Only an explicit ordinary=true narrows it.
+# macOS legs run on release merges, manual runs (release verification) and
+# the nightly run. Only an explicit ordinary=true narrows it.
 ordinary=true
 check push main main
 check push main main 'docs/installation.md' true
 check pull_request feature/ci subset
-check pull_request release/v1.2.3 full
+check pull_request release/v1.2.3 subset
 check schedule main full
 check workflow_dispatch main full
 for ordinary in false '' TRUE yes; do
@@ -87,9 +88,12 @@ if awk '/^    if:/ { on = 1 } on && /matrix[.]/ { found = 1 } /^    [a-z-]+:/ &&
   fail 'no job-level condition reads the matrix'
 fi
 [ "$(grep -c "needs.secret-guard.outputs.tests == 'true'" "$ROOT/.github/workflows/ci.yml")" -ge 7 ]
-for gated in native-platforms native-redaction; do
-  grep -Fq "github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')" "$ROOT/.github/workflows/$gated.yml"
-done
+grep -Fq "github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')" "$ROOT/.github/workflows/native-redaction.yml"
+# Release verification dispatches native platforms at the release PR's SHA.
+if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$ROOT/.github/workflows/native-platforms.yml" | grep -q '^  pull_request:'; then
+  printf 'not ok - no pull request runs native platforms\n'
+  exit 1
+fi
 
 # Performance measurement runs nightly, manually and on release PRs, outside
 # the native qualification run that release reads. Only the schedule-only
@@ -317,17 +321,6 @@ for text in 'Packaged performance evidence' 'continue-on-error: true'; do
   if grep -Fq "$text" "$native"; then fail "native qualification has no $text"; fi
 done
 grep -Fq 'needs: [platform, installation, release-evidence]' "$native" || fail 'native aggregate waits for qualification or verified reuse'
-# PRs trigger native qualification only for the test files it runs; a script
-# the workflow executes must stay inside that filter.
-native_tests=$(sed -n 's/.*sh tests\/\([A-Za-z0-9_-]*\.sh\).*/\1/p' "$native" | sort -u)
-[ -n "$native_tests" ] || fail 'native qualification executes test scripts'
-for script in $native_tests; do
-  case $script in
-    native-*.sh) grep -Fq "      - 'tests/native-*.sh'" "$native" ;;
-    *) grep -Fq "      - 'tests/$script'" "$native" ;;
-  esac || fail "PRs changing tests/$script run native qualification"
-done
-if grep -Fq "      - 'tests/**'" "$native"; then fail 'native qualification skips unrelated test changes'; fi
 grep -Fq 'sh .github/scripts/release-performance.sh "$SOURCE_SHA"' "$ROOT/.github/workflows/release.yml" \
   || fail 'release requires the shared performance classification'
 grep -Fq 'performance-verdict.sh' "$ROOT/.github/scripts/release-performance.sh" \
@@ -585,14 +578,15 @@ pass=$((pass + 5))
 mutation_listed=$(mktemp)
 jq -r '[.[].tests[]] | unique | .[]' "$ROOT/tests/mutations.json" > "$mutation_listed"
 # The rule mutation check runs on a pull request that changes the rules, the
-# list, the checker or test code, including the scanner stub the tests run. A
-# change to fixture data only skips it there, so
-# release verification dispatches every group at the release SHA.
+# list, the checker, the selector, test code (the scanner stub included), or
+# data a listed test may name; the selector picks the mutants. Release
+# verification dispatches every group at the release SHA.
 mutation_workflow="$ROOT/.github/workflows/mutation-check.yml"
 mutation_paths=$(awk '/^  pull_request:$/ { on = 1; next } on && /^  [a-z_]+:/ { exit } on && /^      - / { sub(/^      - /, ""); gsub(/\047/, ""); print }' "$mutation_workflow" \
   | grep -Fxv -f "$mutation_listed" | LC_ALL=C sort)
 expected_mutation_paths=$(printf '%s\n' plugins/agent-guard/bin/agent-guard 'plugins/agent-guard/bin/lib/**' plugins/agent-guard/config/deny-bash-patterns.txt tests/mutations.json tests/mutation-check.sh \
-  .github/workflows/mutation-check.yml 'tests/*.sh' 'tests/*.py' 'tests/helpers/**' tests/fixtures/mock-gitleaks | LC_ALL=C sort)
+  .github/scripts/mutation-select.sh .github/workflows/mutation-check.yml 'tests/*.sh' 'tests/*.py' 'tests/helpers/**' tests/fixtures/mock-gitleaks \
+  'tests/fixtures/**' 'plugins/agent-guard/config/**' | LC_ALL=C sort)
 [ "$mutation_paths" = "$expected_mutation_paths" ] \
   || fail "mutation check pull request paths are exactly the code paths: $mutation_paths"
 groups=$(sed -n 's/^        group: \[\(.*\)\]$/\1/p' "$mutation_workflow" | tr -d ' ' | tr ',' '\n')
