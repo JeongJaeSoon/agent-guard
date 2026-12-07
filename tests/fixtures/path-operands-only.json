@@ -748,6 +748,64 @@
     "command": "sed -e 's/a/b/' server.key"
   },
   {
+    "id": "grep-anchor-blank-before-sed-glob",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a quoted grep pattern with a blank and a trailing $ before a sed glob that looks like a protected name",
+    "command": "grep -e ' pass$' log.txt | sed -e 's/a/b/' -e 's/UNKNOWN STEP\\t[0-9TZ:.-]*//'"
+  },
+  {
+    "id": "grep-anchor-blank-on-dotenv",
+    "both_hosts": true,
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "the same pipeline with a dotenv file as the grep operand",
+    "command": "grep -e ' pass$' .env | sed -e 's/a/b/' -e 's/UNKNOWN STEP\\t[0-9TZ:.-]*//'"
+  },
+  {
+    "id": "grep-anchor-double-quoted",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a double-quoted grep pattern ending in $ before the same sed glob",
+    "command": "grep -e \"a$\" log.txt | sed -e 's/a/b/' -e 's/UNKNOWN STEP\\t[0-9TZ:.-]*//'"
+  },
+  {
+    "id": "grep-anchor-double-quoted-sed-file",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "the same pipeline with a dotenv file as the sed operand",
+    "command": "grep -e \"a$\" log.txt | sed -e 's/a/b/' -e 's/UNKNOWN STEP\\t[0-9TZ:.-]*//' .env"
+  },
+  {
+    "id": "grep-anchor-before-paren",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a quoted grep group whose $ stands before the closing parenthesis",
+    "command": "grep -E -e '(a b$)' log.txt | sed -e 's/a/b/' -e 's/UNKNOWN STEP\\t[0-9TZ:.-]*//'"
+  },
+  {
+    "id": "grep-anchor-before-paren-then-read",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "the same pipeline followed by a read of a dotenv file",
+    "command": "grep -E -e '(a b$)' log.txt | sed -e 's/a/b/' -e 's/UNKNOWN STEP\\t[0-9TZ:.-]*//'; cat .env"
+  },
+  {
+    "id": "cd-literal-dollar-then-sed",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a cd target ending in a literal $ is one static directory",
+    "command": "cd ./sub$ && sed -e 's/a/b/' -e 's/UNKNOWN STEP\\t[0-9TZ:.-]*//' log.txt"
+  },
+  {
+    "id": "cd-literal-dollar-then-read",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a read of a dotenv file after the same cd",
+    "command": "cd ./sub$ && cat .env"
+  },
+  {
     "id": "sed-write-command",
     "expected_status": 2,
     "classification": "must-still-block",
