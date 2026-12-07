@@ -442,6 +442,8 @@ git_command_records() {
             dynamic = 1; started = 1
             continue
           }
+          # A `$` before the closing quote or a blank expands nothing ("a$").
+          if (c == "$" && n != "" && index("\" \t", n)) { word = word c; started = 1; continue }
           if (c == "$" || c == "`") dynamic = 1
           # "$@", "${a[@]}", "${!a@}", zsh "$a[@]" and "${(f)a}" still split;
           # "${a:-b c}" does not.
@@ -522,7 +524,10 @@ git_command_records() {
           if (c == "&" && !redirect && last_word ~ /[<>]$/) print "3&"
           print "3" c; cd_args = 0; at_word = 0; head = ""; head_sub = ""; continue
         }
-        if (c == "$" || c == "`") { dynamic = 1; splits = 1 }
+        # A `$` before a blank, an operator or the end of the line expands
+        # nothing: a quoted regex anchor such as ` pass$`, re-read as code, is
+        # text.
+        if (c == "`" || c == "$" && n != "" && !index(" \t;|&)", n)) { dynamic = 1; splits = 1 }
         if (c == "/") slashed = 1
         if (c == "=") equaled = 1
         if (index("*?[", c)) globbed = 1
