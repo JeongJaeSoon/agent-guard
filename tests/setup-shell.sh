@@ -396,6 +396,16 @@ mg_home zsh
 } >"$MG_HOME/.zshrc"
 cp "$MG_HOME/.zshrc" "$CASE_ROOT/mg-zsh.before"
 mg_before_lines=$(wc -l <"$MG_HOME/.zshrc" | tr -d ' ')
+# doctor, even with the deprecated install arguments, only reports both.
+mg doctor --install
+if cmp -s "$CASE_ROOT/mg-zsh.before" "$MG_HOME/.zshrc" && [ "$(mg_backups .zshrc)" = 0 ] \
+   && grep -qF "$MG_HOME/.zshrc still has the pre-v3.9 inline agent-guard block" "$CASE_ROOT/mg.out" \
+   && grep -qF "$MG_HOME/.zshrc still has the two gitleaks PATH lines" "$CASE_ROOT/mg.out"; then
+  ok "doctor --install reports the inline block and the gitleaks pair and rewrites nothing"
+else
+  not_ok "doctor --install reports the inline block and the gitleaks pair and rewrites nothing"
+  sed 's/^/  out: /' "$CASE_ROOT/mg.out"
+fi
 mg setup-shell --zsh
 mg_status=$?
 mg_want=$(printf '%s\n' 'export MG_BEFORE=1' '# >>> conda initialize >>>' '__conda_setup=1' '# <<< conda initialize <<<' \
