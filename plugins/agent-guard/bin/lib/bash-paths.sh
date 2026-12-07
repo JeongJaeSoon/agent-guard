@@ -2787,6 +2787,7 @@ search_operand_spans() {
   case $1 in *gh*cache*) if gh_cache_builtin "$1"; then sos_ghcache=1; fi ;; esac
   printf '%s\n' "$1" | LC_ALL=C awk -v grep_env="${GREP_OPTIONS-}" -v rg_env="${RIPGREP_CONFIG_PATH-}" -v cd_ok="$(path_entries_absolute && echo 1)" -v mode="${2-}" \
     -v home_ok="$(home_is_plain_path && echo 1)" -v gh_cache="$sos_ghcache" \
+    -v shellset="$SHELL_SET_VARIABLES_ERE" \
     -v inert_names="$INERT_SEGMENT_COMMANDS_ERE" "$AWK_INERT_COMMAND"'
     function bail() { failed = 1; exit }
     function start_word() {
@@ -2807,6 +2808,20 @@ search_operand_spans() {
     function tilde_assign(k) {
       return home_ok == "1" && !wdyn[k] && !wred[k] && raw(k) == wv[k] \
         && wv[k] ~ /^[A-Za-z][A-Za-z0-9]?=~(\/[A-Za-z0-9_.\/:@%+,=-]*)?$/
+    }
+    # Word k, a statement of its own that the loop below found literal (or
+    # tilde_assign), assigns a name written bare (`"S"=x` runs a command)
+    # that neither a shell nor a command it may run next reads as a setting,
+    # in any case (zsh ties path to PATH). Such a name reaches no command
+    # unless already exported, and a later reference to it is judged by
+    # var_word, whatever this says.
+    function inert_assign(k,   name) {
+      if (xassign || !match(raw(k), /^[A-Za-z_][A-Za-z0-9_]*=/)) return 0
+      name = toupper(substr(raw(k), 1, RLENGTH - 1))
+      return name !~ shellset \
+        && name !~ /^(LD_|DYLD_|LC_|LANG|GREP|RIPGREP|GIT_|GH_|XDG_|JQ_|GLIBC_|MALLOC|GCONV|LESS|TERM|TZ|TMP|TEMP|_)/ \
+        && name !~ /^(COMMAND_MODE|GLOBIGNORE|EXECIGNORE|PROMPT_COMMAND|ZDOTDIR|INPUTRC|COMMANDS|FUNCTIONS|ALIASES|BUILTINS|PARAMETERS|NAMEDDIRS|USERDIRS)$/ \
+        && name !~ /PATH|HOME|PAGER|OPTIONS|OPTS|EDITOR|VISUAL|BROWSER|SHELL|POSIX|ENV$/
     }
     # Word k is `$x` or `"$x"` alone, and x got its value from the only
     # assignment of x in this command, outside any loop and before word k.
@@ -3581,8 +3596,9 @@ search_operand_spans() {
         }
       }
       # An expansion can assign as well (${x:=v}, ${x::=v}, $[x=1]), to any
-      # name and any value: then none of the names is known.
-      for (k = 1; k <= nw; k++) if (wdyn[k] && raw(k) ~ /\$\{[^}]*=|\$\[/) for (name in vname) vbad[name] = 1
+      # name and any value: then none of the names is known, and no
+      # assignment is inert_assign.
+      for (k = 1; k <= nw; k++) if (wdyn[k] && raw(k) ~ /\$\{[^}]*=|\$\[/) { xassign = 1; for (name in vname) vbad[name] = 1 }
       # As in bash_neutralize_first_pipeline, a word that holds "jq" anywhere
       # but at a command start may run or redefine jq, unless it is the
       # certain --jq option of a gh query: then no jq filter is rewritten.
@@ -3649,11 +3665,8 @@ search_operand_spans() {
         for (a = h; h <= e && wv[h] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ && (!bad(h) || tilde_assign(h)); h++) ;
         if (h > e) {
           if (a > e) continue
-          # Assignments alone: each of one plain word to a short name.
-          for (r = a; r <= e && mode ~ /^(program)?$/; r++) {
-            name = raw(r); sub(/=.*/, "", name)
-            if (name in vbad) break
-          }
+          # Assignments alone, each of them inert_assign.
+          for (r = a; r <= e && mode ~ /^(program)?$/; r++) if (!inert_assign(r)) break
           if (mode ~ /^(program)?$/ && r > e) continue
           stop()
         }
