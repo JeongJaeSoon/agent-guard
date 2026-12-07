@@ -73,7 +73,8 @@ if "$devtools" cli-differential \
 fi
 grep -qF 'the native core traced another line than a step marks native' "$out/native-hook-native-line-control.err"
 "$jq" -e '.complete == true and .differences == 0 and .native.allow == 1 and .native.defer == {"state-missing": 1}
-  and .native_expected == {"steps": 2, "unexpected": 1} and .native_late == {"steps": 0, "cases": []}' \
+  and .native_expected == {"steps": 2, "unexpected": 1} and .native_late == {"steps": 0, "cases": []}
+  and .native_slow == {"steps": 0, "cases": []}' \
   "$out/native-hook-native-line-control.json"
 # Policy packs: through a copy of the plugin whose launcher offers the
 # core every call, the core itself must leave each call to the CLI
