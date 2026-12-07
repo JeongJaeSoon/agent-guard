@@ -86,7 +86,12 @@ git_gate_records() (
 # line.
 git_gate_code_records() (
   set -f
-  gate_records=$(git_command_records "$1" gate) || producer_signal_mark "$?"
+  # Code the tokenizer could not read runs as a command only run time knows.
+  gate_records=$(git_command_records "$1" gate) || {
+    producer_signal_mark "$?"
+    printf '3(\n1$\n3)\n'
+    exit 0
+  }
   case "$gate_records" in
     7*|*'
 7'*) ;;
@@ -1237,7 +1242,8 @@ git_gate_fallback_code() {
     git_fb_depth=$((${git_fb_depth:-0} + 1))
     git_fb_found=0
     git_fb_flag=0
-    if [ "${2-}" = records ]; then gfb_records=$1; else gfb_records=$(git_command_records "$1"); fi
+    # Code the tokenizer could not read may run git.
+    if [ "${2-}" = records ]; then gfb_records=$1; else gfb_records=$(git_command_records "$1") || exit 1; fi
     gfb_ifs=$IFS
     IFS='
 '

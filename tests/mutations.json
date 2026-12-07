@@ -4346,8 +4346,8 @@
     "id": "bash-gate-fallback-brace-default-records",
     "rule": "git_gate_fallback_scan: a quoted default of an unquoted expansion is one word, not a command",
     "file": "plugins/agent-guard/bin/lib/git-gate.sh",
-    "old": "    if [ \"${2-}\" = records ]; then gfb_records=$1; else gfb_records=$(git_command_records \"$1\"); fi\n",
-    "new": "    if [ \"${2-}\" = records ]; then gfb_records=$(git_command_records \"$(printf '%s\\n' \"$1\" | sed 's/^.//' | tr '\\n' ' ')\"); else gfb_records=$(git_command_records \"$1\"); fi\n",
+    "old": "    if [ \"${2-}\" = records ]; then gfb_records=$1; else gfb_records=$(git_command_records \"$1\") || exit 1; fi\n",
+    "new": "    if [ \"${2-}\" = records ]; then gfb_records=$(git_command_records \"$(printf '%s\\n' \"$1\" | sed 's/^.//' | tr '\\n' ' ')\"); else gfb_records=$(git_command_records \"$1\") || exit 1; fi\n",
     "tests": [
       "tests/gate-git-words.sh"
     ]
@@ -7490,6 +7490,46 @@
     "new": "if (c == \"$\") { word = word c; started = 1; continue }",
     "tests": [
       "tests/dollar-literal-words.sh"
+    ]
+  },
+  {
+    "id": "bash-sources-script-tokenizer-failure",
+    "rule": "bash_command_sources_script: a command the tokenizer could not read may source a script",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "git_command_records_to \"$1\" || return 0\n  source_records=$GCR_OUT",
+    "new": "git_command_records_to \"$1\"\n  source_records=$GCR_OUT",
+    "tests": [
+      "tests/tokenizer-failure.sh"
+    ]
+  },
+  {
+    "id": "gate-code-records-tokenizer-failure",
+    "rule": "git_gate_code_records: code the tokenizer could not read is a command only run time knows",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "    printf '3(\\n1$\\n3)\\n'\n    exit 0\n  }",
+    "new": "    exit 0\n  }",
+    "tests": [
+      "tests/tokenizer-failure.sh"
+    ]
+  },
+  {
+    "id": "gate-fallback-tokenizer-failure",
+    "rule": "git_gate_fallback_code: code the tokenizer could not read may run git",
+    "file": "plugins/agent-guard/bin/lib/git-gate.sh",
+    "old": "gfb_records=$(git_command_records \"$1\") || exit 1; fi",
+    "new": "gfb_records=$(git_command_records \"$1\"); fi",
+    "tests": [
+      "tests/tokenizer-failure.sh"
+    ]
+  },
+  {
+    "id": "bash-may-rebase-tokenizer-failure",
+    "rule": "bash_command_may_rebase_relative_paths: a command the tokenizer could not read may change directory",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "git_command_records_to \"$1\" || return 0\n  cwd_records=$GCR_OUT",
+    "new": "git_command_records_to \"$1\"\n  cwd_records=$GCR_OUT",
+    "tests": [
+      "tests/tokenizer-failure.sh"
     ]
   },
   {
