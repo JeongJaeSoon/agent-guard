@@ -98,6 +98,8 @@
 0|bare word in a body after mkdir|mkdir -p d && cat > d/x.ts <<'EOF'{NL}  {E}{NL}EOF
 0|bare word in a commit message read from stdin|git commit -F - <<'EOF'{NL}fix: read the {E}{NL}EOF
 0|bare word in a gh body read from stdin|gh pr comment 1 --body-file - <<'EOF'{NL}the {E}{NL}EOF
+2|bare word after a semicolon|cd /tmp; {E}
+2|bare word on a new line|cd /tmp{NL}{E}
 2|bare word after an ampersand|true & {E}
 2|bare word backgrounded|{E} &
 2|bare word on the line after a body|cat > x.ts <<'EOF'{NL}  {E}{NL}EOF{NL}{E}
