@@ -5818,6 +5818,8 @@ run_expect 0 "a committed file is not blocked by its name; untracked, linked, ou
   sh "$ROOT/tests/tracked-file-exception.sh"
 run_expect 0 "program text of known tools is not a path operand; operands, literals that name a file and shell code stay blocked" \
   sh "$ROOT/tests/path-operands-only.sh"
+run_expect 0 "a \$ that no shell expands is a literal word character; every other \$ stays an expansion" \
+  sh "$ROOT/tests/dollar-literal-words.sh"
 run_expect 0 "bracketed values mask whole and spaced angle placeholders are judged as one value on both hosts" \
   sh "$ROOT/tests/redaction-wrapped-values.sh"
 # Moved from partition 7, whose macOS job ran 24 minutes of the 25 allowed.
