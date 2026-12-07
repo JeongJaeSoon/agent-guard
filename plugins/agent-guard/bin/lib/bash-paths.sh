@@ -6684,7 +6684,8 @@ bash_deny_path_scan() {
 # starts, past assignments and the builtin/command/eval/time/! prefixes.
 bash_command_sources_script() (
   set -f
-  git_command_records_to "$1"
+  # A command the tokenizer could not read may source one.
+  git_command_records_to "$1" || return 0
   source_records=$GCR_OUT
   old_ifs=$IFS
   IFS='
@@ -6768,7 +6769,8 @@ bash_cwd_change() {
 bash_command_may_rebase_relative_paths() (
   set -f
   bash_command_sources_script "$1" && return 0
-  git_command_records_to "$1"
+  # No records is no cd only when the tokenizer read the command.
+  git_command_records_to "$1" || return 0
   cwd_records=$GCR_OUT
   old_ifs=$IFS
   IFS='

@@ -5790,6 +5790,8 @@ run_expect 0 "program text of known tools is not a path operand; operands, liter
   sh "$ROOT/tests/path-operands-only.sh"
 run_expect 0 "a \$ that no shell expands is a literal word character; every other \$ stays an expansion" \
   sh "$ROOT/tests/dollar-literal-words.sh"
+run_expect 0 "a command the tokenizer cannot read closes the relative path exceptions and reaches the git gate's failure policy" \
+  sh "$ROOT/tests/tokenizer-failure.sh"
 run_expect 0 "bracketed values mask whole and spaced angle placeholders are judged as one value on both hosts" \
   sh "$ROOT/tests/redaction-wrapped-values.sh"
 # Moved from partition 7, whose macOS job ran 24 minutes of the 25 allowed.
