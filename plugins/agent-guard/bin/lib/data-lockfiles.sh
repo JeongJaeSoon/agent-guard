@@ -11,4 +11,4 @@ package-lock.json p P
 yarn.lock y y
 Cargo.lock c C
 uv.lock u U'
-AG_LIB_VERSION=3.18.0
+AG_LIB_VERSION=3.18.1

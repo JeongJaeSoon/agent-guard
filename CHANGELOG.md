@@ -1,3 +1,12 @@
+## v3.18.1 - 2026-12-07
+
+- fix(bash): 어떤 셸도 펼치지 않는 $를 낱말 글자로 읽는다 (#808)
+- feat(native): 변경 파일 backstop이 있는 도구의 깨끗한 PostToolUse를 native core가 판정한다 (#806)
+- ci(test): macOS 테스트 파티션 시간을 한도 대비 여유 있게 재배치한다 (#807)
+- feat(native): 쓰기 backstop이 없는 도구의 깨끗한 PostToolUse를 native core가 판정한다 (#805)
+- feat(native): 깨끗한 UserPromptSubmit을 native core가 판정한다 (#804)
+- feat(launcher): hook-timing 기록을 UTC 날짜별 파일로 나누고 14일·64 MiB 안에서만 남긴다 (#803)
+
 ## v3.18.0 - 2026-12-06
 
 - feat(policy): 개인 policy pack에 Read 허용과 Edit/Write 비밀 검사 예외 규칙을 더한다 (#798)
