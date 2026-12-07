@@ -1388,9 +1388,8 @@ fn added_lines(diff: &[u8]) -> Step<Vec<u8>> {
 
 // scan_untracked_files's stream: for each untracked, not ignored name that
 // is a regular file (a link followed), "### file: NAME", the file, and a
-// newline, read from TOP. A lockfile goes through the CLI's own filter, and
-// BSD xargs -I leaves {} in place of a name that would make its argument
-// longer than 255 bytes; both defer.
+// newline, read from TOP. A lockfile, which goes through the CLI's own
+// filter, and a long name are left to the CLI.
 fn untracked_blob(git: &Path, at: &RepoDir) -> Step<Vec<u8>> {
     let top = at.dir.as_os_str();
     // It asks for the root again from there, and lists and reads from that.
@@ -1488,8 +1487,7 @@ fn target_covered(
     }
     path_lookup(&env.path, "dirname")?;
     let real = fs::canonicalize(at.dir.join(&path)).map_err(|_| "target-path")?;
-    // git reads glob and magic in a pathspec, which could answer for
-    // another file.
+    // A path with these characters is left to the CLI.
     let real_text = real.to_str().ok_or("target-path")?;
     if real_text
         .bytes()
@@ -3643,7 +3641,7 @@ printf '%s' "$?"
         fs::write(repo.join("go.sum yarn.lock"), "x\n").unwrap();
         assert_eq!(rust(), Ok(cli()));
         fs::remove_file(repo.join("go.sum yarn.lock")).unwrap();
-        // A name xargs -I could not put in place.
+        // A long name is left to the CLI.
         let long = "n".repeat(201);
         fs::write(repo.join(&long), "x\n").unwrap();
         assert_eq!(rust(), Err("untracked-name"));
@@ -3787,7 +3785,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
             Err("target-uncovered")
         );
         assert_eq!(target_covered(&env, &git, &at, None, "missing"), Ok(()));
-        // A pathspec git could read as a pattern.
+        // A path with these characters is left to the CLI.
         fs::write(repo.join("star*"), "s\n").unwrap();
         assert_eq!(rust(&abs("star*"), &repo), Err("target-path"));
         fs::remove_dir_all(&work).unwrap();
