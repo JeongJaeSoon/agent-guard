@@ -466,6 +466,11 @@ flag - 'tool ${AGX:-${AGY:-git push --no-verify}}'
 flag - 'tool ${AGX:-${AGY:-git}} push --no-verify'
 flag - 'tool git -C ${AGX} push --no-verify'
 flag - "tool -c 'x \$ { git push --no-verify'"
+# A $ before a blank is literal text, but $"" still ends in a $ that is a word
+# of its own; and a :? message is expanded, so sh, bash and dash run its
+# command substitution.
+flag - "tool -c 'x \$\"\" { git push --no-verify'"
+flag - "tool -c 'x \${AGX:?\$(git push --no-verify)}'"
 for words_cmd in 'find . -exec "$AGX/git" push \;' 'find . -exec "${AGX:-/usr/bin/git}" push \;' \
   'find . -exec "$AGX" commit -m x \;' 'find . -exec ${AGX:-git} push \;' \
   'tool "$(command -v git)" push'; do
