@@ -7887,5 +7887,33 @@
     "tests": [
       "tests/search-operand-ground-truth.sh"
     ]
+  },
+  {
+    "id": "bash-heredoc-data-git-beside-writer",
+    "rule": "literal_consumers_inert: a git command beside a cat or tee here-document writer keeps the body checked",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      if (wrote && ran_git) bail()\n",
+    "new": "",
+    "tests": [
+      "tests/literal-substitution-text.sh"
+    ]
+  },
+  {
+    "id": "bash-heredoc-data-consumers-inert",
+    "rule": "deny patterns: a here-document body is data only when every other command treats text as data",
+    "old": "            && literal_consumers_inert \"$(git_command_records \"$dp_data\")\" heredoc; then",
+    "new": "            ; then",
+    "tests": [
+      "tests/literal-substitution-text.sh"
+    ]
+  },
+  {
+    "id": "bash-heredoc-data-rescan",
+    "rule": "deny patterns: the command without its data bodies is scanned again",
+    "old": "            text_pipe \"$pattern_cmd\" grep -E -q -f \"$patterns\"\n            grep_status=$?",
+    "new": "            grep_status=1",
+    "tests": [
+      "tests/literal-substitution-text.sh"
+    ]
   }
 ]

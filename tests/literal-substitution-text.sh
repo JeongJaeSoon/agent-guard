@@ -5,7 +5,10 @@
 # that treats the text as data (echo, cat, tee, a gh or git commit message)
 # receives it. A double-quoted word or an unquoted delimiter still substitutes
 # and stays blocked, and so does every body or argument that a shell, eval,
-# ssh, xargs, trap, an interpreter or a pipe into one may run.
+# ssh, xargs, trap, an interpreter or a pipe into one may run. A deny-listed
+# word in a body that no shell runs (cat or tee writing it, a commit message
+# read from stdin) is data the same way; a git command beside a cat or tee
+# writer keeps the body checked, as git may run what the writer wrote.
 # Synthetic hook inputs only: none of the commands is executed. The cases live
 # in tests/fixtures/literal-substitution-text.txt and are assembled at run
 # time, so neither the repository's secret scan nor a live guard hook reads a

@@ -6634,6 +6634,31 @@ $joined_cmd"
     # Where a block is reported: the command as written, unless an exemption
     # above already changed its words.
     dp_where_text=$cmd
+    # A hit may sit in a here-document body that no shell runs: one cat or
+    # tee only writes out, or a gh or git commit message reads from stdin
+    # (bash_strip_heredoc_bodies), on a line where every other command
+    # treats text as data (literal_consumers_inert). A word in that body
+    # lists nothing, so only a hit pays for reading the command without it.
+    if [ "$grep_status" -eq 0 ]; then
+      case "$dp_base" in
+        *'<<'*)
+          if dp_data=$(bash_strip_heredoc_bodies "$dp_base") \
+            && [ "$dp_data" != "$dp_base" ] \
+            && literal_consumers_inert "$(git_command_records "$dp_data")" heredoc; then
+            dp_base=$dp_data
+            pattern_cmd=$dp_data
+            if bash_quoting_may_hide_name "$dp_data" \
+              && joined_cmd=$(bash_join_quoted_words "$dp_data") \
+              && [ "$joined_cmd" != "$dp_data" ]; then
+              pattern_cmd="$dp_data
+$joined_cmd"
+            fi
+            text_pipe "$pattern_cmd" grep -E -q -f "$patterns"
+            grep_status=$?
+          fi
+          ;;
+      esac
+    fi
     # A hit may sit in a quoted word that a search command only reads (a
     # regex alternation ending in `env|`). Only a hit pays for the second
     # look, without those words.
