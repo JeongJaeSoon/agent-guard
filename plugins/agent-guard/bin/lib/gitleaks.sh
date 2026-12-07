@@ -1222,4 +1222,4 @@ gitleaks_hook_scan_shim_hint() {
   info "$PROGRAM: hook input is scanned from a private directory, where a gitleaks that takes its version from the project directory (a version manager's shim) finds none; set AGENT_GUARD_GITLEAKS_BIN to the gitleaks executable"
 }
 
-AG_LIB_VERSION=3.18.2
+AG_LIB_VERSION=3.19.0
