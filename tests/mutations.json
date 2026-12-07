@@ -976,8 +976,8 @@
     "id": "bash-program-assign-any-name",
     "rule": "assignment-only segments (#630, #636): an assignment to a name such as PATH stops the reading",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "            if (name in vbad) break\n",
-    "new": "",
+    "old": "r++) if (!inert_assign(r)) break\n",
+    "new": "r++) ;\n",
     "tests": [
       "tests/bash-path-text-data.sh",
       "tests/search-operand-ground-truth.sh"
@@ -7816,6 +7816,76 @@
     "new": "    'Y '*) personal_exception_audit secret \"${psc_verdict#Y }\" allow; return 0 ;;",
     "tests": [
       "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "bash-assign-bare-name",
+    "rule": "assignment-only segments: a quoted or escaped name runs a command, not an assignment",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (xassign || !match(raw(k), /^[A-Za-z_][A-Za-z0-9_]*=/)) return 0",
+    "new": "if (xassign || !match(wv[k], /^[A-Za-z_][A-Za-z0-9_]*=/)) return 0",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-assign-after-expansion-assign",
+    "rule": "assignment-only segments: an expansion that assigns ($[PATH=1]) anywhere on the line stops the reading",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "{ xassign = 1; for (name in vname)",
+    "new": "{ for (name in vname)",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-assign-name-case",
+    "rule": "assignment-only segments: a setting name in lower case (zsh path) stops the reading",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "name = toupper(substr(raw(k), 1, RLENGTH - 1))",
+    "new": "name = substr(raw(k), 1, RLENGTH - 1)",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-assign-shell-set-name",
+    "rule": "assignment-only segments: a variable the shell sets itself (IFS) stops the reading",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "return name !~ shellset ",
+    "new": "return 1 ",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-assign-loader-name",
+    "rule": "assignment-only segments: a dynamic loader variable (LD_PRELOAD) stops the reading",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "/^(LD_|DYLD_|",
+    "new": "/^(DYLD_|",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-assign-shell-option-name",
+    "rule": "assignment-only segments: a variable that changes later globbing or lookup (GLOBIGNORE) stops the reading",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "/^(COMMAND_MODE|GLOBIGNORE|",
+    "new": "/^(COMMAND_MODE|",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-assign-option-part",
+    "rule": "assignment-only segments: a name holding OPTIONS (NODE_OPTIONS) stops the reading",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "/PATH|HOME|PAGER|OPTIONS|",
+    "new": "/PATH|HOME|PAGER|",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
     ]
   }
 ]

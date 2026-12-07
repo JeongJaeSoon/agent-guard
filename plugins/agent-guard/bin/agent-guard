@@ -4524,8 +4524,7 @@ scan_lockfiles_under() {
     rm -f "$blob" "$list"
     return 0
   fi
-  xargs -0 -I '{}' "$SELF_BIN" filter-lockfile-hashes '{}' '{}' \
-    >>"$blob" <"$list"
+  xargs -0 -n 1 "$SELF_BIN" filter-lockfile-hashes >>"$blob" <"$list"
   prepare_status=$?
   rm -f "$list"
   if [ "$prepare_status" -ne 0 ]; then
@@ -5062,18 +5061,23 @@ scan_untracked_files() {
   # the fixed, secret-safe preparation diagnostic below when its status fails.
   blob=$(mktemp_file) || { rm -f "$list"; die "failed to create temp file"; }
   prepare_status_file=$(mktemp_file) || { rm -f "$list" "$blob"; die "failed to create temp file"; }
-  (xargs -0 -I '{}' sh -c '
+  # xargs appends the names rather than substituting them (-I): BSD xargs
+  # cannot substitute a long one.
+  (xargs -0 sh -c '
     cd "$0" 2>/dev/null || exit 0
-    f=$1
-    filter=$2
-    [ -f "$f" ] || exit 0
-    printf "### file: %s\n" "$f"
-    case " $3 " in
-      *" ${f##*/} "*) "$filter" filter-lockfile-hashes "$f" "$f" || exit 1 ;;
-      *) cat -- "$f" || exit 1 ;;
-    esac
-    printf "\n" || exit 1
-  ' "$root" '{}' "$SELF_BIN" "$LOCKFILE_NAMES" <"$list"; printf '%s\n' "$?" >"$prepare_status_file") \
+    filter=$1
+    names=$2
+    shift 2
+    for f do
+      [ -f "$f" ] || continue
+      printf "### file: %s\n" "$f"
+      case " $names " in
+        *" ${f##*/} "*) "$filter" filter-lockfile-hashes "$f" "$f" || exit 1 ;;
+        *) cat -- "$f" || exit 1 ;;
+      esac
+      printf "\n" || exit 1
+    done
+  ' "$root" "$SELF_BIN" "$LOCKFILE_NAMES" <"$list"; printf '%s\n' "$?" >"$prepare_status_file") \
     2>/dev/null \
     | head -c $((SCAN_COMPONENT_MAX_BYTES + 1)) >"$blob"
   pipe_status=$?
@@ -9693,7 +9697,8 @@ git_backstop_covers_path() {
   # Everything else is uncovered and falls through to the direct scan: no line
   # at all (ignored and untracked, or a failed call), 'S ' (skip-worktree), a
   # lowercase letter (assume-unchanged), or any other index state.
-  covers_state=$(git -C "$covers_dir" ls-files -v --cached --others \
+  # --literal-pathspecs: the path names this one file, never a pattern.
+  covers_state=$(git --literal-pathspecs -C "$covers_dir" ls-files -v --cached --others \
     --exclude-standard -- "$covers_path" 2>/dev/null) || return 1
   case "$covers_state" in
     'H '*|'? '*) return 0 ;;

@@ -132,6 +132,15 @@ while read -r kind cmd; do
       ;;
   esac
 done <<'CASES'
+held IFS=x; grep .env list.txt
+held path=d; grep .env list.txt
+held LD_PRELOAD=x; grep .env list.txt
+held GLOBIGNORE=x; grep .env list.txt
+held NODE_OPTIONS=x; grep .env list.txt
+held "A"=x; grep .env list.txt
+held S="$HOME"; grep .env list.txt
+held S=`pwd`; grep .env list.txt
+held S=x; echo $[PATH=1]; grep .env list.txt
 allow rg -n '\.env\.local' src/a.ts notes.txt list.txt
 allow rg -n ".env" src/a.ts notes.txt list.txt
 allow grep -E -n '\.env\.local' src/a.ts notes.txt list.txt
@@ -216,7 +225,12 @@ allow cd ~/logs; grep accepted app.log | sed -E 's/.*\[([0-9.]+):([0-9]+)\].*/\1
 allow cd ~; grep accepted logs/app.log | sed -E 's/.*\[([0-9.]+):([0-9]+)\].*/\1:\2/' | sort
 allow L=~/logs/app.log; sed -E 's/.*\[([0-9.]+):([0-9]+)\].*/\1:\2/' "$L" | sort
 allow L=~/logs/app.log; jq -R -r '.tls.key' $L 2>/dev/null | head -1
+allow S="/tmp/a b"; grep -c 'tls\.key === ""' list.txt
+allow OUT=src; LOG='a.log'; grep -c '\.env' list.txt; echo "$OUT"
+allow SCR=x; awk '/tls\.key/' list.txt
 read cat .env
+read SCR=.env; grep VALUE "$SCR"
+read SCR=".env"; cat "$SCR"
 read S=.env; sed 's/x/y/' $S
 read false && L=notes.txt; sed 's/.env/x/' "$L"
 read L=notes.txt | cat; sed 's/.env/x/' "$L"
@@ -421,7 +435,6 @@ held git -c diff.external=./shim diff -- src | grep '\.env'
 held for i in 1 2; do grep -e .env list.txt; hash -p /bin/cat grep; done
 held for f in a b; do grep -c '\.env' list.txt; done > p
 held A=x/-e; grep .env $A:t VALUE
-held IFS=x; grep .env list.txt
 held A=$HOME; grep .env $A/list.txt
 held grep -n "$HOME.env" list.txt
 held find . -not -path "*/.env*" -o -name "*.key"
