@@ -18,13 +18,17 @@ locate the versioned plugin-cache binary.
 3. Tell the user that `setup-shell` will update the one-line managed block in
    their shell rc and write the resolver it sources to
    `~/.agent-guard/shell-init.sh`, with command wrapping enabled by default.
+   It replaces an older managed block, removes the two gitleaks `PATH` lines
+   earlier releases advised (the resolver file now adds that directory), and
+   first copies a changed rc to a backup beside it.
    Obtain host approval for both home-directory writes before running:
 
    ```sh
    "<plugin-local-agent-guard>" setup-shell
    ```
 
-4. On success, report every rc path from the command output and tell the user to
+4. On success, report every rc path and backup path from the command output
+   (undo is restoring the backup or deleting the block) and tell the user to
    restart the shell and any agent sessions launched from that shell. A fish
    login shell gets two rc files (the integration is POSIX shell code that fish
    cannot load, and agent shell snapshots run bash or zsh); relay the fish notice

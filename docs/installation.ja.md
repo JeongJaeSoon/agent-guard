@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: 912fada86050e3d535173aba773279f69a000866 -->
+<!-- translated-from: docs/installation.md; source-blob: cd254f8fdfd14d058555b5840d5ca8154484f2c9 -->
 
 <a id="installing-agent-guard"></a>
 
@@ -229,7 +229,13 @@ Codex向けの `plugin status`、`plugin install`、`plugin update` も同じ確
 
 ファイルがない場合、この行は何もせず終了ステータス0で終わります。どちらもキャッシュの `current` リンク経由で解決されるため、プラグインの更新後に `setup-shell` を再実行する必要はありません。再実行すると、以前のブロックを同じ位置でこのブロックに置き換えます。
 
-resolverファイルは `setup-shell` を実行した時点のコピーで、先頭行にファイル形式を記録します。`~/.zshrc` または `~/.bashrc` に以前の `setup-shell` が書いたインラインブロックが残っている場合や、`~/.agent-guard/shell-init*.sh` ファイルに形式行がないか古い形式行がある場合、`agent-guard doctor` は `shell integration:` 行を出力します。その行の案内どおりに `setup-shell` を再実行すると、ブロックは上の1行に置き換わり、ファイルは書き直されます。この行は `doctor` の終了ステータスを変えず、`doctor` はどちらのファイルも編集しません。それまでは古い2つの形式もそのまま読み込まれます。`--rc` で選んだrcファイルは `doctor` の確認対象外です。
+Agent Guardがrcファイルに置くのはこの3行だけです。resolverファイルは、private gitleaksディレクトリ（既定では `~/.agent-guard/bin`）にgitleaksがあればそのディレクトリも `PATH` に追加し、rcを何度読み込んでも追加は1回だけです。そのため `setup --install` はrcに行を書きません。hookとスキャンは `PATH` なしでprivate gitleaksを使います。以前のリリースは `setup --install` の後に `export PATH="…/.agent-guard/bin:$PATH"` 行を追加するよう案内していました。`setup-shell` はその行を、直前の `# gitleaks installed by agent-guard setup --install` コメントと一緒に削除し、そのexport行が単独である場合を含め、ほかの行はすべてそのまま残します。
+
+`setup-shell` は既存のrcファイルを変更する前に、その隣に `<rc>.agent-guard-backup-<time>.<random>` としてコピーし、そのパスを表示します。元に戻すには、そのファイルを復元するか、3行のブロックを削除してください。何も変わらない再実行では、ファイルはそのままでコピーも作りません。
+
+`setup --install` も、このブロックがすでにあるrcファイルを更新します。`~/.zshrc` または `~/.bashrc` にインラインブロックが残っている場合、そのresolverファイルがないか古い場合、または上のgitleaksの2行がある場合は、そのファイルについて `setup-shell` を再実行します。記録された `--no-command-wrapping` は維持し、同じバックアップを残します。ブロックのないrcファイルにブロックを追加することはありません。追加するとcommand wrappingが有効になるためです。そのようなファイルにgitleaksの2行がある場合は、削除してもよいこと、または `setup-shell` を実行できることを示す行を表示します。hookとSessionStartはrcファイルを編集しません。
+
+resolverファイルは `setup-shell` を実行した時点のコピーで、先頭行にファイル形式を記録します。`~/.zshrc` または `~/.bashrc` に以前の `setup-shell` が書いたインラインブロックや上のgitleaksの2行が残っている場合や、`~/.agent-guard/shell-init*.sh` ファイルに形式行がないか古い形式行がある場合、`agent-guard doctor` は `shell integration:` 行を出力します。その行の案内どおりに `setup-shell` を再実行すると、ブロックは上の1行に置き換わり、2行は削除され、ファイルは書き直されます。この行は `doctor` の終了ステータスを変えず、`doctor` はどちらのファイルも編集しません。それまでは古い形式もそのまま読み込まれます。`--rc` で選んだrcファイルは `doctor` の確認対象外です。
 
 スタンドアロンCLIの更新では、既存のインストールの隣に候補を準備してから
 置き換えます。チェックサム・展開・置換の失敗時は以前のインストールを維持

@@ -373,14 +373,39 @@ resolve through the cache's `current` link, so `setup-shell` does not need to
 be rerun after a plugin update. Rerunning it replaces an older block in place
 with this one.
 
+These three lines are all that Agent Guard keeps in an rc file. The resolver
+file also puts the private gitleaks directory (`~/.agent-guard/bin` by
+default) on `PATH` when a gitleaks is in it, once, however often the rc is
+loaded. `setup --install` therefore writes no rc line: hooks and scans use the
+private gitleaks without `PATH`. Earlier releases told you to add an
+`export PATH="…/.agent-guard/bin:$PATH"` line after `setup --install`;
+`setup-shell` removes that line together with the
+`# gitleaks installed by agent-guard setup --install` comment directly above
+it, and leaves every other line, including that export line on its own.
+
+Before it changes an existing rc file, `setup-shell` copies it to
+`<rc>.agent-guard-backup-<time>.<random>` beside it and prints that path. To
+undo, restore that file, or delete the three-line block. A rerun that would
+change nothing leaves the file and makes no copy.
+
+`setup --install` also updates the rc files that already have this block:
+when `~/.zshrc` or `~/.bashrc` still has the inline block, its resolver file
+is missing or older, or the two gitleaks lines are there, it reruns
+`setup-shell` for that file, keeping a recorded `--no-command-wrapping`, with
+the same backup. It never adds a block to an rc file that has none, since
+that turns on command wrapping; for such a file with the two gitleaks lines
+it prints a line saying you can delete them or run `setup-shell`. Hooks and
+SessionStart never edit an rc file.
+
 The resolver file is a copy made when `setup-shell` ran, and its first line
 records its format. `agent-guard doctor` prints a `shell integration:` line
 when `~/.zshrc` or `~/.bashrc` still has an inline block written by an
-earlier `setup-shell`, or when a `~/.agent-guard/shell-init*.sh` file has no
-format line or an older one. Rerun `setup-shell` as the line says to replace
-the block with the one line above and rewrite the file. These lines do not
+earlier `setup-shell` or the two gitleaks lines above, or when a
+`~/.agent-guard/shell-init*.sh` file has no format line or an older one.
+Rerun `setup-shell` as the line says to replace the block with the one line
+above, remove the two lines, and rewrite the file. These lines do not
 change the exit status of `doctor`, and `doctor` does not edit either file.
-Both old forms still load until then. `doctor` does not check an rc file
+The old forms still load until then. `doctor` does not check an rc file
 chosen with `--rc`.
 
 Standalone updates are staged beside the current installation before replacement.

@@ -782,6 +782,11 @@ LIVE_POST_TOOL_REPLACEMENT_PREFIX='[REDACTED] agent-guard live probe run_id='
 # "setup-shell ran but the block can no longer load" — see shell_init_block_state.
 SHELL_INIT_BLOCK_BEGIN='# >>> agent-guard shell-init >>>'
 SHELL_INIT_BLOCK_END='# <<< agent-guard shell-init <<<'
+# Earlier `setup --install` releases told users to add an `export PATH` line
+# for the private gitleaks, and setups that followed it wrote this comment
+# above that line. The resolver file now adds that directory, so setup-shell
+# removes exactly this pair of lines and nothing else.
+SHELL_INIT_GITLEAKS_NOTE='# gitleaks installed by agent-guard setup --install'
 
 usage() {
   cat >&2 <<'EOF'
@@ -11239,7 +11244,7 @@ EOF
 # shell_init_resolver or the bootstrap body do_setup_shell assembles changes;
 # tests/setup-shell.sh pins a hash of the body for the current number and fails
 # when the body changes without a bump.
-SHELL_INIT_BOOTSTRAP_FORMAT=3
+SHELL_INIT_BOOTSTRAP_FORMAT=4
 SHELL_INIT_BOOTSTRAP_STAMP_PREFIX='# agent-guard shell-init bootstrap v'
 SHELL_INIT_BOOTSTRAP_STAMP="$SHELL_INIT_BOOTSTRAP_STAMP_PREFIX$SHELL_INIT_BOOTSTRAP_FORMAT (managed by agent-guard setup-shell; rerun it to regenerate)"
 
@@ -11277,6 +11282,37 @@ shell_init_rc_inline_block() {
   ' "$1" 2>/dev/null
 }
 
+# 0 when rc file $1 has a balanced managed block.
+shell_init_rc_has_block() {
+  [ -f "$1" ] && [ -r "$1" ] || return 1
+  awk -v b="$SHELL_INIT_BLOCK_BEGIN" -v e="$SHELL_INIT_BLOCK_END" '
+    $0 == b { inb = 1; next }
+    $0 == e && inb { found = 1; exit }
+    END { exit !found }
+  ' "$1" 2>/dev/null
+}
+
+# The `export PATH` line earlier `setup --install` releases printed for the
+# private gitleaks directory, or nothing without one.
+shell_init_gitleaks_path_line() {
+  case "$GITLEAKS_PRIVATE_BIN_DIR" in
+    /*) printf '%s\n' "export PATH=\"$GITLEAKS_PRIVATE_BIN_DIR:\$PATH\"" ;;
+  esac
+}
+
+# 0 when rc file $1 has SHELL_INIT_GITLEAKS_NOTE directly followed by that
+# exact line.
+shell_init_rc_gitleaks_lines() {
+  [ -f "$1" ] && [ -r "$1" ] || return 1
+  sgl_line=$(shell_init_gitleaks_path_line)
+  [ -n "$sgl_line" ] || return 1
+  AGENT_GUARD_RC_NOTE=$SHELL_INIT_GITLEAKS_NOTE AGENT_GUARD_RC_PATH=$sgl_line awk '
+    held && $0 == ENVIRON["AGENT_GUARD_RC_PATH"] { found = 1; exit }
+    { held = ($0 == ENVIRON["AGENT_GUARD_RC_NOTE"]) }
+    END { exit !found }
+  ' "$1" 2>/dev/null
+}
+
 # 0 when bootstrap file $1 starts with this CLI's format stamp or a newer one
 # (rerunning an older setup-shell would only downgrade it); 1 when the stamp is
 # missing or older.
@@ -11302,8 +11338,13 @@ doctor_shell_integration_report() {
   # Name the rc's shell: a bare setup-shell writes only the detected shell's rc.
   for dsi_sh in zsh bash; do
     dsi_rc=$HOME/.${dsi_sh}rc
-    dsi_flag=$(shell_init_rc_inline_block "$dsi_rc") || continue
-    info "$PROGRAM: shell integration: $dsi_rc still has the pre-v3.9 inline agent-guard block; rerun $AG_CLI_REF setup-shell --$dsi_sh$dsi_flag (or /agent-guard:setup-shell) to replace it with one line"
+    if dsi_flag=$(shell_init_rc_inline_block "$dsi_rc"); then
+      info "$PROGRAM: shell integration: $dsi_rc still has the pre-v3.9 inline agent-guard block; rerun $AG_CLI_REF setup-shell --$dsi_sh$dsi_flag (or /agent-guard:setup-shell) to replace it with one line"
+    fi
+    shell_init_rc_gitleaks_lines "$dsi_rc" || continue
+    dsi_flag=
+    [ "$(setup_shell_recorded_wrapping "$dsi_rc")" = on ] || dsi_flag=' --no-command-wrapping'
+    info "$PROGRAM: shell integration: $dsi_rc still has the two gitleaks PATH lines an earlier setup --install advised; rerun $AG_CLI_REF setup-shell --$dsi_sh$dsi_flag (or /agent-guard:setup-shell) to remove them: its block puts that directory on PATH"
   done
   for dsi_name in shell-init.sh shell-init-no-wrapping.sh; do
     dsi_init=$HOME/.agent-guard/$dsi_name
