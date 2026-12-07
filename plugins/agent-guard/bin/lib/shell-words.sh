@@ -543,4 +543,4 @@ git_command_records() {
   '
 }
 
-AG_LIB_VERSION=3.18.2
+AG_LIB_VERSION=3.18.3
