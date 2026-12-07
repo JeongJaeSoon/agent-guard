@@ -225,7 +225,7 @@ example `UserPromptSubmit`, and a PostToolUse call as `PostToolUse:` and its
 tool, for example `PostToolUse:Read`). A core
 that allows a call the CLI does not allow cleanly fails the run. A call the
 core leaves to the CLI after the core started the gitleaks helper client (it
-traces `helper` then) runs the client twice, so for that step alone the
+traces `helper` then) runs the client again, so for that step alone the
 helper's own entries in the state directory (the list in
 [docs/configuration.md](docs/configuration.md#environment-reference)) are
 not compared where they, and the directory they are in, have the shape the
@@ -241,8 +241,10 @@ helper's directory: each argument, each environment variable with its value
 line each. The record is compared call by call (and as state by its mode
 and presence), so the core must hand over what the CLI does: on a step
 where the core started the client and then left the call to the CLI, the
-candidate's record must hold the baseline's calls twice, and they cannot be
-none. Each side's plugin root, in output and in that record, is read as a
+candidate's record must hold the core's calls, one for each `helper` it
+traced, and they cannot be none, then the baseline's calls; the core's must be
+the first of the baseline's, in order (after a mutation tool the core stops at
+the first scan that is not clean). Each side's plugin root, in output and in that record, is read as a
 placeholder (every `<` already there doubled), its physical spelling apart
 from the one the CLI was named by. So is the one argument after
 `--report-path` when it names a file under the sandbox's `TMPDIR` (the CLI's
@@ -254,8 +256,9 @@ stand-in twin.
 policy path the CLI cannot read) in the personal layer and runs through a copy
 of the plugin whose launcher offers the core every call: the core must defer
 each PreToolUse call there (`defer policy-pack`), so its own check holds
-without the launcher's, and answer a prompt or a PostToolUse call of a tool
-that writes nothing as without a pack, since a pack decides neither. All three corpora are written by `native/hook-core/corpus.py`.
+without the launcher's, and answer a prompt or a PostToolUse call as without
+a pack, since a pack decides neither (it applies after a tool only to a file
+the CLI scans directly, which the core leaves to it). All three corpora are written by `native/hook-core/corpus.py`.
 
 Before trusting a result, qualify the comparison on the machine at hand: a
 build against itself must report no difference (run it twice), and
