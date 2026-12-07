@@ -424,6 +424,30 @@ fn core_then_cli(baseline: &[u8], candidate: &[u8], core_calls: usize) -> bool {
         && (core.len() == baseline.len() || baseline[core.len()..].starts_with(b"call\n"))
 }
 
+/// How the lines that decided a step read against the line the corpus marks.
+#[derive(Debug, PartialEq)]
+enum Traced {
+    Expected,
+    Late,
+    Unexpected,
+}
+
+/// `defer late` where the corpus marks `allow`: writing the audit event is the
+/// core's last step, after every check passed, and past its time for that it
+/// leaves the call to the CLI. That is the runner's speed, not another
+/// decision, and the step is still compared like any other the core deferred.
+/// Any other line is unexpected, the deadline and the scan and git timeouts
+/// included: they end the core before it has an answer.
+fn traced(expected: &str, decided: &[String]) -> Traced {
+    if decided == [expected] {
+        Traced::Expected
+    } else if expected == "allow" && decided == ["defer late"] {
+        Traced::Late
+    } else {
+        Traced::Unexpected
+    }
+}
+
 fn compared_state(outcome: &Outcome, helper_ran: bool) -> &Vec<Change> {
     if helper_ran {
         &outcome.state_helper_excused
@@ -1103,6 +1127,9 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     // those where it traced another.
     let mut native_expected = 0;
     let mut native_unexpected = 0;
+    // And those marked allow where the core ran out of time instead (traced).
+    let mut native_late = 0;
+    let mut late_cases: Vec<&str> = Vec::new();
     // Calls the core answered, by tool, and those the baseline did not pass
     // cleanly (any status but 0, or any output): an answer is only ever a
     // silent pass.
@@ -1187,7 +1214,16 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             }
             if let Some(line) = case["steps"][index]["native"].as_str() {
                 native_expected += 1;
-                native_unexpected += usize::from(decided != [line]);
+                match traced(line, &decided) {
+                    Traced::Expected => {}
+                    Traced::Late => {
+                        native_late += 1;
+                        if !late_cases.contains(&name) {
+                            late_cases.push(name);
+                        }
+                    }
+                    Traced::Unexpected => native_unexpected += 1,
+                }
             }
             if decided.iter().any(|line| line == "allow") {
                 let input = &case["steps"][index]["input"];
@@ -1319,6 +1355,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         "different_cases": different,
         "native": {"allow": native_allow, "allow_by_tool": allow_by_tool, "allowed_unclean": allowed_unclean, "defer": native_defer},
         "native_expected": {"steps": native_expected, "unexpected": native_unexpected},
+        "native_late": {"steps": native_late, "cases": late_cases},
         "native_on_deny_matches": {"steps": deny_steps, "deferred": deny_deferred, "decided": deny_decided, "untraced": deny_untraced},
         "expected_deny": {"steps": expected_deny, "missed": deny_missed, "not_deferred_as_expected": deny_unchecked, "native_reasons": deny_reasons},
     });
@@ -1467,6 +1504,48 @@ mod tests {
             .map(|line| line.replacen("  ", "  aarch64-apple-darwin/", 1))
             .collect();
         assert_eq!(pins.lines().collect::<Vec<_>>(), wanted);
+    }
+    #[test]
+    fn only_late_on_a_step_marked_allow_is_not_unexpected() {
+        let lines =
+            |lines: &[&str]| -> Vec<String> { lines.iter().map(|l| l.to_string()).collect() };
+        assert_eq!(traced("allow", &lines(&["allow"])), Traced::Expected);
+        assert_eq!(
+            traced("defer scan-finding", &lines(&["defer scan-finding"])),
+            Traced::Expected
+        );
+        assert_eq!(traced("allow", &lines(&["defer late"])), Traced::Late);
+        // Every other defer on such a step, those that are about time too.
+        for reason in [
+            "deadline",
+            "scan-timeout",
+            "git-timeout",
+            "scan-finding",
+            "state-missing",
+            "late-audit",
+            "",
+        ] {
+            assert_eq!(
+                traced("allow", &lines(&[&format!("defer {reason}")])),
+                Traced::Unexpected,
+                "{reason}"
+            );
+        }
+        // No line, more than one, or late where the corpus names a reason.
+        assert_eq!(traced("allow", &[]), Traced::Unexpected);
+        assert_eq!(
+            traced("allow", &lines(&["defer late", "allow"])),
+            Traced::Unexpected
+        );
+        assert_eq!(
+            traced("allow", &lines(&["defer late", "defer late"])),
+            Traced::Unexpected
+        );
+        assert_eq!(
+            traced("defer scan-finding", &lines(&["defer late"])),
+            Traced::Unexpected
+        );
+        assert_eq!(traced("defer late", &lines(&["allow"])), Traced::Unexpected);
     }
     #[test]
     fn settings_name_no_path_outside_the_sandbox() {

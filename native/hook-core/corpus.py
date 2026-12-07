@@ -184,8 +184,10 @@ write_cases = [
 ]
 # Each case the core answers runs again through a helper stand-in whose file
 # is compared: it holds the scanner's arguments and the bytes it was given,
-# so the core must hand over the same bytes as the shell.
-write_cases += [(name + "-bytes", step_input, native, {}, "unlisted")
+# so the core must hand over the same bytes as the shell. The stand-in is the
+# one the allowlist names, here and in every -bytes case below: a core that
+# passed its checks too late to answer (defer late) started it before the CLI.
+write_cases += [(name + "-bytes", step_input, native, {}, "listed")
                 for name, step_input, native, env, *helper in write_cases if native == "allow" and not env and not helper]
 for name, step_input, native, env, *helper in write_cases:
     c = {"name": name, "steps": [warm, {"args": ["hook-pre-tool"], "input": step_input, "native": native}]}
@@ -250,7 +252,7 @@ prompt_cases = [
 ]
 # Each clean prompt runs again through the helper stand-in that records the
 # bytes it was given, so the core must scan the same bytes as the shell.
-prompt_cases += [(name + "-bytes", step_input, native, {}, "unlisted")
+prompt_cases += [(name + "-bytes", step_input, native, {}, "listed")
                  for name, step_input, native, env, *helper in prompt_cases if native == "allow" and not env and not helper]
 for host in ("claude", "codex"):
     for name, step_input, native, env, *helper in prompt_cases:
@@ -362,7 +364,7 @@ post_cases = [
 # Not the outputs over 64 KiB: the stand-in's record of one passes the file
 # size limit the scan runs under (ulimit -f 128 in dash), so the record is cut
 # and the CLI masks the output; the core's unit tests hold that limit.
-post_cases += [(name + "-bytes", step_input, native, {}, "unlisted")
+post_cases += [(name + "-bytes", step_input, native, {}, "listed")
                for name, step_input, native, env, *helper in post_cases
                if native == "allow" and not env and not helper and name not in ("post-read-65537", "post-read-250000")]
 for name, step_input, native, env, *helper in post_cases:
@@ -376,7 +378,7 @@ for name, step_input, native, env, *helper in post_cases:
 # first place and last value.
 dup = ('{"hook_event_name":"PostToolUse","session_id":"parity","cwd":"{{REPO}}","tool_name":"Read",'
        '"tool_input":{},"tool_response":{"a":"first","b":"middle","a":"last","c":{"x":"1","x":"2"}}}')
-for name, helper in (("post-duplicate-keys", None), ("post-duplicate-keys-bytes", "unlisted")):
+for name, helper in (("post-duplicate-keys", None), ("post-duplicate-keys-bytes", "listed")):
     c = {"name": name, "steps": [warm, {"args": ["hook-post-tool"], "stdin": dup, "native": "allow"}]}
     if helper:
         c["helper"] = helper
@@ -451,15 +453,14 @@ backstop_cases = [
     ("backstop-write-number", wrote(3), "defer target", {}, False, None),
 ]
 # Each case the core answers runs again through the helper stand-in that
-# records the bytes each scan was given; each finding, and one clean case,
-# through the one the allowlist names, whose calls are compared too: after a
+# records the bytes each scan was given, and so does each finding: after a
 # finding, the core's calls up to it come before the CLI's.
-backstop_cases += [(name + "-bytes", step_input, native, files, stage, script, "unlisted")
+backstop_cases += [(name + "-bytes", step_input, native, files, stage, script, "listed")
                    for name, step_input, native, files, stage, script in list(backstop_cases)
                    if native == "allow"]
 backstop_cases += [(name + "-helper", step_input, native, files, stage, script, "listed")
                    for name, step_input, native, files, stage, script, *helper in list(backstop_cases)
-                   if not helper and (native == "defer scan-finding" or name == "backstop-staged")]
+                   if not helper and native == "defer scan-finding"]
 for name, step_input, native, files, stage, script, *helper in backstop_cases:
     steps = [warm] + ([setup(script)] if script else [])
     c = {"name": name, "steps": steps + [{"args": ["hook-post-tool"], "input": step_input, "native": native}]}

@@ -218,7 +218,14 @@ that a scanner must report, so the corpus itself holds none.
 
 `--candidate-native` turns on `AGENT_GUARD_NATIVE_HOOKS` for the candidate
 and records the line the native core traced for each step; a step's
-`native` field names the line it must trace, and each `--native-allow TOOL`
+`native` field names the line it must trace. One other line is taken for
+`allow`: `defer late`, which the core traces when every check passed but its
+time to write the audit event had run out, so the CLI answered. That depends
+on the runner's speed, so such a step is counted in `native_late` (with the
+names of its cases) instead of failing the run, and is compared like any
+other step the core deferred; every other line, the core's deadline
+included, fails it (`tests/native-hook-differential.sh` holds a control for
+that). Each `--native-allow TOOL`
 requires the core to have answered at least one call of that tool (a call
 with no tool, such as a prompt, counts under its `hook_event_name`, for
 example `UserPromptSubmit`, and a PostToolUse call as `PostToolUse:` and its
