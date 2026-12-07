@@ -468,7 +468,7 @@ configuration and sessions.
 | 4 | CLI, scanner and output | Real scanner integration, output masking, PII and shell setup |
 | 5 | Shell navigation (Claude), Shell navigation (Codex) | Shell navigation, split by host |
 | 6 | Core, host adapters and Git (with 1 and 3 on Linux; `Core, host adapters and Git (partition 6)` on macOS) | The suites moved from partition 1 that each run the hook hundreds of times: the search, gh/jq program, here-document, environment-lookup, tool-coverage, plugin-management and long-input suites |
-| 7 | Command policies (with 2 and 8 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh` and `tests/handback-values.sh`, moved from partition 2, and `tests/message-value-prose.sh`, moved from partition 3 |
+| 7 | Command policies (with 2 and 8 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh`, moved from partition 2, and `tests/message-value-prose.sh`, moved from partition 3 |
 | 8 | Command policies (with 2 and 7 on Linux; `Command policies (partition 8)` on macOS) | `tests/deny-rule-characters.sh`, moved from partition 3 |
 
 Partitions are balanced by measured macOS job time, not assertion count. On
@@ -477,8 +477,8 @@ runner runs 2, 7 and 8, so the slowest of each set sets the job time; on macOS e
 runs on its own runner to stay under the 25-minute job limit (partitions 1 and 2
 alone measured 21 to 25 minutes before 6 and 7 were split off). Heavy fixture suites
 that run the hook hundreds of times go where there is room:
-`tests/key-name-masking.sh` and `tests/deny-path-regex-cache.sh` run in
-partition 3, while
+`tests/key-name-masking.sh` and `tests/gate-git-words.sh` run in
+partition 3 and `tests/deny-path-regex-cache.sh` in partition 6, while
 `tests/handback-values.sh`, `tests/bash-path-text-data.sh`,
 `tests/path-operands-only.sh`, `tests/redaction-wrapped-values.sh` and
 `tests/tracked-file-exception.sh` run in partition 2, which had room while
@@ -487,6 +487,12 @@ partition 1 alone reached the 25-minute limit on macOS;
 on macOS and pushed partition 3, which had taken 17 to 19 minutes, past the
 limit. Partition 3 later reached 23 to 25 minutes again, so its slowest suite,
 `tests/message-value-prose.sh` (457 seconds on macOS), moved to partition 7.
+The macOS partitions are kept to about 18 minutes of the 25-minute limit (20
+minutes at most): partition 3 took 22 minutes and partition 7 took 24 before
+`tests/deny-path-regex-cache.sh` moved to partition 6,
+`tests/handback-values.sh` to partition 2 and
+`tests/tool-coverage.sh` and `tests/gh-program-segments.sh` from 6 to 3. `tests/log-off-state-cache.sh` moved from partition 4, which took 17 to 21
+minutes on macOS, to partition 8.
 Partition 8 had room on macOS but not on Linux, where
 `tests/gate-producer-signal.sh` (Linux only) makes it the slowest partition
 of the command runner. `tests/hook-extract-signal.sh` (Linux only, about 2 minutes) runs

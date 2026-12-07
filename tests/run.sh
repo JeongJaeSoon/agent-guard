@@ -3935,8 +3935,6 @@ run_expect 0 "personal exceptions let one deny-read entry or one heuristic findi
   sh "$ROOT/tests/personal-exceptions.sh"
 run_expect 0 "large hook inputs stay within a control-relative budget" env AGENT_GUARD_TEST_REQUIRE_AWKS= AGENT_GUARD_TEST_LONG_INPUT_AWKS=default sh "$ROOT/tests/long-input.sh"
 run_expect 0 "host plugin lifecycle delegates safely" sh "$ROOT/tests/plugin-management.sh"
-run_expect 0 "every tool a shipped PreToolUse matcher sends reaches a check" \
-  sh "$ROOT/tests/tool-coverage.sh"
 run_expect 0 "grep/rg search patterns and new openssl outputs leave out no protected read" \
   sh "$ROOT/tests/search-operand-ground-truth.sh"
 run_expect 0 "runtime environment objects and jq interpolation leave out no protected read" \
@@ -3959,8 +3957,10 @@ run_expect 0 "an empty call named like a protected extension inside quoted code 
   sh "$ROOT/tests/empty-call-text.sh"
 run_expect 0 "a jq in any segment or loop body reads its program as jq text while nothing can change which jq runs; real reads stay blocked" \
   sh "$ROOT/tests/jq-program-segments.sh"
-run_expect 0 "a gh query program in any segment or loop body reads as program text while nothing can change which gh runs; real reads stay blocked" \
-  sh "$ROOT/tests/gh-program-segments.sh"
+# Moved from partition 3, whose macOS job took 22 of the 25 minutes; this suite
+# took about 6 minutes of it.
+run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
+  sh "$ROOT/tests/deny-path-regex-cache.sh"
 fi # end of shard 6
 
 if in_shard 2; then
@@ -5363,12 +5363,12 @@ grep -E 'mode [0-9]|owned|owner|access control|directory above|work tree|HOME in
 fi # end of shard 2
 
 if in_shard 3; then
-# This fixture suite runs here rather than beside the other protected-path
-# suites in partition 1. On macOS each partition has a runner of its own, and
-# partition 1 alone took 20 minutes 37 seconds of the 25 allowed while
-# partition 3 took under seven.
-run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
-  sh "$ROOT/tests/deny-path-regex-cache.sh"
+# tool-coverage.sh and gh-program-segments.sh moved from partition 6, whose macOS job
+# took 21 minutes of the 25 after deny-path-regex-cache.sh joined it.
+run_expect 0 "every tool a shipped PreToolUse matcher sends reaches a check" \
+  sh "$ROOT/tests/tool-coverage.sh"
+run_expect 0 "a gh query program in any segment or loop body reads as program text while nothing can change which gh runs; real reads stay blocked" \
+  sh "$ROOT/tests/gh-program-segments.sh"
 run_expect 0 "the commit/push gate reads a word that may be git, =git and a git-commit or git-push file as git" \
   sh "$ROOT/tests/gate-git-words.sh"
 
@@ -5790,6 +5790,9 @@ run_expect 0 "program text of known tools is not a path operand; operands, liter
   sh "$ROOT/tests/path-operands-only.sh"
 run_expect 0 "bracketed values mask whole and spaced angle placeholders are judged as one value on both hosts" \
   sh "$ROOT/tests/redaction-wrapped-values.sh"
+# Moved from partition 7, whose macOS job ran 24 minutes of the 25 allowed.
+run_expect 0 "hand-back reports that name credential settings without values pass, real values still block" \
+  sh "$ROOT/tests/handback-values.sh"
 # A git alias runs the git command it expands to, read from the configuration
 # that command reads: its -c options and GIT_CONFIG_* variables, the repository
 # it runs in, include files and the global file. The hook runs with cwd=a and
@@ -5978,8 +5981,6 @@ if in_shard 7; then
 # 25-minute job limit. tests/partition-membership.sh keeps these two here.
 run_expect 0 "sed addresses, echo words and plain heredoc expansions are data; real reads stay blocked" \
   sh "$ROOT/tests/bash-path-text-data.sh"
-run_expect 0 "hand-back reports that name credential settings without values pass, real values still block" \
-  sh "$ROOT/tests/handback-values.sh"
 # Moved from partition 3, whose macOS job ran 23 to 25 minutes against the
 # 25-minute job limit; this suite took 457 seconds of it. Not partition 8:
 # on Linux it shares the command runner with this partition, and
@@ -6004,6 +6005,11 @@ run_expect 0 "a hook input lost to a killed reader, a killed git repository chec
   sh "$ROOT/tests/hook-input-unit.sh"
 run_expect 0 "a hook process that dies by a signal reads the event again or follows the policy, for Claude and Codex" \
   sh "$ROOT/tests/hook-input-signal.sh"
+# Moved from partition 4, whose macOS job ran 17 to 21 minutes of the 25 allowed;
+# about 2 minutes on macOS, 1 on Linux. It uses a fake scanner, so it needs
+# nothing from partition 4.
+run_expect 0 "logging off writes no state unless AGENT_GUARD_SCAN_CACHE=on, which caches without an event log (#510)" \
+  "$REAL_SH" "$ROOT/tests/log-off-state-cache.sh"
 fi # end of shard 8
 
 if in_shard 5; then
@@ -8870,8 +8876,6 @@ run_expect 0 "hook input is scanned without a repository's .gitleaksignore, and 
 run_expect 0 "hook input is scanned without the inline allow comment, and scans of the repository's own files honor it" \
   env AGENT_GUARD_TEST_REAL_GITLEAKS="$REAL_GITLEAKS" \
   "$REAL_SH" "$ROOT/tests/gitleaks-allow-scope.sh"
-run_expect 0 "logging off writes no state unless AGENT_GUARD_SCAN_CACHE=on, which caches without an event log (#510)" \
-  "$REAL_SH" "$ROOT/tests/log-off-state-cache.sh"
 run_expect 0 "the opt-in warm-helper client gets every scan only when enabled, and a failing client is never clean (#537)" \
   "$REAL_SH" "$ROOT/tests/gitleaks-helper-routing.sh"
 run_expect 0 "setup and manifest hook outcome contracts" \
