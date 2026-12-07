@@ -5364,7 +5364,9 @@ bash_strip_heredoc_bodies() (
 # a `<<` word may also be the cat, tee, gh or git command that
 # bash_strip_heredoc_bodies accepted, with its redirections, and mkdir or git
 # may come before or after it; none of them can change what that command
-# runs. Anything else fails, so a shell, eval, ssh, xargs, trap, an
+# runs. A git command beside a cat or tee writer fails: git reads files a
+# writer may have just written (its config, attributes and hooks) and runs
+# the commands they name. Anything else fails, so a shell, eval, ssh, xargs, trap, an
 # interpreter, an assignment prefix, a function or alias definition or a pipe
 # into any of them keeps the whole line in the scan.
 literal_consumers_inert() {
@@ -5382,10 +5384,13 @@ literal_consumers_inert() {
       }
       if (hd) {
         if (mode != "heredoc" || word[1] !~ /^(cat|tee|gh|git)$/) bail()
+        if (word[1] ~ /^(cat|tee)$/) wrote = 1
       } else {
         if (redir) bail()
         if (!inert_command(word[1]) && !(mode == "heredoc" && word[1] ~ /^(mkdir|git)$/)) bail()
+        if (word[1] == "git") ran_git = 1
       }
+      if (wrote && ran_git) bail()
       n = 0
     }
     {
@@ -5404,9 +5409,10 @@ literal_consumers_inert() {
 # Two places qualify: the body of a quoted-delimiter here-document that
 # bash_strip_heredoc_bodies leaves out (cat, tee, a gh or git commit message
 # from stdin), and a single-quoted word on a line with no here-document.
-# Every other character stays, so a body or argument that names an
-# environment dump (`printenv`, `env | ...`) or any other deny-listed command
-# is still read; a double-quoted word, an unquoted delimiter, `$'...'`, a
+# Every other character stays, so an argument that names an environment dump
+# (`printenv`, `env | ...`) or any other deny-listed command is still read
+# (check_bash_command then reads such a body as data only through
+# bash_strip_heredoc_bodies); a double-quoted word, an unquoted delimiter, `$'...'`, a
 # backslash-quoted or partly quoted delimiter, a here-string and anything
 # outside the quotes keep their backquotes. Re-tokenizing a single-quoted
 # rewrite must show the same records with nothing but those characters

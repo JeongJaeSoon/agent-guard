@@ -83,3 +83,52 @@
 2|backquoted env before a quoted heredoc|echo {BT}{E}{BT}; cat <<'EOF'{NL}x{NL}EOF
 2|quoted heredoc inside a command substitution|echo "{DP}cat <<'EOF'{NL}{BT}{E}{BT}{NL}EOF{NL})"
 2|unquoted heredoc read by gh substitutes|gh issue comment 1 --body-file - <<EOF{NL}see {BT}@next/{E}{BT}{NL}EOF
+#
+# A deny-listed word in a here-document body that no shell runs is data: the
+# bare lister word at a body line end or before `;` or `&`.
+0|bare word in a quoted body cat appends to a file|cat >> x.ts <<'EOF'{NL}const c = {{NL}  {E}{NL}};{NL}EOF
+0|bare word in an unquoted body cat appends to a file|cat >> x.ts <<EOF{NL}const c = {{NL}  {E}{NL}};{NL}EOF
+0|returned word before a semicolon in a body|cat >> x.ts <<'EOF'{NL}return {E};{NL}EOF
+0|word before an ampersand pair in a body|cat >> x.ts <<'EOF'{NL}ok = {E} && ready{NL}EOF
+0|bare word in a body tee writes|tee x.ts <<'EOF'{NL}  {E}{NL}EOF
+0|bare word in a body cat prints|cat <<'EOF'{NL}  {E}{NL}EOF
+0|bare word in a dash-form body|cat > x.ts <<-'EOF'{NL}{TAB}{E}{NL}{TAB}EOF
+0|bare word in a body beside a plain parameter|cat >> x.ts <<EOF{NL}$HOME{NL}  {E}{NL}EOF
+0|bare word in two bodies cat writes|cat > a.ts <<'A'{NL}{E}{NL}A{NL}cat > b.ts <<'B'{NL}return {E};{NL}B
+0|bare word in a body after mkdir|mkdir -p d && cat > d/x.ts <<'EOF'{NL}  {E}{NL}EOF
+0|bare word in a commit message read from stdin|git commit -F - <<'EOF'{NL}fix: read the {E}{NL}EOF
+0|bare word in a gh body read from stdin|gh pr comment 1 --body-file - <<'EOF'{NL}the {E}{NL}EOF
+2|bare word after a semicolon|cd /tmp; {E}
+2|bare word on a new line|cd /tmp{NL}{E}
+2|bare word after an ampersand|true & {E}
+2|bare word backgrounded|{E} &
+2|bare word on the line after a body|cat > x.ts <<'EOF'{NL}  {E}{NL}EOF{NL}{E}
+2|bare word after a body and a semicolon|cat > x.ts <<'EOF'{NL}  {E}{NL}EOF{NL}cd /tmp; {E}
+2|bare word handed to echo after a body|cat > x.ts <<'EOF'{NL}  {E}{NL}EOF{NL}echo {E}
+2|printenv handed to grep after a body|cat > x.ts <<'EOF'{NL}  {E}{NL}EOF{NL}grep -n {PE} notes.md
+2|sh runs a body with the bare word|sh <<'EOF'{NL}{E}{NL}EOF
+2|bash runs a body with the bare word|bash <<'EOF'{NL}{E}{NL}EOF
+2|zsh runs a body with the bare word|zsh <<'EOF'{NL}{E}{NL}EOF
+2|dash runs a body with the bare word|dash <<'EOF'{NL}{E}{NL}EOF
+2|ksh runs a body with the bare word|ksh <<'EOF'{NL}{E}{NL}EOF
+2|sh -s runs a body with the bare word|sh -s <<'EOF'{NL}{E}{NL}EOF
+2|source runs a body with the bare word|source /dev/stdin <<'EOF'{NL}{E}{NL}EOF
+2|dot runs a body with the bare word|. /dev/stdin <<'EOF'{NL}{E}{NL}EOF
+2|eval runs a body cat prints|eval "{DP}cat <<'EOF'{NL}{E}{NL}EOF{NL})"
+2|xargs reads a body with the bare word|xargs <<'EOF'{NL}{E}{NL}EOF
+2|the lister reads a body with the bare word|{E} <<'EOF'{NL}{E}{NL}EOF
+2|a variable command reads a body with the bare word|$X <<'EOF'{NL}{E}{NL}EOF
+2|an unknown command reads a body with the bare word|foo <<'EOF'{NL}{E}{NL}EOF
+2|an unquoted body runs a dollar-parenthesis lister|cat > x.md <<EOF{NL}{DP}{E}){NL}EOF
+2|an unquoted body runs a backquoted lister|cat > x.md <<EOF{NL}{BT}{E}{BT}{NL}EOF
+2|sh runs the second of two bodies|cat > a.ts <<'A'{NL}{E}{NL}A{NL}sh <<'B'{NL}{E}{NL}B
+2|sh runs the first of two bodies|sh <<'A'{NL}{E}{NL}A{NL}cat > a.ts <<'B'{NL}{E}{NL}B
+2|a body cat pipes to sh|cat <<'EOF' | sh{NL}{E}{NL}EOF
+2|a body written and then run|cat > x.sh <<'EOF'{NL}{E}{NL}EOF{NL}sh x.sh
+2|a body written beside make|cat > Makefile <<'EOF'{NL}all:{NL}{TAB}{E}{NL}EOF{NL}make
+2|a body written beside a later git command|cat >> .git/config <<'EOF'{NL}[alias]{NL}  x = !sh -c {E}{NL}EOF{NL}git x
+2|a quoted body written beside a later git command|cat >> .git/config <<'EOF'{NL}[alias]{NL}  x = !echo {BT}{E}{BT}{NL}EOF{NL}git x
+2|a body written after a git command|git status; cat >> x.ts <<'EOF'{NL}  {E}{NL}EOF
+2|tee hands a body to a process substitution|tee >(sh) <<'EOF'{NL}{E}{NL}EOF
+2|a body with no terminator|cat > x.ts <<'EOF'{NL}{E}
+2|a backgrounded writer|cat > x.ts <<'EOF' &{NL}{E}{NL}EOF
