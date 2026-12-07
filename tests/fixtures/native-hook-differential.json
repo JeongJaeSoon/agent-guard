@@ -24360,11 +24360,11 @@
       "interrupted": false
      }
     },
-    "native": "defer untracked-name"
+    "native": "allow"
    }
   ],
   "files": {
-   "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn": "x\n"
+   "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn": "x\n"
   }
  },
  {
@@ -25728,6 +25728,49 @@
     "native": "allow"
    }
   ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-long-name-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn": "x\n"
+  },
   "helper": "unlisted"
  },
  {

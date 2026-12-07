@@ -6907,4 +6907,4 @@ is_noop_wrapper() {
   esac
 }
 
-AG_LIB_VERSION=3.18.0
+AG_LIB_VERSION=3.18.1
