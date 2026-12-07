@@ -55,6 +55,26 @@ fi
     and .state.differing == {"baseline": {"state-file": 1}, "candidate": {"state-file": 1}, "in_helper_directory": true}
     and .calls.equal)' \
   "$out/native-hook-helper-control.json"
+# The control for a step's native line: only the core's own time (defer late)
+# may stand in for allow. The first call in an empty state directory is one
+# the core leaves to the CLI for another reason, so marking it allow must
+# fail the comparison as unexpected and not count it late; the second call,
+# which the core answers, keeps that the only reason it fails.
+read_step='{"args": ["hook-pre-tool"], "native": "allow", "input": {"hook_event_name": "PreToolUse", "session_id": "parity", "cwd": "{{REPO}}", "tool_name": "Read", "tool_input": {"file_path": "{{REPO}}/README.md"}}}'
+printf '[{"name": "cold-read-marked-allow", "steps": [%s, %s]}]\n' "$read_step" "$read_step" \
+  >"$out/native-hook-native-line-control-corpus.json"
+if "$devtools" cli-differential \
+  --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
+  --scanner "$scanner" --entry manifest --candidate-native --native-allow Read \
+  --corpus "$out/native-hook-native-line-control-corpus.json" --out "$out/native-hook-native-line-control.json" \
+  2>"$out/native-hook-native-line-control.err"; then
+  echo '::error::the native line control passed: a call the core left to the CLI for another reason than its time no longer fails a step marked allow'
+  exit 1
+fi
+grep -qF 'the native core traced another line than a step marks native' "$out/native-hook-native-line-control.err"
+"$jq" -e '.complete == true and .differences == 0 and .native.allow == 1 and .native.defer == {"state-missing": 1}
+  and .native_expected == {"steps": 2, "unexpected": 1} and .native_late == {"steps": 0, "cases": []}' \
+  "$out/native-hook-native-line-control.json"
 # Policy packs: through a copy of the plugin whose launcher offers the
 # core every call, the core itself must leave each call to the CLI
 # while a pack may be installed, and a prompt beside a settings file
