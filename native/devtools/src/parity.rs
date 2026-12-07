@@ -429,6 +429,7 @@ fn core_then_cli(baseline: &[u8], candidate: &[u8], core_calls: usize) -> bool {
 enum Traced {
     Expected,
     Late,
+    Slow,
     Unexpected,
 }
 
@@ -436,13 +437,17 @@ enum Traced {
 /// core's last step, after every check passed, and past its time for that it
 /// leaves the call to the CLI. That is the runner's speed, not another
 /// decision, and the step is still compared like any other the core deferred.
-/// Any other line is unexpected, the deadline and the scan and git timeouts
-/// included: they end the core before it has an answer.
+/// `defer scan-timeout` on such a step is the same slow runner: the scanner
+/// outran its limit and the core handed the call to the CLI, which is still
+/// compared. It is counted apart (Slow). Any other line is unexpected, the
+/// deadline and the git timeout included.
 fn traced(expected: &str, decided: &[String]) -> Traced {
     if decided == [expected] {
         Traced::Expected
     } else if expected == "allow" && decided == ["defer late"] {
         Traced::Late
+    } else if expected == "allow" && decided == ["defer scan-timeout"] {
+        Traced::Slow
     } else {
         Traced::Unexpected
     }
@@ -1130,6 +1135,9 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     // And those marked allow where the core ran out of time instead (traced).
     let mut native_late = 0;
     let mut late_cases: Vec<&str> = Vec::new();
+    // And those marked allow where the scan timed out (defer scan-timeout).
+    let mut native_slow = 0;
+    let mut slow_cases: Vec<&str> = Vec::new();
     // Calls the core answered, by tool, and those the baseline did not pass
     // cleanly (any status but 0, or any output): an answer is only ever a
     // silent pass.
@@ -1222,7 +1230,15 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                             late_cases.push(name);
                         }
                     }
-                    Traced::Unexpected => native_unexpected += 1,
+                    // A call the baseline blocked on a deny match is never
+                    // excused by the runner's speed.
+                    Traced::Slow if !matched => {
+                        native_slow += 1;
+                        if !slow_cases.contains(&name) {
+                            slow_cases.push(name);
+                        }
+                    }
+                    Traced::Slow | Traced::Unexpected => native_unexpected += 1,
                 }
             }
             if decided.iter().any(|line| line == "allow") {
@@ -1356,6 +1372,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         "native": {"allow": native_allow, "allow_by_tool": allow_by_tool, "allowed_unclean": allowed_unclean, "defer": native_defer},
         "native_expected": {"steps": native_expected, "unexpected": native_unexpected},
         "native_late": {"steps": native_late, "cases": late_cases},
+        "native_slow": {"steps": native_slow, "cases": slow_cases},
         "native_on_deny_matches": {"steps": deny_steps, "deferred": deny_deferred, "decided": deny_decided, "untraced": deny_untraced},
         "expected_deny": {"steps": expected_deny, "missed": deny_missed, "not_deferred_as_expected": deny_unchecked, "native_reasons": deny_reasons},
     });
@@ -1515,10 +1532,26 @@ mod tests {
             Traced::Expected
         );
         assert_eq!(traced("allow", &lines(&["defer late"])), Traced::Late);
+        assert_eq!(
+            traced("allow", &lines(&["defer scan-timeout"])),
+            Traced::Slow
+        );
+        // A scan timeout is excused only on a step marked allow.
+        assert_eq!(
+            traced("defer read-deny", &lines(&["defer scan-timeout"])),
+            Traced::Unexpected
+        );
+        assert_eq!(
+            traced("defer scan-finding", &lines(&["defer scan-timeout"])),
+            Traced::Unexpected
+        );
+        assert_eq!(
+            traced("allow", &lines(&["defer scan-timeout", "allow"])),
+            Traced::Unexpected
+        );
         // Every other defer on such a step, those that are about time too.
         for reason in [
             "deadline",
-            "scan-timeout",
             "git-timeout",
             "scan-finding",
             "state-missing",
