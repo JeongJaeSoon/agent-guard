@@ -161,12 +161,11 @@ setup_install_gitleaks() {
 
   [ -z "${3:-}" ] || return 0
   info "$PROGRAM: installed gitleaks v${version} at $SETUP_INSTALL_DIR/gitleaks"
+  # Hooks and scans select the private gitleaks before PATH, so no rc line is
+  # needed; the resolver file setup-shell writes adds the directory to PATH.
   case ":$PATH:" in
     *":$SETUP_INSTALL_DIR:"*) ;;
-    *)
-      info "$PROGRAM: $SETUP_INSTALL_DIR is not on PATH; add to your shell rc:"
-      info "  export PATH=\"$SETUP_INSTALL_DIR:\$PATH\""
-      ;;
+    *) info "$PROGRAM: agent-guard uses this gitleaks without PATH; the shell integration (setup-shell) adds $SETUP_INSTALL_DIR to PATH in new shells" ;;
   esac
 }
 
@@ -530,6 +529,12 @@ loaded between scans, when the gitleaks in use is the one --install puts in
 the private directory. A helper that cannot be downloaded or does not match
 is a warning only. AGENT_GUARD_GITLEAKS_HELPER=off skips it.
 
+--install writes no shell rc line for gitleaks. Where ~/.zshrc or ~/.bashrc
+already has the agent-guard block, --install reruns setup-shell for it when
+the block or the file it sources is an older form, or the gitleaks PATH
+lines earlier releases advised are there (a backup of the rc is kept and
+named).
+
 Pass --install-gitleaks-helper to download this version's warm gitleaks
 helper for this platform from the Agent Guard release. It is installed only
 when it matches the checksums built into this CLI, and scans then use it
@@ -599,6 +604,8 @@ EOF
       fi
     fi
     [ "$gitleaks_runtime_ok" -eq 0 ] || setup_install_gitleaks_helper_with_gitleaks
+    setup_rc_ok=1
+    setup_shell_migrate || setup_rc_ok=0
     if [ "$jq_ok" -eq 0 ]; then
       info "$PROGRAM: jq is not auto-installed; use your system package manager:"
       setup_suggest_pkg_install jq https://stedolan.github.io/jq/download/
@@ -612,7 +619,7 @@ EOF
       setup_suggest_pkg_install git https://git-scm.com/downloads
     fi
     [ "$jq_ok" -eq 1 ] && [ "$awk_ok" -eq 1 ] && [ "$git_ok" -eq 1 ] \
-      && [ "$gitleaks_runtime_ok" -eq 1 ]
+      && [ "$gitleaks_runtime_ok" -eq 1 ] && [ "$setup_rc_ok" -eq 1 ]
     return $?
   fi
 
@@ -677,6 +684,7 @@ setup_shell_write_rc() {  # $1 = rc path, $2 = the line to manage
   rc_block="$begin
 $line
 $end"
+  rc_backup=
   if [ -f "$rc_real" ]; then
     # Seed perms/owner from the existing rc (a plain `>` below keeps the inode's
     # mode while rewriting content); a brand-new rc keeps mktemp's private 0600.
@@ -686,21 +694,38 @@ $end"
     # on a begin marker with no matching end (`exit skip`): silently dropping
     # everything after an unbalanced marker would eat unrelated rc content. The
     # block travels through ENVIRON because `awk -v` rewrites backslashes.
-    if ! AGENT_GUARD_RC_BLOCK=$rc_block awk -v b="$begin" -v e="$end" '
+    # Outside a block, the exact gitleaks note + PATH pair is dropped; a note
+    # not followed by that line is printed unchanged.
+    if ! AGENT_GUARD_RC_BLOCK=$rc_block AGENT_GUARD_RC_NOTE=$SHELL_INIT_GITLEAKS_NOTE \
+        AGENT_GUARD_RC_PATH=$(shell_init_gitleaks_path_line) awk -v b="$begin" -v e="$end" '
+      held { held=0; if ($0 == ENVIRON["AGENT_GUARD_RC_PATH"] && $0 != "") next; print ENVIRON["AGENT_GUARD_RC_NOTE"] }
       $0==b { skip=1; if (!done) { print ENVIRON["AGENT_GUARD_RC_BLOCK"]; done=1 } }
+      skip==0 && $0 == ENVIRON["AGENT_GUARD_RC_NOTE"] { held=1; next }
       skip==0 { print }
       $0==e { skip=0 }
-      END { if (skip) exit 1; if (!done) print ENVIRON["AGENT_GUARD_RC_BLOCK"] }
+      END { if (held) print ENVIRON["AGENT_GUARD_RC_NOTE"]; if (skip) exit 1; if (!done) print ENVIRON["AGENT_GUARD_RC_BLOCK"] }
     ' "$rc_real" >"$tmp"; then
       rm -f "$tmp"
       die "setup-shell: $rc_real has '$begin' with no matching '$end'; refusing to overwrite. Fix or remove that block, then re-run."
     fi
+    if cmp -s "$tmp" "$rc_real"; then
+      rm -f "$tmp"
+      info "$PROGRAM: shell integration in $rc_real is already current"
+      return 0
+    fi
+    # Undo is restoring this copy. mktemp never reuses a name; cp -p then gives
+    # it the rc's mode.
+    rc_backup=$(mktemp "$rc_real.agent-guard-backup-$(date +%Y%m%d%H%M%S).XXXXXX" 2>/dev/null) \
+      && cp -p "$rc_real" "$rc_backup" \
+      || { rm -f "$tmp" ${rc_backup:+"$rc_backup"}; die "setup-shell: failed to back up $rc_real; nothing was changed"; }
   else
     printf '%s\n' "$rc_block" >"$tmp"
   fi
   mv "$tmp" "$rc_real" || { rm -f "$tmp"; die "setup-shell: failed to write $rc_real"; }
 
   info "$PROGRAM: shell integration written to $rc_real"
+  [ -z "$rc_backup" ] \
+    || info "$PROGRAM: the previous $rc_real is saved as $rc_backup; to undo, restore that file or delete the agent-guard block"
 }
 
 setup_shell_write_bootstrap() {  # $1 = bootstrap path, $2 = file content
@@ -819,6 +844,9 @@ do_setup_shell() {
       printf '%s\n' "       $PROGRAM setup-shell [--bash|--zsh|--rc FILE] --print-command-wrapping"
       printf '%s\n' "Adds one line to your shell rc that sources ~/.agent-guard/shell-init.sh,"
       printf '%s\n' "and writes that file (idempotent; an older inline block is replaced)."
+      printf '%s\n' "That file also puts the private gitleaks directory on PATH, so the two"
+      printf '%s\n' "gitleaks PATH lines earlier releases advised are removed from the rc."
+      printf '%s\n' "A changed rc is first copied to <rc>.agent-guard-backup-<time>.<random>."
       printf '%s\n' "Restart your shell and any sessions launched from it afterwards to apply."
       printf '%s\n' "If the process or account login shell is fish, setup writes both ~/.bashrc"
       printf '%s\n' "and ~/.zshrc: fish cannot eval the POSIX snippet, and agent shell snapshots"
@@ -908,6 +936,15 @@ fi
     stable_dir=$(sh_squote "$PLUGIN_CACHE_BASE/current/bin")
     path_line="case :\$PATH: in *:$stable_dir:*) ;; *) PATH=$stable_dir\${PATH:+:\$PATH} ;; esac; export PATH"
   fi
+  # The private gitleaks directory, once a gitleaks is in it, replaces the PATH
+  # lines `setup --install` used to advise. A relative directory never goes on PATH.
+  case "$GITLEAKS_PRIVATE_BIN_DIR" in
+    /*)
+      gitleaks_dir=$(sh_squote "$GITLEAKS_PRIVATE_BIN_DIR")
+      path_line="${path_line:+$path_line
+}case :\$PATH: in *:$gitleaks_dir:*) ;; *) [ ! -x $gitleaks_dir/gitleaks ] || PATH=$gitleaks_dir\${PATH:+:\$PATH} ;; esac; export PATH"
+      ;;
+  esac
   [ -n "${HOME:-}" ] || die "setup-shell: HOME is not set"
   # One file per wrapping choice, so an opt-out rc and a default rc on the same
   # account do not overwrite each other's resolver.
@@ -937,6 +974,36 @@ ${path_line:+$path_line
     setup_shell_write_rc "$rc" "$line"
   fi
   info "$PROGRAM: restart your shell and any sessions launched from it to apply"
+}
+
+# `setup --install` reruns setup-shell, keeping the recorded wrapping choice,
+# for ~/.zshrc or ~/.bashrc when its managed block is the inline form, the
+# file the block sources is missing or older, or the gitleaks PATH pair is
+# there. An rc without a managed block only gets a hint: adding one turns
+# on command wrapping, which only setup-shell does. Doctor never writes an rc.
+setup_shell_migrate() {
+  [ "$SETUP_VIA_DOCTOR" = 0 ] && [ -n "${HOME:-}" ] || return 0
+  sm_status=0
+  for sm_sh in zsh bash; do
+    sm_rc=$HOME/.${sm_sh}rc
+    sm_lines=0
+    shell_init_rc_gitleaks_lines "$sm_rc" && sm_lines=1
+    if ! shell_init_rc_has_block "$sm_rc"; then
+      [ "$sm_lines" = 0 ] || info "$PROGRAM: $sm_rc has the two gitleaks PATH lines an earlier setup --install advised; agent-guard does not need them. Delete them, or run setup-shell (it also turns on command wrapping) to replace them with the managed block."
+      continue
+    fi
+    sm_flag= sm_init=$HOME/.agent-guard/shell-init.sh
+    if [ "$(setup_shell_recorded_wrapping "$sm_rc")" = off ]; then
+      sm_flag=--no-command-wrapping sm_init=$HOME/.agent-guard/shell-init-no-wrapping.sh
+    fi
+    if [ "$sm_lines" = 0 ] && ! shell_init_rc_inline_block "$sm_rc" >/dev/null \
+       && [ -f "$sm_init" ] && [ -r "$sm_init" ] && shell_init_bootstrap_current "$sm_init"; then
+      continue
+    fi
+    # A subshell: setup-shell's fatal errors end only this rc's update.
+    (do_setup_shell --rc "$sm_rc" ${sm_flag:+"$sm_flag"}) || sm_status=1
+  done
+  return "$sm_status"
 }
 
 AG_LIB_VERSION=3.18.3

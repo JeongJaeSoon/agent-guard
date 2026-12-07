@@ -133,7 +133,7 @@ done
 # SS_BOOTSTRAP_FORMAT: a change to the body (or to shell_init_resolver, which
 # it embeds) without a bump of SHELL_INIT_BOOTSTRAP_FORMAT fails here, because
 # doctor could not tell such a copy from a current one. Bump both together.
-SS_BOOTSTRAP_FORMAT=3
+SS_BOOTSTRAP_FORMAT=4
 SS_BOOTSTRAP_BODY_CKSUM='1519040785 7869'
 SS_BOOTSTRAP_OFF_BODY_CKSUM='2940596232 7913'
 ss_stamp="# agent-guard shell-init bootstrap v$SS_BOOTSTRAP_FORMAT (managed by agent-guard setup-shell; rerun it to regenerate)"
@@ -320,6 +320,214 @@ if [ "$ss_if_shape" = 'export AG_IF_BEFORE=1 BLOCK export AG_IF_AFTER=1 ' ] \
 else
   not_ok "setup-shell replaces the earlier if-form block in place (shape: $ss_if_shape)"
   sed 's/^/  rc: /' "$ss_if"
+fi
+
+# Migration to the three-line block. Each case gets its own HOME with a
+# stand-in gitleaks in the default private directory.
+MG_NOTE='# gitleaks installed by agent-guard setup --install'
+MG_SOURCE='[ ! -r ~/.agent-guard/shell-init.sh ] || . ~/.agent-guard/shell-init.sh'
+MG_OFF_SOURCE='[ ! -r ~/.agent-guard/shell-init-no-wrapping.sh ] || . ~/.agent-guard/shell-init-no-wrapping.sh'
+printf '#!/bin/sh\ncase "${1:-}" in version) echo 8.30.1 ;; stdin) cat >/dev/null ;; esac\nexit 0\n' \
+  >"$CASE_ROOT/mg-gitleaks"
+chmod +x "$CASE_ROOT/mg-gitleaks"
+mg_home() {  # $1 = name; sets MG_HOME and MG_PAIR
+  MG_HOME="$CASE_ROOT/mg-$1"
+  mkdir -p "$MG_HOME/.agent-guard/bin"
+  cp "$CASE_ROOT/mg-gitleaks" "$MG_HOME/.agent-guard/bin/gitleaks"
+  MG_PAIR="$MG_NOTE
+export PATH=\"$MG_HOME/.agent-guard/bin:\$PATH\""
+}
+mg() {
+  env -u AGENT_GUARD_GITLEAKS_BIN_DIR -u AGENT_GUARD_BIN_DIR HOME="$MG_HOME" SHELL=/bin/zsh \
+    XDG_STATE_HOME="$CASE_ROOT/mg-state" AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off \
+    AGENT_GUARD_CODEX_TRUST_CHECK=off AGENT_GUARD_GITLEAKS_HELPER=off \
+    AGENT_GUARD_GITLEAKS_BIN="$CASE_ROOT/mg-gitleaks" "$PLUGIN_ROOT/bin/agent-guard" "$@" \
+    >"$CASE_ROOT/mg.out" 2>&1
+}
+# The block setup-shell wrote from v1.7.0 through v3.8.2: a comment, the
+# current/bin PATH line, and the resolver inline.
+mg_legacy_block() {  # $1 = resolver file whose eval body the block carried
+  printf '%s\n' "$BEGIN" "# Managed by 'agent-guard setup-shell' — remove this block to disable." \
+    "case :\$PATH: in *:'/x/current/bin':*) ;; *) PATH='/x/current/bin'\${PATH:+:\$PATH} ;; esac; export PATH"
+  sed -n '/^eval "\$($/,$p' "$1"
+  printf '%s\n' "$END"
+}
+mg_backups() { find "$MG_HOME" -maxdepth 1 -name "$1.agent-guard-backup-*" | grep -c .; }
+# Builtins only after the rc loads: command wrapping may wrap external tools.
+mg_gitleaks_on() {  # $1 = shell, $2 = rc; prints the gitleaks a new shell finds, twice-sourced PATH count
+  env -i HOME="$MG_HOME" PATH=/usr/bin:/bin "$1" -c '. "$1"; . "$1"; command -v gitleaks
+    n=0 p=:$PATH:
+    while :; do
+      case $p in
+        *":$HOME/.agent-guard/bin:"*) n=$((n + 1)); p=:${p#*":$HOME/.agent-guard/bin:"} ;;
+        *) break ;;
+      esac
+    done
+    printf "%s\n" "$n"' _ "$2" 2>/dev/null | tr '\n' ' '
+}
+
+# Fresh: no rc file yet, so three lines and no backup.
+mg_home fresh
+mg setup-shell --zsh
+if [ "$(wc -l <"$MG_HOME/.zshrc" | tr -d ' ')" = 3 ] && [ "$(block_of "$MG_HOME/.zshrc")" = "$ss_block" ] \
+   && [ "$(mg_backups .zshrc)" = 0 ]; then
+  ok "fresh setup-shell writes a three-line rc and no backup"
+else
+  not_ok "fresh setup-shell writes a three-line rc and no backup"
+  sed 's/^/  rc: /' "$MG_HOME/.zshrc"
+fi
+mg_dir="'$MG_HOME/.agent-guard/bin'"
+mg_init_line=$(grep -cxF "case :\$PATH: in *:$mg_dir:*) ;; *) [ ! -x $mg_dir/gitleaks ] || PATH=$mg_dir\${PATH:+:\$PATH} ;; esac; export PATH" \
+  "$MG_HOME/.agent-guard/shell-init.sh")
+if [ "$mg_init_line" = 1 ]; then
+  ok "the resolver file adds the private gitleaks directory to PATH"
+else
+  not_ok "the resolver file adds the private gitleaks directory to PATH (lines: $mg_init_line)"
+fi
+
+# zsh: the pre-v3.9 block sits right after another tool's managed block and
+# the gitleaks pair follows it. The rc keeps every user line in order and
+# ends with only the three-line block; the old rc is saved beside it.
+mg_home zsh
+{
+  printf '%s\n' 'export MG_BEFORE=1' '# >>> conda initialize >>>' '__conda_setup=1' '# <<< conda initialize <<<'
+  mg_legacy_block "$INIT"
+  printf '%s\n' "$MG_PAIR" 'export MG_AFTER=1'
+} >"$MG_HOME/.zshrc"
+cp "$MG_HOME/.zshrc" "$CASE_ROOT/mg-zsh.before"
+mg_before_lines=$(wc -l <"$MG_HOME/.zshrc" | tr -d ' ')
+mg setup-shell --zsh
+mg_status=$?
+mg_want=$(printf '%s\n' 'export MG_BEFORE=1' '# >>> conda initialize >>>' '__conda_setup=1' '# <<< conda initialize <<<' \
+  "$BEGIN" "$MG_SOURCE" "$END" 'export MG_AFTER=1')
+mg_backup=$(find "$MG_HOME" -maxdepth 1 -name '.zshrc.agent-guard-backup-*')
+if [ "$mg_status" -eq 0 ] && [ "$(cat "$MG_HOME/.zshrc")" = "$mg_want" ] && [ "$mg_before_lines" -gt 60 ] \
+   && [ "$(mg_backups .zshrc)" = 1 ] && cmp -s "$CASE_ROOT/mg-zsh.before" "$mg_backup" \
+   && grep -qF "saved as $mg_backup" "$CASE_ROOT/mg.out"; then
+  ok "setup-shell turns a $mg_before_lines-line zshrc with the inline block and gitleaks pair into the three-line block, with a named backup"
+else
+  not_ok "setup-shell migrates the inline block and gitleaks pair (status $mg_status, $mg_before_lines lines before)"
+  sed 's/^/  rc: /' "$MG_HOME/.zshrc"
+  sed 's/^/  out: /' "$CASE_ROOT/mg.out"
+fi
+for mg_shell in zsh bash; do
+  command -v "$mg_shell" >/dev/null 2>&1 || continue
+  mg_found=$(mg_gitleaks_on "$mg_shell" "$MG_HOME/.zshrc")
+  if [ "$mg_found" = "$MG_HOME/.agent-guard/bin/gitleaks 1 " ]; then
+    ok "$mg_shell: the migrated rc still puts gitleaks on PATH, once after two loads"
+  else
+    not_ok "$mg_shell: the migrated rc puts gitleaks on PATH once (got: $mg_found)"
+  fi
+done
+cp "$MG_HOME/.zshrc" "$CASE_ROOT/mg-zsh.after"
+mg setup-shell --zsh
+if cmp -s "$CASE_ROOT/mg-zsh.after" "$MG_HOME/.zshrc" && [ "$(mg_backups .zshrc)" = 1 ] \
+   && grep -qF "$MG_HOME/.zshrc is already current" "$CASE_ROOT/mg.out"; then
+  ok "rerunning setup-shell after the migration changes nothing and makes no backup"
+else
+  not_ok "rerunning setup-shell after the migration changes nothing and makes no backup"
+fi
+# Must-pass control: the directory is not added without a gitleaks in it.
+rm "$MG_HOME/.agent-guard/bin/gitleaks"
+mg_found=$(mg_gitleaks_on sh "$MG_HOME/.zshrc")
+if [ "$mg_found" = "0 " ]; then
+  ok "the resolver file leaves PATH alone when the private directory has no gitleaks"
+else
+  not_ok "the resolver file leaves PATH alone without a private gitleaks (got: $mg_found)"
+fi
+
+# bash with the opt-out inline block, migrated by `setup --install`: the
+# recorded opt-out is kept and its resolver file puts gitleaks on PATH too.
+mg_home bash
+{
+  printf '%s\n' 'export MG_BEFORE=1'
+  mg_legacy_block "$ss_off_init"
+  printf '%s\n' 'export MG_MIDDLE=1' "$MG_PAIR" 'export MG_AFTER=1'
+} >"$MG_HOME/.bashrc"
+cp "$MG_HOME/.bashrc" "$CASE_ROOT/mg-bash.before"
+mg setup --install
+mg_status=$?
+mg_want=$(printf '%s\n' 'export MG_BEFORE=1' "$BEGIN" "$MG_OFF_SOURCE" "$END" 'export MG_MIDDLE=1' 'export MG_AFTER=1')
+mg_backup=$(find "$MG_HOME" -maxdepth 1 -name '.bashrc.agent-guard-backup-*')
+if [ "$mg_status" -eq 0 ] && [ "$(cat "$MG_HOME/.bashrc")" = "$mg_want" ] \
+   && [ "$(mg_backups .bashrc)" = 1 ] && cmp -s "$CASE_ROOT/mg-bash.before" "$mg_backup" \
+   && grep -qF "saved as $mg_backup" "$CASE_ROOT/mg.out" && [ ! -e "$MG_HOME/.zshrc" ] \
+   && [ ! -e "$MG_HOME/.agent-guard/shell-init.sh" ]; then
+  ok "setup --install migrates a bashrc opt-out inline block and the gitleaks pair, keeping the opt-out"
+else
+  not_ok "setup --install migrates a bashrc opt-out inline block (status $mg_status)"
+  sed 's/^/  rc: /' "$MG_HOME/.bashrc"
+  sed 's/^/  out: /' "$CASE_ROOT/mg.out"
+fi
+if command -v bash >/dev/null 2>&1; then
+  mg_found=$(mg_gitleaks_on bash "$MG_HOME/.bashrc")
+  if [ "$mg_found" = "$MG_HOME/.agent-guard/bin/gitleaks 1 " ]; then
+    ok "bash: the opt-out resolver file puts gitleaks on PATH once"
+  else
+    not_ok "bash: the opt-out resolver file puts gitleaks on PATH once (got: $mg_found)"
+  fi
+fi
+cp "$MG_HOME/.bashrc" "$CASE_ROOT/mg-bash.after"
+mg setup --install
+if cmp -s "$CASE_ROOT/mg-bash.after" "$MG_HOME/.bashrc" && [ "$(mg_backups .bashrc)" = 1 ] \
+   && ! grep -q 'shell integration' "$CASE_ROOT/mg.out"; then
+  ok "rerunning setup --install leaves a current rc alone and prints nothing about it"
+else
+  not_ok "rerunning setup --install leaves a current rc alone"
+  sed 's/^/  out: /' "$CASE_ROOT/mg.out"
+fi
+
+# Only the exact pair goes. A note before another line, the PATH line alone,
+# and a note on the last line stay. Must-fail control for the pair matcher.
+mg_home near
+{
+  printf '%s\n' "$MG_NOTE" 'export PATH="/opt/other:$PATH"' "export PATH=\"$MG_HOME/.agent-guard/bin:\$PATH\""
+  printf '%s\n' "export PATH=\"$MG_HOME/.agent-guard/bin/:\$PATH\"" "$MG_NOTE"
+} >"$MG_HOME/.zshrc"
+mg_want="$(cat "$MG_HOME/.zshrc")
+$BEGIN
+$MG_SOURCE
+$END"
+mg setup-shell --zsh
+if [ "$(cat "$MG_HOME/.zshrc")" = "$mg_want" ]; then
+  ok "setup-shell keeps lines that only resemble the gitleaks pair"
+else
+  not_ok "setup-shell keeps lines that only resemble the gitleaks pair"
+  sed 's/^/  rc: /' "$MG_HOME/.zshrc"
+fi
+
+# An rc with the pair but no block: setup --install does not add a block
+# (that turns on command wrapping) and says what to do; doctor reports it and
+# never edits, even when given the deprecated install arguments.
+mg_home noblock
+printf '%s\n' 'export MG_BEFORE=1' "$MG_PAIR" >"$MG_HOME/.zshrc"
+cp "$MG_HOME/.zshrc" "$CASE_ROOT/mg-noblock.before"
+mg setup --install
+if cmp -s "$CASE_ROOT/mg-noblock.before" "$MG_HOME/.zshrc" && [ "$(mg_backups .zshrc)" = 0 ] \
+   && [ ! -e "$MG_HOME/.agent-guard/shell-init.sh" ] \
+   && grep -qF "$MG_HOME/.zshrc has the two gitleaks PATH lines an earlier setup --install advised" "$CASE_ROOT/mg.out"; then
+  ok "setup --install leaves an rc without a block unchanged and names the gitleaks pair"
+else
+  not_ok "setup --install leaves an rc without a block unchanged and names the gitleaks pair"
+  sed 's/^/  out: /' "$CASE_ROOT/mg.out"
+fi
+mg doctor --install
+if cmp -s "$CASE_ROOT/mg-noblock.before" "$MG_HOME/.zshrc" && [ "$(mg_backups .zshrc)" = 0 ] \
+   && grep -F "shell integration: $MG_HOME/.zshrc still has the two gitleaks PATH lines an earlier setup --install advised; rerun " "$CASE_ROOT/mg.out" \
+      | grep -qF " setup-shell --zsh (or /agent-guard:setup-shell) to remove them"; then
+  ok "doctor reports the gitleaks pair with the setup-shell command and leaves the rc alone"
+else
+  not_ok "doctor reports the gitleaks pair and leaves the rc alone"
+  sed 's/^/  out: /' "$CASE_ROOT/mg.out"
+fi
+mg setup-shell --zsh
+mg doctor
+if [ "$(cat "$MG_HOME/.zshrc")" = "$(printf '%s\n' 'export MG_BEFORE=1' "$BEGIN" "$MG_SOURCE" "$END")" ] \
+   && ! grep -q 'shell integration:' "$CASE_ROOT/mg.out"; then
+  ok "setup-shell then folds the pair into the block and doctor is quiet"
+else
+  not_ok "setup-shell then folds the pair into the block and doctor is quiet"
+  sed 's/^/  out: /' "$CASE_ROOT/mg.out"
 fi
 
 # Regression for the exact leak found in live testing: with agent-guard NOT on
