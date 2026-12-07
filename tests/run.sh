@@ -4749,6 +4749,36 @@ else
   not_ok "scan-working-tree detects untracked secret (expected 1, got $status)"
 fi
 
+# Every untracked or lockfile name reaches its reader whole, however long.
+LONG_REPO="$TMP_ROOT/long-name-repo"
+long_seg=$(printf '%0100d' 0)
+long_dir="$LONG_REPO/deep/$long_seg/$long_seg"
+long_file="$long_dir/$(printf '%060d' 0).txt"
+mkdir -p "$long_dir"
+git -C "$LONG_REPO" init -q
+printf '%s\n' '{"lockfileVersion": 3, "packages": {}}' >"$long_dir/package-lock.json"
+printf '%s\n' "port = 8080" >"$long_file"
+long_case() {  # $1 = expected status, $2 = name, $3... = CLI arguments, run in LONG_REPO
+  lc_expected=$1
+  lc_name=$2
+  shift 2
+  (cd "$LONG_REPO" && "$AG_CLI" "$@") >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq "$lc_expected" ]; then
+    ok "$lc_name"
+  else
+    not_ok "$lc_name (expected $lc_expected, got $status)"
+    sed 's/^/  stderr: /' "$ERR"
+  fi
+}
+long_case 0 "scan-working-tree reads clean untracked files with long names" scan-working-tree
+long_case 0 "scan-path filters a lockfile with a long path" scan-path "$LONG_REPO/deep"
+printf '%s\n' "AGENT_GUARD_TEST_SECRET" >"$long_file"
+long_case 1 "scan-working-tree finds a secret in an untracked file with a long name" scan-working-tree
+printf '%s\n' "port = 8080" >"$long_file"
+printf '%s\n' "AGENT_GUARD_TEST_SECRET" >"$LONG_REPO/short.txt"
+long_case 1 "scan-working-tree finds a secret beside an untracked file with a long name" scan-working-tree
+
 # A staged line whose own content begins with "++ " reaches git diff as
 # "+++ ..." — the added-line filter must scan it, not mistake it for a
 # "+++ b/path" file header and drop it.
@@ -8078,6 +8108,25 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 printf '%s\n' "port = 8080" >"$IGN_REPO/vault/tracked.txt"
+
+# Coverage is asked for the written file's own name, never as a pattern.
+printf '%s\n' "AGENT_GUARD_TEST_SECRET" >"$IGN_REPO/vault/t*.txt"
+expect_post_target 2 "hook-post-tool blocks a Write to a skipped file whose name is a pattern for a tracked one" \
+  vcs-skipped-pattern-secret \
+  '{"tool_name":"Write","tool_input":{"file_path":"vault/t*.txt"}}' "$IGN_REPO"
+printf '%s\n' "port = 8080" >"$IGN_REPO/vault/t*.txt"
+expect_post_target 0 "hook-post-tool allows a clean Write to a skipped file whose name is a pattern" \
+  vcs-skipped-pattern-clean \
+  '{"tool_name":"Write","tool_input":{"file_path":"vault/t*.txt"}}' "$IGN_REPO"
+printf '%s\n' "AGENT_GUARD_TEST_SECRET" >"$IGN_REPO/legacy[1].txt"
+(
+  cd "$IGN_REPO" || exit 2
+  git add 'legacy[1].txt'
+  git commit -q -m pattern-name
+)
+expect_post_target 0 "hook-post-tool leaves a committed file whose name is a pattern to the working-tree backstop" \
+  vcs-tracked-pattern-committed \
+  '{"tool_name":"Write","tool_input":{"file_path":"legacy[1].txt"}}' "$IGN_REPO"
 
 # A symlink inside a skipped directory must not launder the target.
 printf '%s\n' "AGENT_GUARD_TEST_SECRET" >"$OUTSIDE_DIR/linked-secret.txt"
