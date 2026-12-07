@@ -32,6 +32,9 @@ cat tests/fixtures/native-hook-helper-pins.sha256 >>"$out/plugin/config/gitleaks
   --native-allow Read --native-allow Write --native-allow Edit --native-allow UserPromptSubmit \
   --native-allow PostToolUse:Read --native-allow PostToolUse:Grep --native-allow PostToolUse:Glob \
   --native-allow PostToolUse:WebFetch --native-allow PostToolUse:Agent \
+  --native-allow PostToolUse:Bash --native-allow PostToolUse:Write --native-allow PostToolUse:Edit \
+  --native-allow PostToolUse:MultiEdit --native-allow PostToolUse:NotebookEdit \
+  --native-allow PostToolUse:mcp__notes__read --native-allow PostToolUse:mcp__notes__write \
   --corpus tests/fixtures/native-hook-differential.json --out "$out/native-hook-differential.json"
 # The control: a helper stand-in that records its calls outside the
 # helper allowlist must make the comparison fail, on that case alone.
@@ -68,7 +71,7 @@ fi
   --baseline plugins/agent-guard/bin/agent-guard --candidate "$out/pack-plugin/bin/agent-guard" \
   --scanner "$scanner" --entry manifest --candidate-native \
   --native-allow Read --native-allow Write --native-allow Edit --native-allow UserPromptSubmit \
-  --native-allow PostToolUse:Read \
+  --native-allow PostToolUse:Read --native-allow PostToolUse:Bash --native-allow PostToolUse:Write \
   --corpus tests/fixtures/native-hook-policy-pack.json --out "$out/native-hook-policy-pack.json"
 sh tests/native-hook-pin.sh "$ROOT/plugins/agent-guard"
 sh tests/native-hook-prune.sh "$ROOT/plugins/agent-guard"

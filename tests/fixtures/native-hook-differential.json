@@ -343,7 +343,7 @@
       "interrupted": false
      }
     },
-    "native": "defer mutation-tool"
+    "native": "allow"
    }
   ]
  },
@@ -381,7 +381,8 @@
       "stderr": "",
       "interrupted": false
      }
-    }
+    },
+    "native": "defer scan-finding"
    }
   ]
  },
@@ -419,7 +420,8 @@
       "stderr": "",
       "interrupted": false
      }
-    }
+    },
+    "native": "defer scan-finding"
    }
   ]
  },
@@ -457,7 +459,8 @@
       "stderr": "",
       "interrupted": false
      }
-    }
+    },
+    "native": "defer scan-finding"
    }
   ]
  },
@@ -498,7 +501,8 @@
       "stderr": "",
       "interrupted": false
      }
-    }
+    },
+    "native": "allow"
    }
   ]
  },
@@ -539,7 +543,8 @@
       "stderr": "",
       "interrupted": false
      }
-    }
+    },
+    "native": "defer scan-finding"
    }
   ]
  },
@@ -667,7 +672,7 @@
       "content": "note\n"
      }
     },
-    "native": "defer mutation-tool"
+    "native": "allow"
    }
   ]
  },
@@ -715,7 +720,7 @@
       "count": 2
      }
     },
-    "native": "defer mutation-tool"
+    "native": "defer scan-finding"
    }
   ]
  },
@@ -749,7 +754,8 @@
       "id": 8
      },
      "tool_response": "status ok\nAPI_KEY={{HEX}}"
-    }
+    },
+    "native": "defer scan-finding"
    }
   ]
  },
@@ -22059,7 +22065,7 @@
       "interrupted": false
      }
     },
-    "native": "defer mutation-tool"
+    "native": "allow"
    }
   ]
  },
@@ -22098,7 +22104,7 @@
       "filePath": "{{REPO}}/notes.txt"
      }
     },
-    "native": "defer mutation-tool"
+    "native": "allow"
    }
   ]
  },
@@ -22137,7 +22143,7 @@
       "filePath": "{{REPO}}/src/app.js"
      }
     },
-    "native": "defer mutation-tool"
+    "native": "allow"
    }
   ]
  },
@@ -22177,7 +22183,7 @@
       ]
      }
     },
-    "native": "defer mutation-tool"
+    "native": "allow"
    }
   ]
  },
@@ -22214,7 +22220,42 @@
       "file_key": "x"
      }
     },
-    "native": "defer mutation-tool"
+    "native": "defer figma"
+   }
+  ]
+ },
+ {
+  "name": "post-apply-patch",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "apply_patch",
+     "tool_input": {
+      "input": "*** Begin Patch\n*** End Patch\n"
+     },
+     "tool_response": "plain"
+    },
+    "native": "defer apply-patch"
    }
   ]
  },
@@ -22249,7 +22290,7 @@
      },
      "tool_response": "plain"
     },
-    "native": "defer mutation-tool"
+    "native": "allow"
    }
   ]
  },
@@ -23273,6 +23314,203 @@
   "helper": "unlisted"
  },
  {
+  "name": "post-bash-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls"
+     },
+     "tool_response": {
+      "stdout": "a\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "post-write-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "type": "create",
+      "filePath": "{{REPO}}/notes.txt"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "post-edit-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/app.js",
+      "old_string": "a",
+      "new_string": "b"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/src/app.js"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "post-mcp-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "mcp__notes__read",
+     "tool_input": {},
+     "tool_response": {
+      "content": [
+       {
+        "type": "text",
+        "text": "plain"
+       }
+      ]
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "post-tool-key-bash-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool": "Bash",
+     "tool_input": {
+      "command": "ls"
+     },
+     "tool_response": "plain"
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
   "name": "post-duplicate-keys",
   "steps": [
    {
@@ -23324,5 +23562,2747 @@
    }
   ],
   "helper": "unlisted"
+ },
+ {
+  "name": "backstop-untracked",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "notes/todo.txt": "plain\n",
+   "a b/c \u00e9.txt": "x"
+  }
+ },
+ {
+  "name": "backstop-staged",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "notes/todo.txt": "plain\nmore\n"
+  },
+  "stage": true
+ },
+ {
+  "name": "backstop-modified",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'more\\n\\n\\n' >>README.md"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "backstop-staged-then-edited",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'two\\n' >>s.txt"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "s.txt": "one\n"
+  },
+  "stage": true
+ },
+ {
+  "name": "backstop-deleted",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "rm README.md"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "backstop-no-head",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "git update-ref -d HEAD"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "n.txt": "new\n"
+  },
+  "stage": true
+ },
+ {
+  "name": "backstop-subdir",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'x\\n' >>src/lib.js"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}/src",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "notes.txt": "plain\n"
+  },
+  "stage": true
+ },
+ {
+  "name": "backstop-tool-input-workdir",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make",
+      "workdir": "{{REPO}}/src"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "n.txt": "plain\n"
+  }
+ },
+ {
+  "name": "backstop-ignored",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   ".gitignore": "build/\n",
+   "build/out.txt": "{{TOKEN}}\n"
+  }
+ },
+ {
+  "name": "backstop-mcp",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "mcp__notes__write",
+     "tool_input": {
+      "id": 7
+     },
+     "tool_response": "plain"
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "n.txt": "plain\n"
+  },
+  "stage": true
+ },
+ {
+  "name": "backstop-outside-repo",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "/",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "backstop-untracked-token",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ],
+  "files": {
+   "leak.txt": "token = {{TOKEN}}\n"
+  }
+ },
+ {
+  "name": "backstop-staged-token",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ],
+  "files": {
+   "leak.txt": "token = {{TOKEN}}\n"
+  },
+  "stage": true
+ },
+ {
+  "name": "backstop-modified-key-block",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ],
+  "files": {
+   "src/lib.js": "{{KEY_BLOCK}}\n"
+  }
+ },
+ {
+  "name": "backstop-lockfile-untracked",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer untracked-lockfile"
+   }
+  ],
+  "files": {
+   "sub/go.sum": "m v1 h1:x\n"
+  }
+ },
+ {
+  "name": "backstop-lockfile-staged",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer diff-lockfile"
+   }
+  ],
+  "files": {
+   "Cargo.lock": "x = 1\n"
+  },
+  "stage": true
+ },
+ {
+  "name": "backstop-nul-staged",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer diff-bytes"
+   }
+  ],
+  "files": {
+   "bin.dat": "a\u0000b\n"
+  },
+  "stage": true
+ },
+ {
+  "name": "backstop-long-name",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer untracked-name"
+   }
+  ],
+  "files": {
+   "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn": "x\n"
+  }
+ },
+ {
+  "name": "backstop-workdir-missing",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}/missing",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer workdir"
+   }
+  ]
+ },
+ {
+  "name": "backstop-workdir-relative",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "src",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer workdir"
+   }
+  ]
+ },
+ {
+  "name": "backstop-workdir-dots",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}/src/..",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer workdir"
+   }
+  ]
+ },
+ {
+  "name": "backstop-in-git-dir",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}/.git",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer git-repo"
+   }
+  ]
+ },
+ {
+  "name": "backstop-linked-workdir",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "ln -s \"$(pwd -P)\" \"$(pwd -P)-link\" && printf 'x\\n' >>src/lib.js"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}-link/src",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "n.txt": "plain\n"
+  }
+ },
+ {
+  "name": "backstop-write-linked",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "ln -s \"$(pwd -P)\" \"$(pwd -P)-link\" && printf 'more\\n' >>README.md"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}-link/README.md",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}-link/README.md"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "backstop-write-tracked",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'more\\n' >>README.md"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/README.md"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "backstop-write-untracked",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/notes.txt"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "notes.txt": "plain\n"
+  }
+ },
+ {
+  "name": "backstop-write-relative",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "src/lib.js",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "src/lib.js"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "backstop-write-file-url",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "file://{{REPO}}/README.md",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "file://{{REPO}}/README.md"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "backstop-edit-tracked",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'x\\n' >>src/lib.js"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js",
+      "old_string": "a",
+      "new_string": "b"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "backstop-multiedit",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "MultiEdit",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md",
+      "old_string": "a",
+      "new_string": "b"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/README.md"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "backstop-notebookedit",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "NotebookEdit",
+     "tool_input": {
+      "notebook_path": "{{REPO}}/a.ipynb",
+      "new_source": "x"
+     },
+     "tool_response": {}
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "a.ipynb": "{}\n"
+  }
+ },
+ {
+  "name": "backstop-write-ignored",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/build/out.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/build/out.txt"
+     }
+    },
+    "native": "defer target-uncovered"
+   }
+  ],
+  "files": {
+   ".gitignore": "build/\n",
+   "build/out.txt": "plain\n"
+  }
+ },
+ {
+  "name": "backstop-write-ignored-token",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/build/out.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/build/out.txt"
+     }
+    },
+    "native": "defer target-uncovered"
+   }
+  ],
+  "files": {
+   ".gitignore": "build/\n",
+   "build/out.txt": "token = {{TOKEN}}\n"
+  }
+ },
+ {
+  "name": "backstop-write-skip-worktree",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "git update-index --skip-worktree README.md"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/README.md"
+     }
+    },
+    "native": "defer target-uncovered"
+   }
+  ]
+ },
+ {
+  "name": "backstop-write-outside-repo",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'plain\\n' >\"$HOME/notes.txt\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "~/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "~/notes.txt"
+     }
+    },
+    "native": "defer target-uncovered"
+   }
+  ]
+ },
+ {
+  "name": "backstop-write-pattern",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/star*",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/star*"
+     }
+    },
+    "native": "defer target-path"
+   }
+  ],
+  "files": {
+   "star*": "plain\n"
+  }
+ },
+ {
+  "name": "backstop-write-control",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/a\nb",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/a\nb"
+     }
+    },
+    "native": "defer target-bytes"
+   }
+  ]
+ },
+ {
+  "name": "backstop-write-number",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": 3,
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": 3
+     }
+    },
+    "native": "defer target"
+   }
+  ]
+ },
+ {
+  "name": "backstop-untracked-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "notes/todo.txt": "plain\n",
+   "a b/c \u00e9.txt": "x"
+  },
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-staged-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "notes/todo.txt": "plain\nmore\n"
+  },
+  "stage": true,
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-modified-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'more\\n\\n\\n' >>README.md"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-staged-then-edited-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'two\\n' >>s.txt"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "s.txt": "one\n"
+  },
+  "stage": true,
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-deleted-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "rm README.md"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-no-head-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "git update-ref -d HEAD"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "n.txt": "new\n"
+  },
+  "stage": true,
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-subdir-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'x\\n' >>src/lib.js"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}/src",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "notes.txt": "plain\n"
+  },
+  "stage": true,
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-tool-input-workdir-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make",
+      "workdir": "{{REPO}}/src"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "n.txt": "plain\n"
+  },
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-ignored-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   ".gitignore": "build/\n",
+   "build/out.txt": "{{TOKEN}}\n"
+  },
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-mcp-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "mcp__notes__write",
+     "tool_input": {
+      "id": 7
+     },
+     "tool_response": "plain"
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "n.txt": "plain\n"
+  },
+  "stage": true,
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-outside-repo-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "/",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-linked-workdir-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "ln -s \"$(pwd -P)\" \"$(pwd -P)-link\" && printf 'x\\n' >>src/lib.js"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}-link/src",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "n.txt": "plain\n"
+  },
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-write-linked-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "ln -s \"$(pwd -P)\" \"$(pwd -P)-link\" && printf 'more\\n' >>README.md"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}-link/README.md",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}-link/README.md"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-write-tracked-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'more\\n' >>README.md"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/README.md"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-write-untracked-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/notes.txt"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "notes.txt": "plain\n"
+  },
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-write-relative-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "src/lib.js",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "src/lib.js"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-write-file-url-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "file://{{REPO}}/README.md",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "file://{{REPO}}/README.md"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-edit-tracked-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'x\\n' >>src/lib.js"
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js",
+      "old_string": "a",
+      "new_string": "b"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-multiedit-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "MultiEdit",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md",
+      "old_string": "a",
+      "new_string": "b"
+     },
+     "tool_response": {
+      "filePath": "{{REPO}}/README.md"
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-notebookedit-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "NotebookEdit",
+     "tool_input": {
+      "notebook_path": "{{REPO}}/a.ipynb",
+      "new_source": "x"
+     },
+     "tool_response": {}
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "a.ipynb": "{}\n"
+  },
+  "helper": "unlisted"
+ },
+ {
+  "name": "backstop-staged-helper",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "notes/todo.txt": "plain\nmore\n"
+  },
+  "stage": true,
+  "helper": "listed"
+ },
+ {
+  "name": "backstop-untracked-token-helper",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ],
+  "files": {
+   "leak.txt": "token = {{TOKEN}}\n"
+  },
+  "helper": "listed"
+ },
+ {
+  "name": "backstop-staged-token-helper",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ],
+  "files": {
+   "leak.txt": "token = {{TOKEN}}\n"
+  },
+  "stage": true,
+  "helper": "listed"
+ },
+ {
+  "name": "backstop-modified-key-block-helper",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "done\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ],
+  "files": {
+   "src/lib.js": "{{KEY_BLOCK}}\n"
+  },
+  "helper": "listed"
  }
 ]

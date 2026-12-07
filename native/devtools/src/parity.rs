@@ -15,7 +15,7 @@ const UNSTABLE: &[&str] = &[
     "inside the repository's .git: content of the logs and the objects (the logs hold times; an object is named by its content), and the index beyond what git ls-files --stage -v lists (file times and sizes)",
     "the warning directory: the user number in its name, and a line of digits only in a marker (the time it was written)",
     "the scanner's hard link in the private gitleaks directory (home/.agent-guard/bin/gitleaks), checked instead to stay the scanner both sides share",
-    "each side's own plugin root in output and in the helper stand-ins' record of calls, its logical and physical spellings each read as a placeholder; on a step where the candidate's native core started the helper client and then left the call to the CLI, that record holds the baseline's calls twice",
+    "each side's own plugin root in output and in the helper stand-ins' record of calls, its logical and physical spellings each read as a placeholder; on a step where the candidate's native core started the helper client and then left the call to the CLI, that record holds the core's calls, which are the first of the baseline's in order and one for each time it started the client, then the baseline's calls",
     "in the helper stand-ins' record of calls, the one argument after --report-path when it names a file under the sandbox's TMPDIR (a mktemp name for the CLI, the run directory's report for the native core), read as a placeholder",
 ];
 
@@ -401,6 +401,27 @@ const SOCKET: u32 = 0o140000;
 fn helper_ran(native: &[String]) -> bool {
     native.iter().any(|line| line == "helper")
         && native.last().is_some_and(|line| line.starts_with("defer "))
+}
+
+/// The candidate's record of helper calls after its core ran the helper
+/// CORE_CALLS times and deferred: those calls, the first of the baseline's in
+/// order (the core stops at the first scan that is not clean), then all of
+/// the baseline's from the CLI.
+fn core_then_cli(baseline: &[u8], candidate: &[u8], core_calls: usize) -> bool {
+    let Some(core) = candidate.strip_suffix(baseline) else {
+        return false;
+    };
+    let calls = |record: &[u8]| {
+        record
+            .split_inclusive(|b| *b == b'\n')
+            .filter(|line| *line == b"call\n")
+            .count()
+    };
+    core_calls > 0
+        && core.starts_with(b"call\n")
+        && baseline.starts_with(core)
+        && calls(core) == core_calls
+        && (core.len() == baseline.len() || baseline[core.len()..].starts_with(b"call\n"))
 }
 
 fn compared_state(outcome: &Outcome, helper_ran: bool) -> &Vec<Change> {
@@ -1122,9 +1143,10 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 json!(counts)
             };
             // After the candidate's core called the helper, the CLI did too:
-            // its record is the baseline's twice, the core's call the CLI's.
+            // the core's calls are the first of the CLI's.
             let calls_equal = if helper_ran {
-                !a.calls.is_empty() && b.calls == [a.calls.as_slice(), &a.calls].concat()
+                let core_calls = b.native.iter().filter(|line| *line == "helper").count();
+                core_then_cli(&a.calls, &b.calls, core_calls)
             } else {
                 a.calls == b.calls
             };
@@ -1567,6 +1589,30 @@ mod tests {
         assert!(!helper_ran(&lines(&["helper", "allow"])));
         assert!(!helper_ran(&lines(&["helper"])));
         assert!(!helper_ran(&[]));
+    }
+    #[test]
+    fn the_cores_helper_calls_are_the_first_of_the_clis() {
+        let a = b"call\n  arg x\n  stdin 1\ncall\n  arg y\n  stdin 2\n".as_slice();
+        let first = b"call\n  arg x\n  stdin 1\n".as_slice();
+        assert!(core_then_cli(a, &[a, a].concat(), 2));
+        assert!(core_then_cli(a, &[first, a].concat(), 1));
+        // One call for each time the core started the client.
+        assert!(!core_then_cli(a, &[first, a].concat(), 2));
+        assert!(!core_then_cli(a, &[a, a].concat(), 1));
+        assert!(!core_then_cli(a, a, 0));
+        // Not the CLI's first call, or not a whole call.
+        assert!(!core_then_cli(
+            a,
+            &[b"call\n  arg y\n  stdin 2\n".as_slice(), a].concat(),
+            1
+        ));
+        assert!(!core_then_cli(
+            a,
+            &[b"call\n  arg x\n".as_slice(), a].concat(),
+            1
+        ));
+        assert!(!core_then_cli(a, &[first, first].concat(), 1));
+        assert!(!core_then_cli(b"", b"call\n", 1));
     }
     #[test]
     fn only_the_plugin_root_reads_as_a_placeholder() {

@@ -379,7 +379,7 @@ fn run(args: &[OsString]) -> Step<()> {
                 deny_read_clear(leaf, &env.home, &patterns)?;
             }
         }
-        Call::Scan(Some(text)) => scan_clean(&env, &root, &gitleaks, &version, text)?,
+        Call::Scan(Some(text)) => scan_clean(&env, &root, &gitleaks, &version, text, None)?,
         Call::Scan(None) => {}
         Call::Prompt(text) => {
             // A notice the CLI would print with this prompt, checked before
@@ -388,16 +388,20 @@ fn run(args: &[OsString]) -> Step<()> {
             // scan_text_direct: printf '%s\n'.
             let mut scanned = text.clone();
             scanned.push(b'\n');
-            scan_clean(&env, &root, &gitleaks, &version, &scanned)?;
+            scan_clean(&env, &root, &gitleaks, &version, &scanned, None)?;
             let awk = path_lookup(&env.path, "awk")?;
             probe_clean(&awk, &rundir()?, "probe", &plaintext_framed(text))?;
         }
-        Call::Output(Some(output)) => {
-            scan_output_clean(&env, &root, &gitleaks, &version, &output.strings)?;
-            let awk = path_lookup(&env.path, "awk")?;
-            probe_clean(&awk, &rundir()?, "json", &output.framed)?;
+        Call::Post(backstop, output) => {
+            if let Some(backstop) = backstop {
+                backstop_clean(&env, &root, &gitleaks, &version, backstop)?;
+            }
+            if let Some(output) = output {
+                scan_output_clean(&env, &root, &gitleaks, &version, &output.strings)?;
+                let awk = path_lookup(&env.path, "awk")?;
+                probe_clean(&awk, &rundir()?, "json", &output.framed)?;
+            }
         }
-        Call::Output(None) => {}
     }
     commit(&env.state_dir, uid, start, hook)?;
     cleanup();
@@ -516,9 +520,18 @@ enum Call {
     Scan(Option<Vec<u8>>),
     // The prompt hook_user_prompt reads, never empty.
     Prompt(Vec<u8>),
-    // What detect_output_secret_records reads of a tool's output, or None
-    // when redact_tool_output finds no output to check.
-    Output(Option<Output>),
+    // hook_post_tool: a mutation tool's changed-file backstop, then what
+    // detect_output_secret_records reads of the tool's output, or None when
+    // redact_tool_output finds no output to check.
+    Post(Option<Backstop>, Option<Output>),
+}
+
+#[derive(Debug, PartialEq)]
+struct Backstop {
+    // JV_WORKDIR, which `CDPATH= cd -- DIR` enters with DIR as the logical PWD.
+    workdir: String,
+    // tool_write_path of a file tool, when it names one.
+    target: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -530,13 +543,34 @@ struct Output {
     framed: Vec<u8>,
 }
 
-// hook_post_tool for a tool is_mutation_tool does not name: no changed-file
-// backstop, then redact_tool_output, which with the default settings prints
-// nothing when its detectors find nothing. Every value whose output that path
-// could rewrite without a detector finding defers before any scan: a control
-// byte (NUL leaves are masked, US and RS framed), text that names a binary
-// payload or the live probe, an output too long for the ordinary scan, and
-// any bearer or JWT shape, whose own greps this core does not repeat.
+// jq's A // B // ... over values from anywhere in the event: the first that
+// is neither null nor false, of any type.
+fn jq_first<'a>(values: impl IntoIterator<Item = Option<&'a Value>>) -> Option<&'a Value> {
+    values
+        .into_iter()
+        .flatten()
+        .find(|v| !matches!(v, Value::Null | Value::Bool(false)))
+}
+
+// A directory dash's `cd` enters as written: absolute, with no empty, . or ..
+// component, so the logical PWD it exports is DIR itself.
+fn logical_dir(dir: &str) -> bool {
+    !dir.bytes().any(|b| b < 0x20 || b == 0x7f)
+        && (dir == "/"
+            || dir.strip_prefix('/').is_some_and(|rest| {
+                rest.split('/')
+                    .all(|part| !part.is_empty() && part != "." && part != "..")
+            }))
+}
+
+// hook_post_tool, which for a tool is_mutation_tool names first runs the
+// changed-file backstops (Backstop), then redact_tool_output, which with the
+// default settings prints nothing when its detectors find nothing. Every value
+// whose output that path could rewrite without a detector finding defers
+// before any scan: a control byte (NUL leaves are masked, US and RS framed),
+// text that names a binary payload or the live probe, an output too long for
+// the ordinary scan, and any bearer or JWT shape, whose own greps this core
+// does not repeat.
 fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
     let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
     let obj = value.as_object().ok_or("json-object")?;
@@ -549,21 +583,31 @@ fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
         Some(Value::String(name)) if printable_ascii(name.as_bytes()) => name,
         Some(_) => return Err("tool"),
     };
-    // is_mutation_tool; a Figma tool (is_figma_mcp_tool) is an mcp__ one too.
-    if matches!(
-        tool,
-        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "apply_patch" | "Bash"
-    ) || tool.starts_with("mcp__")
-    {
-        return Err("mutation-tool");
-    }
+    // is_mutation_tool. A patch names its files in its own grammar, and a
+    // Figma tool's output (is_figma_mcp_tool, any server name holding the
+    // word here) is scanned through another view of it.
+    let mutation = match tool {
+        "apply_patch" => return Err("apply-patch"),
+        _ if tool.starts_with("mcp__") && tool.to_ascii_lowercase().contains("figma") => {
+            return Err("figma")
+        }
+        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "Bash" => true,
+        _ => tool.starts_with("mcp__"),
+    };
     // The CLI decodes a string tool_input and reads the call again from it.
-    if !obj.get("tool_input").is_some_and(Value::is_object) {
+    let Some(Value::Object(tool_input)) = obj.get("tool_input") else {
         return Err("tool-input");
-    }
+    };
+    let backstop = if mutation {
+        Some(backstop_of(obj, tool_input, tool)?)
+    } else {
+        None
+    };
     // '.tool_response // empty' with jq -c: nothing, null and false are no output.
     let response = match obj.get("tool_response") {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => return Ok(Call::Output(None)),
+        None | Some(Value::Null) | Some(Value::Bool(false)) => {
+            return Ok(Call::Post(backstop, None))
+        }
         Some(response) => response,
     };
     // The substring tests the CLI makes on the compact JSON text hold for
@@ -627,7 +671,52 @@ fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
         framed.extend_from_slice(leaf.as_bytes());
         framed.extend_from_slice(b"\x1e\n");
     }
-    Ok(Call::Output(Some(Output { strings, framed })))
+    Ok(Call::Post(backstop, Some(Output { strings, framed })))
+}
+
+// What hook_post_tool's backstops read of the call: JV_WORKDIR, and for a
+// file tool the path scan_post_tool_write_target checks for control
+// characters and the one tool_write_path names.
+fn backstop_of(
+    obj: &serde_json::Map<String, Value>,
+    input: &serde_json::Map<String, Value>,
+    tool: &str,
+) -> Step<Backstop> {
+    // jq -r prints any other value as JSON text, and an empty one leaves the
+    // backstop in the hook's own directory.
+    let workdir = match jq_first([input.get("workdir"), input.get("cwd"), obj.get("cwd")]) {
+        Some(Value::String(dir)) if logical_dir(dir) => dir.clone(),
+        _ => return Err("workdir"),
+    };
+    let target = match tool {
+        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => {
+            let checked = jq_first([
+                input.get("file_path"),
+                input.get("path"),
+                input.get("notebook_path"),
+            ]);
+            if let Some(Value::String(path)) = checked {
+                if path.bytes().any(|b| b < 0x20) {
+                    return Err("target-bytes");
+                }
+            }
+            let named = if tool == "NotebookEdit" {
+                jq_first([input.get("notebook_path"), input.get("file_path")])
+            } else {
+                jq_first([input.get("file_path"), input.get("path")])
+            };
+            match named {
+                None => None,
+                Some(Value::String(path)) if path.is_empty() => None,
+                Some(Value::String(path)) if !path.bytes().any(|b| b < 0x20 || b == 0x7f) => {
+                    Some(path.clone())
+                }
+                Some(_) => return Err("target"),
+            }
+        }
+        _ => None,
+    };
+    Ok(Backstop { workdir, target })
 }
 
 // LIVE_POST_TOOL_PROBE as the embedded CLI assigns it, an unquoted word of
@@ -1005,15 +1094,33 @@ fn jq_accepts(jq: &Path, input: &[u8]) -> Step<()> {
     }
 }
 
-// gitleaks_scan for hook input: from the run directory this process made and
-// owns, holding no ignore file, through the helper client when the CLI would
-// select one. Only exit 0 with no output is clean; a finding, an error, a
-// signal or a scan past SCAN_LIMIT defers, and the CLI scans and reports.
-fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]) -> Step<()> {
+// The directory a repo-stdin scan runs in, entered as `CDPATH= cd -- DIR`
+// enters it, and the directory the shell was in before.
+struct RepoDir<'a> {
+    dir: &'a Path,
+    oldpwd: &'a Path,
+}
+
+// gitleaks_scan, through the helper client when the CLI would select one: for
+// hook input (repo None) from the run directory this process made and owns,
+// holding no ignore file; for the repository's own content (repo-stdin) from
+// the directory the CLI's shell is in, without the hook-input flag. Only exit
+// 0 with no output is clean; a finding, an error, a signal or a scan past
+// SCAN_LIMIT defers, and the CLI scans and reports.
+fn scan_clean(
+    env: &Env,
+    root: &Path,
+    gitleaks: &str,
+    version: &str,
+    text: &[u8],
+    repo: Option<RepoDir>,
+) -> Step<()> {
     let dir = rundir()?;
-    match fs::symlink_metadata(dir.join(".gitleaksignore")) {
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        _ => return Err("scan-dir"),
+    if repo.is_none() {
+        match fs::symlink_metadata(dir.join(".gitleaksignore")) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            _ => return Err("scan-dir"),
+        }
     }
     let mut input = private_scan_file(&dir, SCAN_FILES[0])?;
     input.write_all(text).map_err(|_| "scan-file")?;
@@ -1026,25 +1133,32 @@ fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]
         command.args(["--gitleaks", gitleaks, "--gitleaks-version", version]);
         command.args(["--state-dir", &env.state_dir, "--"]);
     }
-    command
-        .arg("stdin")
-        .arg(GITLEAKS_HOOK_INPUT_FLAG)
-        .args(GITLEAKS_SCAN_FLAGS)
-        .arg("--config")
-        .arg(root.join("config/gitleaks.toml"))
-        .args(["--exit-code", "1"])
-        .current_dir(&dir)
+    command.arg("stdin");
+    match &repo {
         // cd -P sets PWD to the directory entered, which a client may read,
         // and exports OLDPWD, the shell's directory before it (an inherited
         // PWD that names the working directory, else the physical one); exec
         // in that subshell passes no _.
-        .env("PWD", fs::canonicalize(&dir).map_err(|_| "scan-dir")?)
-        .env("OLDPWD", shell_pwd()?)
+        None => command
+            .arg(GITLEAKS_HOOK_INPUT_FLAG)
+            .current_dir(&dir)
+            .env("PWD", fs::canonicalize(&dir).map_err(|_| "scan-dir")?)
+            .env("OLDPWD", shell_pwd()?),
+        Some(repo) => command
+            .current_dir(repo.dir)
+            .env("PWD", repo.dir)
+            .env("OLDPWD", repo.oldpwd),
+    };
+    command
+        .args(GITLEAKS_SCAN_FLAGS)
+        .arg("--config")
+        .arg(root.join("config/gitleaks.toml"))
+        .args(["--exit-code", "1"])
         .env_remove("_")
         .stdin(input)
         .stdout(output.try_clone().map_err(|_| "scan-file")?)
         .stderr(output.try_clone().map_err(|_| "scan-file")?);
-    let status = run_limited(&mut command, ["scan-start", "scan-timeout"], || {
+    let status = run_limited(&mut command, ["scan-start", "scan-timeout"], |_| {
         // The client ran, and the CLI's scan after a defer runs it again.
         if helper.is_some() {
             trace("helper");
@@ -1056,6 +1170,417 @@ fn scan_clean(env: &Env, root: &Path, gitleaks: &str, version: &str, text: &[u8]
         Some(1) => Err("scan-finding"),
         _ => Err("scan-status"),
     }
+}
+
+// hook_post_tool's changed-file backstops for a mutation tool:
+// scan_working_tree_in, then scan_post_tool_write_target. Clean only when git
+// answers as the CLI expects, no added line or untracked file goes through
+// the lockfile filter, every scan the CLI would make is clean, and a file
+// tool's target needs no direct scan.
+fn backstop_clean(
+    env: &Env,
+    root: &Path,
+    gitleaks: &str,
+    version: &str,
+    backstop: &Backstop,
+) -> Step<()> {
+    // Each git call below is one the CLI makes, from the same directory with
+    // the same arguments, so GIT_DIR and the like move both alike. The diff
+    // and untracked-file producers' tools: a missing one is a scan that could
+    // not run.
+    for tool in ["head", "cat", "wc", "rm", "xargs", "sh"] {
+        path_lookup(&env.path, tool)?;
+    }
+    let git = path_lookup(&env.path, "git")?;
+    let workdir = Path::new(&backstop.workdir);
+    if !fs::metadata(workdir).is_ok_and(|m| m.is_dir()) {
+        return Err("workdir");
+    }
+    let here = shell_pwd()?;
+    let from_workdir = RepoDir {
+        dir: workdir,
+        oldpwd: &here,
+    };
+    let top = repo_top(&git, &from_workdir)?;
+    if let Some(top) = &top {
+        working_tree_clean(env, root, gitleaks, version, &git, workdir, &here, top)?;
+    }
+    match &backstop.target {
+        Some(target) => target_covered(env, &git, &from_workdir, top.as_deref(), target),
+        None => Ok(()),
+    }
+}
+
+// inside_git_repo, then git_scan_prepare's repository root: None outside a
+// repository, which leaves nothing to scan.
+fn repo_top(git: &Path, at: &RepoDir) -> Step<Option<String>> {
+    let (status, out) = git_output(
+        git,
+        at,
+        &["rev-parse", "--is-inside-work-tree", "--show-toplevel"],
+        4096,
+    )?;
+    if status == Some(0) {
+        let top = out
+            .strip_prefix(b"true\n")
+            .and_then(|rest| rest.strip_suffix(b"\n"))
+            .ok_or("git-repo")?;
+        let top = std::str::from_utf8(top).map_err(|_| "git-repo")?;
+        // xargs -I puts each untracked name in place of {} in the root too.
+        if !logical_dir(top) || top.contains("{}") {
+            return Err("git-repo");
+        }
+        return Ok(Some(top.to_string()));
+    }
+    // git says "not a repository" with a status up to 128; above it is a
+    // signal, and inside .git the work-tree question is answered "false".
+    match git_output(git, at, &["rev-parse", "--is-inside-work-tree"], 4096)? {
+        (Some(1..=128), _) => Ok(None),
+        _ => Err("git-repo"),
+    }
+}
+
+// scan_working_tree from inside the repository at TOP: the lines the two
+// diffs add, scanned from the working directory, then the untracked files,
+// scanned from TOP.
+#[allow(clippy::too_many_arguments)]
+fn working_tree_clean(
+    env: &Env,
+    root: &Path,
+    gitleaks: &str,
+    version: &str,
+    git: &Path,
+    workdir: &Path,
+    here: &Path,
+    top: &str,
+) -> Step<()> {
+    let top = Path::new(top);
+    // SELF_BIN, which xargs -I also rewrites.
+    if root.as_os_str().as_bytes().windows(2).any(|w| w == b"{}") {
+        return Err("plugin-root");
+    }
+    let from_workdir = RepoDir {
+        dir: workdir,
+        oldpwd: here,
+    };
+    let from_top = RepoDir {
+        dir: top,
+        oldpwd: workdir,
+    };
+    let tracked = tracked_text(git, &from_workdir, &from_top)?;
+    if !tracked.is_empty() {
+        // scan_text_direct: printf '%s\n'.
+        let mut scanned = tracked;
+        scanned.push(b'\n');
+        scan_clean(env, root, gitleaks, version, &scanned, Some(from_workdir))?;
+    }
+    let blob = untracked_blob(git, &from_top)?;
+    if !blob.is_empty() {
+        scan_clean(env, root, gitleaks, version, &blob, Some(from_top))?;
+    }
+    Ok(())
+}
+
+// scan_working_tree's tracked text: the lines two diffs add, each as $( )
+// leaves them, joined by a newline. With a HEAD both diffs are against it
+// (the work tree, then the index); without one, the index, then the work
+// tree against the index.
+fn tracked_text(git: &Path, from_workdir: &RepoDir, from_top: &RepoDir) -> Step<Vec<u8>> {
+    let top = from_top.dir;
+    let head = match git_output(
+        git,
+        from_workdir,
+        &[
+            OsStr::new("-C"),
+            top.as_os_str(),
+            OsStr::new("rev-parse"),
+            OsStr::new("--verify"),
+            OsStr::new("HEAD"),
+        ],
+        4096,
+    )? {
+        (Some(0), _) => true,
+        (Some(128), _) => false,
+        _ => return Err("git-head"),
+    };
+    let (first, second): (&[&str], &[&str]) = if head {
+        (
+            &["--unified=0", "--no-ext-diff", "HEAD"],
+            &["--cached", "--unified=0", "--no-ext-diff"],
+        )
+    } else {
+        (
+            &["--cached", "--unified=0", "--no-ext-diff"],
+            &["--unified=0", "--no-ext-diff"],
+        )
+    };
+    let mut parts = Vec::new();
+    for extra in [first, second] {
+        let mut args = vec![
+            "-c",
+            "diff.autoRefreshIndex=false",
+            "diff",
+            "--text",
+            "--no-textconv",
+            "--no-color",
+        ];
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--", "."]);
+        let (status, diff) = git_output(git, from_top, &args, SCAN_COMPONENT_LIMIT)?;
+        if status != Some(0) {
+            return Err("git-diff");
+        }
+        // $( ) drops every trailing newline.
+        let mut added = added_lines(&diff)?;
+        while added.last() == Some(&b'\n') {
+            added.pop();
+        }
+        parts.push(added);
+    }
+    Ok(match (parts[0].is_empty(), parts[1].is_empty()) {
+        (true, _) => parts.swap_remove(1),
+        (false, true) => parts.swap_remove(0),
+        (false, false) => parts.join(&b'\n'),
+    })
+}
+
+// SCAN_COMPONENT_MAX_BYTES: a third of the default SCAN_INPUT_MAX_BYTES,
+// which only an AGENT_GUARD_ setting this core defers on can raise.
+const SCAN_COMPONENT_LIMIT: usize = 10_485_760 / 3;
+
+// extract_added_records with filter_lockfile_records, for a diff naming no
+// lockfile: each line added in a hunk, without its +, newline-terminated.
+// awk may read a NUL as the end of its line.
+fn added_lines(diff: &[u8]) -> Step<Vec<u8>> {
+    if diff.contains(&0) {
+        return Err("diff-bytes");
+    }
+    let mut added = Vec::new();
+    if diff.is_empty() {
+        return Ok(added);
+    }
+    let mut in_hunk = false;
+    let mut path: &[u8] = b"";
+    for line in diff
+        .strip_suffix(b"\n")
+        .unwrap_or(diff)
+        .split(|b| *b == b'\n')
+    {
+        if line.starts_with(b"diff --git ") {
+            in_hunk = false;
+            path = b"";
+        } else if !in_hunk && line.starts_with(b"+++ b/") {
+            path = &line[6..];
+        } else if line.starts_with(b"@@") {
+            in_hunk = true;
+        } else if in_hunk && line.starts_with(b"+") {
+            // lockfile_kind: the part after the last slash.
+            let name = path.rsplit(|b| *b == b'/').next().unwrap_or_default();
+            if LOCKFILES.iter().any(|lock| lock.as_bytes() == name) {
+                return Err("diff-lockfile");
+            }
+            added.extend_from_slice(&line[1..]);
+            added.push(b'\n');
+        }
+    }
+    Ok(added)
+}
+
+// scan_untracked_files's stream: for each untracked, not ignored name that
+// is a regular file (a link followed), "### file: NAME", the file, and a
+// newline, read from TOP. A lockfile, which goes through the CLI's own
+// filter, and a long name are left to the CLI.
+fn untracked_blob(git: &Path, at: &RepoDir) -> Step<Vec<u8>> {
+    let top = at.dir.as_os_str();
+    // It asks for the root again from there, and lists and reads from that.
+    match git_output(git, at, &["rev-parse", "--show-toplevel"], 4096)? {
+        (Some(0), out) if trim_newlines(&out) == top.as_bytes() => {}
+        _ => return Err("git-untracked"),
+    }
+    let (status, list) = git_output(
+        git,
+        at,
+        &[
+            OsStr::new("-C"),
+            top,
+            OsStr::new("-c"),
+            OsStr::new("core.quotePath=false"),
+            OsStr::new("ls-files"),
+            OsStr::new("--others"),
+            OsStr::new("--exclude-standard"),
+            OsStr::new("--full-name"),
+            OsStr::new("-z"),
+        ],
+        SCAN_COMPONENT_LIMIT,
+    )?;
+    if status != Some(0) {
+        return Err("git-untracked");
+    }
+    let mut blob = Vec::new();
+    for name in list.split(|b| *b == 0).filter(|name| !name.is_empty()) {
+        if name.len() > 200 {
+            return Err("untracked-name");
+        }
+        let file = at.dir.join(OsStr::from_bytes(name));
+        let Ok(meta) = fs::metadata(&file) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        // case " $LOCKFILE_NAMES " in *" ${f##*/} "*), where LOCKFILE_NAMES
+        // has a space before each name.
+        let base = name.rsplit(|b| *b == b'/').next().unwrap_or_default();
+        let names = format!("  {} ", LOCKFILES.join(" "));
+        let word = [b" ".as_slice(), base, b" "].concat();
+        if names.as_bytes().windows(word.len()).any(|w| w == word) {
+            return Err("untracked-lockfile");
+        }
+        if blob.len() as u64 + meta.len() + name.len() as u64 + 12 > SCAN_COMPONENT_LIMIT as u64 {
+            return Err("untracked-size");
+        }
+        blob.extend_from_slice(b"### file: ");
+        blob.extend_from_slice(name);
+        blob.push(b'\n');
+        let read = fs::File::open(&file).and_then(|f| {
+            f.take(SCAN_COMPONENT_LIMIT as u64 + 1)
+                .read_to_end(&mut blob)
+        });
+        read.map_err(|_| "untracked-read")?;
+        blob.push(b'\n');
+        if blob.len() > SCAN_COMPONENT_LIMIT {
+            return Err("untracked-size");
+        }
+    }
+    Ok(blob)
+}
+
+// scan_post_tool_write_target for the one file a file tool wrote, after a
+// clean working-tree backstop: nothing to do when normalize_path and
+// resolve_path leave no regular file, or when the backstop covered it
+// (git_backstop_covers_path). A file it did not cover is scanned directly
+// by the CLI, with personal exceptions and the lockfile filter; that defers.
+fn target_covered(
+    env: &Env,
+    git: &Path,
+    at: &RepoDir,
+    top: Option<&str>,
+    target: &str,
+) -> Step<()> {
+    let home = if env.home.is_empty() { "/" } else { &env.home };
+    let mut path = target.strip_prefix("file://").unwrap_or(target).to_string();
+    if path == "~" {
+        path = home.to_string();
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        path = format!("{home}/{rest}");
+    }
+    while let Some(rest) = path.strip_prefix("./") {
+        path = rest.to_string();
+    }
+    // [ -f ] in the working directory, which a resolved path names too.
+    if path.is_empty() || !fs::metadata(at.dir.join(&path)).is_ok_and(|m| m.is_file()) {
+        return Ok(());
+    }
+    // realpath(1) as macOS ships it, which is realpath(3).
+    if path_lookup(&env.path, "realpath")? != Path::new("/bin/realpath") {
+        return Err("realpath");
+    }
+    path_lookup(&env.path, "dirname")?;
+    let real = fs::canonicalize(at.dir.join(&path)).map_err(|_| "target-path")?;
+    // A path with these characters is left to the CLI.
+    let real_text = real.to_str().ok_or("target-path")?;
+    if real_text
+        .bytes()
+        .any(|b| matches!(b, b'*' | b'?' | b'[' | b'\\') || b < 0x20 || b == 0x7f)
+    {
+        return Err("target-path");
+    }
+    let top = top.ok_or("target-uncovered")?;
+    let dir = real.parent().ok_or("target-path")?.as_os_str();
+    match git_output(
+        git,
+        at,
+        &[
+            OsStr::new("-C"),
+            dir,
+            OsStr::new("rev-parse"),
+            OsStr::new("--show-toplevel"),
+        ],
+        4096,
+    )? {
+        (Some(0), out) if trim_newlines(&out) == top.as_bytes() => {}
+        _ => return Err("target-uncovered"),
+    }
+    let (status, state) = git_output(
+        git,
+        at,
+        &[
+            OsStr::new("-C"),
+            dir,
+            OsStr::new("ls-files"),
+            OsStr::new("-v"),
+            OsStr::new("--cached"),
+            OsStr::new("--others"),
+            OsStr::new("--exclude-standard"),
+            OsStr::new("--"),
+            real.as_os_str(),
+        ],
+        4096,
+    )?;
+    if status == Some(0) && (state.starts_with(b"H ") || state.starts_with(b"? ")) {
+        Ok(())
+    } else {
+        Err("target-uncovered")
+    }
+}
+
+fn trim_newlines(mut text: &[u8]) -> &[u8] {
+    while let Some(rest) = text.strip_suffix(b"\n") {
+        text = rest;
+    }
+    text
+}
+
+// A git call as the CLI's shell makes it from AT. Output past CAP is not read
+// (head closes the pipe there) and defers; what git prints on stderr is
+// dropped.
+fn git_output<S: AsRef<OsStr>>(
+    git: &Path,
+    at: &RepoDir,
+    args: &[S],
+    cap: usize,
+) -> Step<(Option<i32>, Vec<u8>)> {
+    let mut command = std::process::Command::new(git);
+    command
+        .args(args)
+        .current_dir(at.dir)
+        .env("PWD", at.dir)
+        .env("OLDPWD", at.oldpwd)
+        .env_remove("_")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let mut reader = None;
+    let status = run_limited(&mut command, ["git-start", "git-timeout"], |child| {
+        if let Some(stdout) = child.stdout.take() {
+            reader = Some(std::thread::spawn(move || {
+                let mut out = Vec::new();
+                stdout
+                    .take(cap as u64 + 1)
+                    .read_to_end(&mut out)
+                    .map(|_| out)
+            }));
+        }
+    })?;
+    let out = reader
+        .ok_or("git-output")?
+        .join()
+        .map_err(|_| "git-output")?
+        .map_err(|_| "git-output")?;
+    if out.len() > cap {
+        return Err("git-size");
+    }
+    Ok((status.code(), out))
 }
 
 fn rundir() -> Step<PathBuf> {
@@ -1071,13 +1596,13 @@ fn rundir() -> Step<PathBuf> {
 fn run_limited(
     command: &mut std::process::Command,
     reasons: [&'static str; 2],
-    started: impl FnOnce(),
+    started: impl FnOnce(&mut std::process::Child),
 ) -> Step<std::process::ExitStatus> {
     let mut child = {
         let mut guard = CHILD.lock().map_err(|_| "scan")?;
-        let child = command.process_group(0).spawn().map_err(|_| reasons[0])?;
+        let mut child = command.process_group(0).spawn().map_err(|_| reasons[0])?;
         *guard = Some(child.id() as c_int);
-        started();
+        started(&mut child);
         child
     };
     let begun = std::time::Instant::now();
@@ -1150,7 +1675,7 @@ fn scan_output_clean(
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     limit_report(&mut command);
-    let status = run_limited(&mut command, ["scan-start", "scan-timeout"], || {
+    let status = run_limited(&mut command, ["scan-start", "scan-timeout"], |_| {
         if helper.is_some() {
             trace("helper");
         }
@@ -1241,7 +1766,7 @@ fn probe_clean(awk: &Path, dir: &Path, mode: &str, framed: &[u8]) -> Step<()> {
         .stdin(input)
         .stdout(output.try_clone().map_err(|_| "scan-file")?)
         .stderr(output.try_clone().map_err(|_| "scan-file")?);
-    let status = run_limited(&mut command, ["probe-start", "probe-timeout"], || {})?;
+    let status = run_limited(&mut command, ["probe-start", "probe-timeout"], |_| {})?;
     match status.code() {
         Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => Ok(()),
         Some(0) => Err("probe-finding"),
@@ -2320,7 +2845,7 @@ mod tests {
         let scanned = |text: &str| match call(text) {
             Ok(Call::Scan(bytes)) => Ok(bytes),
             Ok(Call::Read(_)) => Err("read"),
-            Ok(Call::Prompt(_) | Call::Output(_)) => Err("call"),
+            Ok(Call::Prompt(_) | Call::Post(..)) => Err("call"),
             Err(reason) => Err(reason),
         };
         assert_eq!(
@@ -2473,7 +2998,7 @@ mod tests {
 
     fn output_of(event: &str, live: &[u8]) -> Step<Option<Output>> {
         match parse_output(event.as_bytes(), live) {
-            Ok(Call::Output(output)) => Ok(output),
+            Ok(Call::Post(None, output)) => Ok(output),
             Ok(_) => Err("call"),
             Err(reason) => Err(reason),
         }
@@ -2582,36 +3107,155 @@ mod tests {
         assert_eq!(response(&zeros(fits + 1)), Err("output-size"));
     }
 
+    // The backstop parse_output reads of a PostToolUse event.
+    fn backstop_of_event(fields: &str) -> Step<Option<Backstop>> {
+        match parse_output(
+            format!(r#"{{{fields},"tool_response":"plain"}}"#).as_bytes(),
+            b"LIVE",
+        ) {
+            Ok(Call::Post(backstop, Some(_))) => Ok(backstop),
+            Ok(_) => Err("call"),
+            Err(reason) => Err(reason),
+        }
+    }
+
     #[test]
-    fn only_a_tool_without_a_backstop_is_taken() {
-        let call = |fields: &str| {
-            output_of(&format!(r#"{{{fields},"tool_response":"plain"}}"#), b"LIVE").map(|_| ())
+    fn a_mutation_tool_reads_its_backstop() {
+        let at = |workdir: &str, target: Option<&str>| {
+            Ok(Some(Backstop {
+                workdir: workdir.to_string(),
+                target: target.map(str::to_string),
+            }))
         };
+        for tool in ["Bash", "mcp__server__tool", "mcp__a__b__c"] {
+            assert_eq!(
+                backstop_of_event(&format!(
+                    r#""tool_name":"{tool}","cwd":"/r","tool_input":{{}}"#
+                )),
+                at("/r", None),
+                "{tool}"
+            );
+        }
+        assert_eq!(
+            backstop_of_event(r#""tool_name":"apply_patch","cwd":"/r","tool_input":{}"#),
+            Err("apply-patch")
+        );
         for tool in [
-            "Write",
-            "Edit",
-            "MultiEdit",
-            "NotebookEdit",
-            "apply_patch",
-            "Bash",
-            "mcp__server__tool",
             "mcp__figma__get_design_context",
+            "mcp__claude_ai_Figma__x",
+            "mcp__FIGMA__y",
         ] {
             assert_eq!(
-                call(&format!(r#""tool_name":"{tool}","tool_input":{{}}"#)),
-                Err("mutation-tool"),
+                backstop_of_event(&format!(
+                    r#""tool_name":"{tool}","cwd":"/r","tool_input":{{}}"#
+                )),
+                Err("figma"),
                 "{tool}"
             );
         }
         // JV_TOOL's alternatives, as jq's // reads them.
         assert_eq!(
-            call(r#""tool_name":null,"tool":"Bash","tool_input":{}"#),
-            Err("mutation-tool")
+            backstop_of_event(r#""tool_name":null,"tool":"Bash","cwd":"/r","tool_input":{}"#),
+            at("/r", None)
         );
         assert_eq!(
-            call(r#""tool_name":false,"name":"Write","tool_input":{}"#),
-            Err("mutation-tool")
+            backstop_of_event(
+                r#""tool_name":false,"name":"Write","cwd":"/r","tool_input":{"file_path":"a"}"#
+            ),
+            at("/r", Some("a"))
         );
+        assert_eq!(
+            backstop_of_event(r#""tool_name":"","tool":"Bash","tool_input":{}"#),
+            Ok(None)
+        );
+        // JV_WORKDIR: '.tool_input.workdir // .tool_input.cwd // .cwd'.
+        let bash = |fields: &str| backstop_of_event(&format!(r#""tool_name":"Bash",{fields}"#));
+        assert_eq!(
+            bash(r#""cwd":"/c","tool_input":{"workdir":"/w","cwd":"/i"}"#),
+            at("/w", None)
+        );
+        assert_eq!(
+            bash(r#""cwd":"/c","tool_input":{"workdir":null,"cwd":"/i"}"#),
+            at("/i", None)
+        );
+        assert_eq!(
+            bash(r#""cwd":"/c","tool_input":{"workdir":false}"#),
+            at("/c", None)
+        );
+        assert_eq!(bash(r#""cwd":"/","tool_input":{}"#), at("/", None));
+        assert_eq!(
+            bash(r#""cwd":"/a b/é","tool_input":{}"#),
+            at("/a b/\u{e9}", None)
+        );
+        for cwd in [
+            r#""""#,
+            r#""r""#,
+            r#""./r""#,
+            r#""/r/""#,
+            r#""//r""#,
+            r#""/r//s""#,
+            r#""/r/./s""#,
+            r#""/r/..""#,
+            r#""/r\n""#,
+            r#""/r\u007f""#,
+            "3",
+            "{}",
+        ] {
+            assert_eq!(
+                bash(&format!(r#""cwd":{cwd},"tool_input":{{}}"#)),
+                Err("workdir"),
+                "{cwd}"
+            );
+        }
+        assert_eq!(bash(r#""tool_input":{}"#), Err("workdir"));
+        // tool_write_path, and the path scan_post_tool_write_target checks
+        // for control characters first.
+        let file = |tool: &str, input: &str| {
+            backstop_of_event(&format!(
+                r#""tool_name":"{tool}","cwd":"/r","tool_input":{input}"#
+            ))
+        };
+        for tool in ["Write", "Edit", "MultiEdit"] {
+            assert_eq!(
+                file(tool, r#"{"file_path":"a","path":"b"}"#),
+                at("/r", Some("a"))
+            );
+            assert_eq!(
+                file(tool, r#"{"file_path":null,"path":"b"}"#),
+                at("/r", Some("b"))
+            );
+            assert_eq!(file(tool, r#"{"notebook_path":"n"}"#), at("/r", None));
+            assert_eq!(file(tool, r#"{"file_path":""}"#), at("/r", None));
+            assert_eq!(file(tool, r#"{"file_path":3}"#), Err("target"), "{tool}");
+            assert_eq!(file(tool, r#"{"file_path":"a\u007f"}"#), Err("target"));
+            assert_eq!(file(tool, r#"{"file_path":"a\tb"}"#), Err("target-bytes"));
+            assert_eq!(
+                file(tool, r#"{"file_path":"a","notebook_path":"\n"}"#),
+                at("/r", Some("a"))
+            );
+        }
+        assert_eq!(
+            file("NotebookEdit", r#"{"notebook_path":"n","file_path":"f"}"#),
+            at("/r", Some("n"))
+        );
+        assert_eq!(file("NotebookEdit", r#"{"path":"p"}"#), at("/r", None));
+        // The check reads file_path before notebook_path.
+        assert_eq!(
+            file("NotebookEdit", r#"{"notebook_path":"n","file_path":"f\n"}"#),
+            Err("target-bytes")
+        );
+        assert_eq!(
+            file("NotebookEdit", r#"{"notebook_path":"n\n","file_path":"f"}"#),
+            Err("target")
+        );
+        assert_eq!(file("Bash", r#"{"file_path":"a\n"}"#), at("/r", None));
+    }
+
+    #[test]
+    fn only_a_tool_without_a_backstop_is_taken() {
+        let call = |fields: &str| {
+            output_of(&format!(r#"{{{fields},"tool_response":"plain"}}"#), b"LIVE").map(|_| ())
+        };
         assert_eq!(
             call(r#""tool_name":"","tool":"Bash","tool_input":{}"#),
             Ok(())
@@ -2635,6 +3279,516 @@ mod tests {
         assert_eq!(call(r#""tool_name":"Read""#), Err("tool-input"));
         assert_eq!(output_of("[]", b"LIVE"), Err("json-object"));
         assert_eq!(output_of("{", b"LIVE"), Err("json"));
+    }
+
+    const EXTRACT_FUNCTIONS: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/helpers/extract-functions.sh"
+    );
+    const LOCKFILE_DATA: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../plugins/agent-guard/bin/lib/data-lockfiles.sh"
+    );
+
+    // The shell the CLI hands itself to where installed, as on macOS.
+    fn cli_shell() -> &'static str {
+        if Path::new("/bin/dash").exists() {
+            "/bin/dash"
+        } else {
+            "/bin/sh"
+        }
+    }
+
+    // The CLI's own FUNCTIONS (tests/helpers/extract-functions.sh) and its
+    // lockfile table, then BODY, run by the CLI's shell with ARGS as $1...:
+    // its stdout.
+    fn cli_functions(
+        work: &Path,
+        functions: &[&str],
+        body: &str,
+        args: &[&OsStr],
+        stdin: &[u8],
+    ) -> Vec<u8> {
+        let fns = work.join("fn");
+        let _ = fs::create_dir(&fns);
+        let status = std::process::Command::new("/bin/sh")
+            .arg(EXTRACT_FUNCTIONS)
+            .arg(CLI)
+            .arg(&fns)
+            .args(functions)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let mut script = format!(
+            "PROGRAM=agent-guard SCAN_STATUS_UNAVAILABLE=3 SCAN_COMPONENT_MAX_BYTES={SCAN_COMPONENT_LIMIT}\n. '{LOCKFILE_DATA}'\n"
+        );
+        for function in functions {
+            script += &format!(". '{}/{function}.sh'\n", fns.display());
+        }
+        script += body;
+        let mut child = std::process::Command::new(cli_shell())
+            .arg("-c")
+            .arg(script)
+            .arg("sh")
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{body}");
+        output.stdout
+    }
+
+    fn git_bin() -> PathBuf {
+        path_lookup(std::env::var("PATH").unwrap().as_bytes(), "git").unwrap()
+    }
+
+    // A git command that sets up a test repository, with no hook or signing
+    // from the user's configuration.
+    fn git_setup(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new(git_bin())
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args([
+                "-c",
+                "init.defaultBranch=main",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .current_dir(dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    }
+
+    #[test]
+    fn added_lines_are_the_ones_the_cli_extracts() {
+        let work = fresh_dir("added");
+        let cli = |diff: &[u8]| {
+            cli_functions(
+                &work,
+                &[
+                    "lockfile_table_load",
+                    "extract_added_records",
+                    "filter_lockfile_records",
+                ],
+                "lockfile_table_load\nextract_added_records | filter_lockfile_records\n",
+                &[],
+                diff,
+            )
+        };
+        for diff in [
+            b"".as_slice(),
+            b"diff --git a/a b/a\nindex 1..2 100644\n--- a/a\n+++ b/a\n@@ -0,0 +1,2 @@\n+one\n+\n+++ b/fake\n-gone\n\\ No newline at end of file\ndiff --git a/c d/c\n--- a/c\n+++ b/sub/c\n@@ -1 +1 @@\n+two\r\n+\xff\xfe high\n",
+            b"+early\n+++ b/x\n@@\n+x\n",
+            b"diff --cc f\n--- a/f\n+++ b/f\n@@@ -1,1 -1,1 +1,2 @@@\n++both\n +one\n",
+            b"diff --git \"a/\\303\\251\" \"b/\\303\\251\"\n--- \"a/\\303\\251\"\n+++ \"b/\\303\\251\"\n@@ -0,0 +1 @@\n+q\n",
+            b"@@\n+a\n+\n+\n\n",
+            b"@@\n+a\n+b",
+            b"diff --git a/x b/x\n--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n",
+            // Added content shaped like a header is content inside a hunk.
+            b"diff --git a/a b/a\n+++ b/a\n@@\n+++ b/go.sum\n+tail\n",
+            // A lockfile that adds nothing, and a header that resets the path.
+            b"diff --git a/go.sum b/go.sum\n+++ b/go.sum\n@@\n-x\n",
+            b"+++ b/go.sum\n@@\n-x\ndiff --git a/a b/a\n@@\n+y\n",
+            b"+++ b/go.sum.bak\n@@\n+z\n+++ b/Cargo.lock/x\n@@\n+w\n",
+        ] {
+            assert_eq!(
+                added_lines(diff),
+                Ok(cli(diff)),
+                "{}",
+                String::from_utf8_lossy(diff)
+            );
+        }
+        for lockfile in LOCKFILES {
+            for path in [lockfile.to_string(), format!("x/{lockfile}")] {
+                let diff = format!("diff --git a/{path} b/{path}\n+++ b/{path}\n@@\n+v\n");
+                assert_eq!(added_lines(diff.as_bytes()), Err("diff-lockfile"), "{path}");
+                // The CLI's filter takes that path: a lowercase kind rewrites,
+                // an uppercase one keeps the line.
+                assert!(!cli(diff.as_bytes()).is_empty());
+            }
+        }
+        assert_eq!(added_lines(b"@@\n+a\0b\n"), Err("diff-bytes"));
+        fs::remove_dir_all(&work).unwrap();
+    }
+
+    // scan_working_tree_in's tracked text in the CLI, with the scans stubbed:
+    // what it gives scan_text_direct, or nothing.
+    fn cli_tracked(work: &Path, workdir: &Path) -> Option<Vec<u8>> {
+        let out = work.join("tracked");
+        let _ = fs::remove_file(&out);
+        let status = cli_functions(
+            work,
+            &[
+                "lockfile_table_load",
+                "scan_working_tree_in",
+                "inside_git_repo",
+                "scan_working_tree",
+                "repo_diff_added",
+                "extract_git_diff_added",
+                "scan_file_bytes",
+                "extract_added_lines",
+                "extract_added_records",
+                "filter_lockfile_records",
+                "merge_scan_status",
+            ],
+            r#"git_scan_prepare() { repo_root=$(git rev-parse --show-toplevel); }
+mktemp_file() { mktemp "${TMPDIR:-/tmp}/agent-guard-unit.XXXXXX"; }
+producer_signal_mark() { :; }
+rundir_temp_file() { return 1; }
+info() { :; }
+scan_text_direct() { printf '%s\n' "$2" >"$OUT"; }
+scan_untracked_files() { :; }
+lockfile_table_load
+OUT=$2
+scan_working_tree_in "$1"
+printf '%s' "$?"
+"#,
+            &[workdir.as_os_str(), out.as_os_str()],
+            b"",
+        );
+        assert_eq!(status, b"0");
+        fs::read(&out).ok()
+    }
+
+    #[test]
+    fn tracked_text_is_the_one_the_cli_scans() {
+        let git = git_bin();
+        let work = fresh_dir("tracked");
+        let here = std::env::current_dir().unwrap();
+        let tracked = |workdir: &Path| -> Step<Vec<u8>> {
+            let from_workdir = RepoDir {
+                dir: workdir,
+                oldpwd: &here,
+            };
+            let top = repo_top(&git, &from_workdir)?.ok_or("no-repo")?;
+            assert_eq!(
+                Path::new(&top),
+                fs::canonicalize(workdir)
+                    .unwrap()
+                    .ancestors()
+                    .find(|a| a.join(".git").exists())
+                    .unwrap()
+            );
+            let from_top = RepoDir {
+                dir: Path::new(&top),
+                oldpwd: workdir,
+            };
+            tracked_text(&git, &from_workdir, &from_top)
+        };
+        let check = |workdir: &Path| {
+            let expected = cli_tracked(&work, workdir);
+            let text = tracked(workdir).unwrap();
+            match expected {
+                None => assert!(text.is_empty(), "{}", String::from_utf8_lossy(&text)),
+                Some(cli) => assert_eq!([text.as_slice(), b"\n"].concat(), cli),
+            }
+        };
+
+        // With a HEAD: a work-tree edit, a staged file, and one staged then
+        // edited again, from a subdirectory.
+        let repo = work.join("head");
+        fs::create_dir_all(repo.join("sub")).unwrap();
+        git_setup(&repo, &["init", "-q"]);
+        fs::write(repo.join("t.txt"), "a\nb\n").unwrap();
+        fs::write(repo.join("sub/both.txt"), "base\n").unwrap();
+        git_setup(&repo, &["add", "."]);
+        git_setup(&repo, &["commit", "-q", "-m", "init"]);
+        check(&repo.join("sub"));
+        fs::write(repo.join("t.txt"), "a\nb\nc\n\n\n").unwrap();
+        fs::write(repo.join("sub/s.txt"), "staged \u{e9}\n").unwrap();
+        fs::write(repo.join("sub/both.txt"), "base\nfirst\n").unwrap();
+        git_setup(&repo, &["add", "sub"]);
+        fs::write(repo.join("sub/both.txt"), "base\nfirst\nsecond\n").unwrap();
+        check(&repo.join("sub"));
+        check(&repo);
+        // Staged alone, and on disk alone.
+        git_setup(&repo, &["checkout", "--", "t.txt", "sub/both.txt"]);
+        check(&repo);
+        git_setup(&repo, &["reset", "-q"]);
+        check(&repo);
+
+        // Without a HEAD: the index, then the work tree against it.
+        let fresh = work.join("fresh");
+        fs::create_dir(&fresh).unwrap();
+        git_setup(&fresh, &["init", "-q"]);
+        check(&fresh);
+        fs::write(fresh.join("n.txt"), "one\n").unwrap();
+        git_setup(&fresh, &["add", "n.txt"]);
+        check(&fresh);
+        fs::write(fresh.join("n.txt"), "one\ntwo\n").unwrap();
+        check(&fresh);
+
+        // A lockfile's added lines go through the CLI's filter.
+        fs::write(fresh.join("go.sum"), "m v h1:x\n").unwrap();
+        git_setup(&fresh, &["add", "go.sum"]);
+        assert_eq!(tracked(&fresh), Err("diff-lockfile"));
+
+        // Outside a repository there is nothing to scan.
+        let outside = work.join("outside");
+        fs::create_dir(&outside).unwrap();
+        assert_eq!(cli_tracked(&work, &outside), None);
+        assert_eq!(
+            repo_top(
+                &git,
+                &RepoDir {
+                    dir: &outside,
+                    oldpwd: &here
+                }
+            ),
+            Ok(None)
+        );
+        // Inside .git the work-tree question is answered "false".
+        assert_eq!(
+            repo_top(
+                &git,
+                &RepoDir {
+                    dir: &repo.join(".git"),
+                    oldpwd: &here
+                }
+            ),
+            Err("git-repo")
+        );
+        fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[test]
+    fn untracked_blob_is_the_one_the_cli_scans() {
+        let git = git_bin();
+        let work = fresh_dir("untracked");
+        let repo = work.join("repo");
+        fs::create_dir_all(repo.join("sub dir")).unwrap();
+        git_setup(&repo, &["init", "-q"]);
+        let top = fs::canonicalize(&repo).unwrap();
+        let cli = || {
+            let out = work.join("blob");
+            let _ = fs::remove_file(&out);
+            let status = cli_functions(
+                &work,
+                &[
+                    "lockfile_table_load",
+                    "scan_untracked_files",
+                    "scan_file_bytes",
+                ],
+                r#"need_cmd() { :; }
+need_gitleaks() { :; }
+die() { exit 9; }
+info() { :; }
+mktemp_file() { mktemp "${TMPDIR:-/tmp}/agent-guard-unit.XXXXXX"; }
+run_gitleaks_stdin() { cat >"$OUT"; }
+lockfile_table_load
+SELF_BIN=/nonexistent OUT=$2
+cd "$1" && scan_untracked_files
+printf '%s' "$?"
+"#,
+                &[top.as_os_str(), out.as_os_str()],
+                b"",
+            );
+            assert_eq!(status, b"0");
+            fs::read(&out).unwrap_or_default()
+        };
+        let rust = || {
+            untracked_blob(
+                &git,
+                &RepoDir {
+                    dir: &top,
+                    oldpwd: &work,
+                },
+            )
+        };
+        assert_eq!(rust(), Ok(cli()));
+        assert_eq!(cli(), b"");
+        fs::write(repo.join("a.txt"), "x").unwrap();
+        fs::write(repo.join("sub dir/b \u{e9}.txt"), "line\n").unwrap();
+        fs::write(repo.join("empty"), "").unwrap();
+        fs::write(repo.join("bytes"), (0..=255u8).collect::<Vec<u8>>()).unwrap();
+        fs::write(repo.join(".gitignore"), "ignored.txt\n").unwrap();
+        fs::write(repo.join("ignored.txt"), "hidden\n").unwrap();
+        fs::write(repo.join("tracked.txt"), "t\n").unwrap();
+        git_setup(&repo, &["add", "tracked.txt"]);
+        std::os::unix::fs::symlink("a.txt", repo.join("link")).unwrap();
+        std::os::unix::fs::symlink("nowhere", repo.join("dangling")).unwrap();
+        std::os::unix::fs::symlink("sub dir", repo.join("dirlink")).unwrap();
+        let nested = repo.join("nested");
+        fs::create_dir(&nested).unwrap();
+        git_setup(&nested, &["init", "-q"]);
+        fs::write(nested.join("inner"), "i\n").unwrap();
+        let fifo = std::process::Command::new("mkfifo")
+            .arg(repo.join("fifo"))
+            .status()
+            .unwrap();
+        assert!(fifo.success());
+        let blob = cli();
+        assert!(blob.windows(10).any(|w| w == b"\n### file:"));
+        assert_eq!(rust(), Ok(blob));
+
+        for lockfile in LOCKFILES {
+            let path = repo.join("sub dir").join(lockfile);
+            fs::write(&path, "x\n").unwrap();
+            assert_eq!(rust(), Err("untracked-lockfile"), "{lockfile}");
+            fs::remove_file(&path).unwrap();
+        }
+        // The CLI's case pattern matches neighbours in its list too.
+        fs::write(repo.join("go.sum package-lock.json"), "x\n").unwrap();
+        assert_eq!(rust(), Err("untracked-lockfile"));
+        fs::remove_file(repo.join("go.sum package-lock.json")).unwrap();
+        fs::write(repo.join("go.sum yarn.lock"), "x\n").unwrap();
+        assert_eq!(rust(), Ok(cli()));
+        fs::remove_file(repo.join("go.sum yarn.lock")).unwrap();
+        // A long name is left to the CLI.
+        let long = "n".repeat(201);
+        fs::write(repo.join(&long), "x\n").unwrap();
+        assert_eq!(rust(), Err("untracked-name"));
+        fs::remove_file(repo.join(&long)).unwrap();
+        assert!(rust().is_ok());
+        fs::remove_dir_all(&work).unwrap();
+    }
+
+    // post_tool_scan_target in the CLI with the direct scan stubbed: "clean"
+    // when it returns 0 without scanning, "scan" when it would scan, or the
+    // status it returns.
+    #[cfg(target_os = "macos")]
+    fn cli_target(work: &Path, home: &Path, target: &str, workdir: &Path) -> String {
+        let out = cli_functions(
+            work,
+            &[
+                "post_tool_scan_target",
+                "scan_write_target_path",
+                "git_backstop_covers_path",
+                "normalize_path",
+                "resolve_path",
+            ],
+            r#"info() { :; }
+personal_exceptions_load() { return 1; }
+mktemp_file() { mktemp "${TMPDIR:-/tmp}/agent-guard-unit.XXXXXX"; }
+scan_command_output() { echo scan; return 0; }
+POST_TOOL_PATH_SCAN_MAX_BYTES=10485760
+HOME=$3
+said=$(post_tool_scan_target "$1" "$2" 1 exceptions)
+status=$?
+if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then printf clean; else printf '%s' "$status"; fi
+"#,
+            &[OsStr::new(target), workdir.as_os_str(), home.as_os_str()],
+            b"",
+        );
+        String::from_utf8(out).unwrap()
+    }
+
+    // The CLI keeps one byte past its limit to tell an output that passed it
+    // (a scan that could not run) from one that fits.
+    #[test]
+    fn a_git_output_past_its_cap_defers() {
+        let here = std::env::current_dir().unwrap();
+        let at = RepoDir {
+            dir: &here,
+            oldpwd: &here,
+        };
+        let (status, out) = git_output(&git_bin(), &at, &["version"], 4096).unwrap();
+        assert_eq!(status, Some(0));
+        assert_eq!(
+            git_output(&git_bin(), &at, &["version"], out.len()),
+            Ok((Some(0), out.clone()))
+        );
+        assert_eq!(
+            git_output(&git_bin(), &at, &["version"], out.len() - 1),
+            Err("git-size")
+        );
+    }
+
+    // The core takes realpath(1) only as macOS ships it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_covered_target_is_the_one_the_cli_leaves_unscanned() {
+        let git = git_bin();
+        let work = fresh_dir("target");
+        let repo = work.join("repo");
+        fs::create_dir_all(repo.join("sub")).unwrap();
+        git_setup(&repo, &["init", "-q"]);
+        fs::write(repo.join(".gitignore"), "ignored*\n").unwrap();
+        for name in ["tracked", "skipped", "unchanged", "sub/deep"] {
+            fs::write(repo.join(name), "t\n").unwrap();
+        }
+        git_setup(&repo, &["add", "."]);
+        git_setup(&repo, &["commit", "-q", "-m", "init"]);
+        git_setup(&repo, &["update-index", "--skip-worktree", "skipped"]);
+        git_setup(&repo, &["update-index", "--assume-unchanged", "unchanged"]);
+        fs::write(repo.join("untracked"), "u\n").unwrap();
+        fs::write(repo.join("ignored.txt"), "i\n").unwrap();
+        std::os::unix::fs::symlink("ignored.txt", repo.join("link-to-ignored")).unwrap();
+        std::os::unix::fs::symlink("tracked", repo.join("link-to-tracked")).unwrap();
+        let nested = repo.join("nested");
+        fs::create_dir(&nested).unwrap();
+        git_setup(&nested, &["init", "-q"]);
+        fs::write(nested.join("inner"), "n\n").unwrap();
+        let outside = work.join("outside.txt");
+        fs::write(&outside, "o\n").unwrap();
+        let here = std::env::current_dir().unwrap();
+        let home = work.clone();
+        let env = Env {
+            home: home.to_str().unwrap().to_string(),
+            path: std::env::var("PATH").unwrap().into_bytes(),
+            state_dir: String::new(),
+            tmpdir: String::new(),
+            gitleaks_dir: String::new(),
+        };
+        let top = fs::canonicalize(&repo).unwrap();
+        let top = top.to_str().unwrap();
+        let rust = |target: &str, workdir: &Path| {
+            let at = RepoDir {
+                dir: workdir,
+                oldpwd: &here,
+            };
+            target_covered(&env, &git, &at, Some(top), target)
+        };
+        let abs = |name: &str| repo.join(name).to_str().unwrap().to_string();
+        for (target, workdir, cli) in [
+            (abs("tracked"), &repo, "clean"),
+            ("tracked".to_string(), &repo, "clean"),
+            ("./sub/deep".to_string(), &repo, "clean"),
+            ("../tracked".to_string(), &repo.join("sub"), "clean"),
+            (format!("file://{}", abs("untracked")), &repo, "clean"),
+            ("~/repo/tracked".to_string(), &repo, "clean"),
+            (abs("link-to-tracked"), &repo, "clean"),
+            (abs("missing"), &repo, "clean"),
+            (abs("sub"), &repo, "clean"),
+            (abs("ignored.txt"), &repo, "scan"),
+            (format!("file://{}", abs("ignored.txt")), &repo, "scan"),
+            ("~/repo/ignored.txt".to_string(), &repo, "scan"),
+            ("./ignored.txt".to_string(), &repo, "scan"),
+            (abs("link-to-ignored"), &repo, "scan"),
+            (abs("skipped"), &repo, "scan"),
+            (abs("unchanged"), &repo, "scan"),
+            (abs("nested/inner"), &repo, "scan"),
+            (outside.to_str().unwrap().to_string(), &repo, "scan"),
+        ] {
+            assert_eq!(cli_target(&work, &home, &target, workdir), cli, "{target}");
+            let expected = if cli == "clean" {
+                Ok(())
+            } else {
+                Err("target-uncovered")
+            };
+            assert_eq!(rust(&target, workdir), expected, "{target}");
+        }
+        // Outside a repository nothing is covered.
+        let at = RepoDir {
+            dir: &work,
+            oldpwd: &here,
+        };
+        assert_eq!(
+            target_covered(&env, &git, &at, None, outside.to_str().unwrap()),
+            Err("target-uncovered")
+        );
+        assert_eq!(target_covered(&env, &git, &at, None, "missing"), Ok(()));
+        // A path with these characters is left to the CLI.
+        fs::write(repo.join("star*"), "s\n").unwrap();
+        assert_eq!(rust(&abs("star*"), &repo), Err("target-path"));
+        fs::remove_dir_all(&work).unwrap();
     }
 
     #[test]
@@ -3103,7 +4257,14 @@ echo x86_64
         script(&scanner, &format!("#!/bin/sh\n. {}\n", body_file.display()));
         let verdict = |body: &str| {
             fs::write(&body_file, format!("{body}\n")).unwrap();
-            scan_clean(&env, &root, scanner.to_str().unwrap(), "8.30.1", b"x\n")
+            scan_clean(
+                &env,
+                &root,
+                scanner.to_str().unwrap(),
+                "8.30.1",
+                b"x\n",
+                None,
+            )
         };
         // The scanner reads its input, from the run directory, with the CLI's
         // arguments.
@@ -3172,7 +4333,8 @@ BEGIN {{ exit (ENVIRON[\"PWD\"] == \"{}\" && ENVIRON[\"OLDPWD\"] == \"{}\" && !(
                 awk_scanner.to_str().unwrap(),
                 "8.30.1",
                 b"x
-"
+",
+                None
             ),
             Ok(())
         );

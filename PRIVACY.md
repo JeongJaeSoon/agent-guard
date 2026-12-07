@@ -172,8 +172,12 @@ prompt from a new file made and deleted the same way, as the CLI's does. For
 a tool's output the core scans its strings the same way and then runs the
 assignment check over them; gitleaks writes its JSON report, which holds any
 value it found in full, to a third file in that run directory, under a 0077
-umask and the CLI's file size limit, and the core deletes it once read. The
-run directory is removed when the core exits.
+umask and the CLI's file size limit, and the core deletes it once read.
+After a `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` or MCP tool, the
+core first runs the CLI's changed-file backstop itself: it reads the lines Git
+reports added and the untracked files of the work tree, as the CLI does, and
+scans each the same way from the directory the CLI scans it in. The run
+directory is removed when the core exits.
 
 ## Optional warm gitleaks helper
 
