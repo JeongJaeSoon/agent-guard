@@ -1226,8 +1226,7 @@ fn repo_top(git: &Path, at: &RepoDir) -> Step<Option<String>> {
             .and_then(|rest| rest.strip_suffix(b"\n"))
             .ok_or("git-repo")?;
         let top = std::str::from_utf8(top).map_err(|_| "git-repo")?;
-        // xargs -I puts each untracked name in place of {} in the root too.
-        if !logical_dir(top) || top.contains("{}") {
+        if !logical_dir(top) {
             return Err("git-repo");
         }
         return Ok(Some(top.to_string()));
@@ -1255,10 +1254,6 @@ fn working_tree_clean(
     top: &str,
 ) -> Step<()> {
     let top = Path::new(top);
-    // SELF_BIN, which xargs -I also rewrites.
-    if root.as_os_str().as_bytes().windows(2).any(|w| w == b"{}") {
-        return Err("plugin-root");
-    }
     let from_workdir = RepoDir {
         dir: workdir,
         oldpwd: here,
@@ -1389,7 +1384,7 @@ fn added_lines(diff: &[u8]) -> Step<Vec<u8>> {
 // scan_untracked_files's stream: for each untracked, not ignored name that
 // is a regular file (a link followed), "### file: NAME", the file, and a
 // newline, read from TOP. A lockfile, which goes through the CLI's own
-// filter, and a long name are left to the CLI.
+// filter, is left to the CLI.
 fn untracked_blob(git: &Path, at: &RepoDir) -> Step<Vec<u8>> {
     let top = at.dir.as_os_str();
     // It asks for the root again from there, and lists and reads from that.
@@ -1418,9 +1413,6 @@ fn untracked_blob(git: &Path, at: &RepoDir) -> Step<Vec<u8>> {
     }
     let mut blob = Vec::new();
     for name in list.split(|b| *b == 0).filter(|name| !name.is_empty()) {
-        if name.len() > 200 {
-            return Err("untracked-name");
-        }
         let file = at.dir.join(OsStr::from_bytes(name));
         let Ok(meta) = fs::metadata(&file) else {
             continue;
@@ -1515,6 +1507,7 @@ fn target_covered(
         git,
         at,
         &[
+            OsStr::new("--literal-pathspecs"),
             OsStr::new("-C"),
             dir,
             OsStr::new("ls-files"),
@@ -3641,11 +3634,14 @@ printf '%s' "$?"
         fs::write(repo.join("go.sum yarn.lock"), "x\n").unwrap();
         assert_eq!(rust(), Ok(cli()));
         fs::remove_file(repo.join("go.sum yarn.lock")).unwrap();
-        // A long name is left to the CLI.
-        let long = "n".repeat(201);
-        fs::write(repo.join(&long), "x\n").unwrap();
-        assert_eq!(rust(), Err("untracked-name"));
-        fs::remove_file(repo.join(&long)).unwrap();
+        let long = "n".repeat(150);
+        fs::create_dir(repo.join(&long)).unwrap();
+        fs::write(repo.join(&long).join(&long), "x\n").unwrap();
+        let blob = cli();
+        let name = format!("{long}/{long}");
+        assert!(blob.windows(name.len()).any(|w| w == name.as_bytes()));
+        assert_eq!(rust(), Ok(blob));
+        fs::remove_dir_all(repo.join(&long)).unwrap();
         assert!(rust().is_ok());
         fs::remove_dir_all(&work).unwrap();
     }

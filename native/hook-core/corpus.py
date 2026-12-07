@@ -417,7 +417,7 @@ backstop_cases = [
     ("backstop-lockfile-untracked", bash(), "defer untracked-lockfile", {"sub/go.sum": "m v1 h1:x\n"}, False, None),
     ("backstop-lockfile-staged", bash(), "defer diff-lockfile", {"Cargo.lock": "x = 1\n"}, True, None),
     ("backstop-nul-staged", bash(), "defer diff-bytes", {"bin.dat": nul}, True, None),
-    ("backstop-long-name", bash(), "defer untracked-name", {"n" * 201: "x\n"}, False, None),
+    ("backstop-long-name", bash(), "allow", {"n" * 150 + "/" + "n" * 150: "x\n"}, False, None),
     ("backstop-workdir-missing", bash("{{REPO}}/missing"), "defer workdir", {}, False, None),
     ("backstop-workdir-relative", bash("src"), "defer workdir", {}, False, None),
     ("backstop-workdir-dots", bash("{{REPO}}/src/.."), "defer workdir", {}, False, None),
