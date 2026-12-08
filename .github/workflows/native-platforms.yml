@@ -151,6 +151,72 @@ jobs:
           name: native-${{ matrix.target }}
           path: ${{ runner.temp }}/artifacts/
           if-no-files-found: error
+  # The experimental hook core of this SHA, for a later release step to pick
+  # up. It runs on a reused release tree too, since that is the SHA a release
+  # needs the core of. A core that differs from the CLI fails the run.
+  hook-core:
+    name: Native hook core (aarch64-apple-darwin)
+    runs-on: macos-15
+    # The differential alone took 14 minutes for 371 cases (2026-12-06);
+    # runner speed varies up to 2x.
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the pinned compiler, scanner and jq
+        timeout-minutes: 5
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --target aarch64-apple-darwin
+          sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/native-bin"
+          # The pin and prune checks drive hooks that find the scanner on PATH.
+          echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
+      - name: Build the hook core
+        id: build
+        run: |
+          set -euo pipefail
+          # Exit 3: bin/agent-guard or bin/lib changed since the core was
+          # reviewed against them, so this SHA has no core to compare or keep.
+          status=0
+          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
+          if [ "$status" -eq 3 ]; then
+            echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built for this SHA'
+            echo 'built=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ "$status" -eq 0 ]
+          out="$RUNNER_TEMP/hook-core"
+          mkdir "$out"
+          cp plugins/agent-guard/libexec/agent-guard-hook plugins/agent-guard/libexec/agent-guard-hook.sha256 "$out/"
+          {
+            git rev-parse HEAD
+            uname -srm
+            echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "MACOSX_DEPLOYMENT_TARGET=14.0"
+            rustc +1.85.1 -vV
+            cargo +1.85.1 -V
+            file "$out/agent-guard-hook"
+            otool -L "$out/agent-guard-hook"
+            vtool -show-build "$out/agent-guard-hook"
+          } > "$out/agent-guard-hook.build.txt"
+          echo 'built=true' >> "$GITHUB_OUTPUT"
+      - name: The core ends every corpus call as the CLI alone does
+        if: steps.build.outputs.built == 'true'
+        run: |
+          set -euo pipefail
+          cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
+          mkdir "$RUNNER_TEMP/evidence"
+          date -u
+          sh tests/native-hook-differential.sh "$PWD/native/devtools/target/release/agent-guard-devtools" \
+            "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence"
+          date -u
+          cp "$RUNNER_TEMP/evidence"/native-hook-*.json "$RUNNER_TEMP/hook-core/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.build.outputs.built == 'true'
+        with:
+          name: native-hook-core-aarch64-apple-darwin
+          path: ${{ runner.temp }}/hook-core/
+          if-no-files-found: error
   installation:
     name: Native installation (${{ matrix.os }})
     needs: platform

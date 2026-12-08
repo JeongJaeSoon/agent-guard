@@ -6,7 +6,8 @@
 # output the CLI allows.
 # DEVTOOLS is agent-guard-devtools, SCANNER the pinned gitleaks and JQ the
 # reference jq, all absolute; results go to the existing directory OUT.
-# native-redaction.yml and release-candidate.yml run it. macOS arm64 only.
+# native-redaction.yml, native-platforms.yml and release-candidate.yml run it.
+# macOS arm64 only.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 devtools=${1:?agent-guard-devtools required}
@@ -81,10 +82,12 @@ grep -qF 'the native core traced another line than a step marks native' "$out/na
 # while a pack may be installed, and a prompt beside a settings file
 # (the launcher's own checks are the other defense).
 cp -R plugins/agent-guard "$out/pack-plugin"
-sed -e 's/^  on:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;$/  on:claude:hook-pre-tool) native_run ;;/' \
+sed -e 's/^  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;$/  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) native_run ;;/' \
   -e 's/^  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) settings_file_present || native_run ;;$/  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) native_run ;;/' \
+  -e 's/^  ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) settings_file_present || native_run ;;$/  ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) native_run ;;/' \
   plugins/agent-guard/hooks/launch.sh >"$out/pack-plugin/hooks/launch.sh"
-if [ "$(grep -c ') native_run ;;$' "$out/pack-plugin/hooks/launch.sh")" -ne 2 ]; then
+if [ "$(grep -c ') native_run ;;$' plugins/agent-guard/hooks/launch.sh)" -ne 0 ] ||
+  [ "$(grep -c ') native_run ;;$' "$out/pack-plugin/hooks/launch.sh")" -ne 3 ]; then
   echo '::error::the launcher no longer has the pack and settings checks this step removes'
   exit 1
 fi

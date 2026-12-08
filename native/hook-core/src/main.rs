@@ -348,7 +348,9 @@ fn run(args: &[OsString]) -> Step<()> {
     }
     let call = match hook.command {
         "hook-pre-tool" => parse_call(&input)?,
-        "hook-post-tool" => parse_output(&input, live_probe_in(CLI_BIN)?)?,
+        "hook-post-tool" => {
+            parse_output(&input, live_probe_in(CLI_BIN, b"\nLIVE_POST_TOOL_PROBE=")?)?
+        }
         _ => parse_prompt(&input)?,
     };
 
@@ -719,15 +721,15 @@ fn backstop_of(
     Ok(Backstop { workdir, target })
 }
 
-// LIVE_POST_TOOL_PROBE as the embedded CLI assigns it, an unquoted word of
-// capitals, digits and underscores. Another shape defers every PostToolUse.
-fn live_probe_in(bin: &[u8]) -> Step<&[u8]> {
-    const NAME: &[u8] = b"\nLIVE_POST_TOOL_PROBE=";
+// A live probe (name: newline, variable, =) as the embedded CLI assigns it,
+// an unquoted word of capitals, digits and underscores. Another shape defers
+// every call of that hook.
+fn live_probe_in<'a>(bin: &'a [u8], name: &[u8]) -> Step<&'a [u8]> {
     let mut found = bin
-        .windows(NAME.len())
+        .windows(name.len())
         .enumerate()
-        .filter(|(_, w)| *w == NAME)
-        .map(|(at, _)| at + NAME.len());
+        .filter(|(_, w)| *w == name)
+        .map(|(at, _)| at + name.len());
     let (Some(start), None) = (found.next(), found.next()) else {
         return Err("live-probe-literal");
     };
@@ -773,12 +775,15 @@ fn parse_call(input: &[u8]) -> Step<Call> {
     let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
     let obj = value.as_object().ok_or("json-object")?;
     let tool = obj.get("tool_name").and_then(Value::as_str);
-    if !matches!(tool, Some("Read" | "Write" | "Edit")) {
+    if !matches!(tool, Some("Read" | "Write" | "Edit" | "Bash")) {
         return Err("tool");
     }
     let tool_input = obj.get("tool_input").ok_or("tool-input")?;
     if !tool_input.is_object() {
         return Err("tool-input");
+    }
+    if tool == Some("Bash") {
+        return Err(bash_defer_reason(tool_input)?);
     }
     Ok(match tool {
         Some("Read") => Call::Read(read_leaves(tool_input)?),
@@ -797,6 +802,59 @@ fn parse_call(input: &[u8]) -> Step<Call> {
         }
         _ => Call::Scan(scan_bytes(jq_alternative(tool_input, &["new_string"])?)?),
     })
+}
+
+// Every Bash call defers. The code names the first feature, in this order, of
+// .tool_input.command that check_bash_command can block on without a deny
+// pattern matching the command as written; "bash-c" is a command with none
+// of them. A command of another type, or an empty one, is "bash-command".
+fn bash_defer_reason(tool_input: &Value) -> Step<&'static str> {
+    let command = match tool_input.get("command") {
+        Some(Value::String(command)) if !command.is_empty() => command.as_bytes(),
+        _ => return Ok("bash-command"),
+    };
+    if command
+        .iter()
+        .any(|b| *b != b'\n' && !(0x20..0x7f).contains(b))
+    {
+        return Ok("bash-bytes");
+    }
+    const CHARACTERS: [(&[u8], &str); 9] = [
+        (b"\n", "bash-newline"),
+        (b"'\"\\", "bash-quote"),
+        (b"`", "bash-backquote"),
+        (b"$", "bash-dollar"),
+        (b"()", "bash-paren"),
+        (b"*?[]", "bash-glob"),
+        (b"{}", "bash-brace"),
+        (b"~", "bash-tilde"),
+        (b"<", "bash-redirect-in"),
+    ];
+    for (set, code) in CHARACTERS {
+        if command.iter().any(|b| set.contains(b)) {
+            return Ok(code);
+        }
+    }
+    let contains = |text: &[u8], word: &[u8]| text.windows(word.len()).any(|w| w == word);
+    // Names a case-insensitive file system still runs, and the words
+    // bash_personal_config_write, the live probe and the container boundary
+    // read.
+    let lower = command.to_ascii_lowercase();
+    let probe = live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
+    if contains(command, probe)
+        || [&b"agent-guard"[..], b"docker", b"podman", b"nerdctl"]
+            .iter()
+            .any(|word| contains(&lower, word))
+    {
+        return Ok("bash-word");
+    }
+    if contains(&lower, b"git") {
+        return Ok("bash-git");
+    }
+    if contains(&lower, b"gh") {
+        return Ok("bash-gh");
+    }
+    Ok("bash-c")
 }
 
 // '.tool_input.a // .tool_input.b // empty' read with jq -r: the first value
@@ -2902,6 +2960,92 @@ mod tests {
     }
 
     #[test]
+    fn every_bash_call_defers_with_its_first_feature() {
+        let reason = |tool_input: Value| {
+            let event = serde_json::json!({"tool_name": "Bash", "tool_input": tool_input});
+            match parse_call(event.to_string().as_bytes()) {
+                Ok(_) => Err("answered"),
+                Err(reason) => Ok(reason),
+            }
+        };
+        let of = |command: &str| reason(serde_json::json!({"command": command}));
+        let probe = std::str::from_utf8(live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=").unwrap())
+            .unwrap();
+        for (command, code) in [
+            (
+                "ls -la /r && wc -l a.txt; make test | tee out.log > b",
+                "bash-c",
+            ),
+            ("cat a.txt 2>&1 >> b; echo done &", "bash-c"),
+            ("printf ok \u{e9}", "bash-bytes"),
+            ("printf ok\t1", "bash-bytes"),
+            ("printf ok\r", "bash-bytes"),
+            ("printf \u{7f}", "bash-bytes"),
+            ("ls\nls", "bash-newline"),
+            ("echo 'a'", "bash-quote"),
+            ("echo \"a\"", "bash-quote"),
+            ("echo a\\ b", "bash-quote"),
+            ("echo `id`", "bash-backquote"),
+            ("echo $HOME", "bash-dollar"),
+            ("(ls)", "bash-paren"),
+            ("ls )", "bash-paren"),
+            ("ls *.txt", "bash-glob"),
+            ("ls a?", "bash-glob"),
+            ("ls [ab]", "bash-glob"),
+            ("ls ]", "bash-glob"),
+            ("echo {a,b}", "bash-brace"),
+            ("echo }", "bash-brace"),
+            ("ls ~/x", "bash-tilde"),
+            ("wc -l < a.txt", "bash-redirect-in"),
+            ("ls ~/.config/Agent-Guard", "bash-tilde"),
+            ("ls /r/.config/Agent-Guard", "bash-word"),
+            ("Docker ps", "bash-word"),
+            ("podman ps", "bash-word"),
+            ("nerdctl ps", "bash-word"),
+            ("git status", "bash-git"),
+            ("cd /r && GIT log", "bash-git"),
+            ("ls github", "bash-git"),
+            ("gh pr view 1", "bash-gh"),
+            ("echo high", "bash-gh"),
+            ("git docker", "bash-word"),
+        ] {
+            assert_eq!(of(command), Ok(code), "{command:?}");
+        }
+        // The probe word first, before any feature it holds.
+        assert_eq!(of(&format!("echo {probe}")), Ok("bash-word"));
+        assert!(!probe.to_ascii_lowercase().contains("agent-guard"));
+        // Each character class before the later ones.
+        assert_eq!(of("echo \u{e9}\n'"), Ok("bash-bytes"));
+        assert_eq!(of("echo '\n'"), Ok("bash-newline"));
+        assert_eq!(of("echo \"`$(*{~<git"), Ok("bash-quote"));
+        assert_eq!(of("echo `$(*{~<git"), Ok("bash-backquote"));
+        assert_eq!(of("echo $(*{~<git"), Ok("bash-dollar"));
+        assert_eq!(of("echo (*{~<git"), Ok("bash-paren"));
+        assert_eq!(of("echo *{~<git"), Ok("bash-glob"));
+        assert_eq!(of("echo {~<git"), Ok("bash-brace"));
+        assert_eq!(of("echo ~<git"), Ok("bash-tilde"));
+        assert_eq!(of("echo <git"), Ok("bash-redirect-in"));
+        assert_eq!(of("echo docker git gh"), Ok("bash-word"));
+        assert_eq!(of("echo git gh"), Ok("bash-git"));
+        for tool_input in [
+            serde_json::json!({}),
+            serde_json::json!({"command": ""}),
+            serde_json::json!({"command": null}),
+            serde_json::json!({"command": false}),
+            serde_json::json!({"command": 3}),
+            serde_json::json!({"command": ["ls"]}),
+        ] {
+            assert_eq!(reason(tool_input), Ok("bash-command"));
+        }
+        for event in [
+            r#"{"tool_name":"Bash","tool_input":"{\"command\":\"ls\"}"}"#,
+            r#"{"tool_name":"Bash"}"#,
+        ] {
+            assert!(matches!(parse_call(event.as_bytes()), Err("tool-input")));
+        }
+    }
+
+    #[test]
     fn only_a_claude_pre_tool_call_or_a_prompt_is_taken() {
         let of = |words: &[&str]| hook_of(&words.iter().map(OsString::from).collect::<Vec<_>>());
         let hook = |host, command| Ok(Hook { host, command });
@@ -3796,21 +3940,31 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
     fn the_live_probe_is_the_word_sh_assigns() {
         let dir = fresh_dir("live");
         let line = dir.join("line");
-        let out = std::process::Command::new("/bin/sh")
-            .args([
-                "-c",
-                "sed -n '/^LIVE_POST_TOOL_PROBE=/p' \"$1\" >\"$2\" && . \"$2\" && printf %s \"$LIVE_POST_TOOL_PROBE\"",
-                "sh",
-                CLI,
-            ])
-            .arg(&line)
-            .output()
-            .unwrap();
-        assert!(out.status.success() && !out.stdout.is_empty());
-        assert_eq!(live_probe_in(CLI_BIN), Ok(out.stdout.as_slice()));
+        for var in ["LIVE_POST_TOOL_PROBE", "LIVE_PRE_TOOL_PROBE"] {
+            let out = std::process::Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    "sed -n \"/^$3=/p\" \"$1\" >\"$2\" && . \"$2\" && eval \"printf %s \\\"\\$$3\\\"\"",
+                    "sh",
+                    CLI,
+                ])
+                .arg(&line)
+                .arg(var)
+                .output()
+                .unwrap();
+            assert!(out.status.success() && !out.stdout.is_empty());
+            let name = format!("\n{var}=");
+            assert_eq!(
+                live_probe_in(CLI_BIN, name.as_bytes()),
+                Ok(out.stdout.as_slice())
+            );
+        }
         fs::remove_dir_all(&dir).unwrap();
+        fn post(bin: &[u8]) -> Step<&[u8]> {
+            live_probe_in(bin, b"\nLIVE_POST_TOOL_PROBE=")
+        }
         assert_eq!(
-            live_probe_in(b"a\nLIVE_POST_TOOL_PROBE=AB_1\nb"),
+            post(b"a\nLIVE_POST_TOOL_PROBE=AB_1\nb"),
             Ok(b"AB_1".as_slice())
         );
         for bin in [
@@ -3821,7 +3975,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
             b"a\nLIVE_POST_TOOL_PROBE=A\nLIVE_POST_TOOL_PROBE=A\n",
             b"a\n",
         ] {
-            assert_eq!(live_probe_in(bin), Err("live-probe-literal"));
+            assert_eq!(post(bin), Err("live-probe-literal"));
         }
     }
 
