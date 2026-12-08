@@ -3186,4 +3186,4 @@ GIT_DIR='*|'
   scan_commit_candidate "$group_stage_all" "$group_untracked" "$@"
 )
 
-AG_LIB_VERSION=3.19.0
+AG_LIB_VERSION=3.19.1

@@ -1,3 +1,8 @@
+## v3.19.1 - 2026-12-08
+
+- fix(bash): gh api의 {owner}/{repo} placeholder가 있어도 -q/--jq 필터를 데이터로 읽는다 (#824)
+- test(native): 차등 비교가 느린 러너의 scan-timeout defer를 판정 차이로 세지 않게 한다 (#823)
+
 ## v3.19.0 - 2026-12-07
 
 - fix(shell): rc에는 세 줄 블록만 두고, 예전 긴 블록과 gitleaks PATH 두 줄을 백업과 함께 옮긴다 (#821)
