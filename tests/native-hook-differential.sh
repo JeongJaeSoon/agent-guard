@@ -6,7 +6,8 @@
 # output the CLI allows.
 # DEVTOOLS is agent-guard-devtools, SCANNER the pinned gitleaks and JQ the
 # reference jq, all absolute; results go to the existing directory OUT.
-# native-redaction.yml and release-candidate.yml run it. macOS arm64 only.
+# native-redaction.yml, native-platforms.yml and release-candidate.yml run it.
+# macOS arm64 only.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 devtools=${1:?agent-guard-devtools required}
