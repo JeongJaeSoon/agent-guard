@@ -149,6 +149,18 @@ than a minute is removed, as is a second lock used to remove it safely. The
 are left as they are; delete them, and the day files, when the measurement
 is done.
 
+With `AGENT_GUARD_NATIVE_HOOKS=ab` as well (an A/B measurement of the native
+core below; without timing it is the same as `on`), each record adds two
+fields: the arm (`n` when the core ran, `s` when the call was picked to skip
+it, `-` when no arm was picked) and the core's answer (such as `allow`,
+`defer scan-finding`, or `helper allow` when the gitleaks helper ran), at
+most 64 bytes holding only lowercase letters, digits, spaces and `-`, or `-`
+when there is none. To read that answer the launcher creates one more file
+in `TMPDIR` (`agent-guard-trace.<random>`, by `mktemp`, mode 0600), passes its
+name to the core alone as `AGENT_GUARD_NATIVE_TRACE` unless that is already
+set, and deletes it once the core ends. The core writes only its answer
+there, never call content.
+
 With `AGENT_GUARD_NATIVE_HOOKS=on` (off by default, experimental), the hook
 launcher saves the hook input of a Claude `PreToolUse` call, which can hold
 file paths and content, of a Claude `PostToolUse` call, which also holds the
