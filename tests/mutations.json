@@ -3375,6 +3375,42 @@
     ]
   },
   {
+    "id": "merge-filter-keeps-everything",
+    "rule": "merge commit: lines a merge parent already holds are not scanned again",
+    "old": "  added=$nma_added\n",
+    "new": "",
+    "tests": [
+      "tests/merge-commit-candidate.sh"
+    ]
+  },
+  {
+    "id": "merge-filter-failure-scans-nothing",
+    "rule": "merge commit: a filter that cannot run leaves every added line scanned",
+    "old": "  nma_added=$(merge_new_lines \"$added\" \"$1\" 2>/dev/null) || return 0\n",
+    "new": "  nma_added=$(merge_new_lines \"$added\" \"$1\" 2>/dev/null) || { added=; return 0; }\n",
+    "tests": [
+      "tests/merge-commit-candidate.sh"
+    ]
+  },
+  {
+    "id": "merge-filter-first-parent-only",
+    "rule": "merge commit: a line is dropped only when every merge parent lacks it as an addition",
+    "old": "    { for (i = 1; i <= n; i++) if (!((i SUBSEP $0) in seen)) next; print }\n",
+    "new": "    { for (i = 1; i <= 1; i++) if (!((i SUBSEP $0) in seen)) next; print }\n",
+    "tests": [
+      "tests/merge-commit-candidate.sh"
+    ]
+  },
+  {
+    "id": "merge-filter-ignores-work-tree",
+    "rule": "merge commit: a commit that stages tracked changes itself has them compared against every parent too",
+    "old": "    narrow_merge_added 1\n  else\n",
+    "new": "    narrow_merge_added 0\n  else\n",
+    "tests": [
+      "tests/merge-commit-candidate.sh"
+    ]
+  },
+  {
     "id": "scan-hook-client-relative-path",
     "rule": "hook input scan: a scan client named by a relative path is named as it resolves from the hook directory before the scan changes directory",
     "file": "plugins/agent-guard/bin/lib/gitleaks.sh",

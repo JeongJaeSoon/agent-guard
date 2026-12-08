@@ -6022,6 +6022,8 @@ run_expect 0 "sed addresses, echo words and plain heredoc expansions are data; r
 # tests/partition-membership.sh keeps it here.
 run_expect 0 "gh/git message values leave out no protected read" \
   sh "$ROOT/tests/message-value-prose.sh"
+run_expect 0 "a commit concluding a merge scans only lines new to every parent; new values still block" \
+  sh "$ROOT/tests/merge-commit-candidate.sh"
 fi # end of shard 7
 
 if in_shard 8; then
