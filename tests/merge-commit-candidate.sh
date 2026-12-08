@@ -26,7 +26,9 @@ export AGENT_GUARD_PII_HOOK_MODE=off AGENT_GUARD_WARNING_DIR="$CASE/warnings"
 export AGENT_GUARD_GITLEAKS_BIN="$CASE/bin/gitleaks"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
-unset AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_OUTPUT_REDACT AI_AGENT GIT_DIR GIT_WORK_TREE
+# Closed: a scan that could not run blocks, so a passing row was really scanned.
+export AGENT_GUARD_INFRA_FAILURE_MODE=closed
+unset AGENT_GUARD_OUTPUT_REDACT AI_AGENT GIT_DIR GIT_WORK_TREE
 PATH="$CASE/bin:$PATH"
 pass=0
 fail=0
@@ -137,6 +139,22 @@ NL_NAME=$(printf 'odd\nname.txt')
 git -C "$R" merge -q --no-commit --no-ff side >/dev/null 2>&1
 (cd "$R" && printf '%s\n' resolved >"$NL_NAME" && git add .)
 all_hosts 2 1 'a merge the filter cannot read keeps the full scan' "$R"
+
+# A lock file both sides changed: the lockfile filter reads state from the
+# lines before, so lines are compared raw and filtered only once kept.
+R=$CASE/lockfile
+make_repo "$R"
+lock() {
+  printf '[[package]]\nname = "%s"\nchecksum = "%064d"\n\n' a "$1" b 2 c "$2" >"$R/Cargo.lock"
+}
+(cd "$R" && git checkout -q side && lock 1 3 && git add Cargo.lock && git commit -q -m lock-base \
+  && git checkout -q main && git merge -q side >/dev/null && git checkout -q side && lock 11 3 \
+  && git commit -q -am lock-side && git checkout -q main && lock 1 33 && git commit -q -am lock-main)
+git -C "$R" merge -q --no-commit --no-ff side >/dev/null 2>&1
+all_hosts 0 0 'a lock file both sides changed merges without a finding' "$R"
+(cd "$R" && awk -v v="$OTHER" '{ print } /^name = "b"$/ { print "note = \"" v "\"" }' Cargo.lock >lock.tmp \
+  && mv lock.tmp Cargo.lock && git add Cargo.lock)
+all_hosts 2 1 'a new secret beside lock file checksums in the merge blocks' "$R"
 
 # A new secret in an unrelated file staged during the merge.
 R=$CASE/unrelated

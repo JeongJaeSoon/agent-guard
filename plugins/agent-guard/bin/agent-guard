@@ -4736,6 +4736,14 @@ block_on_scan_status() {
 # Extract only added diff lines, dropping exact checksum fields only when the
 # diff header identifies one of the supported lockfiles.
 extract_added_lines() {
+  # During a merge the records stay raw: the filter reads its lockfile state
+  # from the lines before, so the same line could come out differently in the
+  # diffs merge_new_lines compares. narrow_merge_added filters what it keeps.
+  if [ -n "${AG_RAW_ADDED:-}" ]; then
+    extract_added_records && return 0
+    producer_signal_mark "$?"
+    return 2
+  fi
   # Through this run's private file where there is one: a pipe's reader takes
   # an awk that died for a diff with no added line.
   if rundir_temp_file >/dev/null; then
@@ -4971,10 +4979,18 @@ repo_diff_added() {
 # when no merge is in progress or MERGE_HEAD holds anything but commit ids.
 read_merge_parents() {
   merge_parents=
-  case "${GIT_DIR:-}" in
-    /*) rmp_file=$GIT_DIR/MERGE_HEAD ;;
-    *) rmp_file=$(git rev-parse --git-path MERGE_HEAD 2>/dev/null) || return 0 ;;
-  esac
+  # A plain repository's git directory is found without a git process; only a
+  # linked worktree or a relative GIT_DIR asks git where MERGE_HEAD lives.
+  if [ -n "${GIT_DIR:-}" ]; then
+    case "$GIT_DIR" in
+      /*) rmp_file=$GIT_DIR/MERGE_HEAD ;;
+      *) rmp_file=$(git rev-parse --git-path MERGE_HEAD 2>/dev/null) || return 0 ;;
+    esac
+  elif [ -d "$repo_root/.git" ]; then
+    rmp_file=$repo_root/.git/MERGE_HEAD
+  else
+    rmp_file=$(git rev-parse --git-path MERGE_HEAD 2>/dev/null) || return 0
+  fi
   [ -f "$rmp_file" ] || return 0
   rmp_list=
   while IFS= read -r rmp_line || [ -n "$rmp_line" ]; do
@@ -4994,16 +5010,17 @@ read_merge_parents() {
 
 # A merge commit records lines its parents already hold; scanning its diff
 # against HEAD alone reports everything the merged branch brought in. Print
-# the added records $1 that are also added against every merge parent, so a
-# line survives only when no parent holds it in that file. Lines are compared
-# by content, which can only keep more. $2 = 1 also diffs the work tree, as a
-# commit that stages tracked changes itself records them. Only paths that
-# differ from every parent can hold a line new to all of them, so the parent
-# diffs are limited to those. Any failure returns non-zero, and the caller
-# scans $1 unfiltered. Call it only inside a command substitution.
+# the raw added records $1 that are also added against every merge parent, so
+# a line survives only when no parent holds it in that file. Records are
+# compared by content, which can only keep more. $2 = 1 also diffs the work
+# tree, as a commit that stages tracked changes itself records them. Only
+# paths that differ from every parent can hold a line new to all of them, so
+# the parent diffs are limited to those. Any failure returns non-zero, and the
+# caller keeps $1 whole. Call it only inside a command substitution.
 merge_new_lines() {
   mnl_added=$1
   mnl_worktree=$2
+  AG_RAW_ADDED=1
   CDPATH= cd -- "$repo_root" || return 2
   mnl_parent_dir=${TMPDIR:-/tmp}
   [ -n "${AGENT_GUARD_RUNDIR:-}" ] && [ -d "$AGENT_GUARD_RUNDIR" ] && mnl_parent_dir=$AGENT_GUARD_RUNDIR
@@ -5063,14 +5080,32 @@ $merge_parents"
   ' "$@" "$mnl_dir/added"
 }
 
-# Narrow $added to the lines new to every parent while a merge is in progress;
-# $1 = 1 when the work tree counts too. A failed filter leaves $added whole.
-narrow_merge_added() {
-  [ -n "$added" ] || return 0
+# Call before the diffs of a scan: while a merge is in progress they produce
+# raw records, which narrow_merge_added then narrows and filters.
+merge_raw_begin() {
+  AG_RAW_ADDED=
   read_merge_parents
+  [ -z "$merge_parents" ] || AG_RAW_ADDED=1
+}
+
+# Narrow the raw records in $added to those new to every parent while a merge
+# is in progress, then apply the lockfile filter once to what is left; $1 = 1
+# when the work tree counts too. A narrowing that fails keeps every record.
+narrow_merge_added() {
+  AG_RAW_ADDED=
   [ -n "$merge_parents" ] || return 0
-  nma_added=$(merge_new_lines "$added" "$1" 2>/dev/null) || return 0
-  added=$nma_added
+  [ -n "$added" ] || return 0
+  nma_added=$(merge_new_lines "$added" "$1" 2>/dev/null) && added=$nma_added
+  [ -n "$added" ] || return 0
+  nma_file=$(mktemp_file) || { producer_signal_mark "$?"; return "$SCAN_STATUS_UNAVAILABLE"; }
+  { printf '%s\n' "$added" >"$nma_file"; } 2>/dev/null || { rm -f "$nma_file"; return "$SCAN_STATUS_UNAVAILABLE"; }
+  nma_filtered=$(filter_lockfile_records '' "$nma_file")
+  nma_status=$?
+  rm -f "$nma_file"
+  producer_signal_mark "$nma_status"
+  # A filter that failed leaves the raw records, which still hold every line.
+  [ "$nma_status" -eq 0 ] || return "$SCAN_STATUS_UNAVAILABLE"
+  added=$nma_filtered
 }
 
 # Fold one scan status into $result: a finding outranks everything, and an
@@ -5095,10 +5130,11 @@ merge_scan_path_status() {
 
 scan_staged() {
   git_scan_prepare || return $?
+  merge_raw_begin
   added=$(repo_diff_added --cached --unified=0 --no-ext-diff)
   status=$?
   [ "$status" -eq 0 ] || return "$status"
-  narrow_merge_added 0
+  narrow_merge_added 0 || return $?
   [ -n "$added" ] || return 0
   scan_text_direct "staged added lines" "$added" repo
 }
@@ -5116,10 +5152,13 @@ scan_commit_candidate() {
   stage_untracked=$2
   shift 2
   git_scan_prepare || return $?
+  merge_raw_begin
   added=$(repo_diff_added --cached --unified=0 --no-ext-diff)
   status=$?
   [ "$status" -eq 0 ] || return "$status"
+  merge_worktree=0
   if [ "$stage_all" -eq 1 ] || [ "$#" -gt 0 ]; then
+    merge_worktree=1
     # Without a HEAD, the work tree is diffed against the index; the --cached
     # diff above already holds every index line, so together they cover it.
     stage_base=
@@ -5133,10 +5172,8 @@ scan_commit_candidate() {
     [ "$status" -eq 0 ] || return "$status"
     [ -n "$staged_by_git" ] && added=${added:+"$added
 "}$staged_by_git
-    narrow_merge_added 1
-  else
-    narrow_merge_added 0
   fi
+  narrow_merge_added "$merge_worktree" || return $?
   # A finding in either part outranks the other part failing to scan.
   untracked_status=0
   if [ "$stage_untracked" -ne 0 ]; then
@@ -5255,6 +5292,7 @@ scan_working_tree() {
   result=0
   first=
   second=
+  merge_raw_begin
   if git -C "$repo_root" rev-parse --verify HEAD >/dev/null 2>&1; then
     first=$(repo_diff_added --unified=0 --no-ext-diff HEAD)
     status=$?
@@ -5281,7 +5319,7 @@ scan_working_tree() {
 $second"
   [ -z "$first" ] && tracked=$second
   added=$tracked
-  narrow_merge_added 1
+  narrow_merge_added 1 || result="$SCAN_STATUS_UNAVAILABLE"
   tracked=$added
 
   if [ -n "$tracked" ]; then
