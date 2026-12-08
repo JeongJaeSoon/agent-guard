@@ -15755,6 +15755,23 @@ else
   printf '%s\n' "$post_out" | sed 's/^/  out: /'
 fi
 
+# A tab between Bearer and the token separates them as a space does, and the
+# rewrite keeps the tab.
+bear_tab=$(printf '\t')
+bear_in=$(jq -nc --arg s "Authorization: Bearer${bear_tab}$bear_tok" \
+  '{tool_name:"Bash",tool_input:{command:"x"},tool_response:{stdout:($s+"\n"),stderr:"",interrupted:false,isImage:false}}')
+post_tool_out "$bear_in"
+post_status=$?
+post_out=$(cat "$OUT")
+if [ "$post_status" -eq 0 ] \
+   && ! printf '%s' "$post_out" | grep -Fq "$bear_tok" \
+   && printf '%s' "$post_out" | jq -e '.hookSpecificOutput.updatedToolOutput.stdout == "Authorization: Bearer\t[REDACTED]\n"' >/dev/null 2>&1; then
+  ok "post-tool masks a Bearer token after a tab and keeps the tab"
+else
+  not_ok "post-tool masks a Bearer token after a tab and keeps the tab (status $post_status)"
+  printf '%s\n' "$post_out" | sed 's/^/  out: /'
+fi
+
 # Newly-covered env key: SESSION_KEY= (value glued from fragments).
 sk_val='s3ssion''-key-secret-value-xyz'
 sk_in=$(jq -nc --arg s "SESSION_KEY=$sk_val" \

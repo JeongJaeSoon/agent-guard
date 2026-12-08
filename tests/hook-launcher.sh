@@ -714,6 +714,14 @@ timing_last() {
     END { exit !(n == 8 && a == "2" && b ~ /^[0-9]+$/ && c == h && d == k \
       && e == p && f == s && (g ~ /^[0-9]+$/ || (m == 0 && g == "-")) && i == t) }' "$1"
 }
+# timing_last3 FILE HOST HOOK PATH STATUS TOOL ARM REASON: the same for a
+# format 3 record (AGENT_GUARD_NATIVE_HOOKS=ab).
+timing_last3() {
+  [ -f "$1" ] && awk -F '\t' -v h="$2" -v k="$3" -v p="$4" -v s="$5" -v t="$6" -v r="$7" -v q="$8" -v m="$have_ms" '
+    { n = NF; a = $1; b = $2; c = $3; d = $4; e = $5; f = $6; g = $7; i = $8; j = $9; l = $10 }
+    END { exit !(n == 10 && a == "3" && b ~ /^[0-9]+$/ && c == h && d == k \
+      && e == p && f == s && (g ~ /^[0-9]+$/ || (m == 0 && g == "-")) && i == t && j == r && l == q) }' "$1"
+}
 # timed CMD...: runs a launcher with stdout and stderr in OUT and ERR, and
 # returns its status only once a timing writer it left in the background has
 # exited: the writer inherits fd 9, the write end of the pipe cat reads.
@@ -726,7 +734,7 @@ lines_of() { # lines_of FILE
 }
 # A fixed clock: with FAKE_NOW set, date answers it for +%s and +%s%N (the
 # launcher's samples), so every record lands in one known day file; without
-# it the real date runs.
+# it the real date runs. FAKE_MS (three digits) sets the millisecond.
 CK="$CASE/timing-clock"
 mkdir -p "$CK"
 {
@@ -734,7 +742,7 @@ mkdir -p "$CK"
   cat <<'EOF'
 [ -n "${FAKE_NOW:-}" ] || exec "$real" "$@"
 case "$*" in
-  *%N*) printf '%s000000000\n' "$FAKE_NOW" ;;
+  *%N*) printf '%s%s000000\n' "$FAKE_NOW" "${FAKE_MS:-000}" ;;
   *%s*) printf '%s\n' "$FAKE_NOW" ;;
   *) exec "$real" "$@" ;;
 esac
@@ -1223,13 +1231,22 @@ unset FAKE_NOW
 # and anything else (3, a crash, a hang) runs the binary on an unread copy of
 # the same input. Off, nothing changes and no extra command runs.
 # shellcheck disable=SC2016 # expanded by the fake binary, not here
-native_bin='IFS= read -r p || :; if (: <&6) 2>/dev/null; then echo fd6-open; fi; printf "got=%s\n" "$p"'
+native_bin='IFS= read -r p || :; if (: <&6) 2>/dev/null; then echo fd6-open; fi; if (: <&7) 2>/dev/null; then echo fd7-open; fi; printf "got=%s\n" "$p"'
 # Leading parentheses keep each case pattern balanced inside $(...) for bash 3.2.
 native_core=$(cat <<'EOF'
 #!/bin/sh
 IFS= read -r p || :
 if (: <&6) 2>/dev/null; then echo fd6-open >>"$CORE_LOG"; fi
+if (: <&7) 2>/dev/null; then echo fd7-open >>"$CORE_LOG"; fi
 printf '%s|%s\n' "$*" "$p" >>"$CORE_LOG"
+if [ -n "${AGENT_GUARD_NATIVE_TRACE+set}" ]; then
+  printf '%s\n' "$AGENT_GUARD_NATIVE_TRACE" >"$CORE_LOG.trace-name"
+  ls -l "$AGENT_GUARD_NATIVE_TRACE" >"$CORE_LOG.trace-mode" 2>/dev/null
+  case "${CORE_MODE:-defer}" in
+    (allow) printf "${CORE_TRACE:-allow\n}" >>"$AGENT_GUARD_NATIVE_TRACE" ;;
+    (defer) printf "${CORE_TRACE:-defer test-reason\n}" >>"$AGENT_GUARD_NATIVE_TRACE" ;;
+  esac
+fi
 case "${CORE_MODE:-defer}" in
   (allow) exit 0 ;;
   (block) echo '{"decision":"block"}'; exit 2 ;;
@@ -1262,7 +1279,7 @@ for shell in $shells; do
   native() {
     na_mode=$1 na_value=$2 na_host=$3 na_sub=$4
     shift 4
-    rm -f "$CL"
+    rm -f "$CL" "$CL.trace-name" "$CL.trace-mode"
     printf '%s' "$payload" | timed env TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE="$na_mode" \
       AGENT_GUARD_NATIVE_HOOKS="$na_value" "$@" \
       "$PERSONAL" --run "$shell" "$NL" "$na_host" "$na_sub" "$NC/3.0.9"
@@ -1270,7 +1287,7 @@ for shell in $shells; do
   no_leftover() { [ -z "$(ls -A "$NT")" ]; }
 
   off_ok=yes
-  for value in '' 1 ON yes; do
+  for value in '' 1 ON yes AB 'ab '; do
     native allow "$value" claude hook-pre-tool
     [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] || off_ok="no ($value)"
   done
@@ -1352,11 +1369,11 @@ for shell in $shells; do
   tool_case - defer '{"tool_input":{}}' || tool_bad="$tool_bad (no name)"
   tool_case - allow "{\"cwd\":\"$pad\",\"tool_name\":\"Read\"}" || tool_bad="$tool_bad (name cut at 4096 bytes)"
   tool_case - defer "{\"cwd\":\"$pad$pad\",\"tool_name\":\"Read\"}" || tool_bad="$tool_bad (name past 4096 bytes)"
-  fd_control=$(printf '{}' | CORE_LOG="$CASE/fd-control.log" "$shell" "$NX/agent-guard-hook" 6</dev/null; cat "$CASE/fd-control.log")
-  bin_control=$(printf '{}' | "$shell" "$NC/3.0.9/bin/agent-guard" 6</dev/null)
+  fd_control=$(printf '{}' | CORE_LOG="$CASE/fd-control.log" "$shell" "$NX/agent-guard-hook" 6</dev/null 7</dev/null; cat "$CASE/fd-control.log")
+  bin_control=$(printf '{}' | "$shell" "$NC/3.0.9/bin/agent-guard" 6</dev/null 7</dev/null)
   rm -f "$CASE/fd-control.log"
   case "$fd_control:$bin_control" in
-    fd6-open*:fd6-open*) ;;
+    fd6-open*fd7-open*:fd6-open*fd7-open*) ;;
     *) tool_bad="$tool_bad (the stand-ins do not report an open fd 6)" ;;
   esac
   if [ -z "$tool_bad" ]; then
@@ -1364,6 +1381,112 @@ for shell in $shells; do
   else
     bad "$shell: the timing record names the tool of a call offered to the core, and only a plain whole name:$tool_bad"
     sed 's/^/  record: /' "$(timing_newest "$S")" 2>/dev/null
+  fi
+
+  # AGENT_GUARD_NATIVE_HOOKS=ab: a timed call whose start millisecond is even
+  # runs the core, an odd one skips it as a deferral would. Each record is
+  # format 3 with the arm and the core's answer, read from a private trace
+  # file that only the core is given and that is gone when the call ends.
+  SA="$CASE/native-ab-$shell"
+  ab_bad=
+  # ab_case LABEL MS MODE PATH STATUS ARM REASON [ENV...]
+  ab_case() {
+    ac_label=$1 ac_ms=$2 ac_mode=$3 ac_path=$4 ac_status=$5 ac_arm=$6 ac_reason=$7
+    shift 7
+    native "$ac_mode" ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SA" \
+      PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS="$ac_ms" "$@"
+    ac_got=$?
+    case $ac_path:$ac_status in
+      native:0) ac_out= ;;
+      native:2) ac_out='{"decision":"block"}' ;;
+      *) ac_out="got=$payload" ;;
+    esac
+    # The core inherits neither the writer's fd 6 nor its fd 7.
+    case $ac_arm in
+      n) [ "$(cat "$CL" 2>/dev/null)" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] ;;
+      *) [ ! -e "$CL" ] ;;
+    esac || { ab_bad="$ab_bad ($ac_label: core)"; return 0; }
+    [ "$ac_got" -eq "$ac_status" ] && [ "$(cat "$OUT")" = "$ac_out" ] && [ ! -s "$ERR" ] && no_leftover \
+      && timing_last3 "$(timing_newest "$SA")" claude hook-pre-tool "$ac_path" "$ac_status" Read "$ac_arm" "$ac_reason" \
+      || ab_bad="$ab_bad ($ac_label)"
+  }
+  ab_case 'even allow' 000 allow native 0 n allow
+  case $(cat "$CL.trace-name" 2>/dev/null) in
+    "$NT"/agent-guard-trace.*) ;;
+    *) ab_bad="$ab_bad (trace path)" ;;
+  esac
+  case $(cat "$CL.trace-mode" 2>/dev/null) in
+    -rw-------*) ;;
+    *) ab_bad="$ab_bad (trace mode)" ;;
+  esac
+  ab_case 'odd allow' 001 allow shell 0 s -
+  ab_case 'even defer' 002 defer shell 0 n 'defer test-reason'
+  ab_case 'odd defer' 997 defer shell 0 s -
+  ab_case 'even block' 998 block native 2 n -
+  ab_case 'crash' 004 crash shell 0 n -
+  ab_case 'filter' 006 defer shell 0 n 'efer canimeoutx-1' CORE_TRACE='Defer: Scan_Timeout!\tx-1\n'
+  ab_case 'helper lines' 008 allow native 0 n 'helper defer scan-finding' CORE_TRACE='helper\nhelper\ndefer scan-finding\nallow\n'
+  ab_case 'helper allow' 018 allow native 0 n 'helper allow' CORE_TRACE='helper\nallow\n'
+  ab_case 'helper alone' 020 allow native 0 n helper CORE_TRACE='helper\n'
+  # A tab never reaches the record, whether it comes first or after helper.
+  ab_case 'tab' 022 allow native 0 n 'helper deferab' CORE_TRACE='helper\n\tdefer\ta\tb\t\n'
+  awk -F '\t' '$1 == "3" && NF != 10 { b = 1 } END { exit b }' "$(timing_newest "$SA")" \
+    || ab_bad="$ab_bad (a record without 10 fields)"
+  ab_case 'second line' 010 allow native 0 n allow CORE_TRACE='allow\ndefer late\n'
+  ab_case '64 bytes' 012 allow native 0 n "$(printf '%064d' 0)" CORE_TRACE="$(printf '%070d' 0)\n"
+  # A trace the user set is left alone: the core writes there, and the record
+  # has no reason.
+  : >"$CASE/native-user-trace-$shell"
+  ab_case 'user trace' 014 allow native 0 n - AGENT_GUARD_NATIVE_TRACE="$CASE/native-user-trace-$shell"
+  [ "$(cat "$CL.trace-name" 2>/dev/null)" = "$CASE/native-user-trace-$shell" ] \
+    && [ "$(cat "$CASE/native-user-trace-$shell")" = allow ] || ab_bad="$ab_bad (user trace kept)"
+  # A call the core is not offered picks no arm.
+  native allow ab codex hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SA" PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS=016
+  [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] \
+    && timing_last3 "$(timing_newest "$SA")" codex hook-pre-tool shell 0 - - - || ab_bad="$ab_bad (not offered)"
+  # The records hold no payload text.
+  ! grep -q 'native-session-word\|/native/path/word' "$(timing_newest "$SA")" || ab_bad="$ab_bad (payload text)"
+  if [ -z "$ab_bad" ]; then
+    ok "$shell: ab picks the arm from the start millisecond and records it with the core's filtered answer"
+  else
+    bad "$shell: ab picks the arm from the start millisecond and records it with the core's filtered answer:$ab_bad"
+    sed 's/^/  record: /' "$(timing_newest "$SA")" 2>/dev/null
+  fi
+
+  # On the real clock both arms occur (40 calls all on one arm: 2^-39).
+  SR="$CASE/native-ab-real-$shell"
+  ab_n=0 ab_s=0 ab_i=0
+  while [ "$ab_i" -lt 40 ] && { [ "$ab_n" -eq 0 ] || [ "$ab_s" -eq 0 ]; }; do
+    ab_i=$((ab_i + 1))
+    native allow ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SR" FAKE_NOW=
+    case $(tail -n 1 "$(timing_newest "$SR")" 2>/dev/null | cut -f 9) in
+      n) ab_n=$((ab_n + 1)) ;;
+      s) ab_s=$((ab_s + 1)) ;;
+    esac
+  done
+  if [ "$ab_n" -gt 0 ] && [ "$ab_s" -gt 0 ] && no_leftover; then
+    ok "$shell: ab runs both arms on the real clock ($ab_n n, $ab_s s in $ab_i calls)"
+  else
+    bad "$shell: ab runs both arms on the real clock ($ab_n n, $ab_s s in $ab_i calls)"
+  fi
+
+  # Untimed, ab is on: an odd millisecond still runs the core, no trace is
+  # made, and nothing is recorded. Timed, on keeps format 2 and no trace.
+  ab_off=
+  native allow ab claude hook-pre-tool XDG_STATE_HOME="$CASE/native-ab-off-$shell" PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS=001
+  [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ -s "$CL" ] && [ ! -e "$CL.trace-name" ] && no_leftover \
+    && [ ! -e "$CASE/native-ab-off-$shell" ] || ab_off="$ab_off (ab untimed)"
+  native defer ab claude hook-pre-tool XDG_STATE_HOME="$CASE/native-ab-off-$shell" PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS=001
+  [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ -s "$CL" ] && no_leftover \
+    || ab_off="$ab_off (ab untimed defer)"
+  SO="$CASE/native-on-timed-$shell"
+  native allow on claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SO" PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS=001
+  [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ ! -e "$CL.trace-name" ] && no_leftover \
+    && timing_last "$(timing_newest "$SO")" claude hook-pre-tool native 0 Read || ab_off="$ab_off (on timed)"
+  if [ -z "$ab_off" ]; then
+    ok "$shell: untimed ab is on, and on keeps its record and makes no trace"
+  else
+    bad "$shell: untimed ab is on, and on keeps its record and makes no trace:$ab_off"
   fi
 
   native block on claude hook-pre-tool

@@ -2669,7 +2669,7 @@ detect_output_secret_records() (
   # Bearer tokens land in work_b first, so one jq run prints the JWT records
   # and then the bearer records. grep -o and awk end every line they write,
   # so no line runs from one file into the next.
-  grep -Eio 'bearer[ \t]+[-A-Za-z0-9._~+/=]+' \
+  grep -Eio 'bearer[[:blank:]]+[-A-Za-z0-9._~+/=]+' \
     <"$detector_strings" >"$detector_work_a" 2>/dev/null
   detector_status=$?
   case "$detector_status" in 0|1) ;; *) detector_fail ;; esac

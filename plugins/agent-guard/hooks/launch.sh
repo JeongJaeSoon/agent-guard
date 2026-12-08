@@ -52,8 +52,16 @@
 # none when no binary ran), the exit status the host sees, wall milliseconds
 # from the policy decision below, and the tool name. Format 1 had no tool
 # name. This shell reads the input only for the native core
-# (AGENT_GUARD_NATIVE_HOOKS=on), so the tool is named only for a call offered
-# to that core, and is - for every other call.
+# (AGENT_GUARD_NATIVE_HOOKS=on or ab), so the tool is named only for a call
+# offered to that core, and is - for every other call.
+# With AGENT_GUARD_NATIVE_HOOKS=ab every record is format 3, which adds two
+# fields: the arm (n when the core ran, s when the call was picked to skip
+# it, - when no arm was picked) and the core's answer from the first 64 bytes
+# of its trace: the first line that is not helper (allow, or defer and a
+# reason code), after "helper " when helper lines came before it (the
+# gitleaks helper ran), keeping only a-z, 0-9, space and -. The reason is -
+# when the core did not run, wrote nothing, or AGENT_GUARD_NATIVE_TRACE was
+# already set.
 # Nothing else from the payload, and nothing from the command line or the
 # plugin root, is written.
 # Records go to one file per UTC day, hook-timing-YYYY-MM-DD.log, whose first
@@ -73,6 +81,9 @@ now_ms() {
 timing=0
 t0=
 ti=
+narm=
+ntf=
+nti=
 case "${AGENT_GUARD_HOOK_TIMING:-}" in
   on) timing=1 ;;
 esac
@@ -93,6 +104,9 @@ timing_write() {
   tt=
   [ -z "$ti" ] || tt=$(timing_tool)
   [ -n "$tt" ] || tt=-
+  tq=
+  [ -z "$nti" ] || tq=$(timing_reason)
+  [ -n "$tq" ] || tq=-
   # Both samples come from the real-time clock (sh has no monotonic one); a
   # clock stepped back during the call leaves the duration unknown.
   tw=-
@@ -172,9 +186,11 @@ timing_write() {
       timing_start "$tf" || exit 0
     fi
     timing_file_ok "$tf" || exit 0
-    # A record is under 200 bytes (the host, hook and tool are bounded), so
-    # the day stays within 16 MiB with its X line.
-    if [ "$tz" -lt 16776192 ]; then
+    # A record is under 200 bytes (the host, hook, tool and reason are
+    # bounded), so the day stays within 16 MiB with its X line.
+    if [ "$tz" -lt 16776192 ] && [ -n "$narm" ]; then
+      printf '3\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$host" "$sub" "$tp" "$ts" "$tw" "$tt" "$narm" "$tq" >>"$tf"
+    elif [ "$tz" -lt 16776192 ]; then
       printf '2\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$host" "$sub" "$tp" "$ts" "$tw" "$tt" >>"$tf"
     else
       case $(tail -n 1 "$tf") in
@@ -285,6 +301,25 @@ timing_tool() {
     ""|*[!A-Za-z0-9_.-]*) return 0 ;;
   esac
   [ "${#th}" -gt 64 ] || printf %s "$th"
+}
+# timing_reason: prints the core's answer from the trace file native_run left
+# open on fd 7, as the header describes. The core writes a helper line when the
+# gitleaks helper ran, before its answer.
+timing_reason() {
+  LC_ALL=C
+  export LC_ALL
+  tq=$(dd bs=64 count=1 <&7 2>/dev/null) || return 0
+  tk=
+  while :; do
+    case "$tq" in
+      helper"
+"*) tq=${tq#helper?}; tk=helper ;;
+      *) break ;;
+    esac
+  done
+  tl=${tq%%"
+"*}
+  printf %s "$tk${tk:+${tl:+ }}$tl" | tr -cd 'a-z0-9 -'
 }
 # timing_ready FILE (inside the state directory, under the lock): creates
 # FILE as a private file and sets tz to its size. It is created with an
@@ -404,6 +439,7 @@ esac
 # timing.
 if [ "$timing" -eq 1 ] && [ "$mode" = closed ] && [ "$text" -eq 1 ]; then
   t0=$(now_ms)
+  [ "${AGENT_GUARD_NATIVE_HOOKS:-}" != ab ] || narm=-
 else
   timing=0
 fi
@@ -591,6 +627,13 @@ exec 3<&0
 # partway blocks, since the input is gone. A core that crashes, or has not
 # ended within 3 seconds, is stopped and the binary runs. Any other value
 # runs no extra command.
+# AGENT_GUARD_NATIVE_HOOKS=ab is on, except that a timed call (see
+# AGENT_GUARD_HOOK_TIMING) whose start millisecond is odd skips the core once
+# its input is saved, as a deferral would, so each record compares the two
+# paths on the same kind of call. A timed call that runs the core passes it a
+# private trace file (mktemp, removed once the core ends) as
+# AGENT_GUARD_NATIVE_TRACE, unless that is already set, for the record's
+# reason.
 native_run() {
   # Only a macOS arm64 release packages a core; one that cannot start on
   # this machine is a failed core, and the binary runs.
@@ -652,10 +695,30 @@ native_run() {
     echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and unset AGENT_GUARD_NATIVE_HOOKS if this repeats" >&2
     return 0
   fi
-  "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- 6<&- &
+  if [ "$narm" = - ]; then
+    case "$t0" in
+      *[13579]) narm=s; exec 4<&- 3<&5 5<&-; return 0 ;;
+    esac
+    narm=n
+    if [ -z "${AGENT_GUARD_NATIVE_TRACE+set}" ]; then
+      ntf=$(mktemp "${TMPDIR:-/tmp}/agent-guard-trace.XXXXXX" 2>/dev/null) || ntf=
+      case "$ntf" in
+        /*) [ -f "$ntf" ] && [ ! -L "$ntf" ] && { command exec 7<"$ntf"; } 2>/dev/null && nti=1 ;;
+      esac
+      if [ -z "$nti" ] && [ -n "$ntf" ]; then
+        rm -f "$ntf" 2>/dev/null
+        ntf=
+      fi
+    fi
+  fi
+  if [ -n "$nti" ]; then
+    AGENT_GUARD_NATIVE_TRACE=$ntf "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- 6<&- 7<&- &
+  else
+    "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- 6<&- &
+  fi
   child=$!
   # KILL: a core that inherited an ignored TERM still stops at the deadline.
-  (sleep 3 && kill -KILL "$child") >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- 6<&- &
+  (sleep 3 && kill -KILL "$child") >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- 6<&- 7<&- &
   nw=$!
   [ -z "$got" ] || kill -KILL "$child" 2>/dev/null
   # The shell's report of a core that died by a signal is not for the host.
@@ -663,6 +726,8 @@ native_run() {
   s=$?
   [ -z "$got" ] || { wait "$child" 2>/dev/null; s=143; }
   kill "$nw" 2>/dev/null
+  # The timing writer reads the trace from fd 7.
+  [ -z "$nti" ] || rm -f "$ntf" 7<&- 2>/dev/null
   child=
   exec 4<&-
   if [ -n "$got" ]; then
@@ -675,12 +740,13 @@ native_run() {
   exec 3<&5 5<&-
 }
 case "${AGENT_GUARD_NATIVE_HOOKS:-}:$host:$sub" in
-  on:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;
+  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;
   # A pack decides PreToolUse alone; after a tool it adds exceptions only for
   # the file a file tool wrote, which the core leaves to the binary.
   on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) settings_file_present || native_run ;;
+  ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) settings_file_present || native_run ;;
 esac
-"$x" "$sub" <&3 3<&- 6<&- &
+"$x" "$sub" <&3 3<&- 6<&- 7<&- &
 child=$!
 exec 3<&-
 [ -z "$got" ] || kill -TERM "$child" 2>/dev/null
