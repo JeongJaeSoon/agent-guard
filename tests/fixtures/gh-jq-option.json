@@ -385,5 +385,110 @@
     "classification": "must-still-block",
     "description": "gh api with --jq= whose --input is a dotenv file",
     "command": "gh api repos/acme/app/dispatches --input .env --jq=.environment"
+  },
+  {
+    "id": "gh-placeholder-environments-tsv",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "gh api with {owner}/{repo} placeholders whose -q filter reads .environments and builds a TSV row",
+    "command": "gh api repos/{owner}/{repo}/environments -q '.environments[] | [.name, (.protection_rules|map(.type)|join(\",\"))] | @tsv'"
+  },
+  {
+    "id": "gh-placeholder-environments-name",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "gh api with {owner}/{repo} placeholders and a plain -q field chain over .environments",
+    "command": "gh api repos/{owner}/{repo}/environments -q '.environments[].name'"
+  },
+  {
+    "id": "gh-placeholder-jq-pipe",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "placeholders with --jq feeding a text filter",
+    "command": "gh api repos/{owner}/{repo}/environments --jq '.environments[].name' | head -5"
+  },
+  {
+    "id": "gh-placeholder-jq-equals-branch",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "{owner}, {repo} and {branch} placeholders with a --jq= filter reading .environment",
+    "command": "gh api repos/{owner}/{repo}/branches/{branch} --jq='.environment'"
+  },
+  {
+    "id": "gh-placeholder-input-protected",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "placeholders do not hide a --input dotenv file",
+    "command": "gh api repos/{owner}/{repo}/dispatches --input .env -q '.environments[].name'"
+  },
+  {
+    "id": "gh-placeholder-field-at-protected",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "placeholders do not hide a -F field that reads a dotenv file",
+    "command": "gh api repos/{owner}/{repo}/issues -F body=@.env -q '.environments[].name'"
+  },
+  {
+    "id": "gh-placeholder-input-brace-list",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a brace list that expands to a dotenv file name as the --input value",
+    "command": "gh api repos/{owner}/{repo}/dispatches --input {.env,x} -q '.environment'"
+  },
+  {
+    "id": "gh-placeholder-field-at-brace-list",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a brace list after -F field=@ that expands to a dotenv file name",
+    "command": "gh api repos/{owner}/{repo}/issues -F body=@{.env,x} -q '.environment'"
+  },
+  {
+    "id": "gh-brace-list-endpoint",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a real brace list in the endpoint keeps the filter in the scan",
+    "command": "gh api repos/{owner}/{a,b} -q '.environments[].name'"
+  },
+  {
+    "id": "gh-brace-sequence-endpoint",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a brace sequence in the endpoint keeps the filter in the scan",
+    "command": "gh api repos/{owner}/{1..3} -q '.environments[].name'"
+  },
+  {
+    "id": "gh-brace-dash-word",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a braced word that starts with a dash may become an option under zsh BRACE_CCL, so the filter stays in the scan",
+    "command": "gh api repos/{owner}/{repo} -{F} x -q '.environments[].name'"
+  },
+  {
+    "id": "gh-dollar-brace-variable",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "${owner} is a parameter expansion that may add words, not a placeholder",
+    "command": "gh api repos/${owner}/environments -q '.environments[].name'"
+  },
+  {
+    "id": "jq-brace-arg-name",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a braced --arg name of a jq that a placeholder gh query feeds may split under zsh BRACE_CCL and turn the filter into a file operand",
+    "command": "gh api repos/{owner}/{repo}/environments --jq '.items' | jq --arg n{ab} v '.environments[]'"
+  },
+  {
+    "id": "gh-placeholder-then-cat-protected",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a placeholder gh query followed by a read of a dotenv file",
+    "command": "gh api repos/{owner}/{repo}/environments -q '.environments[].name'; cat .env"
+  },
+  {
+    "id": "gh-placeholder-then-cat-brace",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a placeholder gh query followed by a cat of a brace list that expands to a dotenv file name",
+    "command": "gh api repos/{owner}/{repo}/environments -q '.environments[].name'; cat {.env,x}"
   }
 ]
