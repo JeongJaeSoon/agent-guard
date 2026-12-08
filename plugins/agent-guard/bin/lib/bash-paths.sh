@@ -4267,6 +4267,53 @@ bash_jq_any_segment_vars() {
     }'
 }
 
+# Print $1 with each `{name}` in a word of a gh segment quoted ('{name}'),
+# as gh api placeholders are written (repos/{owner}/{repo}). A brace with no
+# comma and no `..` stays literal in bash and zsh, but git_command_records
+# cannot tell it from a group or a brace expansion and gives it records of
+# its own. bash_neutralize_first_pipeline reads the quoted copy only to
+# decide what to rewrite; the text it rewrites stays as written. A brace
+# counts only right after a literal name character (never `$`, a quote or
+# another brace) of a word after a bare gh, and that word starts with no
+# dash: should zsh's BRACE_CCL split the brace into several words, each
+# starts with that same text, so none becomes an option and no gh program
+# moves. Any other brace stays for the records to refuse. A comment,
+# here-document, command substitution or $'...' leaves the command as written.
+gh_placeholder_view() {
+  GPV_CMD=$1 LC_ALL=C awk '
+    function endw() { if (inw && nw == 1 && wraw == "gh") gh = 1; inw = 0 }
+    BEGIN {
+      s = ENVIRON["GPV_CMD"]; n = length(s)
+      if (index(s, "<<") || index(s, "$(") || index(s, "`") || index(s, "$\047")) { printf "%s", s; exit }
+      safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./:@%+=,-"
+      out = ""; q = ""; inw = 0; nw = 0; gh = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (q == "s") { if (c == "\047") q = ""; out = out c; wraw = wraw c; continue }
+        if (q == "d") {
+          if (c == "\\" && i < n) c = c substr(s, ++i, 1)
+          else if (c == "\"") q = ""
+          out = out c; wraw = wraw c; continue
+        }
+        if (c == " " || c == "\t") { endw(); out = out c; continue }
+        if (index(";&|()\n", c)) { endw(); nw = 0; gh = 0; out = out c; continue }
+        if (!inw) {
+          if (c == "#") { printf "%s", s; exit }
+          inw = 1; nw++; wraw = ""; wdash = c == "-"
+        }
+        if (c == "{" && gh && !wdash && index(safe, substr(s, i - 1, 1)) && match(substr(s, i), /^\{[A-Za-z_][A-Za-z0-9_]*\}/)) {
+          c = substr(s, i, RLENGTH); i += RLENGTH - 1
+          out = out "\047" c "\047"; wraw = wraw c; continue
+        }
+        if (c == "\047") q = "s"
+        else if (c == "\"") q = "d"
+        else if (c == "\\" && i < n) c = c substr(s, ++i, 1)
+        out = out c; wraw = wraw c
+      }
+      printf "%s", out
+    }'
+}
+
 bash_neutralize_first_pipeline() (
   set -f
   jq_orig=$1
@@ -4283,7 +4330,21 @@ bash_neutralize_first_pipeline() (
   # the pipe feeds is shown to only print what it reads (jq_sink).
   jq_ghpend= jq_sink= jq_sinkwant=0 jq_sinkcmd= jq_closer=0
   jq_cmd=$jq_orig
-  git_command_records_to "$jq_orig"
+  # Records come from the copy with gh placeholders quoted, and so does every
+  # rewrite check (jq_phv), so a placeholder gives no `3{` record.
+  jq_phv=0 jq_view=$jq_orig
+  case "$jq_orig" in
+    *gh*'{'*)
+      if jq_view=$(gh_placeholder_view "$jq_orig" && printf x); then
+        jq_view=${jq_view%x}
+      else
+        producer_signal_mark "$?"
+        jq_view=$jq_orig
+      fi
+      [ "$jq_view" = "$jq_orig" ] || jq_phv=1
+      ;;
+  esac
+  git_command_records_to "$jq_view"
   jq_records=$GCR_OUT
   jq_sed=0
   case "
@@ -4364,7 +4425,12 @@ $jq_records
         if (p == 0) exit 1
         printf "%s", substr(s, 1, p - 1) ENVIRON["JQ_REPL"] substr(s, p + length(ENVIRON["JQ_OLD"]))
       }') || continue
-      if [ "$(git_command_records "$jq_candidate")" = "$jq_expected" ]; then
+      jq_check=$jq_candidate
+      if [ "$jq_phv" = 1 ]; then
+        jq_check=$(gh_placeholder_view "$jq_candidate" && printf x) || { producer_signal_mark "$?"; continue; }
+        jq_check=${jq_check%x}
+      fi
+      if [ "$(git_command_records "$jq_check")" = "$jq_expected" ]; then
         jq_cmd=$jq_candidate
         jq_records=$jq_expected
         return 0

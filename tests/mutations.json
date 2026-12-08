@@ -995,6 +995,46 @@
     ]
   },
   {
+    "id": "bash-gh-placeholder-any-command",
+    "rule": "gh placeholders: only the words of a bare gh segment get {name} quoted",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (inw && nw == 1 && wraw == \"gh\") gh = 1",
+    "new": "if (inw && nw == 1) gh = 1",
+    "tests": [
+      "tests/gh-jq-option.sh"
+    ]
+  },
+  {
+    "id": "bash-gh-placeholder-brace-list",
+    "rule": "gh placeholders: a brace with a comma is a brace expansion, not a placeholder",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "/^\\{[A-Za-z_][A-Za-z0-9_]*\\}/",
+    "new": "/^\\{[A-Za-z_][A-Za-z0-9_,]*\\}/",
+    "tests": [
+      "tests/gh-jq-option.sh"
+    ]
+  },
+  {
+    "id": "bash-gh-placeholder-sequence",
+    "rule": "gh placeholders: a brace with .. is a sequence expression, not a placeholder",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "/^\\{[A-Za-z_][A-Za-z0-9_]*\\}/",
+    "new": "/^\\{[A-Za-z0-9_][A-Za-z0-9_.]*\\}/",
+    "tests": [
+      "tests/gh-jq-option.sh"
+    ]
+  },
+  {
+    "id": "bash-gh-placeholder-dash-word",
+    "rule": "gh placeholders: a word that starts with a dash keeps its braces for the records to refuse",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "wdash = c == \"-\"",
+    "new": "wdash = 0",
+    "tests": [
+      "tests/gh-jq-option.sh"
+    ]
+  },
+  {
     "id": "bash-gh-jq-short-any-option",
     "rule": "gh --jq (#647): only -q is the short form of --jq",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
