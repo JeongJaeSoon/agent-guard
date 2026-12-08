@@ -1,3 +1,10 @@
+## v3.19.2 - 2026-12-08
+
+- fix(masking): accept a tab between bearer and its token (#831)
+- feat(launcher): add AGENT_GUARD_NATIVE_HOOKS=ab per-call A/B measurement (#830)
+- feat(native): Bash PreToolUse를 넘길 때 이유 코드를 남긴다 (#828)
+- ci(native): main SHA마다 darwin hook 코어를 빌드하고 차등 시험을 돌린다 (#827)
+
 ## v3.19.1 - 2026-12-08
 
 - fix(bash): gh api의 {owner}/{repo} placeholder가 있어도 -q/--jq 필터를 데이터로 읽는다 (#824)
