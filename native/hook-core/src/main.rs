@@ -1976,7 +1976,7 @@ fn binary_payloads_absent(jq: &Path, dir: &Path, input: &[u8]) -> Step<()> {
 // its input and output as the embedded CLI writes them: a CLI that no longer
 // holds one of these lines exactly once is left to itself.
 const BEARER_GREP: &str = r#"
-  grep -Eio 'bearer[ \t]+[-A-Za-z0-9._~+/=]+' \
+  grep -Eio 'bearer[[:blank:]]+[-A-Za-z0-9._~+/=]+' \
     <"$detector_strings" >"$detector_work_a" 2>/dev/null
 "#;
 const BEARER_AWK: &str = r#"
@@ -4260,7 +4260,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
     fn the_token_greps_are_the_lines_the_cli_runs() {
         assert_eq!(
             grep_words(BEARER_GREP),
-            Ok(("-Eio", r"bearer[ \t]+[-A-Za-z0-9._~+/=]+"))
+            Ok(("-Eio", r"bearer[[:blank:]]+[-A-Za-z0-9._~+/=]+"))
         );
         assert_eq!(
             grep_words(BEARER_AWK),
@@ -4414,6 +4414,11 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
             format!("{word} {}", "a".repeat(7)),
             format!("{word} {}", "a".repeat(8)),
             format!("{} {}", word.to_uppercase(), "b".repeat(10)),
+            format!("{word}\t{}", "a".repeat(7)),
+            format!("{}\t{}", word.to_uppercase(), "b".repeat(10)),
+            format!("{word} \t {}", "d".repeat(9)),
+            format!("{word}\u{a0}{}", "d".repeat(9)),
+            format!("{word}\r{}", "d".repeat(9)),
             format!("x {}", word.to_lowercase()),
             format!("{}t{}", word.to_lowercase(), "c".repeat(9)),
             format!("{}\\{}", word.to_lowercase(), "c".repeat(9)),

@@ -11681,6 +11681,122 @@
   ]
  },
  {
+  "name": "post-bearer-tab-seven",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     },
+     "tool_response": "Bearer\taaaaaaa"
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "post-bearer-tab-upper",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     },
+     "tool_response": {
+      "h": "BEARER\tbbbbbbbbbb"
+     }
+    },
+    "native": "defer bearer"
+   }
+  ]
+ },
+ {
+  "name": "post-bearer-tab-read",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     },
+     "tool_response": {
+      "type": "text",
+      "file": {
+       "filePath": "{{REPO}}/src/lib.js",
+       "content": "x\nbearer \tddddddddd\n",
+       "numLines": 2,
+       "startLine": 1,
+       "totalLines": 2
+      }
+     }
+    },
+    "native": "defer bearer"
+   }
+  ]
+ },
+ {
   "name": "post-bearer-at-end",
   "steps": [
    {
@@ -24145,6 +24261,42 @@
       "file_path": "{{REPO}}/src/lib.js"
      },
      "tool_response": "Bearer aaaaaaa"
+    },
+    "native": "allow"
+   }
+  ],
+  "helper": "listed"
+ },
+ {
+  "name": "post-bearer-tab-seven-bytes",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     },
+     "tool_response": "Bearer\taaaaaaa"
     },
     "native": "allow"
    }
