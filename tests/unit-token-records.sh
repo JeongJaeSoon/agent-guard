@@ -79,6 +79,16 @@ x-auth: BEARER ${br2}" "bearer   ${br3} and Bearer short7"
 records "$br1" "$br2" "$br3"
 check 'bearer-only output gives each long bearer token in order, any case' 0
 
+tab=$(printf '\t')
+response "Authorization: Bearer${tab}${br1}
+x-auth: bearer ${tab}${br2}" "BEARER${tab}${tab}${br3} and Bearer${tab}short7"
+records "$br1" "$br2" "$br3"
+check 'a tab, alone or after a space, separates bearer from its token too' 0
+
+response "bearert${seed} bearer\\${seed} Bearer\\t${br1}" ''
+records
+check 'a t or a backslash after bearer is no separator' 0
+
 response "Bearer ${br1}
 id=${jw1}" "Authorization: Bearer ${jw2}"
 records "$jw1" "$jw2" "$br1" "$jw2"
