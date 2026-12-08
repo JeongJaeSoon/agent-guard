@@ -60,7 +60,13 @@ cd <your-project>
 ```
 
 The installer sets `core.hooksPath=githooks` only when it will not overwrite an
-existing hook setup. It scans staged added lines. Check the result with:
+existing hook setup. It scans staged added lines. While a merge is in
+progress (`MERGE_HEAD` names its other parents), this hook, the agent's
+`git commit` check and `scan-working-tree` scan only the lines that no parent
+already holds in that file, such as a conflict resolution or a new file, so
+content the merged branch already committed is not reported again. A squash
+merge has no `MERGE_HEAD` and is scanned in full, as is a merge whose
+`MERGE_HEAD` cannot be read as commit ids. Check the result with:
 
 ```sh
 git config --get core.hooksPath
