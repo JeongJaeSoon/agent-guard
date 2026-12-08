@@ -364,7 +364,8 @@ fn run(args: &[OsString]) -> Step<()> {
     for tool in ["awk", "mktemp", "date", "id", "uname"] {
         path_lookup(&env.path, tool)?;
     }
-    jq_accepts(&path_lookup(&env.path, "jq")?, &input)?;
+    let jq = path_lookup(&env.path, "jq")?;
+    jq_accepts(&jq, &input)?;
     if path_lookup(&env.path, "stat")? != Path::new("/usr/bin/stat") {
         return Err("stat-not-bsd");
     }
@@ -395,6 +396,17 @@ fn run(args: &[OsString]) -> Step<()> {
             probe_clean(&awk, &rundir()?, "probe", &plaintext_framed(text))?;
         }
         Call::Post(backstop, output) => {
+            // The CLI's own detectors of these words, before any scan starts.
+            if let Some(output) = output {
+                if output.binary {
+                    binary_payloads_absent(&jq, &rundir()?, &input)?;
+                }
+                if output.tokens {
+                    let grep = path_lookup(&env.path, "grep")?;
+                    let awk = path_lookup(&env.path, "awk")?;
+                    token_records_absent(&grep, &awk, &rundir()?, &output.strings)?;
+                }
+            }
             if let Some(backstop) = backstop {
                 backstop_clean(&env, &root, &gitleaks, &version, backstop)?;
             }
@@ -543,6 +555,12 @@ struct Output {
     // frame_json_string_leaves: each leaf, then RS and a newline (a leaf with
     // a US or RS to escape defers).
     framed: Vec<u8>,
+    // A key or string holds base64 or mimeType: the CLI's binary payload pass
+    // runs (binary_payloads_absent).
+    binary: bool,
+    // A string holds bearer (any case) or eyJ: the CLI's bearer and JWT greps
+    // can find a record (token_records_absent).
+    tokens: bool,
 }
 
 // jq's A // B // ... over values from anywhere in the event: the first that
@@ -570,9 +588,9 @@ fn logical_dir(dir: &str) -> bool {
 // default settings prints nothing when its detectors find nothing. Every value
 // whose output that path could rewrite without a detector finding defers
 // before any scan: a control byte (NUL leaves are masked, US and RS framed),
-// text that names a binary payload or the live probe, an output too long for
-// the ordinary scan, and any bearer or JWT shape, whose own greps this core
-// does not repeat.
+// text that names the live probe, and an output too long for the ordinary
+// scan. Text that names a binary payload, bearer or a JWT is marked for the
+// CLI's own checks of it.
 fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
     let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
     let obj = value.as_object().ok_or("json-object")?;
@@ -614,8 +632,9 @@ fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
     };
     // The substring tests the CLI makes on the compact JSON text hold for
     // each key and string alone: none of these words holds a character jq
-    // escapes or one a JSON token outside a string could supply.
-    let text_clear = |text: &str| -> Step<()> {
+    // escapes or one a JSON token outside a string could supply. It answers
+    // whether the text names a binary payload.
+    let text_clear = |text: &str| -> Step<bool> {
         let bytes = text.as_bytes();
         if bytes
             .iter()
@@ -623,16 +642,15 @@ fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
         {
             return Err("response-bytes");
         }
-        if text.contains("base64") || text.contains("mimeType") {
-            return Err("binary-payload");
-        }
         if live.is_empty() || bytes.windows(live.len()).any(|w| w == live) {
             return Err("live-probe");
         }
-        Ok(())
+        Ok(text.contains("base64") || text.contains("mimeType"))
     };
     let mut leaves: Vec<&str> = Vec::new();
     let mut numbers = 0;
+    let mut binary = false;
+    let mut tokens = false;
     let mut stack = vec![response];
     // jq's '..': each value, then its members in order (an object's in the
     // order its keys first appear, holding the last value for a repeated key,
@@ -640,20 +658,15 @@ fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
     while let Some(v) = stack.pop() {
         match v {
             Value::String(text) => {
-                text_clear(text)?;
+                binary |= text_clear(text)?;
                 // grep -Eio 'bearer...' and grep -Eo 'eyJ...' read these.
-                if text.to_ascii_lowercase().contains("bearer") {
-                    return Err("bearer");
-                }
-                if text.contains("eyJ") {
-                    return Err("jwt");
-                }
+                tokens |= text.to_ascii_lowercase().contains("bearer") || text.contains("eyJ");
                 leaves.push(text);
             }
             Value::Array(items) => stack.extend(items.iter().rev()),
             Value::Object(map) => {
                 for key in map.keys() {
-                    text_clear(key)?;
+                    binary |= text_clear(key)?;
                 }
                 stack.extend(map.values().rev());
             }
@@ -673,7 +686,15 @@ fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
         framed.extend_from_slice(leaf.as_bytes());
         framed.extend_from_slice(b"\x1e\n");
     }
-    Ok(Call::Post(backstop, Some(Output { strings, framed })))
+    Ok(Call::Post(
+        backstop,
+        Some(Output {
+            strings,
+            framed,
+            binary,
+            tokens,
+        }),
+    ))
 }
 
 // What hook_post_tool's backstops read of the call: JV_WORKDIR, and for a
@@ -1840,31 +1861,181 @@ fn probe_program() -> Step<Vec<u8>> {
 
 fn awk_program_in(lib: &[u8]) -> Step<Vec<u8>> {
     const LINE: &[u8] = b"\n  LC_ALL=C awk -v record_mode=\"$record_mode\" '\n";
-    let mut found = lib
-        .windows(LINE.len())
+    unique_at(lib, LINE)
+        .and_then(|at| quoted_word_from(&lib[at + LINE.len() - 1..]))
+        .ok_or("probe-program")
+}
+
+// Where the only copy of needle in text starts.
+fn unique_at(text: &[u8], needle: &[u8]) -> Option<usize> {
+    let mut found = text
+        .windows(needle.len())
         .enumerate()
-        .filter(|(_, window)| *window == LINE)
+        .filter(|(_, window)| *window == needle)
         .map(|(at, _)| at);
-    let (Some(at), None) = (found.next(), found.next()) else {
-        return Err("probe-program");
-    };
-    let mut program = Vec::new();
+    match (found.next(), found.next()) {
+        (Some(at), None) => Some(at),
+        _ => None,
+    }
+}
+
+// The word sh reads from text, which starts inside a single quote and ends at
+// the first newline outside one: quoted runs joined by '' and \'. Anything
+// else outside the quotes is a word this reader does not take.
+fn quoted_word_from(text: &[u8]) -> Option<Vec<u8>> {
+    let mut word = Vec::new();
     let mut quoted = true;
-    let mut rest = lib[at + LINE.len() - 1..].iter();
+    let mut rest = text.iter();
     while let Some(&b) = rest.next() {
         match (quoted, b) {
             (true, b'\'') => quoted = false,
-            (true, _) => program.push(b),
+            (true, _) => word.push(b),
             (false, b'\'') => quoted = true,
             (false, b'\\') => match rest.next() {
-                Some(&b'\'') => program.push(b'\''),
-                _ => return Err("probe-program"),
+                Some(&b'\'') => word.push(b'\''),
+                _ => return None,
             },
-            (false, b'\n') => return Ok(program),
-            (false, _) => return Err("probe-program"),
+            (false, b'\n') => return Some(word),
+            (false, _) => return None,
         }
     }
-    Err("probe-program")
+    None
+}
+
+// jq -c "$JQ_SHAPE_SAFE_WALK"'strip_binary_payloads', the program
+// redact_tool_output_response runs, with the walk the CLI bin assigns.
+fn strip_program_in(bin: &[u8]) -> Step<Vec<u8>> {
+    const NAME: &[u8] = b"\nJQ_SHAPE_SAFE_WALK='";
+    let mut program = unique_at(bin, NAME)
+        .and_then(|at| quoted_word_from(&bin[at + NAME.len()..]))
+        .ok_or("strip-program")?;
+    program.extend_from_slice(b"strip_binary_payloads");
+    Ok(program)
+}
+
+// A filter run on input from a private file in dir, as the CLI runs it on a
+// temporary file or a pipe: its exit status and what it printed, of which
+// more than cap bytes defers.
+fn filter_output(
+    command: &mut std::process::Command,
+    dir: &Path,
+    input: &[u8],
+    cap: usize,
+    reasons: [&'static str; 2],
+) -> Step<(Option<i32>, Vec<u8>)> {
+    let mut stdin = private_scan_file(dir, SCAN_FILES[0])?;
+    stdin.write_all(input).map_err(|_| "scan-file")?;
+    std::io::Seek::rewind(&mut stdin).map_err(|_| "scan-file")?;
+    let mut stdout = private_scan_file(dir, SCAN_FILES[1])?;
+    command
+        .current_dir(dir)
+        .stdin(stdin)
+        .stdout(stdout.try_clone().map_err(|_| "scan-file")?)
+        .stderr(std::process::Stdio::null());
+    let status = run_limited(command, reasons, |_| {})?;
+    std::io::Seek::rewind(&mut stdout).map_err(|_| "scan-file")?;
+    let mut out = Vec::new();
+    stdout
+        .take(cap as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|_| "scan-file")?;
+    if out.len() > cap {
+        return Err("filter-size");
+    }
+    Ok((status.code(), out))
+}
+
+// redact_tool_output_response's binary payload pass: resp is the compact
+// response the CLI reads (jq -c '.tool_response // empty' in a command
+// substitution), and jq strips the payloads from it. The response goes on as
+// it was only when jq succeeds and prints it back unchanged; anything else is
+// left to the CLI.
+fn binary_payloads_absent(jq: &Path, dir: &Path, input: &[u8]) -> Step<()> {
+    let program = strip_program_in(CLI_BIN)?;
+    let reasons = ["jq-start", "jq-timeout"];
+    let mut read = std::process::Command::new(jq);
+    read.args(["-c", ".tool_response // empty"]);
+    let (status, out) = filter_output(&mut read, dir, input, OUTPUT_LIMIT + 1, reasons)?;
+    let resp = trim_newlines(&out);
+    if status != Some(0) || resp.is_empty() {
+        return Err("binary-jq");
+    }
+    let mut strip = std::process::Command::new(jq);
+    strip.arg("-c").arg(OsStr::from_bytes(&program));
+    let (status, out) = filter_output(&mut strip, dir, resp, resp.len() + 1, reasons)?;
+    if status != Some(0) {
+        return Err("binary-jq");
+    }
+    if trim_newlines(&out) != resp {
+        return Err("binary-payload");
+    }
+    Ok(())
+}
+
+// detect_output_secret_records' bearer and JWT greps (masking.sh), each with
+// its input and output as the embedded CLI writes them: a CLI that no longer
+// holds one of these lines exactly once is left to itself.
+const BEARER_GREP: &str = r#"
+  grep -Eio 'bearer[[:blank:]]+[-A-Za-z0-9._~+/=]+' \
+    <"$detector_strings" >"$detector_work_a" 2>/dev/null
+"#;
+const BEARER_AWK: &str = r#"
+  awk '{ tok = $2; if (length(tok) >= 8) print tok }' \
+    <"$detector_work_a" >"$detector_work_b" 2>/dev/null || detector_fail
+"#;
+const JWT_GREP: &str = r#"
+  grep -Eo 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' \
+    <"$detector_strings" >"$detector_work_a" 2>/dev/null
+"#;
+
+// The two words of a line above: the options or program word, then the
+// single-quoted word after it.
+fn grep_words(line: &'static str) -> Step<(&'static str, &'static str)> {
+    let lib = CLI_LIB
+        .iter()
+        .find(|(name, _)| *name == "masking.sh")
+        .map(|(_, bytes)| *bytes)
+        .ok_or("token-program")?;
+    unique_at(lib, line.as_bytes()).ok_or("token-program")?;
+    let (head, rest) = line.trim_start().split_once(" '").ok_or("token-program")?;
+    let (quoted, _) = rest.split_once("' \\\n").ok_or("token-program")?;
+    Ok((head.strip_prefix("grep ").unwrap_or(head), quoted))
+}
+
+// The bearer records (grep -Eio, then awk keeps a second field of eight or
+// more characters) and the JWT records (grep -Eo) of the strings gitleaks
+// reads, run as the CLI runs them. Any record, or a status the CLI fails on,
+// is left to the CLI.
+fn token_records_absent(grep: &Path, awk: &Path, dir: &Path, strings: &[u8]) -> Step<()> {
+    let cap = 2 * strings.len() + 1;
+    let run = |program: &Path, args: &[&str], input: &[u8], reasons| {
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        filter_output(&mut command, dir, input, cap, reasons)
+    };
+    let (options, pattern) = grep_words(BEARER_GREP)?;
+    let greps = ["grep-start", "grep-timeout"];
+    let (status, matched) = run(grep, &[options, pattern], strings, greps)?;
+    if !matches!(status, Some(0 | 1)) {
+        return Err("bearer-status");
+    }
+    let (_, program) = grep_words(BEARER_AWK)?;
+    let (status, records) = run(awk, &[program], &matched, ["awk-start", "awk-timeout"])?;
+    if status != Some(0) {
+        return Err("bearer-status");
+    }
+    if !records.is_empty() {
+        return Err("bearer");
+    }
+    let (options, pattern) = grep_words(JWT_GREP)?;
+    let (status, records) = run(grep, &[options, pattern], strings, greps)?;
+    if !matches!(status, Some(0 | 1)) {
+        return Err("jwt-status");
+    }
+    if !records.is_empty() {
+        return Err("jwt");
+    }
+    Ok(())
 }
 
 // take_blocked_injection_notice: with a blocked-injection-* entry in the
@@ -3187,6 +3358,8 @@ mod tests {
                 Ok(Some(Output {
                     strings: strings.to_vec(),
                     framed: framed[1..].to_vec(),
+                    binary: false,
+                    tokens: false,
                 })),
                 "{response}"
             );
@@ -3217,22 +3390,33 @@ mod tests {
             (r#"{"a":"\u001f"}"#, "response-bytes"),
             (r#""\u007f""#, "response-bytes"),
             (r#"{"k\u0001":"v"}"#, "response-bytes"),
-            (
-                r#"{"type":"image","source":{"base64":"AAAA"}}"#,
-                "binary-payload",
-            ),
-            (r#"{"mimeType":"image/png"}"#, "binary-payload"),
-            (r#""the base64 encoder""#, "binary-payload"),
             (r#"["x LIVE_PROBE_9 y"]"#, "live-probe"),
             (r#"{"LIVE_PROBE_9":1}"#, "live-probe"),
-            (r#""Authorization: Bearer abc""#, "bearer"),
-            (r#"{"h":"BEARER x"}"#, "bearer"),
-            (r#""a eyJhbGciOi b""#, "jwt"),
+            (r#"{"base64":"x LIVE_PROBE_9"}"#, "live-probe"),
         ] {
             assert_eq!(response(r), Err(reason), "{r}");
         }
-        // Only a value, not a key, is grep's text; a lower-case eyj is no JWT.
-        assert!(response(r#"{"bearer":"x","eyJ":"eyj"}"#).is_ok());
+        // The words the CLI's own checks read: binary payload words in a key
+        // or a value, and bearer or eyJ in a value, which grep reads.
+        let marks = |r: &str| response(r).map(|o| o.map(|o| (o.binary, o.tokens)));
+        for (r, binary, tokens) in [
+            (
+                r#"{"type":"image","source":{"base64":"AAAA"}}"#,
+                true,
+                false,
+            ),
+            (r#"{"mimeType":"image/png"}"#, true, false),
+            (r#""the base64 encoder""#, true, false),
+            (r#"["mimetype base 64"]"#, false, false),
+            (r#""Authorization: Bearer abc""#, false, true),
+            (r#"{"h":"BEARER x"}"#, false, true),
+            (r#""a eyJhbGciOi b""#, false, true),
+            (r#"{"bearer":"x","eyJ":"eyj"}"#, false, false),
+            (r#"{"a":"base64 bearer"}"#, true, true),
+            (r#""plain""#, false, false),
+        ] {
+            assert_eq!(marks(r), Ok(Some((binary, tokens))), "{r}");
+        }
         // The compact text up to OUTPUT_LIMIT bytes, a number counted at its
         // longest.
         let text = |n: usize| format!("\"{}\"", "x".repeat(n));
@@ -4019,6 +4203,283 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
         assert_eq!(saved("3"), program);
         // The quotes the shell removes are back as the one quote they spell.
         assert!(program.contains(&b'\''));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // The CLI's JQ_SHAPE_SAFE_WALK assignment, as sed finds it, in a file
+    // in dir that sh can source.
+    fn shell_walk(dir: &Path) -> PathBuf {
+        let walk = dir.join("walk.sh");
+        let status = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                r#"sed -n "/^JQ_SHAPE_SAFE_WALK='/,/^'\$/p" "$1" >"$2""#,
+                "sh",
+                CLI,
+            ])
+            .arg(&walk)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        walk
+    }
+
+    #[test]
+    fn the_strip_program_is_the_one_sh_passes() {
+        let dir = fresh_dir("strip-program");
+        let walk = shell_walk(&dir);
+        let out = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                r#". "$1" && printf '%s' "$JQ_SHAPE_SAFE_WALK"'strip_binary_payloads'"#,
+                "sh",
+            ])
+            .arg(&walk)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let program = strip_program_in(CLI_BIN).unwrap();
+        assert_eq!(out.stdout, program);
+        assert!(program.starts_with(b"def ") && program.len() > 1000);
+        fs::remove_dir_all(&dir).unwrap();
+        let line = "\nJQ_SHAPE_SAFE_WALK='def a: .;\n'\n";
+        assert_eq!(
+            strip_program_in(line.as_bytes()),
+            Ok(b"def a: .;\nstrip_binary_payloads".to_vec())
+        );
+        for bin in [
+            line.repeat(2),
+            "\nJQ_SHAPE_SAFE_WALK=x\n".into(),
+            "\n".into(),
+        ] {
+            assert_eq!(strip_program_in(bin.as_bytes()), Err("strip-program"));
+        }
+    }
+
+    #[test]
+    fn the_token_greps_are_the_lines_the_cli_runs() {
+        assert_eq!(
+            grep_words(BEARER_GREP),
+            Ok(("-Eio", r"bearer[[:blank:]]+[-A-Za-z0-9._~+/=]+"))
+        );
+        assert_eq!(
+            grep_words(BEARER_AWK),
+            Ok(("awk", "{ tok = $2; if (length(tok) >= 8) print tok }"))
+        );
+        assert_eq!(
+            grep_words(JWT_GREP),
+            Ok((
+                "-Eo",
+                r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"
+            ))
+        );
+        // A line the CLI does not hold.
+        let other =
+            "\n  grep -Eo 'eyJ' \\\n    <\"$detector_strings\" >\"$detector_work_a\" 2>/dev/null\n";
+        assert_eq!(grep_words(other), Err("token-program"));
+    }
+
+    #[test]
+    fn a_binary_payload_is_found_as_the_cli_finds_it() {
+        let dir = fresh_dir("binary");
+        let walk = shell_walk(&dir);
+        let masking = std::str::from_utf8(
+            CLI_LIB
+                .iter()
+                .find(|(name, _)| *name == "masking.sh")
+                .unwrap()
+                .1,
+        )
+        .unwrap();
+        // redact_tool_output_response's pass, as the CLI holds it.
+        let start = masking
+            .find("  case \"$resp\" in\n    *base64*|*mimeType*)\n")
+            .unwrap();
+        let end = start + masking[start..].find("\n  esac\n").unwrap() + "\n  esac\n".len();
+        let pass = &masking[start..end];
+        assert!(pass.contains("strip_binary_payloads"));
+        let script = format!(
+            "resp=$(jq -c '.tool_response // empty') || exit 1\nresp_full=''\nconservative_done=0\n. \"$1\"\nrewrite_response_conservatively() {{ SAFE_REWRITE=rewritten; }}\n{pass}if [ \"$conservative_done\" -eq 1 ]; then echo rewritten; elif [ -n \"$resp_full\" ]; then echo stripped; else echo same; fi\n"
+        );
+        let jq = path_lookup(std::env::var("PATH").unwrap().as_bytes(), "jq").unwrap();
+        let png = r#""media_type":"image/png""#;
+        let mut seen = Vec::new();
+        for response in [
+            r#""the base64 encoder""#.to_string(),
+            r#"{"mimeType":"text/plain","text":"plain"}"#.to_string(),
+            r#"{"base64":"plain"}"#.to_string(),
+            r#"{"base64":"AAAA","mediaType":"text/plain"}"#.to_string(),
+            format!(r#"[{{"type":"image","source":{{"type":"base64",{png},"data":""}}}}]"#),
+            r#"{"n":[1.50,1e400,-0,100000000000000000000],"t":"base64 é"}"#.to_string(),
+            r#""{\"type\":\"image\",\"data\":\"AAAA\",\"mimeType\":\"image/png\"}""#.to_string(),
+            format!(r#"[{{"type":"image","source":{{"type":"base64",{png},"data":"AAAA"}}}}]"#),
+            format!(r#"{{"type":"document","source":{{"type":"base64",{png},"data":"AAAA"}}}}"#),
+            r#"{"content":[{"type":"image","data":"AAAA","mimeType":"image/png"}]}"#.to_string(),
+            r#"{"type":"pdf","file":{"base64":"AAAA"}}"#.to_string(),
+            r#"{"type":"image","file":{"base64":"AAAA","type":"image/png"}}"#.to_string(),
+            r#"{"parts":[{"base64":"AAAA","mediaType":"application/pdf"}]}"#.to_string(),
+        ] {
+            let event =
+                format!(r#"{{"tool_name":"Read","tool_input":{{}},"tool_response":{response}}}"#);
+            let mut child = std::process::Command::new(cli_shell())
+                .arg("-c")
+                .arg(&script)
+                .arg("sh")
+                .arg(&walk)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(event.as_bytes())
+                .unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success(), "{response}");
+            let shell = String::from_utf8(out.stdout).unwrap();
+            let core = match binary_payloads_absent(&jq, &dir, event.as_bytes()) {
+                Ok(()) => "same\n",
+                Err("binary-payload") => "stripped\n",
+                Err("binary-jq") => "rewritten\n",
+                Err(other) => other,
+            };
+            assert_eq!(core, shell, "{response}");
+            seen.push(shell);
+        }
+        // Both answers occur: a check that never strips proves nothing.
+        assert!(seen.iter().any(|s| s == "same\n") && seen.iter().any(|s| s == "stripped\n"));
+        // jq that cannot run the program, or prints nothing, is left to the CLI.
+        let fake = sh_script(&dir, "jq", "exit 3");
+        let event = r#"{"tool_name":"Read","tool_input":{},"tool_response":"base64"}"#;
+        assert_eq!(
+            binary_payloads_absent(&fake, &dir, event.as_bytes()),
+            Err("binary-jq")
+        );
+        // Each jq echoes its input, failing on the read of the response or
+        // on the strip, or prints nothing.
+        for body in [
+            "cat; [ \"$2\" != '.tool_response // empty' ] || exit 3",
+            "cat; [ \"$2\" = '.tool_response // empty' ] || exit 3",
+            "cat >/dev/null",
+        ] {
+            let fake = sh_script(&dir, "jq-fake", body);
+            assert_eq!(
+                binary_payloads_absent(&fake, &dir, event.as_bytes()),
+                Err("binary-jq"),
+                "{body}"
+            );
+        }
+        let echo = sh_script(&dir, "jq-echo", "cat");
+        assert_eq!(
+            binary_payloads_absent(&echo, &dir, event.as_bytes()),
+            Ok(())
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn token_records_are_found_as_the_cli_finds_them() {
+        let dir = fresh_dir("tokens");
+        let masking = std::str::from_utf8(
+            CLI_LIB
+                .iter()
+                .find(|(name, _)| *name == "masking.sh")
+                .unwrap()
+                .1,
+        )
+        .unwrap();
+        // detect_output_secret_records' greps, from the first through the jq
+        // that turns their lines into records.
+        let start = masking.find(BEARER_GREP).unwrap();
+        let tail = ">>\"$detector_records\" 2>/dev/null || detector_fail\n";
+        let end = start + masking[start..].find(tail).unwrap() + tail.len();
+        let block = &masking[start..end];
+        assert!(block.contains(BEARER_AWK) && block.contains(JWT_GREP));
+        let script = format!(
+            "detector_strings=$1 detector_work_a=$2 detector_work_b=$3 detector_records=$4\ndetector_fail() {{ exit 9; }}\n: >\"$detector_records\"\n{block}"
+        );
+        let path = std::env::var("PATH").unwrap();
+        let grep = path_lookup(path.as_bytes(), "grep").unwrap();
+        let awk = path_lookup(path.as_bytes(), "awk").unwrap();
+        // Token shapes built here, so no file holds one whole.
+        let word = ["Bear", "er"].concat();
+        let jwt = |parts: &[&str]| parts.join(".");
+        let head = ["ey", "J"].concat();
+        let mut seen = Vec::new();
+        for strings in [
+            format!("the {} of this note", word.to_lowercase()),
+            format!("{word} ab"),
+            format!("{word} {}", "a".repeat(7)),
+            format!("{word} {}", "a".repeat(8)),
+            format!("{} {}", word.to_uppercase(), "b".repeat(10)),
+            format!("{word}\t{}", "a".repeat(7)),
+            format!("{}\t{}", word.to_uppercase(), "b".repeat(10)),
+            format!("{word} \t {}", "d".repeat(9)),
+            format!("{word}\u{a0}{}", "d".repeat(9)),
+            format!("{word}\r{}", "d".repeat(9)),
+            format!("x {}", word.to_lowercase()),
+            format!("{}t{}", word.to_lowercase(), "c".repeat(9)),
+            format!("{}\\{}", word.to_lowercase(), "c".repeat(9)),
+            format!("line one\n{word}  {}\nmore", "z".repeat(12)),
+            format!("{word} {}", "\u{e9}".repeat(8)),
+            format!("{word} a.b~c+d/e=f-g_"),
+            jwt(&[&format!("{head}aaaaa"), &format!("{head}bbbbb"), "ccccc"]),
+            jwt(&[&format!("{head}aaaaa"), &format!("{head}bbbbb")]),
+            format!("a {head}hbGciOi b"),
+            format!(
+                "{word} ab\n{}",
+                jwt(&[&format!("{head}a"), &format!("{head}b"), "c"])
+            ),
+            String::new(),
+        ] {
+            let file = |name: &str| dir.join(name);
+            fs::write(file("strings"), &strings).unwrap();
+            let status = std::process::Command::new(cli_shell())
+                .arg("-c")
+                .arg(&script)
+                .arg("sh")
+                .args([file("strings"), file("a"), file("b"), file("records")])
+                .status()
+                .unwrap();
+            assert!(status.success(), "{strings:?}");
+            let records = fs::read(file("records")).unwrap();
+            let core = token_records_absent(&grep, &awk, &dir, strings.as_bytes());
+            match core {
+                Ok(()) => assert!(records.is_empty(), "{strings:?}"),
+                Err("bearer" | "jwt") => assert!(!records.is_empty(), "{strings:?}"),
+                Err(other) => panic!("{other} for {strings:?}"),
+            }
+            seen.push(core);
+        }
+        for outcome in [Ok(()), Err("bearer"), Err("jwt")] {
+            assert!(seen.contains(&outcome), "{outcome:?}");
+        }
+        // A grep or awk status the CLI fails on is left to it.
+        for (grep, awk) in [
+            (sh_script(&dir, "grep2", "exit 2"), awk.clone()),
+            (grep.clone(), sh_script(&dir, "awk1", "exit 1")),
+        ] {
+            assert_eq!(
+                token_records_absent(&grep, &awk, &dir, b"plain"),
+                Err("bearer-status")
+            );
+        }
+        // Output past the cap is never read as the whole output.
+        for (cap, out) in [
+            (4, Ok((Some(0), b"abc\n".to_vec()))),
+            (3, Err("filter-size")),
+        ] {
+            let mut echo = std::process::Command::new("/bin/echo");
+            echo.arg("abc");
+            assert_eq!(filter_output(&mut echo, &dir, b"", cap, ["s", "t"]), out);
+        }
+        let jwt_fails = sh_script(&dir, "grep-jwt", "[ \"$1\" != -Eo ] || exit 2\nexit 1");
+        assert_eq!(
+            token_records_absent(&jwt_fails, &awk, &dir, b"plain"),
+            Err("jwt-status")
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
