@@ -187,10 +187,14 @@ jobs:
       - name: Build CHANGELOG entry
         env:
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          PREVIOUS_VERSION: ${{ needs.plan.outputs.previous }}
         run: |
           set -euo pipefail
           v="$RELEASE_VERSION"
-          last=$(git describe --tags --abbrev=0 2>/dev/null || git rev-list --max-parents=0 HEAD)
+          # A release tag is a commit beside main that adds the hook core, so
+          # git describe on main no longer sees it; its merge base with main
+          # is the release commit (or the tag itself for older releases).
+          last=$(git merge-base "v$PREVIOUS_VERSION" HEAD 2>/dev/null || git rev-list --max-parents=0 HEAD)
           {
             echo "## v${v} - $(date -u +%F)"
             echo
@@ -456,6 +460,18 @@ jobs:
           tarball_sha=$(awk '{print $1}' "agent-guard-${v}.tar.gz.sha256")
           scripts/render-homebrew-formula.sh "$v" "$tarball_sha" > agent-guard.rb
 
+          # Only after the tarball has copied the plugin tree does it gain the
+          # core: the tag commit beside main adds libexec/agent-guard-hook and
+          # nothing else, and a dry run builds it without pushing.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          core_sha=$(sh scripts/commit-release-core.sh "$native_release_dir/hook-core")
+          {
+            printf 'Tag commit for v%s: %s beside main at %s\n\n' "$v" "$core_sha" "$head_sha"
+            git diff --stat "$head_sha" "$core_sha" | sed 's/^/    /'
+            printf '\n    %s\n' "$(cat plugins/agent-guard/libexec/agent-guard-hook.sha256)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
           if [ "$DRY_RUN" = true ]; then
             echo "Dry run qualified the reviewed tree and release assets; publication skipped"
             exit 0
@@ -482,23 +498,26 @@ jobs:
             fi
           fi
 
-          # Idempotent tag create. Detect's advisory skip_tag can be stale by
-          # this point, so compare against the freshly-pulled, reviewed HEAD.
-          # If the tag points elsewhere, abort instead of silently retagging.
+          # Idempotent tag create. A retry rebuilds the core commit with a new
+          # date, so an existing tag is kept only when it is a core commit on
+          # the reviewed release commit with the same tree; otherwise abort
+          # instead of silently retagging.
           if git rev-parse --verify --quiet "refs/tags/v${v}" >/dev/null; then
-            tag_sha=$(git rev-parse "v${v}^{}")
-            if [ "$tag_sha" = "$head_sha" ]; then
-              echo "tag v${v} already at HEAD - skip create"
+            tag_sha=$(git rev-parse "v${v}^{commit}")
+            if [ "$(git rev-parse "$tag_sha^")" = "$head_sha" ] \
+                && [ "$(git rev-parse "$tag_sha^{tree}")" = "$(git rev-parse "$core_sha^{tree}")" ]; then
+              echo "tag v${v} already at the core commit $tag_sha - skip create"
+              core_sha=$tag_sha
             else
-              echo "tag v${v} exists at $tag_sha but HEAD is $head_sha - aborting"
+              echo "tag v${v} exists at $tag_sha, not at the core commit on $head_sha - aborting"
               exit 1
             fi
           else
-            git tag "v${v}"
+            git tag "v${v}" "$core_sha"
             git push origin "v${v}"
           fi
           # Major moving tag is idempotent by design (-f always replaces).
-          git tag -f "${maj}"
+          git tag -f "${maj}" "$core_sha"
           git push origin "${maj}" --force
           if [ -n "$legacy_v1_before" ]; then
             legacy_v1_after=$(git ls-remote origin refs/tags/v1 | awk '{print $1; exit}')

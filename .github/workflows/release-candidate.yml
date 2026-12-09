@@ -4,7 +4,7 @@ name: release candidate
 # release ships it. It must not reach a user who did not ask for it:
 # - the tag vX.Y.Z-rc.N is on a commit beside main, so main, its marketplace
 #   catalog and every release tag stay as they are; release.yml and
-#   performance.yml read only X.Y.Z tags reachable from main;
+#   performance.yml read only strict X.Y.Z tags, never an -rc.N one;
 # - the GitHub release is a prerelease and never the latest one, which is what
 #   bootstrap.sh and "agent-guard update" follow;
 # - it has no archive, installer or formula, and the Homebrew tap is not

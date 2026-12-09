@@ -85,8 +85,26 @@ for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple
   printf '{"passed":1024,"failed":0}\n' > "$dir/differential.json"
   printf '{"passed":90,"failed":0,"native_invocation_verified":true}\n' > "$dir/integration.json"
 done
+# The darwin hook core job's artifact: the core, its checksum, its source
+# record and the differential reports the job wrote beside it.
+core_dir="$case_dir/artifacts/native-hook-core-aarch64-apple-darwin"
+mkdir "$core_dir"
+write_core() {
+  printf '#!/bin/sh\nexit 3\n' > "$core_dir/agent-guard-hook"
+  (cd "$core_dir" && shasum -a 256 agent-guard-hook > agent-guard-hook.sha256)
+  printf '%s\nDarwin 24.6.0 arm64\n' "$sha" > "$core_dir/agent-guard-hook.build.txt"
+  for report in native-hook-differential native-hook-policy-pack native-hook-helper-control; do
+    printf '{"complete":true,"differences":0,"case_count":3}\n' > "$core_dir/$report.json"
+  done
+}
+write_core
 sh "$prepare" "$sha" "$case_dir/good"
-test "$(find "$case_dir/good" -type f | wc -l | tr -d ' ')" = 13
+test "$(find "$case_dir/good" -type f | wc -l | tr -d ' ')" = 15
+(cd "$case_dir/good/hook-core" && shasum -a 256 -c agent-guard-hook.sha256 >/dev/null)
+test -x "$case_dir/good/hook-core/agent-guard-hook"
+jq -e --arg core "$(awk '{ print $1 }' "$core_dir/agent-guard-hook.sha256")" \
+  '.hook_core == {target: "aarch64-apple-darwin", sha256: $core}' "$case_dir/good/native-validation.json" >/dev/null
+printf 'ok - the hook core of the same run is selected with its checksum\n'
 for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
   (cd "$case_dir/good" && shasum -a 256 -c "agent-guard-gitleaks-helper-$target.tar.gz.sha256" >/dev/null)
 done
@@ -175,6 +193,34 @@ tar -C "$case_dir/helper" -czf "$dir/$helper.tar.gz" agent-guard-gitleaks-helper
 reject helper-archive-without-license-notices
 grep -Fq 'carries no license notices' "$case_dir/err"
 write_helper "$target"
+# A run whose core job built nothing (bin/ changed since the core's review)
+# still succeeds; the release must stop instead of shipping without a core.
+mv "$core_dir" "$case_dir/core-aside"
+reject hook-core-not-built
+grep -Fq 'no native hook core artifact' "$case_dir/err"
+mv "$case_dir/core-aside" "$core_dir"
+printf 'wrong\n' > "$core_dir/agent-guard-hook.build.txt"
+reject hook-core-wrong-build-commit
+write_core
+printf 'x' >> "$core_dir/agent-guard-hook"
+reject hook-core-checksum-mismatch
+write_core
+(cd "$core_dir" && cp agent-guard-hook other && shasum -a 256 other > agent-guard-hook.sha256 && rm other)
+reject hook-core-checksum-of-another-name
+write_core
+printf '{"complete":true,"differences":1,"case_count":3}\n' > "$core_dir/native-hook-differential.json"
+reject hook-core-differential-difference
+grep -Fq 'differential did not pass: native-hook-differential.json' "$case_dir/err"
+printf '{"complete":false,"differences":0,"case_count":3}\n' > "$core_dir/native-hook-differential.json"
+reject hook-core-differential-incomplete
+printf '{"complete":true,"differences":0,"case_count":0}\n' > "$core_dir/native-hook-differential.json"
+reject hook-core-differential-without-cases
+write_core
+rm "$core_dir/native-hook-policy-pack.json"
+reject hook-core-without-policy-pack-report
+printf '{"complete":true,"differences":2,"case_count":3}\n' > "$core_dir/native-hook-policy-pack.json"
+reject hook-core-policy-pack-difference
+write_core
 # Control: with every stand-in restored the same artifacts are accepted again,
 # so each rejection above came from its one change.
 sh "$prepare" "$sha" "$case_dir/good-again"
