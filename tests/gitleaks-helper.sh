@@ -486,20 +486,27 @@ else
   ok "the exited helper was reaped${AG_HELPER_TEST_INIT:+ (under $AG_HELPER_TEST_INIT)}"
 fi
 rm -f "$HDIR"/*
-# A 1 MiB input dense with findings builds a report over the 16 MiB answer
-# limit: the helper answers "fallback" (the client scans for real), and the
-# memory it needed puts its peak over the lowest cap, so it then exits.
-awk -v p="$(sed -n 's/^export TOKEN=//p' "$IN/github-pat" | cut -c1-36)" \
-  'BEGIN { for (i = 0; i < 40000; i++) printf "key_%d = %s%04d\n", i, p, i % 9000 }' 2>/dev/null | head -c 1048000 >"$CASE/dense"
-(export AGENT_GUARD_GITLEAKS_HELPER_MAX_RSS_MIB=96; warm)
+# Findings dense enough to build a report over the 16 MiB answer limit: the
+# helper answers "fallback" (the client scans for real), and the memory it
+# needed puts its peak over the lowest cap, so it then exits. One bare rule
+# keeps that scan far inside the helper's 2.5 s limit: under the default
+# rules a slow runner passed the limit, and the answer was "scan" from a
+# helper that could still be under its cap.
+printf '[[rules]]\nid = "agent-guard-test-dense"\nregex = %s\n' "'''AGDENSE[0-9]{6}'''" >"$CASE/dense.toml"
+awk 'BEGIN { for (i = 1; i <= 60000; i++) printf "AGDENSE%06d%s", i, (i % 8 ? " " : "\n") }' >"$CASE/dense"
+dense_scan() {
+  "$CLIENT" --gitleaks "$GL" --gitleaks-version 8.30.1 --state-dir "$STATE" -- \
+    stdin --report-format json --report-path "$CASE/m.report" --no-banner --config "$CASE/dense.toml" <"$1" >/dev/null 2>&1
+}
+(export AGENT_GUARD_GITLEAKS_HELPER_MAX_RSS_MIB=96; dense_scan "$IN/clean-command" && wait_socket && dense_scan "$IN/clean-command")
 pid=$(helper_pids)
-run_shape client B "$CASE/dense" "$CASE/m"
+dense_scan "$CASE/dense"; dense_status=$?
 n=0; while [ -n "$(helper_pids)" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
 expect "an oversized report is answered by the real gitleaks, and a helper past its memory cap then exits" \
-  '[ -n "$pid" ] && [ "$(cat "$CASE/m.status")" = 1 ] && [ "$(last_trace)" = real:helper-report-size ] && [ -z "$(helper_pids)" ]'
+  '[ -n "$pid" ] && [ "$dense_status" = 1 ] && [ "$(last_trace)" = real:helper-report-size ] && [ -z "$(helper_pids)" ]'
 rm -f "$HDIR"/*.spawn
 : >"$TRACE"
-run_shape client A "$IN/github-pat" "$CASE/c"
+dense_scan "$IN/clean-command"
 memory_trace=$(printf 'spawned\nreal:cold')
 wait_socket
 expect "the next request after a memory exit starts a fresh helper" \
