@@ -35,10 +35,15 @@ rewrite() {
 for f in plugins/agent-guard/.claude-plugin/plugin.json plugins/agent-guard/.codex-plugin/plugin.json; do
   rewrite "$f" jq --arg v "$v" '.version=$v'
 done
-# Marketplace catalog: bump the agent-guard plugin entry's version field.
+# Marketplace catalogs: the agent-guard entry names the release tag, which the
+# release creates on a commit beside main that adds the hook core.
 mp=.claude-plugin/marketplace.json
 if [ -f "$mp" ]; then
-  rewrite "$mp" jq --arg v "$v" '(.plugins[] | select(.name=="agent-guard") | .version) = $v'
+  rewrite "$mp" jq --arg v "$v" '(.plugins[] | select(.name=="agent-guard")) |= (.version = $v | .source.ref = "v" + $v)'
+fi
+mp=.agents/plugins/marketplace.json
+if [ -f "$mp" ]; then
+  rewrite "$mp" jq --arg v "$v" '(.plugins[] | select(.name=="agent-guard") | .source.ref) = "v" + $v'
 fi
 # Keep the copy-pasteable managed Claude settings pinned to the same
 # release as the plugin manifests and marketplace catalog.

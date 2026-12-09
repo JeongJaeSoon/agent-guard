@@ -326,16 +326,23 @@ validate_marketplace() {
   require_json "$ROOT/.claude-plugin/marketplace.json"
   validate_versions
 
-  if jq -e '.plugins[] | select(.name == "agent-guard" and .source.path == "./plugins/agent-guard")' "$ROOT/.agents/plugins/marketplace.json" >/dev/null; then
-    ok "Codex marketplace points to ./plugins/agent-guard"
+  # Both catalogs fetch the plugin from the release tag, the commit beside
+  # main that adds the hook core; main itself holds no binary.
+  cli_version=$(sed -n 's/^VERSION=//p' "$PLUGIN_ROOT/bin/agent-guard")
+  if jq -e --arg ref "v$cli_version" '.plugins[] | select(.name == "agent-guard") | .source
+      == {source: "git-subdir", url: "https://github.com/JeongJaeSoon/agent-guard.git", path: "./plugins/agent-guard", ref: $ref}' \
+      "$ROOT/.agents/plugins/marketplace.json" >/dev/null; then
+    ok "Codex marketplace fetches ./plugins/agent-guard from tag v$cli_version"
   else
-    fail "Codex marketplace points to ./plugins/agent-guard"
+    fail "Codex marketplace fetches ./plugins/agent-guard from tag v$cli_version"
   fi
 
-  if jq -e '.plugins[] | select(.name == "agent-guard" and .source == "./plugins/agent-guard")' "$ROOT/.claude-plugin/marketplace.json" >/dev/null; then
-    ok "Claude marketplace points to ./plugins/agent-guard"
+  if jq -e --arg ref "v$cli_version" '.plugins[] | select(.name == "agent-guard") | .source
+      == {source: "git-subdir", url: "https://github.com/JeongJaeSoon/agent-guard.git", path: "plugins/agent-guard", ref: $ref}' \
+      "$ROOT/.claude-plugin/marketplace.json" >/dev/null; then
+    ok "Claude marketplace fetches plugins/agent-guard from tag v$cli_version"
   else
-    fail "Claude marketplace points to ./plugins/agent-guard"
+    fail "Claude marketplace fetches plugins/agent-guard from tag v$cli_version"
   fi
 }
 
