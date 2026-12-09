@@ -229,8 +229,8 @@ sh "$ROOT/tests/performance-issue-body.sh" > /dev/null || fail 'nightly issue bo
 shell_gate=$(awk '/^  instruction-count:$/ { on = 1 } on && /^  [a-z-]+:$/ && !/^  instruction-count:$/ { exit } on' "$perf")
 [ -n "$shell_gate" ] || fail 'performance evidence has the shell instruction count job'
 printf '%s\n' "$shell_gate" | grep -Fq 'name: Shell instruction count against the latest release' \
-  && printf '%s\n' "$shell_gate" | grep -Fq "git -C head tag --merged HEAD --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname" \
-  && printf '%s\n' "$shell_gate" | grep -Fq 'git -C head worktree add --detach ../base "$tag"' \
+  && printf '%s\n' "$shell_gate" | grep -Fq 'release=$(git -C head merge-base "$candidate" HEAD) || continue' \
+  && printf '%s\n' "$shell_gate" | grep -Fq 'git -C head worktree add --detach ../base "$release"' \
   || fail 'the shell gate measures against the latest release tag other than the measured commit'
 printf '%s\n' "$shell_gate" | grep -Fq 'sh head/bench/instruction-count/run.sh base head "$tsv" 2> "$out/errors.txt" || status=$?' \
   && printf '%s\n' "$shell_gate" | grep -Fq 'sh head/bench/instruction-count/run.sh --check "$tsv" 5 > "$out/over-limit.txt" 2>> "$out/errors.txt" || gate=$?' \

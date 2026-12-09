@@ -118,16 +118,23 @@ jobs:
             printf '### Shell instruction count against the latest release\n\n측정하지 않고 통과합니다: 이 PR은 측정 경로(%s의 instruction_count 목록)에 닿는 파일을 바꾸지 않았습니다.\n' \
               '.github/scripts/performance-scope.sh' >> "$GITHUB_STEP_SUMMARY"
           fi
-      # The newest release tag reachable from the measured commit, other than
-      # one on that commit itself; a fork or checkout without tags fails here.
+      # The newest release before the measured commit, other than one on that
+      # commit itself; a fork or checkout without tags fails here. A release
+      # tag is its release commit, or a commit beside main that adds only the
+      # hook core to it: the release commit is the measured base either way.
+      # A candidate tag (vX.Y.Z-rc.N) never matches the strict name.
       - name: Check out the latest release tag
         id: base
         if: steps.scope.outputs.instruction_count == 'true'
         run: |
           head_sha=$(git -C head rev-parse HEAD)
           tag=
-          for candidate in $(git -C head tag --merged HEAD --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname); do
-            [ "$(git -C head rev-parse "$candidate^{commit}")" != "$head_sha" ] || continue
+          for candidate in $(git -C head tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname \
+              | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'); do
+            release=$(git -C head merge-base "$candidate" HEAD) || continue
+            [ "$release" = "$(git -C head rev-parse "$candidate^{commit}")" ] \
+              || [ "$release" = "$(git -C head rev-parse "$candidate^{commit}^")" ] || continue
+            [ "$release" != "$head_sha" ] || continue
             tag=$candidate
             break
           done
@@ -135,7 +142,7 @@ jobs:
             echo '::error title=Shell instruction count::No release tag is reachable from the measured commit.'
             false
           fi
-          git -C head worktree add --detach ../base "$tag"
+          git -C head worktree add --detach ../base "$release"
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
       - name: Refresh Linux package metadata
         if: steps.scope.outputs.instruction_count == 'true'

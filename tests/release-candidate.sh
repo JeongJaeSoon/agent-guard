@@ -128,11 +128,12 @@ else
   bad "a candidate is cut from current main after the native differential, and a dry run publishes nothing"
 fi
 # The release flow reads X.Y.Z tags alone, so a candidate tag is never the
-# previous version, and its commit is never an ancestor of main.
+# previous version or the measured base, though its commit sits beside main
+# as a release tag's does.
 strict='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 if grep -Fq -- "grep -E '$strict'" "$ROOT/.github/workflows/release.yml" \
     && [ "$(printf 'v3.17.5\nv3.17.6-rc.1\nv3.17.6-rc.12\n' | grep -Ec "$strict")" -eq 1 ] \
-    && grep -Fq 'tag --merged HEAD --list' "$ROOT/.github/workflows/performance.yml"; then
+    && grep -Fq -- "| grep -E '$strict'); do" "$ROOT/.github/workflows/performance.yml"; then
   ok "the release and performance workflows do not read a candidate tag"
 else
   bad "the release and performance workflows do not read a candidate tag"

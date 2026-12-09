@@ -80,5 +80,24 @@ for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple
   done < "$tmp/$target/helper-headings"
   cp "$tmp/$target/$helper.tar.gz" "$tmp/$target/$helper.tar.gz.sha256" "$out/"
 done
-jq -n --arg sha "$release_sha" --arg source "$sha" --arg repo "$repo" --argjson run "$run" \
-  '{release_sha:$sha,source_sha:$source,native_workflow_url:("https://github.com/"+$repo+"/actions/runs/"+($run|tostring)),targets:["x86_64-unknown-linux-musl","aarch64-unknown-linux-musl","aarch64-apple-darwin"]}' > "$out/native-validation.json"
+# The hook core the release tag commit carries in the plugin's libexec. The
+# job uploads nothing when bin/ changed since the core's review (exit 3), and
+# a release without its core stops here instead of shipping the shell alone.
+core="$tmp/hook-core"
+gh run download "$run" --repo "$repo" --name native-hook-core-aarch64-apple-darwin --dir "$core" \
+  || { echo 'no native hook core artifact for checked source SHA' >&2; exit 2; }
+[ "$(head -n 1 "$core/agent-guard-hook.build.txt")" = "$sha" ] \
+  || { echo 'hook core source does not match release SHA' >&2; exit 2; }
+[ "$(awk 'NF == 2 { print $2 }' "$core/agent-guard-hook.sha256")" = agent-guard-hook ] \
+  && (CDPATH= cd -- "$core" && shasum -a 256 -c agent-guard-hook.sha256 >/dev/null) \
+  || { echo 'hook core checksum mismatch' >&2; exit 2; }
+for report in native-hook-differential native-hook-policy-pack; do
+  jq -e '.complete == true and .differences == 0 and .case_count > 0' "$core/$report.json" >/dev/null \
+    || { echo "hook core differential did not pass: $report.json" >&2; exit 2; }
+done
+mkdir "$out/hook-core"
+cp "$core/agent-guard-hook" "$core/agent-guard-hook.sha256" "$out/hook-core/"
+chmod 755 "$out/hook-core/agent-guard-hook"
+hook_core_sha256=$(awk '{ print $1 }' "$core/agent-guard-hook.sha256")
+jq -n --arg sha "$release_sha" --arg source "$sha" --arg repo "$repo" --argjson run "$run" --arg core "$hook_core_sha256" \
+  '{release_sha:$sha,source_sha:$source,native_workflow_url:("https://github.com/"+$repo+"/actions/runs/"+($run|tostring)),targets:["x86_64-unknown-linux-musl","aarch64-unknown-linux-musl","aarch64-apple-darwin"],hook_core:{target:"aarch64-apple-darwin",sha256:$core}}' > "$out/native-validation.json"
