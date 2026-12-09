@@ -291,7 +291,9 @@ jobs:
     if: always()
     # Performance measurement runs in performance.yml (nightly, manual and
     # release PRs), so this run's conclusion is the release qualification.
-    needs: [platform, installation, release-evidence]
+    # Release verification waits on this check, and publish then downloads the
+    # hook core from the completed run, so this job must wait for every job.
+    needs: [platform, installation, release-evidence, hook-core]
     runs-on: ubuntu-latest
     steps:
       - name: Require all three native executions
@@ -300,7 +302,9 @@ jobs:
           INSTALL: ${{ needs.installation.result }}
           REUSED: ${{ needs.release-evidence.outputs.reuse }}
           EVIDENCE_RESULT: ${{ needs.release-evidence.result }}
+          HOOK_CORE: ${{ needs.hook-core.result }}
         run: |
+          test "$HOOK_CORE" = success
           if [ "$REUSED" = true ] && [ "$EVIDENCE_RESULT" = success ]; then
             echo 'Native artifacts qualified on the identical reviewed release tree'
           else
