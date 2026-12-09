@@ -162,7 +162,15 @@ write_cases = [
     # recorded checksums with no client.
     ("helper-clean", wr("plain"), "allow", {}, "listed"),
     ("helper-finding", wr("{{TOKEN}}"), "defer scan-finding", {}, "listed"),
-    ("helper-unlisted-clean", wr("plain"), "allow", {}, "unlisted"),
+    # The stand-in whose file is compared on every step, on a clean call: the
+    # other half of the control below (helper-unlisted-finding). A core that
+    # starts it and then runs out of time (defer scan-timeout, defer late)
+    # leaves a second line there before the CLI's, so on a step the core can
+    # answer the runner's speed would decide the comparison. With an unknown
+    # setting the core leaves the call before it reads a clock or the input,
+    # so each side's CLI runs the stand-in once.
+    ("helper-unlisted-clean", wr("plain"), "defer env-setting",
+     {"AGENT_GUARD_UNKNOWN_SETTING": "1"}, "unlisted"),
     ("helper-off", wr("plain"), "allow", {"AGENT_GUARD_GITLEAKS_HELPER": "off"}, "listed"),
     ("helper-not-executable", wr("plain"), "allow", {}, "not-executable"),
     ("helper-missing", wr("plain"), "allow", {}, "sums-only"),

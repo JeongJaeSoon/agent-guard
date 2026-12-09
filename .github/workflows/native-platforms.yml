@@ -201,6 +201,7 @@ jobs:
           } > "$out/agent-guard-hook.build.txt"
           echo 'built=true' >> "$GITHUB_OUTPUT"
       - name: The core ends every corpus call as the CLI alone does
+        id: differential
         if: steps.build.outputs.built == 'true'
         run: |
           set -euo pipefail
@@ -217,6 +218,17 @@ jobs:
           name: native-hook-core-aarch64-apple-darwin
           path: ${{ runner.temp }}/hook-core/
           if-no-files-found: error
+      # A comparison that did not pass copied no report into the artifact
+      # above, which a release reads as the proof it passed. What it wrote goes
+      # up apart, under a name the installation job's native-* does not match.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.build.outputs.built == 'true' && steps.differential.outcome != 'success'
+        with:
+          name: failed-hook-core-differential-aarch64-apple-darwin
+          path: |
+            ${{ runner.temp }}/evidence/native-hook-*.json
+            ${{ runner.temp }}/evidence/native-hook-*.err
+          if-no-files-found: warn
   installation:
     name: Native installation (${{ matrix.os }})
     needs: platform
