@@ -1,3 +1,13 @@
+## v3.20.0 - 2026-12-09
+
+- fix(native): Native platform artifacts 체크가 hook 코어 잡까지 기다린다
+- test(native): hook 코어 차등 비교의 unlisted helper 사례가 러너 속도에 따라 갈리지 않게 한다 (#839)
+- test(helper): 메모리 상한 종료 케이스의 scan이 느린 러너에서도 helper 기한 안에 끝나게 한다 (#838)
+- feat(marketplace): Claude·Codex 카탈로그가 릴리스 태그에서 plugin을 받는다 (#837)
+- feat(release): 릴리스 태그를 검증된 hook 코어를 더한 main 옆 커밋에 단다 (#836)
+- fix(git): merge를 마무리하는 커밋은 모든 parent에 없는 줄만 검사한다 (#826)
+- feat(native): PostToolUse 출력의 bearer·JWT와 binary payload를 CLI 검사로 확인하고 판정한다 (#829)
+
 ## v3.19.2 - 2026-12-08
 
 - fix(tests): policy-pack step matches the ab launcher line (#833)
