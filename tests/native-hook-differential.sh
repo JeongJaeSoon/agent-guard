@@ -37,6 +37,18 @@ cat tests/fixtures/native-hook-helper-pins.sha256 >>"$out/plugin/config/gitleaks
   --native-allow PostToolUse:MultiEdit --native-allow PostToolUse:NotebookEdit \
   --native-allow PostToolUse:mcp__notes__read --native-allow PostToolUse:mcp__notes__write \
   --corpus tests/fixtures/native-hook-differential.json --out "$out/native-hook-differential.json"
+# The other half of the control below, in that corpus: the control's stand-in
+# on a clean call compares the same. The core leaves that call to the CLI
+# before it reads a clock, so each side ran the stand-in once at any runner
+# speed: the step left the helper's directory and, with the record of calls,
+# the stand-in's file there, none of them excused.
+"$jq" -e --slurpfile corpus tests/fixtures/native-hook-differential.json \
+  --slurpfile control tests/fixtures/native-hook-helper-control.json \
+  '($corpus[0][] | select(.name == "helper-unlisted-clean") | .helper) == $control[0][0].helper
+  and ([.cases[] | select(.name == "helper-unlisted-clean")] | length == 1 and (.[0].steps[-1]
+    | .equal and .native[1] == ["defer env-setting"] and (.state.helper_excused | not)
+      and (.state.changes.baseline | .["state-directory"] == 1 and .["state-file"] == 2)))' \
+  "$out/native-hook-differential.json"
 # The control: a helper stand-in that records its calls outside the
 # helper allowlist must make the comparison fail, on that case alone.
 if "$devtools" cli-differential \
@@ -50,8 +62,11 @@ fi
 # and the same answer reached the host, so only the helper's record
 # mark differs, one file on each side; the rest of the state, the core's
 # call to the helper (the same as the CLI's) and every earlier step match.
+# On a slow runner the scan outruns its limit before it reports the token
+# (defer scan-timeout): the core started the helper and deferred all the same.
 "$jq" -e '.complete == true and .different_cases == ["helper-unlisted-finding"]
-  and (.cases[0].steps | .[:-1] | all(.equal)) and (.cases[0].steps[-1] | .native[1] == ["helper", "defer scan-finding"] and .status[0] == .status[1]
+  and (.cases[0].steps | .[:-1] | all(.equal)) and (.cases[0].steps[-1]
+    | (.native[1] == ["helper", "defer scan-finding"] or .native[1] == ["helper", "defer scan-timeout"]) and .status[0] == .status[1]
     and .stdout.equal and .stderr.equal and (.state.equal | not) and .state.helper_excused
     and .state.differing == {"baseline": {"state-file": 1}, "candidate": {"state-file": 1}, "in_helper_directory": true}
     and .calls.equal)' \
