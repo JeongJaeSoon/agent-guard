@@ -493,7 +493,7 @@ rm -f "$HDIR"/*
 # rules a slow runner passed the limit, and the answer was "scan" from a
 # helper that could still be under its cap.
 printf '[[rules]]\nid = "agent-guard-test-dense"\nregex = %s\n' "'''AGDENSE[0-9]{6}'''" >"$CASE/dense.toml"
-awk 'BEGIN { for (i = 1; i <= 60000; i++) printf "AGDENSE%06d%s", i, (i % 8 ? " " : "\n") }' >"$CASE/dense"
+awk 'BEGIN { for (i = 1; i <= 70000; i++) printf "AGDENSE%06d%s", i, (i % 8 ? " " : "\n") }' >"$CASE/dense"
 dense_scan() {
   "$CLIENT" --gitleaks "$GL" --gitleaks-version 8.30.1 --state-dir "$STATE" -- \
     stdin --report-format json --report-path "$CASE/m.report" --no-banner --config "$CASE/dense.toml" <"$1" >/dev/null 2>&1
