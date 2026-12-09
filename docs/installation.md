@@ -28,6 +28,19 @@ codex plugin marketplace add JeongJaeSoon/agent-guard@vX.Y.Z
 codex plugin add agent-guard@agent-guard
 ```
 
+After 3.19.2, both marketplace catalogs fetch the plugin from its release tag
+(a `git-subdir` source with `ref` set to `vX.Y.Z`). That tag is a commit beside
+`main` that adds the experimental macOS arm64 hook core
+(`libexec/agent-guard-hook` and its `.sha256`) to the reviewed release tree;
+no branch holds the binary. The core runs only with
+`AGENT_GUARD_NATIVE_HOOKS=on` or `ab`, which is off by default
+([configuration](configuration.md)); other platforms use the shell path with
+the same decisions. `main` names the latest release tag, so a marketplace added
+without a tag installs that release. Between the merge of a release pull
+request and its publication, `main` already names the new tag, and installing
+from such a marketplace fails until the tag exists; a marketplace pinned to a
+published tag is unaffected.
+
 A plugin install does not put `agent-guard` on your `PATH`, so the
 `agent-guard plugin update` route in the table needs a standalone or Homebrew
 CLI. Without one, move to a newer release by removing the marketplace and
@@ -135,8 +148,9 @@ leftover Intel helper on update. The last release with an Intel helper is
 works; unsupported environments retain the shell fallback. Packaged checksums
 detect corruption, not a malicious replacement of both the binary and checksum.
 
-Source archives and host-managed Git marketplace plugins contain no binaries
-and therefore use shell unless a trusted prebuilt helper is configured through
+Source archives contain no binaries, and host-managed Git marketplace plugins
+hold only the hook core described above, not this helper. Both therefore use
+shell for redaction unless a trusted prebuilt helper is configured through
 the `AGENT_GUARD_RUST_CORE_BIN` override. The standalone installation can
 supply that helper without editing host caches: install the standalone release
 of the same version, verify its helper, then set the override in the
