@@ -533,6 +533,35 @@ else
   ok "Codex plugin layout rejects Claude-only invocation metadata"
 fi
 
+# The release runs --marketplace before it tags: a catalog that fetches the
+# plugin from another tag than the CLI's release, or from the tree, fails it.
+market_root="$TESTTMP/layout-marketplace"
+mkdir -p "$market_root/scripts" "$market_root/plugins" "$market_root/.claude-plugin" "$market_root/.agents/plugins" "$market_root/deployment"
+cp "$ROOT/scripts/validate-plugin-layout.sh" "$market_root/scripts/"
+cp -R "$PLUGIN_ROOT" "$market_root/plugins/agent-guard"
+cp "$ROOT/deployment/claude-managed-settings.example.json" "$market_root/deployment/"
+market_restore() {
+  cp "$ROOT/.claude-plugin/marketplace.json" "$market_root/.claude-plugin/"
+  cp "$ROOT/.agents/plugins/marketplace.json" "$market_root/.agents/plugins/"
+}
+market_restore
+market_ok=yes
+"$market_root/scripts/validate-plugin-layout.sh" --marketplace >"$OUT" 2>"$ERR" || market_ok="no (unchanged catalogs)"
+for catalog in .claude-plugin/marketplace.json .agents/plugins/marketplace.json; do
+  for change in '.source.ref = "v0.0.1"' '.source = "./plugins/agent-guard"' '.source.url = "https://github.com/example/agent-guard.git"'; do
+    market_restore
+    jq "(.plugins[] | select(.name == \"agent-guard\")) |= ($change)" "$ROOT/$catalog" >"$market_root/$catalog"
+    if "$market_root/scripts/validate-plugin-layout.sh" --marketplace >"$OUT" 2>"$ERR"; then
+      market_ok="no ($catalog: $change)"
+    fi
+  done
+done
+if [ "$market_ok" = yes ]; then
+  ok "marketplace validation requires both catalogs to fetch the plugin from the CLI's release tag"
+else
+  not_ok "marketplace validation requires both catalogs to fetch the plugin from the CLI's release tag: $market_ok"
+fi
+
 # Guided setup must verify the installed plugin itself and select the active
 # host's live hook boundary. A standalone PATH binary or a passing binary smoke
 # test is not proof that plugin hooks are trusted or dispatched by either host.

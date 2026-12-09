@@ -17,11 +17,12 @@ bad() { fail=$((fail + 1)); printf 'not ok - %s\n' "$1"; }
 # tree NAME: a copy of every file the bump and the candidate script read.
 tree() {
   t="$CASE/$1"
-  mkdir -p "$t/scripts" "$t/plugins/agent-guard" "$t/.claude-plugin" "$t/deployment" "$t/native/hook-core"
+  mkdir -p "$t/scripts" "$t/plugins/agent-guard" "$t/.claude-plugin" "$t/.agents/plugins" "$t/deployment" "$t/native/hook-core"
   cp "$ROOT/scripts/bump-release-version.sh" "$ROOT/scripts/prepare-release-candidate.sh" "$t/scripts/"
   cp -R "$ROOT/plugins/agent-guard/bin" "$ROOT/plugins/agent-guard/.claude-plugin" \
     "$ROOT/plugins/agent-guard/.codex-plugin" "$t/plugins/agent-guard/"
   cp "$ROOT/.claude-plugin/marketplace.json" "$t/.claude-plugin/"
+  cp "$ROOT/.agents/plugins/marketplace.json" "$t/.agents/plugins/"
   cp "$ROOT/deployment/claude-managed-settings.example.json" "$t/deployment/"
   cp "$ROOT/README.md" "$t/"
   sums "$t" >"$t/native/hook-core/reviewed-cli.sha256"
@@ -51,6 +52,22 @@ if [ "$(jq -r .version "$t/plugins/agent-guard/.claude-plugin/plugin.json")" = 9
 else
   bad "the manifests and the catalog name the candidate, so a host caches it apart from the release"
 fi
+# Each catalog fetches the plugin from the candidate tag, the commit with the
+# core; nothing else in either entry changes.
+catalogs_ok=yes
+for f in .claude-plugin/marketplace.json .agents/plugins/marketplace.json; do
+  [ "$(jq -c '.plugins[] | select(.name == "agent-guard") | .source | del(.ref)' "$t/$f")" \
+      = "$(jq -c '.plugins[] | select(.name == "agent-guard") | .source | del(.ref)' "$ROOT/$f")" ] \
+    && [ "$(jq -r '.plugins[] | select(.name == "agent-guard") | .source.ref' "$t/$f")" = v98.7.6-rc.3 ] \
+    && [ "$(jq -c '.plugins[] | select(.name == "agent-guard") | del(.source, .version)' "$t/$f")" \
+      = "$(jq -c '.plugins[] | select(.name == "agent-guard") | del(.source, .version)' "$ROOT/$f")" ] \
+    || catalogs_ok="no ($f)"
+done
+if [ "$catalogs_ok" = yes ]; then
+  ok "both catalogs fetch the plugin from the candidate tag"
+else
+  bad "both catalogs fetch the plugin from the candidate tag: $catalogs_ok"
+fi
 # Every changed line of bin/agent-guard and bin/lib is a version line.
 other=$(diff -r "$CASE/before/plugins/agent-guard/bin" "$t/plugins/agent-guard/bin" \
   | grep '^[<>]' | grep -Ev '^[<>] (VERSION|AG_LIB_VERSION)=[0-9]+\.[0-9]+\.[0-9]+$')
@@ -65,6 +82,16 @@ if [ "$(cat "$t/native/hook-core/reviewed-cli.sha256")" = "$(sums "$t")" ] \
   ok "a pin that named the CLI names it after the bump, so the core builds at the candidate version"
 else
   bad "a pin that named the CLI names it after the bump, so the core builds at the candidate version"
+fi
+
+# A release bump alone points both catalogs at the release tag it creates.
+tree release
+if sh "$CASE/release/scripts/bump-release-version.sh" 98.7.6 >"$CASE/out" 2>&1 \
+    && [ "$(jq -r '.plugins[] | select(.name == "agent-guard") | "\(.version) \(.source.ref)"' "$CASE/release/.claude-plugin/marketplace.json")" = "98.7.6 v98.7.6" ] \
+    && [ "$(jq -r '.plugins[] | select(.name == "agent-guard") | .source.ref' "$CASE/release/.agents/plugins/marketplace.json")" = v98.7.6 ]; then
+  ok "a release bump points both catalogs at the release tag"
+else
+  bad "a release bump points both catalogs at the release tag"
 fi
 
 # The control: a CLI the pin does not name was not reviewed for the core, and

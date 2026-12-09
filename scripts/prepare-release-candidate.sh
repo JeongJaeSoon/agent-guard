@@ -19,10 +19,12 @@ sh scripts/bump-release-version.sh "$v"
 new=
 trap 'rm -f "$new"' EXIT
 for f in plugins/agent-guard/.claude-plugin/plugin.json plugins/agent-guard/.codex-plugin/plugin.json \
-  .claude-plugin/marketplace.json; do
+  .claude-plugin/marketplace.json .agents/plugins/marketplace.json; do
   new=$(mktemp "$f.XXXXXX")
+  # The catalogs name the candidate tag, the commit that carries its core.
   jq --arg v "$v-rc.$n" '
-    if has("plugins") then (.plugins[] | select(.name == "agent-guard") | .version) = $v
+    if has("plugins") then (.plugins[] | select(.name == "agent-guard")) |=
+      ((if has("version") then .version = $v else . end) | .source.ref = "v" + $v)
     else .version = $v end' "$f" >"$new"
   chmod 644 "$new"
   mv -f "$new" "$f"

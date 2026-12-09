@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: cd254f8fdfd14d058555b5840d5ca8154484f2c9 -->
+<!-- translated-from: docs/installation.md; source-blob: f8d4358a5240ab3b660a19707ffac739f731172e -->
 
 <a id="installing-agent-guard"></a>
 
@@ -28,6 +28,8 @@ claude plugin install agent-guard@agent-guard --scope user
 codex plugin marketplace add JeongJaeSoon/agent-guard@vX.Y.Z
 codex plugin add agent-guard@agent-guard
 ```
+
+3.19.2より後のリリースでは、2つのmarketplaceカタログはどちらもプラグインをリリースタグから取得します（`ref` が `vX.Y.Z` の `git-subdir` source）。このタグは `main` の横にあるコミットで、確認済みのリリースツリーに実験的なmacOS arm64用hookコア（`libexec/agent-guard-hook` とその `.sha256`）を追加します。どのブランチにもバイナリはありません。コアは `AGENT_GUARD_NATIVE_HOOKS=on` または `ab` のときだけ動き、既定ではオフです（[設定（英語）](configuration.md)）。他のプラットフォームは同じ判定を下すshellの経路を使います。`main` は最新のリリースタグを指すため、タグなしで追加したmarketplaceもそのリリースを導入します。リリースPRのマージから公開までの間は `main` がすでに新しいタグを指すため、そうしたmarketplaceからの導入はタグができるまで失敗します。公開済みのタグに固定したmarketplaceは影響を受けません。
 
 プラグインを導入しても `PATH` に `agent-guard` は追加されません。表の `agent-guard plugin update` を使うにはスタンドアロンCLIかHomebrewのCLIが必要です。どちらもなければmarketplaceを削除し、新しいタグで上記のコマンドを再実行して更新してください。marketplaceの削除では、そのプラグインも削除されます。その後hostを再起動します。
 
@@ -114,7 +116,7 @@ export AGENT_GUARD_EXPERIMENTAL_REDACTOR=shell
 
 Linuxヘルパーは静的muslを使うためglibcは不要で、Ubuntu 24.04で実行を検証します。macOSヘルパーのdeployment targetはmacOS 14以降で、macOS 15 arm64で検証します。Intel Mac(x86_64)には対応していません。リリースはIntel用ヘルパーを配布せず、Intelでは検証しないため、Intel環境ではshell/jqへのフォールバックを使います。スタンドアロンのインストーラーはIntelでこの案内を表示し、更新時に残っているIntel用ヘルパーを削除します。Intel用ヘルパーを含む最後のリリースは3.8.2です。そのリリースに留まるには、インストーラーを `AGENT_GUARD_VERSION=3.8.2` で実行してください。deployment targetの設定だけでは、すべての古いOS・カーネルで動作する証拠にはなりません。未対応環境ではshellへのフォールバックを維持します。配布チェックサムは破損を検出しますが、バイナリとチェックサムの両方が悪意をもって置き換えられた場合の認証にはなりません。
 
-ソースアーカイブとhost管理のGit marketplaceプラグインにはバイナリがないため、`AGENT_GUARD_RUST_CORE_BIN` で信頼できるビルド済みヘルパーを指定しなければshellを使います。スタンドアロン版のヘルパーを使えばhostのキャッシュを編集する必要はありません。同じバージョンのスタンドアロンリリースをインストールし、そのヘルパーを検証してから、hostを起動する環境に上書き設定を追加してください。プラットフォームに合うターゲット(`x86_64-unknown-linux-musl`、`aarch64-unknown-linux-musl`、`aarch64-apple-darwin`)を選びます。次はLinux x64の例です。
+ソースアーカイブにはバイナリがなく、host管理のGit marketplaceプラグインには上で説明したhookコアだけがあり、このヘルパーはありません。そのため、どちらも `AGENT_GUARD_RUST_CORE_BIN` で信頼できるビルド済みヘルパーを指定しなければ置換にshellを使います。スタンドアロン版のヘルパーを使えばhostのキャッシュを編集する必要はありません。同じバージョンのスタンドアロンリリースをインストールし、そのヘルパーを検証してから、hostを起動する環境に上書き設定を追加してください。プラットフォームに合うターゲット(`x86_64-unknown-linux-musl`、`aarch64-unknown-linux-musl`、`aarch64-apple-darwin`)を選びます。次はLinux x64の例です。
 
 ```sh
 target=x86_64-unknown-linux-musl

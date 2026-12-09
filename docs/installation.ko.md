@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: cd254f8fdfd14d058555b5840d5ca8154484f2c9 -->
+<!-- translated-from: docs/installation.md; source-blob: f8d4358a5240ab3b660a19707ffac739f731172e -->
 
 <a id="installing-agent-guard"></a>
 
@@ -28,6 +28,8 @@ claude plugin install agent-guard@agent-guard --scope user
 codex plugin marketplace add JeongJaeSoon/agent-guard@vX.Y.Z
 codex plugin add agent-guard@agent-guard
 ```
+
+3.19.2 이후 릴리스부터 두 marketplace 카탈로그는 플러그인을 릴리스 태그에서 받습니다(`ref`가 `vX.Y.Z`인 `git-subdir` source). 이 태그는 `main` 옆의 커밋으로, 검토한 릴리스 트리에 실험적인 macOS arm64 hook 코어(`libexec/agent-guard-hook`과 그 `.sha256`)를 더합니다. 어느 브랜치에도 바이너리는 없습니다. 코어는 `AGENT_GUARD_NATIVE_HOOKS=on` 또는 `ab`일 때만 실행되며 기본값은 꺼짐입니다([설정(영어)](configuration.md)). 다른 플랫폼은 같은 판정을 내리는 셸 경로를 사용합니다. `main`은 최신 릴리스 태그를 가리키므로 태그 없이 추가한 marketplace도 그 릴리스를 설치합니다. 릴리스 PR이 병합된 뒤 게시되기 전까지는 `main`이 이미 새 태그를 가리키므로, 그런 marketplace에서는 태그가 생길 때까지 설치가 실패합니다. 게시된 태그에 고정한 marketplace는 영향을 받지 않습니다.
 
 플러그인을 설치해도 `PATH`에 `agent-guard`가 추가되지는 않습니다. 따라서 표의 `agent-guard plugin update` 경로에는 독립 CLI 또는 Homebrew CLI가 필요합니다. 둘 다 없다면 marketplace를 제거하고 위 명령을 새 태그로 다시 실행해 업데이트하세요. marketplace를 제거하면 설치된 플러그인도 제거됩니다. 완료 후 host를 재시작하세요.
 
@@ -112,7 +114,7 @@ export AGENT_GUARD_EXPERIMENTAL_REDACTOR=shell
 
 Linux 치환기는 정적 musl을 사용해 glibc가 필요하지 않으며 Ubuntu 24.04에서 실제 실행을 검사합니다. macOS 치환기의 배포 대상은 macOS 14 이상이며 macOS 15 arm64에서 검사합니다. Intel Mac(x86_64)은 지원하지 않습니다. 릴리스는 Intel용 치환기를 배포하지 않으며 Intel에서 검사하지 않으므로, Intel 설치는 셸/jq 복귀를 사용합니다. 독립 설치 스크립트는 Intel에서 이 안내를 출력하고 업데이트 때 남아 있는 Intel 치환기를 지웁니다. Intel용 치환기가 포함된 마지막 릴리스는 3.8.2입니다. 그 릴리스에 머무르려면 설치 스크립트를 `AGENT_GUARD_VERSION=3.8.2`로 실행하세요. 배포 대상 설정만으로 모든 이전 OS·커널의 실행이 입증되지는 않습니다. 미지원 환경은 셸 복귀를 유지합니다. 배포 체크섬은 손상을 탐지하며 바이너리와 체크섬이 함께 악의적으로 교체된 경우를 인증하지는 않습니다.
 
-소스 아카이브와 호스트가 관리하는 Git marketplace 플러그인에는 바이너리가 없으므로 `AGENT_GUARD_RUST_CORE_BIN`으로 신뢰하는 사전 빌드 치환기를 지정하지 않으면 셸을 사용합니다. 독립 설치의 치환기를 사용하면 호스트 캐시를 수정할 필요가 없습니다. 같은 버전의 독립 설치 릴리스를 설치하고 그 치환기를 검증한 뒤, 호스트를 실행하는 환경에 재정의를 설정하세요. 플랫폼에 맞는 대상(`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`)을 고르세요. 다음은 Linux x64 예시입니다.
+소스 아카이브에는 바이너리가 없고, 호스트가 관리하는 Git marketplace 플러그인에는 위에서 설명한 hook 코어만 있고 이 치환기는 없습니다. 따라서 둘 다 `AGENT_GUARD_RUST_CORE_BIN`으로 신뢰하는 사전 빌드 치환기를 지정하지 않으면 치환에 셸을 사용합니다. 독립 설치의 치환기를 사용하면 호스트 캐시를 수정할 필요가 없습니다. 같은 버전의 독립 설치 릴리스를 설치하고 그 치환기를 검증한 뒤, 호스트를 실행하는 환경에 재정의를 설정하세요. 플랫폼에 맞는 대상(`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`)을 고르세요. 다음은 Linux x64 예시입니다.
 
 ```sh
 target=x86_64-unknown-linux-musl
