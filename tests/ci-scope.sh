@@ -320,7 +320,21 @@ grep -Fq 'name: Packaged performance evidence' "$perf" || fail 'packaged measure
 for text in 'Packaged performance evidence' 'continue-on-error: true'; do
   if grep -Fq "$text" "$native"; then fail "native qualification has no $text"; fi
 done
-grep -Fq 'needs: [platform, installation, release-evidence]' "$native" || fail 'native aggregate waits for qualification or verified reuse'
+grep -Fq 'needs: [platform, installation, release-evidence' "$native" || fail 'native aggregate waits for qualification or verified reuse'
+# Release verification treats the aggregate check as the end of the run and
+# publish then takes artifacts only from a completed run (#840's dry run).
+native_jobs=$(awk '/^jobs:$/ { on = 1; next } on && /^[^ ]/ { exit } on && /^  [a-z0-9_-]+:$/ { sub(/^  /, ""); sub(/:$/, ""); print }' "$native")
+native_complete=$(awk '/^  complete:$/ { on = 1; next } on && /^  [^ ]/ { exit } on' "$native")
+native_needs=$(printf '%s\n' "$native_complete" | sed -n 's/^    needs: \[\(.*\)\]$/\1/p' | tr -d ' ' | tr ',' '\n')
+[ -n "$native_jobs" ] && [ -n "$native_needs" ] || fail 'native jobs and aggregate needs are readable'
+for job in $native_jobs; do
+  [ "$job" = complete ] && continue
+  printf '%s\n' "$native_needs" | grep -Fxq -- "$job" || fail "native aggregate waits for $job"
+  printf '%s\n' "$native_complete" | grep -Fq "needs.$job.result" || fail "native aggregate reads the $job result"
+  pass=$((pass + 1))
+done
+printf '%s\n' "$native_complete" | grep -Fxq '          test "$HOOK_CORE" = success' \
+  || fail 'native aggregate fails without a hook core, reused tree or not'
 grep -Fq 'sh .github/scripts/release-performance.sh "$SOURCE_SHA"' "$ROOT/.github/workflows/release.yml" \
   || fail 'release requires the shared performance classification'
 grep -Fq 'performance-verdict.sh' "$ROOT/.github/scripts/release-performance.sh" \
