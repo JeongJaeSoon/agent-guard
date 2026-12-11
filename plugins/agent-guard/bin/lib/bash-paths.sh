@@ -2945,8 +2945,8 @@ search_operand_spans() {
         # git grep. -O opens the matches in a pager, -f reads patterns from
         # a file, and --and, --or, --not and parentheses build an
         # expression: none of them is listed.
-        noarg = "nhHiIawvlLocEGPFzqpWr"; numarg = "ABC"; wordarg = ""
-        longs = "^--(cached|untracked|ignore-case|word-regexp|line-number|name-only|files-with-matches|files-without-match|only-matching|count|extended-regexp|basic-regexp|fixed-strings|perl-regexp|invert-match|text|no-color|heading|break|show-function|function-context|full-name|quiet|recursive)$"
+        noarg = "nhHiIawvlLocEGPFzqpWr"; numarg = "ABCm"; wordarg = ""
+        longs = "^--(cached|untracked|ignore-case|word-regexp|line-number|column|name-only|files-with-matches|files-without-match|only-matching|count|extended-regexp|basic-regexp|fixed-strings|perl-regexp|invert-match|text|no-color|heading|break|show-function|function-context|full-name|quiet|recursive)$"
         longv = "^--(max-depth|max-count|threads|color|context|after-context|before-context)="
       } else if (rg) {
         noarg = "iISsnNlcovwxFUuHLPazqbp0"; numarg = "ABCmjMd"; wordarg = "gtTEr"
@@ -3004,6 +3004,8 @@ search_operand_spans() {
           return ""
         }
         if (wuns[k]) return ""
+        # grep and git grep read -NUM as that many lines of context.
+        if (rg != 1 && v ~ /^-[0-9]+$/) continue
         for (j = 2; j <= length(v); j++) {
           ch = substr(v, j, 1); rest = substr(v, j + 1)
           if (index(noarg, ch)) continue
@@ -3290,9 +3292,19 @@ search_operand_spans() {
       }
       return 1
     }
-    # `git grep` written as those two bare words: git has no alias or
-    # option between them that could make it another command.
-    function git_grep(a, b) { return a < b && raw(a) == "git" && raw(a + 1) == "grep" }
+    # The word index of `grep` in `git grep`, or 0. Between the two bare
+    # words only `--no-pager` and `-C` with a literal directory may stand: no
+    # alias or option there can make it another command, and the directory
+    # changes where pathspecs resolve, not which word is the pattern.
+    function git_grep(a, b,   k) {
+      if (raw(a) != "git") return 0
+      for (k = a + 1; k < b; k++) {
+        if (raw(k) == "--no-pager") continue
+        if (raw(k) != "-C" || bad(k + 1) || wv[k + 1] == "" || substr(wv[k + 1], 1, 1) == "-") break
+        k++
+      }
+      return k < b && raw(k) == "grep" ? k : 0
+    }
     # Every word after the command name is literal, a quiet redirection, an
     # expansion of variables this command set, or an unquoted glob that
     # starts with a name character: each name it expands to starts the same
@@ -3504,6 +3516,10 @@ search_operand_spans() {
         }
         # A lone `&` stays in a word: the next command then starts no segment
         # of its own and is not parsed, which only keeps its text in the scan.
+        # A brace inside a word (`src/{a,b}`) is brace expansion: each word it
+        # makes starts with the same text, so the word is unsafe, not a group.
+        # A word that starts with a brace, and `${`, are still given up.
+        if ((c == "{" || c == "}") && inword && substr(s, i - 1, 1) != "$") { uns = 1; val = val c; continue }
         if (index("(){}", c) || c == "#" && !inword) bail()
         start_word()
         if (c == "\\") {
@@ -3633,7 +3649,7 @@ search_operand_spans() {
             if (sink_ok(k)) {
               if (wv[k] ~ /^(grep|egrep|fgrep)$/) got = grep_scan(k, e, 0)
               else if (wv[k] == "rg") got = grep_scan(k, e, 1)
-              else if (git_grep(k, e)) got = grep_scan(k + 1, e, 2)
+              else if ((gw = git_grep(k, e))) got = grep_scan(gw, e, 2)
               else got = program_scan(k, e)
               # Each plain_var operand of such a segment, as `V start end
               # value`: the scan after the rewrite reads the value there.
@@ -3647,7 +3663,7 @@ search_operand_spans() {
           # would open the names the pattern picked.
           else if (wv[hd] ~ /^(grep|egrep|fgrep)$/) { if (sink_ok(hd)) got = grep_scan(hd, e, 0) }
           else if (wv[hd] == "rg") { if (sink_ok(hd)) known = (got = grep_scan(hd, e, 1)) != "" && plain_words(hd, e) }
-          else if (git_grep(hd, e)) { if (sink_ok(hd)) known = (got = grep_scan(hd + 1, e, 2)) != "" && plain_words(hd, e) }
+          else if ((gw = git_grep(hd, e))) { if (sink_ok(hd)) known = (got = grep_scan(gw, e, 2)) != "" && plain_words(hd, e) }
           else if (wv[hd] == "find") { if (sink_ok(hd)) known = (got = find_scan(hd, e)) != "" }
           else if (wv[hd] == "gh") { if (sink_ok(hd)) got = gh_search_scan(hd, e) }
           else if (wv[k] == "openssl") got = openssl_scan(k, e)
