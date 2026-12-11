@@ -8021,5 +8021,55 @@
     "tests": [
       "tests/literal-substitution-text.sh"
     ]
+  },
+  {
+    "id": "bash-jq-env-member-file-exists",
+    "rule": "bash_neutralize_jq_env_members: an env-named file where relative names resolve keeps the member",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    [ -z \"$je_found\" ] || { printf '%s' \"$je_cmd\"; exit 0; }\n",
+    "new": "",
+    "tests": [
+      "tests/runtime-global-text.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-env-member-unknown-option",
+    "rule": "bash_neutralize_jq_env_members: -f or an unknown jq option keeps the filter as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      return w ~ /^-L./ || w ~ /^-[nRscrjaSCMe]+$/\n",
+    "new": "      return 1\n",
+    "tests": [
+      "tests/runtime-global-text.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-env-member-expansion-word",
+    "rule": "bash_neutralize_jq_env_members: an expansion that is no option value keeps the filter as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      if (!lit[d]) { cs[d] = \"bad\"; return }\n",
+    "new": "",
+    "tests": [
+      "tests/runtime-global-text.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-env-member-names-jq",
+    "rule": "bash_neutralize_jq_env_members: a word naming jq in another command keeps the whole command",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      if (cs[d] == \"other\") { if (w ~ /jq/) exit 1; return }\n",
+    "new": "      if (cs[d] == \"other\") return\n",
+    "tests": [
+      "tests/runtime-global-text.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-env-member-whole-env",
+    "rule": "jq_filter_without_field_names env: any other use of env or $ENV keeps the whole filter",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      printf \"%s\", whole ? ENVIRON[\"JQ_FILTER\"] : r\n",
+    "new": "      printf \"%s\", r\n",
+    "tests": [
+      "tests/unit-deny-path.sh"
+    ]
   }
 ]
