@@ -6,8 +6,10 @@ set -u
 # a credential label. Only that shape is exempt. A name ending in `secret` or
 # `secrets` (`secretId`, `secret_ref`) keeps its finding, and so do UUID-shaped
 # real credentials (Vault AppRole and Consul `secret_id`/`SecretID`, vendor
-# keys). Also pins that obvious low-entropy docs placeholders pass while a
-# random 64-hex example token stays blocked.
+# keys). A UUID under an idempotency key name (`Idempotency-Key` header,
+# `idempotency_key` field) is exempt too, in the Bash hook as in files. Also
+# pins that obvious low-entropy docs placeholders pass while a random 64-hex
+# example token stays blocked.
 # Kept out of tests/run.sh: the monolith is already near ShellCheck's memory
 # limit in CI, so each added line there risks the Lint job.
 
@@ -169,6 +171,25 @@ edit_case() {
     not_ok "Edit hook: $2 (blocked without the Edit content scan message)"
   else
     ok "Edit hook: $2"
+  fi
+}
+
+# $1 expected hook status, $2 label, $3 Bash command.
+# A block must carry the shell command scan message.
+bash_case() {
+  bash_session=$(printf 'reference-id-%s' "$((pass + fail))")
+  jq -nc --arg c "$3" --arg d "$CASE_ROOT/work" --arg s "$bash_session" \
+    '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:$s}' |
+    PATH="$SCAN_PATH" AGENT_GUARD_HOOK_HOST=claude "$GUARD" hook-pre-tool \
+      >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
+  bash_status=$?
+  if [ "$bash_status" -ne "$1" ]; then
+    not_ok "Bash hook: $2 (expected $1, got $bash_status)"
+  elif [ "$1" -eq 2 ] &&
+    ! grep -q 'secret-like value detected in shell command' "$CASE_ROOT/err"; then
+    not_ok "Bash hook: $2 (blocked without the shell command scan message)"
+  else
+    ok "Bash hook: $2"
   fi
 }
 
@@ -424,6 +445,74 @@ rule_case heroku-api-key "a UUID under a heroku key id field" \
   "  ${REF_HK}KeyId: \"$REF_ID\","
 rule_case snyk-api-token "a UUID under a snyk token id field" \
   "${REF_SNYK}_${REF_TOK}_id = \"$REF_ID\""
+
+# An Idempotency-Key header carries a client-generated UUID, not a credential.
+# The blocked call: a curl request that creates a session on a test stack.
+REF_IK=Idempotency-Key
+REF_URL=https://test.example.invalid/sessions
+bash_case 0 "a UUID in a single-quoted Idempotency-Key header is allowed" \
+  "curl -sS -X POST -H '$REF_IK: $REF_ID' -H 'Content-Type: application/json' $REF_URL -d '{}'"
+bash_case 0 "a UUID in a double-quoted Idempotency-Key header is allowed" \
+  "curl -sS -X POST -H \"$REF_IK: $REF_ID\" $REF_URL"
+bash_case 0 "a UUID assigned to IDEMPOTENCY_KEY and sent as the header is allowed" \
+  "IDEMPOTENCY_KEY=$REF_ID; curl -sS -H \"$REF_IK: \$IDEMPOTENCY_KEY\" $REF_URL"
+bash_case 0 "an uppercase UUID in an Idempotency-Key header is allowed" \
+  "curl -sS -H '$REF_IK: $REF_UPPER' $REF_URL"
+bash_case 0 "a braced UUID in an Idempotency-Key header is allowed" \
+  "curl -sS -H '$REF_IK: {$REF_ID}' $REF_URL"
+# In a curl command an `X-<word>-Key` header is read by the upstream
+# curl-auth-header rule, which this exemption does not target.
+scan_case 0 "a UUID under an X-Idempotency-Key header outside curl is clean" \
+  "fetch(url, { headers: { 'X-$REF_IK': '$REF_ID' } });"
+bash_case 0 "a UUID under an idempotency_key JSON field in a request body is allowed" \
+  "curl -sS $REF_URL -d '{\"idempotency_key\": \"$REF_ID\"}'"
+# Real-token-shaped values under key names stay blocked, and so does a UUID
+# under a credential name: only idempotency key names are exempt.
+bash_case 2 "a hex token in an X-Api-Key header is blocked" \
+  "curl -sS -H 'X-Api-Key: $REF_HEX64' $REF_URL"
+bash_case 2 "a hex token in an Authorization header is blocked" \
+  "curl -sS -H 'Authorization: Bearer $REF_HEX64' $REF_URL"
+bash_case 2 "a hex token assigned to an API_TOKEN variable is blocked" \
+  "API_TOKEN=$REF_HEX64 curl -sS $REF_URL"
+bash_case 2 "a UUID in an X-Api-Key header is blocked" \
+  "curl -sS -H 'X-Api-Key: $REF_ID' $REF_URL"
+bash_case 2 "a hex token in an Idempotency-Key header is blocked" \
+  "curl -sS -H '$REF_IK: $REF_HEX64' $REF_URL"
+bash_case 2 "a UUID with more characters in an Idempotency-Key header is blocked" \
+  "curl -sS -H '$REF_IK: $REF_ID$REF_HEX' $REF_URL"
+bash_case 2 "a header word joined to more text after the UUID is blocked" \
+  "curl -sS -H '$REF_IK: $REF_ID'$REF_HEX $REF_URL"
+bash_case 2 "an API key header beside an Idempotency-Key header is blocked" \
+  "curl -sS -H '$REF_IK: $REF_ID' -H 'X-Api-Key: $REF_HEX64' $REF_URL"
+
+scan_case 0 "a UUID under an idempotency_key JSON field is clean" \
+  "  \"idempotency_key\": \"$REF_ID\","
+scan_case 0 "a UUID under an idempotencyKey field is clean" \
+  "  idempotencyKey: '$REF_ID',"
+scan_case 0 "a UUID under an Idempotency-Key header in an object literal is clean" \
+  "const headers = { '$REF_IK': '$REF_ID' };"
+scan_case 0 "a backtick-quoted UUID under an idempotency.key property is clean" \
+  "  idempotency.key = \`$REF_ID\`;"
+scan_case 0 "an unquoted UUID under IDEMPOTENCY_KEY at the end of the file is clean" \
+  "IDEMPOTENCY_KEY=$REF_ID" raw
+scan_case 0 "a header line list with a comma after the header word is clean" \
+  "  [\"$REF_IK: $REF_ID\", \"Accept: */*\"]"
+scan_case 1 "a UUID under an idempotency_secret_key field is still found" \
+  "  idempotency_${REF_SEC}_key: \"$REF_ID\","
+scan_case 1 "a UUID under an idempotency key name after a credential word is still found" \
+  "api_key idempotency_key: $REF_ID"
+scan_case 1 "an unquoted UUID under IDEMPOTENCY_KEY followed by an escaped n is still found" \
+  "IDEMPOTENCY_KEY=$REF_ID\\nZ"
+scan_case 1 "a shell-assigned quoted UUID under IDEMPOTENCY_KEY joined to a comma is still found" \
+  "IDEMPOTENCY_KEY=\"$REF_ID\",Z"
+scan_case 1 "a quoted UUID under an idempotency key joined to a lone carriage return is still found" \
+  "IDEMPOTENCY_KEY=\"$REF_ID\"$(printf '\r')Z"
+rule_case agent-guard-idempotency-key-concatenation "a quoted UUID under IDEMPOTENCY_KEY joined to more text" \
+  "IDEMPOTENCY_KEY=\"$REF_ID\"Z"
+rule_case agent-guard-idempotency-key-concatenation "a header word joined to more text after the UUID" \
+  "curl -H '$REF_IK: $REF_ID'Z $REF_URL"
+rule_case heroku-api-key "a UUID under a heroku idempotency key name" \
+  "  ${REF_HK}_idempotency_key: \"$REF_ID\","
 
 clean_batch "  ${REF_SEC}Id: \"$REF_ID\","
 
