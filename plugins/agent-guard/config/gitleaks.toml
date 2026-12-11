@@ -91,6 +91,25 @@ keywords = ["access", "auth", "api", "credential", "creds", "key", "passwd", "pa
     '''SRC[^=]*=\s*"[a-zA-Z0-9]+''',
   ]
 
+# Backstop for the "UUID idempotency keys" allowlist below, as the rule above
+# is for reference ids: a UUID followed by a closing quote that the shell joins
+# to more text is longer than a UUID, and the allowlist cannot see past the
+# quote. Three shapes: a quoted value whose next character continues the word
+# (as above); after a bare `=`, a quoted value joined to `,` `]` `}` and more
+# text; and an unquoted value closed by the quote of a whole header word
+# (`-H 'Idempotency-Key: <uuid>'Z`), where `,` `]` `}` end the word only when a
+# separator follows. The entropy floor and the stopwords that can occur in a
+# UUID mirror generic-api-key.
+[[rules]]
+id = "agent-guard-idempotency-key-concatenation"
+description = "UUID under an idempotency key name joined to more text"
+regex = '''(?i)[\w.-]{0,50}?idempotency[_.-]?key['"]?[ \t]*(?:(?:=|:|=>|:=)[ \t]*["'\x60]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})["'\x60](?:[^ \t\n\r,;)\]}&|<>]|\r(?:[^\n]|$))|=[ \t]*["'\x60]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})["'\x60][,\]}](?:[^ \t\n\r;)&|<>]|\r(?:[^\n]|$))|(?:=|:|=>|:=)[ \t]*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})["'\x60](?:[^ \t\n\r,;)\]}&|<>]|\r(?:[^\n]|$)|[,\]}](?:[^ \t\n\r;)&|<>]|\r(?:[^\n]|$))))'''
+entropy = 3.5
+keywords = ["idempotency"]
+
+  [[rules.allowlists]]
+  stopwords = ["000000", "aaaaaa", "add-", "dead", "feed"]
+
 [[allowlists]]
 description = "Obvious dummy placeholders"
 # Every entry is anchored to the WHOLE secret. A docs placeholder is exempt
@@ -277,6 +296,28 @@ targetRules = ["generic-api-key"]
 regexTarget = "match"
 regexes = [
   '''^(?:[Aa]pi|API)[ \t]+(?i:request)[ \t]+(?i:id)[ \t]*:[ \t]*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[ \t\n]?$'''
+]
+
+# An HTTP `Idempotency-Key` header (and the `idempotency_key` field or
+# variable that carries it) holds a client-generated UUID so a retried request
+# is not applied twice; the server stores it as a request label, not a
+# credential. generic-api-key reads `key` at the end of the name as a
+# credential word. Anchored to the whole match, which starts at the name: a
+# name ending in idempotency, an optional `_` `.` `-`, and key, in any case;
+# one assignment; and one canonical UUID in either case, quoted, or bare and
+# ended by a blank, LF, `;` or the closing quote of a header word. Other key
+# names keep their findings, UUID-shaped ones too (`X-Api-Key`, `apiKey`,
+# Vault and Consul `secret_id`), and so do a longer or prefixed value, an
+# escaped `\n` after it, a credential word before the name, any other finding
+# on the line, and every vendor rule (a UUID under a name holding heroku or
+# snyk). A UUID joined to more text past a quote is found by
+# agent-guard-idempotency-key-concatenation above.
+[[allowlists]]
+description = "UUID idempotency keys"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = [
+  '''(?i)^[\w.-]{0,50}?idempotency[_.-]?key['"]?[ \t]*(?:=|:|=>|:=)[ \t]*(?:"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"|'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'|\x60[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\x60|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[ \t\n;'"\x60]?)$'''
 ]
 
 # A test description names a numbered stand-in credential (`dummy-key-12345`,
