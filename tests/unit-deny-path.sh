@@ -179,6 +179,38 @@ if [ "$actual" = "$filter" ] && [ ! -s "$CASE/err" ]; then
 else
   bad "jq filter field names: a comment in an interpolation (got $actual)"
 fi
+# With env as $2 only a read of one named variable changes; any other use of
+# env or $ENV keeps the whole filter.
+while IFS=$tab read -r filter expected; do
+  actual=$(jq_filter_without_field_names "$filter" env 2>"$CASE/err")
+  if [ "$actual" = "$expected" ] && [ ! -s "$CASE/err" ]; then
+    ok "jq filter env members: $filter"
+  else
+    bad "jq filter env members: $filter (got $actual)"
+  fi
+done <<'CASES'
+env.HOME	env
+{m: $m, t: env.WERFT_TURN}	{m: $m, t: env}
+.a.key, env.HOME	.a.key, env
+"\(env.HOME)/x"	"\(env)/x"
+env["HOME"], $ENV.HOME, $ENV["HOME"]	env["HOME"], $ENV.HOME, $ENV["HOME"]
+env.HOME.x	env.HOME.x
+x/env.HOME	x/env.HOME
+~env.HOME	~env.HOME
+myenv.HOME	myenv.HOME
+$env.HOME	$env.HOME
+.env.HOME	.env.HOME
+"env.HOME"	"env.HOME"
+import "env.HOME" as e; env.A	import "env.HOME" as e; env
+env.A # env.B	env # env.B
+{a: env.HOME, b: env}	{a: env.HOME, b: env}
+env.HOME, $ENV	env.HOME, $ENV
+env.HOME, $ENV | keys	env.HOME, $ENV | keys
+env.HOME, env[$k]	env.HOME, env[$k]
+env.HOME, $ENV[]	env.HOME, $ENV[]
+"\(env)" + env.HOME	"\(env)" + env.HOME
+{env: env.HOME}	{env: env.HOME}
+CASES
 # `!` marks a script that must be refused and printed as nothing.
 while IFS=$tab read -r script expected; do
   status=0

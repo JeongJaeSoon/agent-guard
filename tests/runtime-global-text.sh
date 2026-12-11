@@ -220,6 +220,87 @@ case "$leak" in
   *) bad "leak control: jq canary missing" ;;
 esac
 
+# The same member in a jq that the field-name rewrite cannot read in full: in
+# a command substitution, a function body, a filter over several lines, after
+# an assignment or a sourced script. It passes where no env-named file exists
+# (W), and run next to one (E) it still prints the variable, never the file.
+printf ':\n' >"$E/lib.sh"
+jqe_sub='x=$(jq -nc --arg m "$1" '\''{m: $m, t: env.HOME}'\''); printf "%s\n" "$x"'
+jqe_dq='x="$(jq -nc '\''env.HOME'\'')"; printf "%s\n" "$x"'
+jqe_lines='jq -nc '\''{m: 1,
+  t: env.HOME}'\'''
+jqe_assign='LC_ALL=C jq -nc '\''env.HOME'\'''
+jqe_fn='. ./lib.sh
+send() {
+  out=$(jq -nc --arg m "$1" '\''{m: $m, t: env.HOME}'\'')
+  printf "%s\n" "$out"
+}
+send a
+sleep 0
+send b'
+jqe_forms='x=$(jq -nc '\''[env["HOME"], $ENV.HOME, $ENV["HOME"], env.HOME]'\''); printf "%s\n" "$x"'
+for c in "$jqe_sub" "$jqe_dq" "$jqe_lines" "$jqe_assign" "$jqe_fn" "$jqe_forms"; do
+  check 0 "$W" "$c"
+  check 2 "$E" "$c"
+  out=$(cd "$E" && HOME=/agent-guard-home sh -c "$c" 2>&1)
+  case "$out" in
+    *"$canary"*) bad "jq env member read the file: $c" ;;
+    *agent-guard-home*) ok "jq env member prints the variable: $c" ;;
+    *) bad "jq env member output unexpected: $c: $out" ;;
+  esac
+done
+# A file named like the member, in any case, or one where a static cd lands,
+# keeps the block; so does a cd the text cannot resolve.
+U="$CASE/u" V="$CASE/v"
+mkdir -p "$U" "$V/sub" "$V/other"
+printf '%s\n' "$canary" >"$U/ENV.Home"
+printf '%s\n' "$canary" >"$V/sub/env.HOME"
+check 2 "$U" "$jqe_sub"
+check 0 "$V" "cd ./other; f() { jq -nc 'env.HOME'; }"
+check 2 "$V" "cd ./sub; f() { jq -nc 'env.HOME'; }"
+check 2 "$V" "cd \"\$D\"; f() { jq -nc 'env.HOME'; }"
+# A real env file as an input operand or an option value, a filter that a
+# -f option turns into a file, and the name outside the filter stay blocked
+# where no such file exists yet.
+for c in \
+  'x=$(jq -R . env.HOME)' \
+  "x=\$(jq -n 'env.HOME' env.HOME)" \
+  "x=\$(jq -n 'env.HOME' < env.HOME)" \
+  "x=\$(jq -n --rawfile s env.HOME 'env.HOME')" \
+  "x=\$(jq -n --slurpfile s env.HOME 'env.HOME')" \
+  "x=\$(jq -n --argfile s env.HOME 'env.HOME')" \
+  "x=\$(jq -n -f env.HOME)" \
+  "x=\$(jq -n --from-file env.HOME)" \
+  "x=\$(jq -n 'env.HOME' -f prog.jq)" \
+  "x=\$(jq -nf 'env.HOME')" \
+  "x=\$(jq -n 'env.HOME'); cat env.HOME" \
+  "f() { jq -n 'env.HOME'; cat 'env.HOME'; }" \
+  "x=\$(jq -n 'import \"env.HOME\" as e; e')" \
+  "x=\$(jq -n 'x/env.HOME')"; do
+  check 2 "$W" "$c"
+done
+# A word that may put another jq in its place, or move the filter, keeps it.
+for c in \
+  "jq() { cat \"\$@\"; }; x=\$(jq 'env.HOME')" \
+  "alias jq=cat; x=\$(jq 'env.HOME')" \
+  "hash -p /bin/cat jq; x=\$(jq 'env.HOME')" \
+  "x=\$(PATH=. jq -n 'env.HOME')" \
+  "x=\$(./jq -n 'env.HOME')" \
+  "x=\$(xargs jq -n 'env.HOME')" \
+  "eval \"x=\\\$(jq -n 'env.HOME')\"" \
+  "x=\$(jq -n \"\$F\" 'env.HOME')" \
+  "x=\$(jq -n \$F 'env.HOME')" \
+  "x=\$(jq -n 'env.HOME' \"\$F\")" \
+  "x=\$(jq -n 'env.HOME' *)" \
+  "x=\$(jq -n \"env.\$N\")"; do
+  check 2 "$W" "$c"
+done
+leak=$(cd "$V/sub" && sh -c 'x=$(jq -R . env.HOME); printf "%s\n" "$x"' 2>/dev/null)
+case "$leak" in
+  *"$canary"*) ok "leak control: jq in a substitution reading the env-named file shows the canary" ;;
+  *) bad "leak control: jq substitution canary missing" ;;
+esac
+
 # The same text is a read when it names a file that exists here.
 check 2 "$X" "cat process.env"
 check 2 "$X" "node -e 'console.log(process.env.HOME)'"

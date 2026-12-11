@@ -3787,9 +3787,10 @@ O'*)
 # Print $1, a jq filter, with the names of the field chains rooted at `.` or
 # a variable removed: `.data.key` becomes `.`, `env.X` becomes `env`, and
 # `$x.y` becomes `$x`. Strings keep their text (an import or include path
-# names a file jq reads), and so does a comment.
+# names a file jq reads), and so does a comment. With $2 set to env, only an
+# `env.NAME` that reads one variable becomes `env`; nothing else changes.
 jq_filter_without_field_names() {
-  JQ_FILTER=$1 LC_ALL=C awk '
+  JQ_FILTER=$1 LC_ALL=C awk -v envonly="${2-}" '
     # t[k] opens a string; return the index of its closing quote, or 0.
     function skipstr(t, k,   m, c, e) {
       m = length(t)
@@ -3855,6 +3856,27 @@ jq_filter_without_field_names() {
           chain = 0
           continue
         }
+        # A chain past the name (`env.A.b`) or a path-like left side
+        # (`x/env.A`, `~env.A`) keeps its text. Any other use of env or
+        # $ENV than reading one named variable (`env`, `env[$k]`, `$ENV |
+        # keys`, an object key) keeps the whole filter as written.
+        if (envonly != "") {
+          if (substr(t, i, 3) == "env" && substr(t, i + 3, 1) !~ /[A-Za-z0-9_]/ \
+              && (i == 1 || substr(t, i - 1, 1) !~ /[A-Za-z0-9_$.]/)) {
+            if (substr(t, i + 3, 1) == "." && substr(t, i + 4, 1) ~ /[A-Za-z_]/) {
+              for (j = i + 4; j <= n && substr(t, j, 1) ~ /[A-Za-z0-9_]/; j++) ;
+              if (substr(t, j, 1) != "." && (i == 1 || substr(t, i - 1, 1) !~ /[\/~-]/)) {
+                out = out "env"
+                i = j - 1
+                continue
+              }
+            } else if (substr(t, i + 3) !~ /^\[ *"[A-Za-z_][A-Za-z0-9_]*" *\]/) whole = 1
+          }
+          if (substr(t, i, 4) == "$ENV" && substr(t, i + 4, 1) !~ /[A-Za-z0-9_]/ \
+              && substr(t, i + 4) !~ /^(\.[A-Za-z_]|\[ *"[A-Za-z_][A-Za-z0-9_]*" *\])/) whole = 1
+          out = out c
+          continue
+        }
         # The builtin env object: its member names are environment variables.
         if (substr(t, i, 4) == "env." && substr(t, i + 4, 1) ~ /[A-Za-z_]/ \
             && (i == 1 || substr(t, i - 1, 1) !~ /[A-Za-z0-9_$.]/)) {
@@ -3884,7 +3906,10 @@ jq_filter_without_field_names() {
       }
       return out
     }
-    BEGIN { printf "%s", strip(ENVIRON["JQ_FILTER"]) }'
+    BEGIN {
+      r = strip(ENVIRON["JQ_FILTER"])
+      printf "%s", whole ? ENVIRON["JQ_FILTER"] : r
+    }'
 }
 
 # Print $1, a sed script, with the regex of each s command and each `/re/`
@@ -4790,6 +4815,231 @@ $jq_records
     done
   fi
   printf '%s' "$jq_cmd"
+)
+
+# A jq filter that reads one variable (`env.NAME`) looks like an env file
+# name. bash_neutralize_jq_field_names drops it only from a jq it can read in
+# full, and gives up on a command substitution, a function body, a filter
+# that spans lines, or a sourced script. This pass rewrites only that member
+# (`env.NAME` becomes `env`, see jq_filter_without_field_names) and only in the
+# filter word of a jq that it finds by jq's own argument grammar:
+# - the jq is a bare `jq`, `command jq` or a jq under a system directory, at a
+#   command start, behind nothing but assignments, none to a name with PATH;
+# - every word before the filter is a known option or its value, and none
+#   anywhere is -f, --from-file or an unknown option; an unquoted expansion
+#   or glob, or an expansion that is no option value, keeps the jq as written;
+# - the filter is one quoted span: '...', or "..." with no $, ` or \.
+# The whole command stays as written on a backquote, $'...', a here-document,
+# a case (its patterns close parentheses), eval, alias, trap or function, a
+# word naming jq outside a jq's own arguments (`jq()`, `ln -s x jq`), or
+# quoting that does not close. Behind that, no file whose name starts with
+# env. (in any case) may exist where the command resolves relative names: the
+# event working directory and the one static cd target of a command that
+# changes directory. A sourced script can change directory, and redefine jq,
+# where no text shows it: then only the event working directory is checked.
+# Such a script could read the file itself, which this text check cannot see
+# either (94S-2135).
+bash_neutralize_jq_env_members() (
+  set -f
+  je_cmd=$1
+  case "$je_cmd" in
+    *jq*) ;;
+    *) printf '%s' "$je_cmd"; exit 0 ;;
+  esac
+  case "$je_cmd" in
+    *env.[A-Za-z_]*) ;;
+    *) printf '%s' "$je_cmd"; exit 0 ;;
+  esac
+  case "$je_cmd" in
+    *'<<'*|*'`'*|*"\$'"*) printf '%s' "$je_cmd"; exit 0 ;;
+  esac
+  je_spans=$(JE_CMD=$je_cmd LC_ALL=C awk '
+    function reset() { cs[d] = "start"; need[d] = 0; rskip[d] = 0; cmdw[d] = 0; argn[d] = 0 }
+    function startw() {
+      if (inw[d]) return
+      inw[d] = 1; wv[d] = ""; lit[d] = 1; spl[d] = 0; red[d] = 0; np[d] = 0; pt[d] = ""
+      dqx[d] = 0; asg[d] = 0
+    }
+    function part() { if (pt[d] != "u") { np[d]++; pt[d] = "u" } }
+    function push() { d++; inw[d] = 0; q[d] = ""; pd[d] = 0; reset() }
+    function optok(w) {
+      if (w ~ /^--(null-input|raw-input|slurp|compact-output|raw-output|raw-output0|join-output|ascii-output|sort-keys|color-output|monochrome-output|tab|unbuffered|stream|stream-errors|seq|exit-status|args|jsonargs)?$/) return 1
+      if (w == "--indent" || w == "-L") { need[d] = 1; return 1 }
+      if (w ~ /^--(arg|argjson|slurpfile|rawfile)$/) { need[d] = 2; return 1 }
+      return w ~ /^-L./ || w ~ /^-[nRscrjaSCMe]+$/
+    }
+    function endw(   w, plain) {
+      if (!inw[d]) return
+      inw[d] = 0
+      w = wv[d]
+      plain = np[d] == 1 && pt[d] == "u" && lit[d] && !spl[d]
+      if (cs[d] == "start") {
+        if (plain && w ~ /^([{}!]|then|do|else|elif|if|while|until|time)$/) return
+        if (plain && w ~ /^(eval|alias|trap|function|case)$/) exit 1
+        if (asg[d]) {
+          if (toupper(substr(w, 1, index(w, "=") - 1)) ~ /PATH/) cs[d] = "other"
+          return
+        }
+        if (w == "." || w == "source") src = 1
+        # A command name that is an expansion may be cd too.
+        if (w ~ /^(cd|pushd|popd)$/ || !lit[d] || spl[d]) chd = 1
+        if (plain && w == "command" && !cmdw[d]) { cmdw[d] = 1; return }
+        if (plain && w ~ /^(\/usr\/bin\/|\/bin\/|\/usr\/local\/bin\/|\/opt\/homebrew\/bin\/)?jq$/) { cs[d] = "opt"; return }
+        if (w ~ /jq/) exit 1
+        cs[d] = "other"
+        return
+      }
+      if (cs[d] == "other") { if (w ~ /jq/) exit 1; return }
+      if (cs[d] == "bad") return
+      argn[d]++
+      if (rskip[d]) { rskip[d] = 0; return }
+      if (red[d]) { if (w ~ /[<>&|]$/) rskip[d] = 1; return }
+      if (spl[d]) { cs[d] = "bad"; return }
+      if (need[d] > 0) { need[d]--; return }
+      if (!lit[d]) { cs[d] = "bad"; return }
+      if (cs[d] == "opt" && w ~ /^-./) {
+        if (w == "--") cs[d] = "operand"
+        else if (!optok(w)) cs[d] = "bad"
+        return
+      }
+      if (cs[d] == "opt" || cs[d] == "operand") {
+        if (np[d] == 1 && pt[d] != "u" && !dqx[d]) { fs[d] = qs[d]; fe[d] = qe[d]; cs[d] = "after" }
+        else cs[d] = "bad"
+        return
+      }
+      if (w ~ /^-./ && !optok(w)) cs[d] = "bad"
+    }
+    function endc() {
+      endw()
+      if (cs[d] == "after") print "S " fs[d] " " fe[d]
+      reset()
+    }
+    # Skip the ${...} that starts at i; its text may hold no quote or nesting.
+    function brace(   k, b) {
+      k = index(substr(s, i + 2), "}")
+      if (!k) exit 1
+      b = substr(s, i + 2, k - 1)
+      if (b ~ /["\047`$\\{(]/) exit 1
+      i += k + 1
+    }
+    BEGIN {
+      s = ENVIRON["JE_CMD"]; n = length(s); d = 0; src = 0; chd = 0
+      inw[0] = 0; q[0] = ""; pd[0] = 0; reset()
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1); nx = substr(s, i + 1, 1)
+        if (q[d] == "s") {
+          if (c == "\047") { q[d] = ""; qe[d] = i - 1 } else wv[d] = wv[d] c
+          continue
+        }
+        if (q[d] == "d") {
+          if (c == "\"") { q[d] = ""; qe[d] = i - 1; continue }
+          if (c == "\\") { dqx[d] = 1; wv[d] = wv[d] nx; i++; continue }
+          if (c == "$") {
+            dqx[d] = 1; lit[d] = 0
+            if (nx == "(") { i++; push() }
+            else if (nx == "{") brace()
+            continue
+          }
+          wv[d] = wv[d] c
+          continue
+        }
+        if (c == " " || c == "\t") { endw(); continue }
+        if (c == "\n" || c == ";") { endc(); continue }
+        if (c == "#" && !inw[d]) {
+          while (i < n && substr(s, i + 1, 1) != "\n") i++
+          continue
+        }
+        if (c == "|" || c == "&") {
+          if (inw[d] && red[d] && wv[d] ~ (c == "|" ? ">$" : "[<>]$")) { wv[d] = wv[d] c; continue }
+          if (c == "&" && nx == ">") { startw(); part(); red[d] = 1; wv[d] = wv[d] c; continue }
+          endc()
+          continue
+        }
+        if (c == "(") {
+          endw()
+          if (cs[d] == "opt" && !argn[d]) exit 1
+          endc(); pd[d]++
+          continue
+        }
+        if (c == ")") {
+          endc()
+          if (pd[d] > 0) pd[d]--
+          else if (d > 0) d--
+          else exit 1
+          continue
+        }
+        if (c == "\047" || c == "\"") {
+          startw(); np[d]++; pt[d] = c; qs[d] = i + 1; q[d] = c == "\047" ? "s" : "d"
+          continue
+        }
+        startw(); part()
+        if (c == "\\") { wv[d] = wv[d] nx; i++; continue }
+        if (c == "$") {
+          lit[d] = 0; spl[d] = 1
+          if (nx == "(") { i++; push() }
+          else if (nx == "{") brace()
+          continue
+        }
+        if (c == "=" && np[d] == 1 && wv[d] ~ /^[A-Za-z_][A-Za-z0-9_]*$/) asg[d] = 1
+        if (c ~ /[*?[]/) spl[d] = 1
+        if ((c == "{" || c == "}") && !(wv[d] == "" && index(" \t\n;&|)", nx))) spl[d] = 1
+        if ((c == "~" || c == "=") && wv[d] == "") lit[d] = 0
+        if (c == "<" || c == ">") red[d] = 1
+        wv[d] = wv[d] c
+      }
+      if (q[d] != "" || d > 0) exit 1
+      endc()
+      print "F " src " " chd
+    }') || {
+    je_status=$?
+    [ "$je_status" -le 1 ] || producer_signal_mark "$je_status"
+    printf '%s' "$je_cmd"
+    exit 0
+  }
+  je_src= je_chd= je_list=
+  while IFS=' ' read -r je_kind je_a je_b; do
+    case "$je_kind" in
+      F) je_src=$je_a je_chd=$je_b ;;
+      S) je_list="$je_list$je_a $je_b
+" ;;
+    esac
+  done <<EOF
+$je_spans
+EOF
+  # printf writes the F line even with no span: no F line means awk died.
+  [ -n "$je_src" ] || { printf '%s' "$je_cmd"; exit 0; }
+  [ -n "$je_list" ] || { printf '%s' "$je_cmd"; exit 0; }
+  je_dirs=.
+  if [ "$je_src:$je_chd" = 0:1 ]; then
+    je_target=$(bash_command_rebase_target "$je_cmd") || { printf '%s' "$je_cmd"; exit 0; }
+    case "$je_target" in *[[:space:]]*) printf '%s' "$je_cmd"; exit 0 ;; esac
+    je_dirs=". $je_target"
+  fi
+  for je_dir in $je_dirs; do
+    je_found=$(
+      CDPATH= cd -- "$je_dir" 2>/dev/null || { echo 1; exit 0; }
+      set +f
+      for je_path in [eE][nN][vV].*; do
+        if [ -e "$je_path" ] || [ -L "$je_path" ]; then echo 1; break; fi
+      done
+    )
+    [ -z "$je_found" ] || { printf '%s' "$je_cmd"; exit 0; }
+  done
+  # Later spans first, so the earlier ones still point at their text.
+  je_out=$je_cmd
+  for je_span in $(printf '%s' "$je_list" | sort -rn | tr ' ' :); do
+    je_a=${je_span%:*} je_b=${je_span#*:}
+    je_old=$(JE=$je_out LC_ALL=C awk -v a="$je_a" -v b="$je_b" 'BEGIN { printf "%s", substr(ENVIRON["JE"], a, b - a + 1) }' && printf x)
+    je_old=${je_old%x}
+    je_new=$(jq_filter_without_field_names "$je_old" env && printf x)
+    je_new=${je_new%x}
+    [ "$je_new" != "$je_old" ] || continue
+    je_out=$(JE=$je_out JN=$je_new LC_ALL=C awk -v a="$je_a" -v b="$je_b" 'BEGIN {
+      s = ENVIRON["JE"]; printf "%s", substr(s, 1, a - 1) ENVIRON["JN"] substr(s, b + 1)
+    }' && printf x)
+    je_out=${je_out%x}
+  done
+  printf '%s' "$je_out"
 )
 
 # `process.env.PORT` in program text ends in `.env` and so looks like a dotenv
@@ -6724,6 +6974,10 @@ bash_deny_path_scan() {
     deny_cmd=$(bash_neutralize_jq_field_names "$deny_cmd") || producer_signal_mark "$?"
     # Kept only when field names were dropped (see the dot-command test there).
     [ "$deny_cmd" != "$deny_pre_jq" ] || deny_pre_jq=
+    deny_pre_env=$deny_cmd
+    deny_cmd=$(bash_neutralize_jq_env_members "$deny_cmd") || producer_signal_mark "$?"
+    # The text before the members were dropped must pass that test too.
+    [ "$deny_cmd" = "$deny_pre_env" ] || [ -n "$deny_pre_jq" ] || deny_pre_jq=$deny_pre_env
     deny_cmd=$(bash_neutralize_runtime_globals "$deny_cmd") || producer_signal_mark "$?"
     # The next two steps and bash_strip_allowed_tokens tokenize this text in
     # sibling subshells, so its records and words are computed here, once,

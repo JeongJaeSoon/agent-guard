@@ -589,9 +589,9 @@
   },
   {
     "id": "jq-env-member-after-source",
-    "expected_status": 2,
-    "classification": "must-block",
-    "description": "a sourced script can redefine jq, so an env member after it remains blocked",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "an env member after a sourced script passes where no env-named file exists; such a script could read the file itself",
     "command": ". ./tools.sh; jq -n 'env.HOME'"
   },
   {
