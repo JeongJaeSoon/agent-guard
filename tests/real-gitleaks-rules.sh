@@ -75,6 +75,7 @@ run_suite() {
 
 run_suite 'UUID reference ids are clean while UUID-shaped credentials stay found' reference-id-allowlist.sh
 run_suite 'Figma MCP file keys pass while the same value elsewhere stays found' figma-file-key.sh
+run_suite 'documents about masking keep example words while values beside them stay masked' redaction-doc-prose.sh
 run_suite 'issue ids after a Secret-suffixed name pass while secret shapes stay blocked' prompt-issue-reference.sh
 run_suite 'HTTP routes after a secret label pass while secret shapes stay blocked' prompt-route-reference.sh
 run_suite 'modal prose after a secret label passes while secret shapes stay blocked' prompt-prose-reference.sh

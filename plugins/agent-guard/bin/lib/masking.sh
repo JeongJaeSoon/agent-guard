@@ -372,7 +372,7 @@ secretish_env_values() {
       v = prose_core(value)
       return v ~ /^(example|dummy)[_-]?(token|key|secret|password)$/ \
           || v ~ /^not[-_ ]?a[-_ ]?real[-_ ]?(token|key|secret|password)$/ \
-          || v ~ /^redacted$/ \
+          || v ~ /^(redacted|value)$/ \
           || your_here_placeholder(v) \
           || angle_placeholder(v)
     }
@@ -494,6 +494,17 @@ secretish_env_values() {
         if (words[i] == "") continue
         if (value_word(words[i])) return -1
         if (prose_mark(words[i])) continue
+        # The mask marker itself, as a document shows a masked result: one
+        # quote or bracket around it, then sentence marks or a Korean
+        # particle. It holds no value.
+        k = words[i]
+        sub(/^[(`'\''"{<]/, "", k)
+        if (substr(k, 1, 10) == "[REDACTED]") {
+          k = substr(k, 11)
+          sub(/^[])`'\''"}>]/, "", k)
+          sub(/^[.,;:!?]+/, "", k)
+          if (k == "" || k ~ ("^(" hangul ")+$")) continue
+        }
         # An empty secret key of its own (`API_KEY=`, a key on a line
         # below): the scan reads that key when it reaches it, with its own
         # exemption.
@@ -501,6 +512,10 @@ secretish_env_values() {
         sub(/^[[(`'\''"{<]/, "", k)
         sub(/[]`'\''")}>]$/, "", k)
         if (tolower(k) ~ empty_key) continue
+        # A secret key with its own delimiter, where the scan reads one, is an
+        # assignment of its own: the scan reaches it and judges its value by
+        # that key, as emit_value_words leaves it.
+        if (tolower(words[i]) ~ ("^[,:;{([]?[\"'\''`]?" key "[\"'\''`]?[=:]")) continue
         w = edge_core(words[i])
         if (w == "") return -1
         count++
@@ -657,7 +672,7 @@ secretish_env_values() {
     # closed key among other words reads as prose, as credential_shaped
     # already accepts on the status-label path.
     function closed_key_quote(source, start, assignment, raw, quote, \
-                              after, span, q, n, before) {
+                              after, span, q, n, before, rest) {
       if (record_mode == "probe_raw") return 0
       if (assignment ~ /["'\''`][ \t]*[:=]$/) return 0
       # source is a tail of key_scan_source, so this is all of the line
@@ -680,10 +695,14 @@ secretish_env_values() {
       if (quote == "`" && span ~ /^[A-Za-z_][A-Za-z0-9_]*=$/ \
           && empty_statement(after))
         return 1
-      n = span_words(after)
+      # Sentence marks glued to the closing quote end the sentence the span
+      # sits in, as closed_off read them; they are not a word.
+      rest = after
+      sub(/^[,.;:)!?]+/, "", rest)
+      n = span_words(rest)
       # The old reading may take only the text up to the next quote; the
       # value words after it are masked along with it.
-      if (n < 0 || exempt_tail(assignment, after)) {
+      if (n < 0 || exempt_tail(assignment, rest)) {
         refused_span = after "\n" leaf_tail
         return 0
       }

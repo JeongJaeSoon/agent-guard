@@ -8021,5 +8021,55 @@
     "tests": [
       "tests/literal-substitution-text.sh"
     ]
+  },
+  {
+    "id": "handback-value-word-placeholder",
+    "rule": "obvious_word_placeholder: the bare word value names a value in prose",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "v ~ /^(redacted|value)$/",
+    "new": "v ~ /^redacted$/",
+    "tests": [
+      "tests/handback-values.sh"
+    ]
+  },
+  {
+    "id": "handback-span-tail-mask-marker",
+    "rule": "span_words: the mask marker a document shows is not a value word",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "if (substr(k, 1, 10) == \"[REDACTED]\") {",
+    "new": "if (0) {",
+    "tests": [
+      "tests/handback-values.sh"
+    ]
+  },
+  {
+    "id": "handback-span-tail-mask-marker-alone",
+    "rule": "span_words: only sentence marks or a Korean particle may follow the mask marker",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "if (k == \"\" || k ~ (\"^(\" hangul \")+$\")) continue",
+    "new": "continue",
+    "tests": [
+      "tests/handback-values.sh"
+    ]
+  },
+  {
+    "id": "handback-span-tail-own-key",
+    "rule": "span_words: a later secret key with its own delimiter is an assignment the scan judges by itself",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "\"[\\\"'\\''`]?[=:]\")) continue",
+    "new": "\"[\\\"'\\''`]?[=:]\")) {}",
+    "tests": [
+      "tests/handback-values.sh"
+    ]
+  },
+  {
+    "id": "handback-span-tail-sentence-mark",
+    "rule": "closed_key_quote: sentence marks glued to the closing quote are not a word of the tail",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      sub(/^[,.;:)!?]+/, \"\", rest)\n",
+    "new": "",
+    "tests": [
+      "tests/handback-values.sh"
+    ]
   }
 ]
