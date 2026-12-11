@@ -6899,7 +6899,7 @@ $joined_cmd"
             ;;
           *)
             dp_read='Read files with the Read tool'
-            dp_next='If the text was only a document body or a search pattern, write the file with the Write tool or search with the Grep tool'
+            dp_next='If the text was only a document body or a search pattern, write the file with the Write tool, or search with the Grep tool if your session has it and otherwise with grep -f, git grep -f or rg -f given a pattern file written with the Write tool'
             ;;
         esac
         info "$PROGRAM: this command prints, captures or sends a secret value (an environment dump, a credential store read, a token in a request); do not retry it in another form. $dp_read, and let the program that needs a secret read it from its own environment or config."
@@ -7034,7 +7034,7 @@ $sw_program"
       esac
       case "${AGENT_GUARD_HOOK_HOST:-claude}" in
         codex) info "$PROGRAM: for an ordinary file, edit it with apply_patch and read it with a shell command on that file alone; Codex searches run as shell commands, so keep file name and content searches to paths that hold no protected file. A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens." ;;
-        *) info "$PROGRAM: for an ordinary file, use the Read, Edit or Write tool (write a document body with the Write tool, not a here-document); find file names with the Glob tool and search contents with the Grep tool, outside protected paths. $dr_read_note A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens." ;;
+        *) info "$PROGRAM: for an ordinary file, use the Read, Edit or Write tool (write a document body with the Write tool, not a here-document); search outside protected paths: if your session has the Glob and Grep tools, find file names with the Glob tool and search contents with the Grep tool, otherwise write the search pattern to a file with the Write tool and pass it with grep -f, git grep -f or rg -f. $dr_read_note A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens." ;;
       esac
       info "$PROGRAM: $dr_limits; if that or the content of a protected file is needed, ask the user. Do not weaken the deny list or reshape the command to pass this check."
       deny_read_mode_notice "$dr_mode"

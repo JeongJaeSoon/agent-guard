@@ -373,6 +373,27 @@ allow cd g && git grep -n 'process\.env' -- src
 allow cd g && git grep -n -E 'state\.env|tls\.key' -- src | head -5
 allow cd g && git grep -h -oE 'process\.env\.[A-Z]+' -- src | sort | uniq -c
 allow cd g && git grep -n "process.env" -A2 -- src | head; git grep -c '\.env' -- src
+allow cd g && git grep -n --column -E '(//|/\*|^\s*\*).*(94S-[0-9]+|#[0-9]+|PR [0-9]+)' -- src
+allow git -C g grep -n -E '(//|/\*|^\s*\*).*(94S-[0-9]+|#[0-9]+|PR [0-9]+)' -- src
+allow git -C "g" --no-pager grep -n -m 5 -E '(//|/\*|^\s*\*)\s*(#[0-9]+|PR [0-9]+)' -- src
+allow cd g && git grep -n -2 -F -e tls.key -- src
+allow grep -n -F .env list.txt
+allow grep -n -3 '\.env' src/{a,b}.ts list.txt
+allow rg -n -F -e '.env' src
+read git -C g grep -n --column VALUE -- .env
+read git -C g --no-pager grep -n -m 1 -e VALUE .env
+read grep -n -3 VALUE -- .env
+read grep -n VALUE src/{a,b}.ts .env
+read grep -n -3 VALUE *.env
+held git -C g grep -n -f .env -- src
+held grep -n -2 -f .env list.txt
+held git -C g grep -l '\.env' | xargs cat
+held git -C -e grep .env
+held git -C g -c core.pager=cat grep '\.env'
+held git -C $D grep '\.env' -- src
+held grep -n '\.env' src/{a,b}.ts | xargs cat
+held grep -n x{,.env} list.txt
+held grep -e{x,.env} list.txt
 allow cd g && git diff -U0 -- src | grep -E 'process\.env|tls\.key'
 allow cd g && git diff --stat -- src 2>/dev/null | grep -c '\.env'
 allow cd g && git diff HEAD~1 -- src | grep -E 'process\.env|tls\.key'

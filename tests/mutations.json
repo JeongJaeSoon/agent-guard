@@ -444,6 +444,36 @@
     ]
   },
   {
+    "id": "bash-git-grep-dir-literal",
+    "rule": "git grep pattern: a -C directory before grep must be a literal word",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (raw(k) != \"-C\" || bad(k + 1) || wv[k + 1] == \"\"",
+    "new": "if (raw(k) != \"-C\" || wv[k + 1] == \"\"",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-git-grep-dir-dash",
+    "rule": "git grep pattern: a -C directory before grep may not start with a dash",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": " || wv[k + 1] == \"\" || substr(wv[k + 1], 1, 1) == \"-\") break",
+    "new": ") break",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-git-grep-only-dir-option",
+    "rule": "git grep pattern: only -C and --no-pager may stand between git and grep",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (raw(k) != \"-C\" ||",
+    "new": "if (raw(k) !~ /^-[Cc]$/ ||",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
     "id": "bash-awk-getline",
     "rule": "awk line filter (#624): getline is refused",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
