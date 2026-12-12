@@ -518,7 +518,9 @@ minutes, so `tests/bash-path-text-data.sh` moved from 7 to 6; a third showed
 partition 6 at 24 minutes (that suite took 448 seconds) and partition 3 at 21,
 so it moved on to partition 2 (10 minutes without it) and
 `tests/tool-coverage.sh` and `tests/gh-program-segments.sh` (about 4 minutes)
-moved from 3 to 7. These moves override the placements named above.
+moved from 3 to 7. A fourth showed partition 2 at 22.7 minutes
+(1357 seconds, 271 of them outside timed suites), so `tests/handback-values.sh`
+moved from 2 to 7. These moves override the placements named above.
 Measured job time is about the suite sum plus 0 to 6 minutes of runner
 variance, so compare sums when choosing a move.
 Partition 8 had room on macOS but not on Linux, where

@@ -5838,9 +5838,6 @@ run_expect 0 "a \$ that no shell expands is a literal word character; every othe
   sh "$ROOT/tests/dollar-literal-words.sh"
 run_expect 0 "a command the tokenizer cannot read closes the relative path exceptions and reaches the git gate's failure policy" \
   sh "$ROOT/tests/tokenizer-failure.sh"
-# Moved from partition 7, whose macOS job ran 24 minutes of the 25 allowed.
-run_expect 0 "hand-back reports that name credential settings without values pass, real values still block" \
-  sh "$ROOT/tests/handback-values.sh"
 # A git alias runs the git command it expands to, read from the configuration
 # that command reads: its -c options and GIT_CONFIG_* variables, the repository
 # it runs in, include files and the global file. The hook runs with cwd=a and
@@ -6039,8 +6036,12 @@ run_expect 0 "gh/git message values leave out no protected read" \
   sh "$ROOT/tests/message-value-prose.sh"
 run_expect 0 "a commit concluding a merge scans only lines new to every parent; new values still block" \
   sh "$ROOT/tests/merge-commit-candidate.sh"
-# Moved from partition 3, whose macOS job reached 21 minutes; about 4 minutes.
-# tests/partition-membership.sh keeps them here.
+# handback-values.sh moved from partition 2, whose macOS job ran 22.7 minutes
+# (1357 seconds, 271 of them outside the timed suites); about 6 minutes.
+# The other two moved from partition 3, which reached 21 minutes; about 4
+# minutes. tests/partition-membership.sh keeps all three here.
+run_expect 0 "hand-back reports that name credential settings without values pass, real values still block" \
+  sh "$ROOT/tests/handback-values.sh"
 run_expect 0 "every tool a shipped PreToolUse matcher sends reaches a check" \
   sh "$ROOT/tests/tool-coverage.sh"
 run_expect 0 "a gh query program in any segment or loop body reads as program text while nothing can change which gh runs; real reads stay blocked" \

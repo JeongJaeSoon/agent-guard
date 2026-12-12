@@ -60,9 +60,9 @@ expect_shard 5 hook-launcher tracked-file-exception path-operands-only redaction
 expect_shard 8 deny-path-regex-cache log-off-state-cache
 expect_shard 1 policy-packs
 expect_shard 3 key-name-masking gate-git-words
-expect_shard 2 handback-values bash-path-text-data
+expect_shard 2 bash-path-text-data
 expect_shard 6 search-operand-ground-truth jq-program-segments env-lookup-allowlist container-session-boundary heredoc-body-text gh-jq-option deny-pattern-data-words shell-fed-dump-text empty-call-text plugin-management runtime-global-text long-input
-expect_shard 7 message-value-prose tool-coverage gh-program-segments
+expect_shard 7 message-value-prose handback-values tool-coverage gh-program-segments
 expect_shard 8 deny-rule-characters gate-producer-signal producer-signal-unit hook-input-unit hook-input-signal
 
 # A test file run.sh never starts must be started by a workflow, another suite
