@@ -380,6 +380,13 @@ allow cd g && git grep -n -2 -F -e tls.key -- src
 allow grep -n -F .env list.txt
 allow grep -n -3 '\.env' src/{a,b}.ts list.txt
 allow rg -n -F -e '.env' src
+allow git grep -c --no-index -e '^\.env$' -- list.txt
+allow git grep -n --no-index -F -e .env list.txt
+read git grep -n --no-index -e VALUE -- .env
+read git grep -n --no-index VALUE .env.local
+held git grep --no-index -f .env -- list.txt
+held git grep --no-index -l '\.env' | xargs cat
+held git grep -c "" --no-index -e '^\.env\.example$' -- list.txt
 read git -C g grep -n --column VALUE -- .env
 read git -C g --no-pager grep -n -m 1 -e VALUE .env
 read grep -n -3 VALUE -- .env
