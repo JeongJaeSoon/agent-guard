@@ -11,4 +11,4 @@
 # processing leaves it unchanged. cd qualifies only while path_entries_absolute
 # holds, and an awk program given neither variable finds no command inert.
 INERT_SEGMENT_COMMANDS_ERE='^(grep|egrep|fgrep|ls|cat|head|tail|wc|cut|tr|echo|true|false|pwd|cd|jq|diff|comm|basename|dirname|date|sleep)$'
-AG_LIB_VERSION=3.20.0
+AG_LIB_VERSION=3.20.1
