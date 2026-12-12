@@ -1,0 +1,101 @@
+[
+  {
+    "id": "rd-value-word",
+    "classification": "must-pass",
+    "expected": "pass",
+    "description": "a key with the bare word value, as a document names the value of an example",
+    "text": "Inside a string, `api_key=value` masks only the value when it is clear where the value ends."
+  },
+  {
+    "id": "rd-value-word-capital",
+    "classification": "must-pass",
+    "expected": "pass",
+    "description": "the bare word Value with a sentence mark",
+    "text": "Set PASSWORD=Value, then restart the service."
+  },
+  {
+    "id": "rd-marker-korean-particle",
+    "classification": "must-pass",
+    "expected": "pass",
+    "description": "an empty key span, then Korean prose that shows the mask marker with a particle glued to it",
+    "text": "`token=` 조각이 든 문자열은 `[REDACTED]`가 된다. 이어진 가린 줄은 한 줄로 합친다."
+  },
+  {
+    "id": "rd-sentence-mark-after-span",
+    "classification": "must-pass",
+    "expected": "pass",
+    "description": "a period glued to the closing quote of an empty key span, then a long English sentence",
+    "text": "The log rule replaces the whole string when it sees a fragment such as `token=`. With a key and an ending it masks only the value and leaves the rest of the line as it was."
+  },
+  {
+    "id": "rd-key-span-later",
+    "classification": "must-pass",
+    "expected": "pass",
+    "description": "an empty key span, then a later span that is an example assignment of its own",
+    "text": "A fragment such as `token=` and the form `password=value` are both masked by the same rule whenever the worker writes its logs to the console."
+  },
+  {
+    "id": "rd-value-key-secret",
+    "classification": "must-fail",
+    "expected": "block",
+    "description": "a generated value where the document example has the word value",
+    "text": "Inside a string, `api_key={{SECRET}}` masks only the value when it is clear where the value ends."
+  },
+  {
+    "id": "rd-value-word-prefix",
+    "classification": "must-fail",
+    "expected": "block",
+    "description": "a password that only starts with the word value",
+    "text": "Set PASSWORD=value{{DIGITS}} before the restart.",
+    "gone": "value{{DIGITS}}"
+  },
+  {
+    "id": "rd-marker-glued-secret",
+    "classification": "must-fail",
+    "expected": "block",
+    "description": "a generated value glued to the mask marker in a span after an empty key span",
+    "text": "`token=` 조각이 든 문자열은 `[REDACTED]{{SECRET}}`가 된다. 이어진 가린 줄은 한 줄로 합친다."
+  },
+  {
+    "id": "rd-marker-glued-digits",
+    "classification": "must-fail",
+    "expected": "block",
+    "description": "digits glued to the mask marker in a span after an empty key span",
+    "text": "`token=` 조각이 든 문자열은 `[REDACTED]{{DIGITS}}`가 된다. 이어진 가린 줄은 한 줄로 합친다."
+  },
+  {
+    "id": "rd-bare-marker-glued-digits",
+    "classification": "must-fail",
+    "expected": "block",
+    "description": "digits glued to a bare mask marker after an empty key span",
+    "text": "The log rule replaces a fragment such as `token=` with [REDACTED]{{DIGITS}} and leaves the rest of the line as it was in the log."
+  },
+  {
+    "id": "rd-value-after-sentence-mark",
+    "classification": "must-fail",
+    "expected": "block",
+    "description": "a period glued to an empty key span, then a generated value as the next word",
+    "text": "The log rule replaces the whole string when it sees a fragment such as `token=`. {{SECRET}} with a key and an ending it masks only the value and leaves the rest of the line as it was."
+  },
+  {
+    "id": "rd-later-span-secret",
+    "classification": "must-fail",
+    "expected": "block",
+    "description": "an empty key span, then a later key span that holds a generated value",
+    "text": "A fragment such as `token=` and the form `password={{SECRET}}` are both masked by the same rule whenever the worker writes its logs to the console."
+  },
+  {
+    "id": "rd-closed-spans-same-line-secret",
+    "classification": "must-fail",
+    "expected": "block",
+    "description": "two empty key spans whose quotes close on the line, a generated value later on that line, then a line of prose",
+    "text": "Strings holding `token=` or `secret=` are masked as {{SECRET}} here.\nThe digest is sha256 in every event."
+  },
+  {
+    "id": "rd-open-quote-next-digits",
+    "classification": "must-fail",
+    "expected": "block",
+    "description": "a quote left open at the end of the span line carries the reading onto digits on the next line",
+    "text": "The log rule masks `token=` and `then\n{{DIGITS}}` in strings."
+  }
+]

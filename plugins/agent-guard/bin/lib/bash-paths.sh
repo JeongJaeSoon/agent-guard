@@ -1706,6 +1706,20 @@ env_exception_literal_shell_token() {
   env_exception_token=$literal_env_value
 }
 
+# Set env_exception_token to the name under a quoted `:(glob)` or `:(literal)`
+# git pathspec, and env_pathspec_magic to the magic word, or return 1. The
+# name passes the same literal rules, so it holds no wildcard and matches only
+# itself. `:(top)` and `:/` resolve from the repository top, not the workdir
+# the exception checks, so they are not taken.
+env_exception_pathspec_token() {
+  case "$1" in
+    \':\(glob\)*|\":\(glob\)*) env_pathspec_magic=glob ;;
+    \':\(literal\)*|\":\(literal\)*) env_pathspec_magic=literal ;;
+    *) return 1 ;;
+  esac
+  env_exception_literal_shell_token "${1%"${1#?}"}${1#?":($env_pathspec_magic)"}"
+}
+
 # A template *name* that is actually a symlink to a deny-listed secret is NOT
 # stripped: mirroring the Read path (matches_deny_path), the token is resolved
 # and kept when its target is itself deny-listed, so the whole-command deny gate
@@ -1731,8 +1745,8 @@ bash_strip_allowed_tokens() {
     bash_rebase_target=
     # Both checks below start from these records.
     git_command_records_to "$1"
-    if bash_command_may_rebase_relative_paths "$1"; then
-      bash_rebase_target=$(bash_command_rebase_target "$1") \
+    if bash_command_may_rebase_relative_paths "$1" echo; then
+      bash_rebase_target=$(bash_command_rebase_target "$1" echo) \
         || bash_relative_env_exception_safe=0
     fi
     shell_words_marker "$1"
@@ -1744,27 +1758,36 @@ bash_strip_allowed_tokens() {
     set -- $words
     unset IFS
     result= shell_words_nl=
+    # Status 0 when name $1 is safe to read from the event workdir and from
+    # the one static directory the command may change to.
+    env_token_path_is_safe() {
+      normalized=$(normalize_path "$1")
+      bash_rebased_token=
+      case "$normalized" in
+        /*) ;;
+        *)
+          [ "$bash_relative_env_exception_safe" -eq 1 ] || return 1
+          [ -z "$bash_rebase_target" ] \
+            || bash_rebased_token=$(normalize_path "$bash_rebase_target/$normalized")
+          ;;
+      esac
+      bash_env_exception_path_is_safe "$normalized" \
+        && { [ -z "$bash_rebased_token" ] \
+          || bash_env_exception_path_is_safe "$bash_rebased_token"; }
+    }
     for token in "$@"; do
-      env_exception_token=
-      env_exception_literal_shell_token "$token" 2>/dev/null || :
+      env_exception_token= env_pathspec_magic=
+      env_exception_literal_shell_token "$token" 2>/dev/null \
+        || env_exception_pathspec_token "$token" 2>/dev/null || :
+      # A pathspec word is also a file name to any other command, and zsh
+      # reads its parentheses as a glob group if eval parses it again.
       if [ -n "$env_exception_token" ] \
-        && candidate_has_default_env_exception "$env_exception_token"; then
-        normalized=$(normalize_path "$env_exception_token")
-        bash_rebased_token=
-        case "$normalized" in
-          /*) bash_env_token_context_safe=1 ;;
-          *)
-            bash_env_token_context_safe=$bash_relative_env_exception_safe
-            [ -z "$bash_rebase_target" ] \
-              || bash_rebased_token=$(normalize_path "$bash_rebase_target/$normalized")
-            ;;
-        esac
-        if [ "$bash_env_token_context_safe" -eq 1 ] \
-          && bash_env_exception_path_is_safe "$normalized" \
-          && { [ -z "$bash_rebased_token" ] \
-            || bash_env_exception_path_is_safe "$bash_rebased_token"; }; then
-          continue
-        fi
+        && candidate_has_default_env_exception "$env_exception_token" \
+        && env_token_path_is_safe "$env_exception_token" \
+        && { [ -z "$env_pathspec_magic" ] \
+          || { env_token_path_is_safe ":($env_pathspec_magic)$env_exception_token" \
+            && env_token_path_is_safe ":$env_pathspec_magic$env_exception_token"; }; }; then
+        continue
       fi
       shell_words_append "$token"
     done
@@ -2946,7 +2969,7 @@ search_operand_spans() {
         # a file, and --and, --or, --not and parentheses build an
         # expression: none of them is listed.
         noarg = "nhHiIawvlLocEGPFzqpWr"; numarg = "ABCm"; wordarg = ""
-        longs = "^--(cached|untracked|ignore-case|word-regexp|line-number|column|name-only|files-with-matches|files-without-match|only-matching|count|extended-regexp|basic-regexp|fixed-strings|perl-regexp|invert-match|text|no-color|heading|break|show-function|function-context|full-name|quiet|recursive)$"
+        longs = "^--(cached|untracked|no-index|ignore-case|word-regexp|line-number|column|name-only|files-with-matches|files-without-match|only-matching|count|extended-regexp|basic-regexp|fixed-strings|perl-regexp|invert-match|text|no-color|heading|break|show-function|function-context|full-name|quiet|recursive)$"
         longv = "^--(max-depth|max-count|threads|color|context|after-context|before-context)="
       } else if (rg) {
         noarg = "iISsnNlcovwxFUuHLPazqbp0"; numarg = "ABCmjMd"; wordarg = "gtTEr"
@@ -7114,15 +7137,54 @@ bash_cwd_change() {
   return 0
 }
 
+# Status 0 when record $1 is an expanded word (kind 1 or 4) given to `echo` or
+# `printf` named by a literal word, and its expansions are plain parameter
+# references (`$?`, `$NAME`): neither command changes this shell's directory
+# or runs an argument as code. A substitution, `${...}` (`${X@P}` runs one),
+# or arithmetic may run code that moves or links files, so it stays. Call it
+# once per record, in order, with cwd_command_next=1 before the first; it
+# answers only when cwd_inert_mode is echo.
+cwd_inert_argument() {
+  [ "${cwd_inert_mode-}" = echo ] || return 1
+  cwd_inert_token=${1#?}
+  case "$1" in
+    3*) cwd_command_next=1; return 1 ;;
+    [04]*)
+      case "${cwd_inert_token##*/}" in
+        ';'|'&&'|'||'|'|') cwd_command_next=1; return 1 ;;
+      esac
+      ;;
+  esac
+  if [ "$cwd_command_next" -eq 1 ]; then
+    cwd_command_next=0
+    case "$1" in
+      0echo|0printf) cwd_inert_command=1 ;;
+      *) cwd_inert_command=0 ;;
+    esac
+    return 1
+  fi
+  case "$1" in
+    [14]*)
+      case "$cwd_inert_token" in
+        *'$('*|*'${'*|*'$['*|*'`'*|*'$') return 1 ;;
+      esac
+      [ "$cwd_inert_command" -eq 1 ]
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 # A relative template token can be resolved safely only when the command keeps
 # the event workdir as its path base. Refuse the exception when shell syntax is
 # dynamic or a command can rebase later relative operands (`cd`, `env -C`,
 # `find -execdir`, and common `-C`/directory forms), unless
 # bash_command_rebase_target can name the single static base. Absolute template
 # paths are unaffected because their resolution does not depend on command-local
-# cwd.
+# cwd. With echo as $2, an expanded argument of echo or printf is not dynamic
+# syntax (cwd_inert_argument).
 bash_command_may_rebase_relative_paths() (
   set -f
+  cwd_inert_mode=${2-}
   bash_command_sources_script "$1" && return 0
   # No records is no cd only when the tokenizer read the command.
   git_command_records_to "$1" || return 0
@@ -7134,8 +7196,9 @@ bash_command_may_rebase_relative_paths() (
   set -- $cwd_records
   IFS=$old_ifs
 
-  cwd_option_owner=
+  cwd_option_owner= cwd_command_next=1
   for cwd_record in "$@"; do
+    cwd_inert_argument "$cwd_record" && continue
     case "$cwd_record" in
       4';'|4'&&'|4'||'|4'|') cwd_option_owner=; continue ;;
       1*|2*|4*) return 0 ;;
@@ -7170,9 +7233,11 @@ bash_command_may_rebase_relative_paths() (
 # Fail, leaving the caller conservative, unless exactly one cwd change names a
 # static target. Callers check a token against the event workdir AND this
 # target, so position within the command does not matter, and a wrong guess
-# (`git commit -C <rev>`) only adds a base that must also be safe.
+# (`git commit -C <rev>`) only adds a base that must also be safe. $2 is as for
+# bash_command_may_rebase_relative_paths.
 bash_command_rebase_target() (
   set -f
+  cwd_inert_mode=${2-}
   bash_command_sources_script "$1" && return 1
   git_command_records_to "$1"
   rebase_records=$GCR_OUT
@@ -7186,8 +7251,9 @@ bash_command_rebase_target() (
   rebase_owner=
   rebase_target=
   rebase_count=0
-  rebase_expect=
+  rebase_expect= cwd_command_next=1
   for rebase_record in "$@"; do
+    cwd_inert_argument "$rebase_record" && continue
     rebase_token=${rebase_record#?}
     case "$rebase_token" in
       *[' 	']*)
