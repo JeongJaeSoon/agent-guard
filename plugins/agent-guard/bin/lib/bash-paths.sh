@@ -2601,6 +2601,36 @@ bash_join_quoted_words() {
   ' </dev/null
 }
 
+# Set pc_text to $1 and the copies of it the deny patterns read too, one per
+# line: the quote-joined words (bash_join_quoted_words) and, for a command
+# that may run jq or gh, the text on one line. A jq filter is one word that
+# may span lines, and a backslash at a line end joins two lines, while the
+# patterns read a line at a time. That copy drops each backslash-newline and
+# makes every other line break a blank.
+bash_pattern_copies() {
+  pc_text=$1
+  if bash_quoting_may_hide_name "$1" \
+    && pc_joined=$(bash_join_quoted_words "$1") \
+    && [ "$pc_joined" != "$1" ]; then
+    pc_text="$pc_text
+$pc_joined"
+  fi
+  case "$1" in
+    *jq*|*gh*)
+      case "$1" in
+        *'
+'*)
+          pc_joined=$(PC_TEXT=$1 LC_ALL=C awk 'BEGIN {
+            t = ENVIRON["PC_TEXT"]; gsub(/\\\n/, "", t); gsub(/\n/, " ", t)
+            printf "%s", t
+          }' </dev/null) && pc_text="$pc_text
+$pc_joined"
+          ;;
+      esac
+      ;;
+  esac
+}
+
 # Print $1 with every word of the form
 #   "$(cat <<'EOF'
 #   text
@@ -6933,6 +6963,279 @@ bash_strip_empty_calls() (
   EC_CMD=$1 EC_KEEP=$ec_keep LC_ALL=C awk -v mode=rewrite "$ec_awk" || printf '%s' "$1"
 )
 
+# Print $1, a command, with every word that brace expansion splits replaced by
+# the words it makes, one blank apart. Quotes, escapes, `$(...)`, `${...}`,
+# backquotes and comments follow shell rules: braces there are text, but the
+# code of a command substitution is expanded as code, and so is each line of
+# a here-document body, which a shell reading it runs.
+# A numeric sequence of more than 64 terms is a `*`, which stands for any run
+# of digits as a glob does. Returns 3 when the words would pass 4096 or the
+# text 262144 bytes.
+shell_expand_braces_for_policy() {
+  BX_CMD=$1 LC_ALL=C awk '
+    function flush(   r) {
+      if (wt == "") return
+      if (delim_next) {
+        delim_next = 0
+        r = wt
+        gsub(/["\047\\]/, "", r)
+        hd_n++; hd_delim[hd_n] = r; hd_tab[hd_n] = hd_dash
+        out = out wt
+      } else if (index(wm, "1") && wt ~ /[{]/) {
+        r = bexp(wt, wm)
+        gsub(/\034/, " ", r)
+        out = out r
+      } else out = out wt
+      wt = ""; wm = ""
+    }
+    function add(c) { wt = wt c; wm = wm "1" }
+    function addq(t,   k) { wt = wt t; for (k = 1; k <= length(t); k++) wm = wm "0" }
+    # Read a single-quoted span starting at i (the quote); return its text.
+    function sq(   j) {
+      j = index(substr(s, i + 1), "\047")
+      if (!j) { j = n - i + 1; bad = 1 } else j = j + 1
+      i += j
+      return substr(s, i - j, j)
+    }
+    function ansi(   j, c, t) {
+      t = "$\047"; j = i + 2
+      while (j <= n) {
+        c = substr(s, j, 1)
+        if (c == "\\") { t = t substr(s, j, 2); j += 2; continue }
+        t = t c; j++
+        if (c == "\047") break
+      }
+      if (c != "\047") bad = 1
+      i = j
+      return t
+    }
+    function param(   j, c, d, t) {
+      t = "${"; j = i + 2; d = 1
+      while (j <= n && d > 0) {
+        c = substr(s, j, 1)
+        if (c == "\\") { t = t substr(s, j, 2); j += 2; continue }
+        if (c == "{") d++
+        else if (c == "}") d--
+        t = t c; j++
+      }
+      if (d > 0) bad = 1
+      i = j
+      return t
+    }
+    # Double-quoted text from the quote at i: substitutions in it are code.
+    function dq(   t, c, nx) {
+      t = "\""; i++
+      while (i <= n) {
+        c = substr(s, i, 1); nx = substr(s, i + 1, 1)
+        if (c == "\\") { t = t c nx; i += 2; continue }
+        if (c == "\"") { i++; return t c }
+        if (c == "$" && nx == "(") { i += 2; t = t "$(" code(")") ")"; continue }
+        if (c == "$" && nx == "{") { t = t param(); continue }
+        if (c == "`") { i++; t = t "`" code("`") "`"; continue }
+        t = t c; i++
+      }
+      bad = 1
+      return t
+    }
+    # The text of a here-document body line, expanded as code: a shell that
+    # reads the body runs it. The scan leaves out a body that only a command
+    # reading data gets, whether or not its words were expanded.
+    function bodyline(l,   save_s, save_n, save_i, save_hd, save_dn, t) {
+      save_s = s; save_n = n; save_i = i; save_hd = hd_n; save_dn = delim_next
+      s = l; n = length(l); i = 1
+      t = code("")
+      s = save_s; n = save_n; i = save_i; hd_n = save_hd; delim_next = save_dn
+      return t
+    }
+    # After a newline: the bodies of the here-documents its line opened.
+    function bodies(   k, e, l, t) {
+      for (k = hd_done + 1; k <= hd_n; k++) {
+        while (i <= n) {
+          e = index(substr(s, i), "\n")
+          l = e ? substr(s, i, e - 1) : substr(s, i)
+          i += e ? e : length(l)
+          if (!e) i = n + 1
+          t = l
+          if (hd_tab[k]) sub(/^\t+/, "", t)
+          out = out bodyline(l) (e ? "\n" : "")
+          if (t == hd_delim[k]) break
+        }
+      }
+      hd_done = hd_n
+    }
+    # Code up to the closer ("" for the end of the text, ")" or a backquote),
+    # which is consumed; return the code with brace words expanded.
+    function code(closer,   saved_out, saved_wt, saved_wm, depth, c, nx, r) {
+      saved_out = out; saved_wt = wt; saved_wm = wm
+      out = ""; wt = ""; wm = ""; depth = 0
+      while (i <= n) {
+        c = substr(s, i, 1); nx = substr(s, i + 1, 1)
+        if (closer == ")" && c == ")" && depth == 0) { flush(); i++; break }
+        if (closer == "`" && c == "`") { flush(); i++; break }
+        if (c == " " || c == "\t" || c == "\n" || c == ";" || c == "&" || c == "|" || c == ">" || c == "(" || c == ")") {
+          flush()
+          if (c == "(") depth++
+          if (c == ")") depth--
+          out = out c; i++
+          if (c == "\n" && hd_n > hd_done) bodies()
+          continue
+        }
+        if (c == "<") {
+          flush()
+          if (substr(s, i, 3) == "<<<") { out = out "<<<"; i += 3; continue }
+          if (nx == "<") {
+            hd_dash = (substr(s, i + 2, 1) == "-")
+            out = out "<<" (hd_dash ? "-" : ""); i += 2 + hd_dash
+            while (substr(s, i, 1) == " " || substr(s, i, 1) == "\t") { out = out substr(s, i, 1); i++ }
+            delim_next = 1
+            continue
+          }
+          if (nx == "(") { i += 2; out = out "<(" code(")") ")"; continue }
+          out = out c; i++
+          continue
+        }
+        if (c == "#" && wt == "") {
+          r = index(substr(s, i), "\n")
+          r = r ? r - 1 : n - i + 1
+          out = out substr(s, i, r); i += r
+          continue
+        }
+        if (c == "\\") { addq(c nx); i += 2; continue }
+        if (c == "\047") { addq(sq()); continue }
+        if (c == "$" && nx == "\047") { addq(ansi()); continue }
+        if (c == "\"") { addq(dq()); continue }
+        if (c == "$" && nx == "(") { i += 2; addq("$(" code(")") ")"); continue }
+        if (c == "$" && nx == "{") { addq(param()); continue }
+        if (c == "`") { i++; addq("`" code("`") "`"); continue }
+        add(c); i++
+      }
+      flush()
+      r = out
+      out = saved_out; wt = saved_wt; wm = saved_wm
+      return r
+    }
+    function seq_terms(a, b, step,   lo, hi, k, w, t, v, cnt) {
+      if (step == "") step = 1
+      step = step < 0 ? -step : step + 0
+      if (step == 0) step = 1
+      if (a ~ /^[A-Za-z]$/) {
+        lo = index(chars, a); hi = index(chars, b)
+        t = ""
+        for (k = lo; lo <= hi ? k <= hi : k >= hi; k += lo <= hi ? step : -step) {
+          v = substr(chars, k, 1)
+          if (v == "\\" || v == "`") v = "\\" v
+          t = t (t == "" ? "" : "\035") v
+        }
+        return t
+      }
+      cnt = int((a + 0 > b + 0 ? a - b : b - a) / step) + 1
+      if (cnt > 64) return "*"
+      w = 0
+      if (a ~ /^-?0[0-9]/ || b ~ /^-?0[0-9]/) w = length(a) > length(b) ? length(a) : length(b)
+      t = ""
+      for (k = a + 0; a + 0 <= b + 0 ? k <= b + 0 : k >= b + 0; k += a + 0 <= b + 0 ? step : -step) {
+        v = w ? sprintf("%0" w "d", k) : sprintf("%d", k)
+        t = t (t == "" ? "" : "\035") v
+      }
+      return t
+    }
+    # The words brace expansion makes of t, whose mask m marks the
+    # characters brace syntax can use with a 1, joined by \034.
+    function bexp(t, m,   p, q, d, c, commas, cl, pre, pm, post, postm, alts, altm, na, k, a, r, inner, g, x) {
+      if (over) return t
+      for (p = 1; p <= length(t); p++) {
+        if (substr(m, p, 1) != "1" || substr(t, p, 1) != "{") continue
+        d = 0; cl = 0; commas = ""
+        for (q = p; q <= length(t); q++) {
+          if (substr(m, q, 1) != "1") continue
+          c = substr(t, q, 1)
+          if (c == "{") d++
+          else if (c == "}" && --d == 0) { cl = q; break }
+          else if (c == "," && d == 1) commas = commas " " q
+        }
+        if (!cl) continue
+        pre = substr(t, 1, p - 1); pm = substr(m, 1, p - 1)
+        post = substr(t, cl + 1); postm = substr(m, cl + 1)
+        na = 0
+        if (commas != "") {
+          g = split(substr(commas, 2), x, " ")
+          a = p
+          for (k = 1; k <= g; k++) { na++; alts[na] = substr(t, a + 1, x[k] - a - 1); altm[na] = substr(m, a + 1, x[k] - a - 1); a = x[k] }
+          na++; alts[na] = substr(t, a + 1, cl - a - 1); altm[na] = substr(m, a + 1, cl - a - 1)
+        } else {
+          inner = substr(t, p + 1, cl - p - 1)
+          if (substr(m, p + 1, cl - p - 1) ~ /0/) continue
+          if (inner ~ /^[-+]?[0-9]+\.\.[-+]?[0-9]+(\.\.[-+]?[0-9]+)?$/ || inner ~ /^[A-Za-z]\.\.[A-Za-z](\.\.[-+]?[0-9]+)?$/) {
+            g = split(inner, x, /\.\./)
+            r = seq_terms(x[1], x[2], g > 2 ? x[3] : "")
+            na = split(r, alts, "\035")
+            for (k = 1; k <= na; k++) { altm[k] = alts[k] == "*" ? "1" : ""; while (length(altm[k]) < length(alts[k])) altm[k] = altm[k] "0" }
+          } else continue
+        }
+        r = ""
+        for (k = 1; k <= na; k++) {
+          a = bexp(pre alts[k] post, pm altm[k] postm)
+          r = r (r == "" ? "" : "\034") a
+          if (over) return t
+        }
+        return r
+      }
+      words++; total++; bytes += length(t) + 1
+      if (total > 4096 || bytes > 262144) over = 1
+      return t
+    }
+    BEGIN {
+      chars = ""
+      for (k = 65; k <= 122; k++) chars = chars sprintf("%c", k)
+      s = ENVIRON["BX_CMD"]; n = length(s); i = 1; out = ""; wt = ""; wm = ""
+      r = code("")
+      if (over) exit 3
+      printf "%s", r
+    }'
+}
+
+# Brace expansion runs before every other expansion and makes the words a
+# command runs, so `.e{n,x}v` names the file a protected name names. A command
+# whose text may hold a brace list or sequence is scanned once more with its
+# words expanded, and so is a quoted program a shell runs (`bash -c '...'`),
+# which expands its own braces. One that would make too many words to read is
+# blocked.
+bash_deny_path_scan() {
+  bash_deny_path_scan_text "$1"
+  dps_status=$?
+  [ "$dps_status" -eq 1 ] || return "$dps_status"
+  case "$1" in
+    *'{'*','*'}'*|*'{'*'..'*'}'*) ;;
+    *) return 1 ;;
+  esac
+  dps_code=
+  case "$1" in
+    *[\'\"]*) dps_code=$(bash_shell_code_texts "$1") || { producer_signal_mark "$?"; dps_code=; } ;;
+  esac
+  for dps_text in "$1" ${dps_code:+"$dps_code"}; do
+    dps_expanded=$(shell_expand_braces_for_policy "$dps_text")
+    case $? in
+      0) ;;
+      3)
+        deny_path_report="brace expansion makes more words than the deny-read path check reads"
+        deny_path_regex=
+        return 0
+        ;;
+      *)
+        info "$PROGRAM: deny-read-paths brace expansion failed; refusing to allow command"
+        exit 2
+        ;;
+    esac
+    [ "$dps_expanded" != "$dps_text" ] || continue
+    bash_deny_path_scan_text "$dps_expanded"
+    dps_status=$?
+    [ "$dps_status" -eq 1 ] && continue
+    [ "$dps_status" -ne 0 ] || deny_path_report="$deny_path_report after brace expansion"
+    return "$dps_status"
+  done
+  return 1
+}
+
 bash_matches_deny_path() {
   deny_path_report=
   bash_deny_path_scan "$1" || return "$?"
@@ -6957,7 +7260,7 @@ bash_matches_deny_path() {
   return 0
 }
 
-bash_deny_path_scan() {
+bash_deny_path_scan_text() {
   deny_cmd=$1
   gcb_memo=
   case "$deny_cmd" in *gh*cache*) if gh_cache_builtin "$deny_cmd"; then gcb_memo=1; else gcb_memo=0; fi ;; esac

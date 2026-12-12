@@ -1,0 +1,100 @@
+[
+  {
+    "id": "os-glued-letter",
+    "expected": "block",
+    "classification": "must-fail",
+    "description": "a letter glued to the backquote that opens a span left open at the line end, the value inside it on the next line",
+    "text": "`API_TOKEN=` empty `x\n{{SECRET}}`"
+  },
+  {
+    "id": "os-glued-digit",
+    "expected": "block",
+    "classification": "must-fail",
+    "description": "a digit glued to the backquote left open at the line end",
+    "text": "`API_TOKEN=` empty `1\n{{SECRET}}`"
+  },
+  {
+    "id": "os-word-glued-to-key-span",
+    "expected": "block",
+    "classification": "must-fail",
+    "description": "a word glued to the key span, then a backquote left open at the line end",
+    "text": "`API_TOKEN=`empty `\n{{SECRET}}`"
+  },
+  {
+    "id": "os-word-comma-glued-to-key-span",
+    "expected": "block",
+    "classification": "must-fail",
+    "description": "a word and a comma glued to the key span, then a backquote left open",
+    "text": "`API_TOKEN=`empty, see `\n{{SECRET}}`"
+  },
+  {
+    "id": "os-colon-key-word-glued",
+    "expected": "block",
+    "classification": "must-fail",
+    "description": "a colon key with a word glued to its span, then a backquote left open",
+    "text": "`password:`empty `\n{{SECRET}}`"
+  },
+  {
+    "id": "os-value-after-close",
+    "expected": "block",
+    "classification": "must-fail",
+    "description": "the value right after the backquote that closes the span on the next line",
+    "text": "`API_TOKEN=` empty `x\n` {{SECRET}}"
+  },
+  {
+    "id": "os-value-glued-after-close",
+    "expected": "block",
+    "classification": "must-fail",
+    "description": "the value glued to the backquote that closes the span on the next line",
+    "text": "`API_TOKEN=`empty `\n`{{SECRET}}"
+  },
+  {
+    "id": "os-two-lines-below",
+    "expected": "block",
+    "classification": "must-fail",
+    "description": "the value two lines below the backquote left open",
+    "text": "`API_TOKEN=`empty `\nnote\n{{SECRET}}`"
+  },
+  {
+    "id": "os-unquoted-value-then-open-span",
+    "expected": "block",
+    "classification": "must-fail",
+    "description": "an unquoted value, then a span left open that holds another value",
+    "text": "API_TOKEN=x{{DIGITS}}q `\n{{SECRET}}`"
+  },
+  {
+    "id": "os-unquoted-value-then-value-after-close",
+    "expected": "block",
+    "classification": "must-fail",
+    "description": "an unquoted value, then another value after the backquote that closes the span",
+    "text": "API_TOKEN=x{{DIGITS}}q `\n` {{SECRET}}"
+  },
+  {
+    "id": "os-span-value-then-open-span",
+    "expected": "block",
+    "classification": "must-fail",
+    "description": "a value inside the key span, then a span left open that holds another value",
+    "text": "`API_TOKEN=x{{DIGITS}}q` `\n{{SECRET}}`"
+  },
+  {
+    "id": "os-double-quote-glued",
+    "expected": "block",
+    "classification": "must-fail",
+    "description": "the same with double quotes: a letter glued to the quote left open",
+    "text": "\"API_TOKEN=\" empty \"x\n{{SECRET}}\""
+  },
+  {
+    "id": "os-control-open-span-no-key",
+    "expected": "pass",
+    "classification": "must-pass",
+    "description": "a span left open on a line with no key name",
+    "text": "Run the build with `\nmake test` and wait."
+  },
+  {
+    "id": "os-control-empty-key-prose-below",
+    "expected": "pass",
+    "classification": "must-pass",
+    "description": "an empty key span, then prose on the next line",
+    "text": "`API_TOKEN=` empty\nThe deploy step sets it."
+  }
+]

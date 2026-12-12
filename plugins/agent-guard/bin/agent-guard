@@ -6766,12 +6766,8 @@ check_bash_command() {
     # patterns know. Read that copy too, after the same exemptions; the text
     # as written is still read, so a failed rewrite only loses the extra copy.
     dp_base=$pattern_cmd
-    if bash_quoting_may_hide_name "$pattern_cmd" \
-      && joined_cmd=$(bash_join_quoted_words "$pattern_cmd") \
-      && [ "$joined_cmd" != "$pattern_cmd" ]; then
-      pattern_cmd="$pattern_cmd
-$joined_cmd"
-    fi
+    bash_pattern_copies "$dp_base"
+    pattern_cmd=$pc_text
     # A review session is also held to the container boundary. Only
     # a command that names a container runtime pays for the check, and only a
     # held one for the second look the patterns below take: a quoted word
@@ -6813,13 +6809,8 @@ $joined_cmd"
             && [ "$dp_data" != "$dp_base" ] \
             && literal_consumers_inert "$(git_command_records "$dp_data")" heredoc; then
             dp_base=$dp_data
-            pattern_cmd=$dp_data
-            if bash_quoting_may_hide_name "$dp_data" \
-              && joined_cmd=$(bash_join_quoted_words "$dp_data") \
-              && [ "$joined_cmd" != "$dp_data" ]; then
-              pattern_cmd="$dp_data
-$joined_cmd"
-            fi
+            bash_pattern_copies "$dp_data"
+            pattern_cmd=$pc_text
             text_pipe "$pattern_cmd" grep -E -q -f "$patterns"
             grep_status=$?
           fi
@@ -6832,13 +6823,8 @@ $joined_cmd"
     if [ "$grep_status" -eq 0 ] && ! bash_reads_as_written "$dp_base" \
       && dp_view=$(bash_neutralize_search_words "$dp_base") \
       && [ -n "$dp_view" ]; then
-      pattern_cmd=$dp_view
-      if bash_quoting_may_hide_name "$dp_view" \
-        && joined_cmd=$(bash_join_quoted_words "$dp_view") \
-        && [ "$joined_cmd" != "$dp_view" ]; then
-        pattern_cmd="$dp_view
-$joined_cmd"
-      fi
+      bash_pattern_copies "$dp_view"
+      pattern_cmd=$pc_text
       text_pipe "$pattern_cmd" grep -E -q -f "$patterns"
       grep_status=$?
       [ "$dp_base" != "$cmd" ] || dp_where_text=$dp_view
@@ -6852,10 +6838,11 @@ $joined_cmd"
             *sh|*sh[!A-Za-z0-9_.-]*|*eval*|*trap[[:space:]]*|*watch[[:space:]]*|*su[[:space:]]*|*source*|*'. '*|*xargs*|*python*|*perl*|*ruby*|*node*|*php*|*'$('*|*\`*)
               dp_program=$(bash_shell_code_texts "$dp_base") || producer_signal_mark "$?"
               if [ "$?" -eq 0 ] && [ -n "$dp_program" ]; then
-                text_pipe "$dp_program" grep -E -q -f "$patterns"
+                bash_pattern_copies "$dp_program"
+                text_pipe "$pc_text" grep -E -q -f "$patterns"
                 grep_status=$?
                 if [ "$grep_status" -eq 0 ]; then
-                  pattern_cmd=$dp_program
+                  pattern_cmd=$pc_text
                   dp_where_text=
                 elif [ "$grep_status" -ne 1 ]; then
                   grep_status=2
