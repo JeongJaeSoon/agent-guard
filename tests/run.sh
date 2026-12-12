@@ -3985,10 +3985,6 @@ run_expect 0 "an empty call named like a protected extension inside quoted code 
   sh "$ROOT/tests/empty-call-text.sh"
 run_expect 0 "a jq in any segment or loop body reads its program as jq text while nothing can change which jq runs; real reads stay blocked" \
   sh "$ROOT/tests/jq-program-segments.sh"
-# Moved from partition 3, whose macOS job took 22 of the 25 minutes; this suite
-# took about 6 minutes of it.
-run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
-  sh "$ROOT/tests/deny-path-regex-cache.sh"
 run_expect 0 "a protected name split by brace expansion is held like the name written out; ordinary lists and literal braces pass" \
   sh "$ROOT/tests/brace-expansion-paths.sh"
 run_expect 0 "a jq filter that prints the whole environment object is blocked quoted or not; one named member passes" \
@@ -5844,18 +5840,10 @@ run_expect 0 "a field value that repeats the field name is code on both hosts; c
 fi # end of shard 3
 
 if in_shard 2; then
-# Moved here from partition 1, which alone took 24 to 25 minutes on macOS.
-# tests/partition-membership.sh keeps them in this partition.
-run_expect 0 "a committed file is not blocked by its name; untracked, linked, outside and remote paths stay blocked" \
-  sh "$ROOT/tests/tracked-file-exception.sh"
-run_expect 0 "program text of known tools is not a path operand; operands, literals that name a file and shell code stay blocked" \
-  sh "$ROOT/tests/path-operands-only.sh"
 run_expect 0 "a \$ that no shell expands is a literal word character; every other \$ stays an expansion" \
   sh "$ROOT/tests/dollar-literal-words.sh"
 run_expect 0 "a command the tokenizer cannot read closes the relative path exceptions and reaches the git gate's failure policy" \
   sh "$ROOT/tests/tokenizer-failure.sh"
-run_expect 0 "bracketed values mask whole and spaced angle placeholders are judged as one value on both hosts" \
-  sh "$ROOT/tests/redaction-wrapped-values.sh"
 # Moved from partition 7, whose macOS job ran 24 minutes of the 25 allowed.
 run_expect 0 "hand-back reports that name credential settings without values pass, real values still block" \
   sh "$ROOT/tests/handback-values.sh"
@@ -6078,6 +6066,11 @@ run_expect 0 "a hook process that dies by a signal reads the event again or foll
 # nothing from partition 4.
 run_expect 0 "logging off writes no state unless AGENT_GUARD_SCAN_CACHE=on, which caches without an event log (#510)" \
   "$REAL_SH" "$ROOT/tests/log-off-state-cache.sh"
+# Moved from partition 3 (22 of 25 minutes on macOS), then from partition 6,
+# whose macOS job reached 21 minutes; about 5 minutes here, in the lightest
+# macOS partition. tests/partition-membership.sh keeps it here.
+run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
+  sh "$ROOT/tests/deny-path-regex-cache.sh"
 fi # end of shard 8
 
 if in_shard 5; then
@@ -6088,6 +6081,14 @@ if in_shard 5; then
 if in_navigation_host claude; then
 run_expect 0 "plugin hook launcher selects a complete root and applies the infrastructure policy" \
   sh "$ROOT/tests/hook-launcher.sh"
+# Moved from partition 2, whose macOS job ran 20 to 21 minutes; about 4 minutes
+# of suites. tests/partition-membership.sh keeps them here.
+run_expect 0 "a committed file is not blocked by its name; untracked, linked, outside and remote paths stay blocked" \
+  sh "$ROOT/tests/tracked-file-exception.sh"
+run_expect 0 "program text of known tools is not a path operand; operands, literals that name a file and shell code stay blocked" \
+  sh "$ROOT/tests/path-operands-only.sh"
+run_expect 0 "bracketed values mask whole and spaced angle placeholders are judged as one value on both hosts" \
+  sh "$ROOT/tests/redaction-wrapped-values.sh"
 fi
 # A shell cd moves the commit to another repository: the scan must follow a
 # literal cd and fail per the infrastructure policy (closed here) on one it

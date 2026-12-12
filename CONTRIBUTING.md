@@ -508,7 +508,13 @@ minutes at most): partition 3 took 22 minutes and partition 7 took 24 before
 minutes on macOS, to partition 8.
 `tests/hook-launcher.sh` (644 to 692 seconds on macOS) moved from partition 1,
 whose macOS job reached the 25-minute limit, to the Claude navigation job, which
-took about 2 minutes. It runs once, in that host's worker.
+took about 2 minutes. It runs once, in that host's worker. A dispatch then
+showed partition 6 at 21 minutes and partition 2 at 20.6, so
+`tests/deny-path-regex-cache.sh` (about 5 minutes) moved from 6 to 8, and
+`tests/tracked-file-exception.sh`, `tests/path-operands-only.sh` and
+`tests/redaction-wrapped-values.sh` (about 4 minutes together) moved from 2 to
+the same Claude navigation job; this overrides the partition 2 and 6
+placements named above.
 Partition 8 had room on macOS but not on Linux, where
 `tests/gate-producer-signal.sh` (Linux only) makes it the slowest partition
 of the command runner. `tests/hook-extract-signal.sh` (Linux only, about 2 minutes) runs
