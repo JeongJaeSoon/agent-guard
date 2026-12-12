@@ -1,3 +1,7 @@
+## v3.21.0 - 2026-12-12
+
+- feat(launcher): use the native hook core by default and skip it for PreToolUse calls it never answers (#852)
+
 ## v3.20.1 - 2026-12-12
 
 - fix: 중괄호 확장 경로, 따옴표 jq 환경 덤프, 줄 끝에서 열린 코드 스팬을 같은 판정으로 읽는다 (#850)
