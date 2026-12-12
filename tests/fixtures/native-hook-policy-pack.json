@@ -149,6 +149,35 @@
      }
     },
     "native": "allow"
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'plain\\n' >\"$HOME/notes.txt\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "~/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "~/notes.txt"
+     }
+    },
+    "native": "defer policy-pack"
    }
   ]
  },
@@ -302,6 +331,35 @@
      }
     },
     "native": "allow"
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'plain\\n' >\"$HOME/notes.txt\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "~/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "~/notes.txt"
+     }
+    },
+    "native": "defer policy-pack"
    }
   ]
  },
@@ -455,6 +513,35 @@
      }
     },
     "native": "allow"
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'plain\\n' >\"$HOME/notes.txt\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "~/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "~/notes.txt"
+     }
+    },
+    "native": "defer policy-pack"
    }
   ]
  },
@@ -608,6 +695,35 @@
      }
     },
     "native": "allow"
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'plain\\n' >\"$HOME/notes.txt\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "~/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "~/notes.txt"
+     }
+    },
+    "native": "defer policy-pack"
    }
   ]
  },
@@ -761,6 +877,35 @@
      }
     },
     "native": "allow"
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'plain\\n' >\"$HOME/notes.txt\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "~/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "~/notes.txt"
+     }
+    },
+    "native": "defer policy-pack"
    }
   ]
  },
@@ -911,6 +1056,35 @@
      },
      "tool_response": {
       "filePath": "{{REPO}}/README.md"
+     }
+    },
+    "native": "allow"
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'plain\\n' >\"$HOME/notes.txt\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "~/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "~/notes.txt"
      }
     },
     "native": "allow"
@@ -1067,6 +1241,35 @@
      }
     },
     "native": "defer personal-settings"
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'plain\\n' >\"$HOME/notes.txt\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "~/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "~/notes.txt"
+     }
+    },
+    "native": "defer personal-settings"
    }
   ]
  },
@@ -1220,6 +1423,35 @@
      }
     },
     "native": "defer personal-settings"
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'plain\\n' >\"$HOME/notes.txt\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "~/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "~/notes.txt"
+     }
+    },
+    "native": "defer personal-settings"
    }
   ]
  },
@@ -1370,6 +1602,35 @@
      },
      "tool_response": {
       "filePath": "{{REPO}}/README.md"
+     }
+    },
+    "native": "allow"
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "printf 'plain\\n' >\"$HOME/notes.txt\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "~/notes.txt",
+      "content": "x"
+     },
+     "tool_response": {
+      "filePath": "~/notes.txt"
      }
     },
     "native": "allow"

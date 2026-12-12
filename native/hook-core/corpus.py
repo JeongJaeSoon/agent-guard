@@ -430,9 +430,12 @@ def bash(cwd="{{REPO}}", tool_input=None):
            {"command": "make"} if tool_input is None else tool_input)
     p["cwd"] = cwd
     return p
-def wrote(path, tool="Write", key="file_path"):
+def wrote(path, tool="Write", key="file_path", cwd=None):
     ti = {key: path, "content": "x"} if tool == "Write" else {key: path, "old_string": "a", "new_string": "b"}
-    return po({"filePath": path}, tool, ti)
+    p = po({"filePath": path}, tool, ti)
+    if cwd:
+        p["cwd"] = cwd
+    return p
 nul = "a" + chr(0) + "b\n"
 backstop_cases = [
     # name, step input, native, files, stage, setup script
@@ -466,7 +469,8 @@ backstop_cases = [
     ("backstop-write-linked", wrote("{{REPO}}-link/README.md"), "allow", {}, False,
      "ln -s \"$(pwd -P)\" \"$(pwd -P)-link\" && printf 'more\\n' >>README.md"),
     # A file tool's target: covered by the backstop when git tracks it or
-    # lists it as untracked; any other existing file is scanned directly.
+    # lists it as untracked; any other existing file is scanned directly,
+    # which the core answers too when the scan is clean.
     ("backstop-write-tracked", wrote("{{REPO}}/README.md"), "allow", {}, False, "printf 'more\\n' >>README.md"),
     ("backstop-write-untracked", wrote("{{REPO}}/notes.txt"), "allow", {"notes.txt": "plain\n"}, False, None),
     ("backstop-write-relative", wrote("src/lib.js"), "allow", {}, False, None),
@@ -475,14 +479,38 @@ backstop_cases = [
     ("backstop-multiedit", wrote("{{REPO}}/README.md", "MultiEdit"), "allow", {}, False, None),
     ("backstop-notebookedit", po({}, "NotebookEdit", {"notebook_path": "{{REPO}}/a.ipynb", "new_source": "x"}),
      "allow", {"a.ipynb": "{}\n"}, False, None),
-    ("backstop-write-ignored", wrote("{{REPO}}/build/out.txt"), "defer target-uncovered",
+    ("backstop-write-ignored", wrote("{{REPO}}/build/out.txt"), "allow",
      {".gitignore": "build/\n", "build/out.txt": "plain\n"}, False, None),
-    ("backstop-write-ignored-token", wrote("{{REPO}}/build/out.txt"), "defer target-uncovered",
+    ("backstop-write-ignored-token", wrote("{{REPO}}/build/out.txt"), "defer scan-finding",
      {".gitignore": "build/\n", "build/out.txt": "token = {{TOKEN}}\n"}, False, None),
-    ("backstop-write-skip-worktree", wrote("{{REPO}}/README.md"), "defer target-uncovered", {}, False,
+    ("backstop-write-skip-worktree", wrote("{{REPO}}/README.md"), "allow", {}, False,
      "git update-index --skip-worktree README.md"),
-    ("backstop-write-outside-repo", wrote("~/notes.txt"), "defer target-uncovered", {}, False,
+    ("backstop-write-outside-repo", wrote("~/notes.txt"), "allow", {}, False,
      "printf 'plain\\n' >\"$HOME/notes.txt\""),
+    ("backstop-edit-outside-repo", wrote("~/notes.txt", "Edit"), "allow", {}, False,
+     "printf 'plain\\nb\\n' >\"$HOME/notes.txt\""),
+    ("backstop-write-outside-token", wrote("~/leak.txt"), "defer scan-finding", {"leak.txt": "token = {{TOKEN}}\n"},
+     False, "mv leak.txt \"$HOME/leak.txt\""),
+    # From a working directory outside any repository, which the CLI enters
+    # before it scans.
+    ("backstop-write-no-repo", wrote("~/notes.txt", cwd="/"), "allow", {}, False,
+     "printf 'plain\\n' >\"$HOME/notes.txt\""),
+    ("backstop-write-no-repo-token", wrote("~/leak.txt", cwd="/"), "defer scan-finding",
+     {"leak.txt": "token = {{TOKEN}}\n"}, False, "mv leak.txt \"$HOME/leak.txt\""),
+    ("backstop-write-other-repo", wrote("~/other/a.txt"), "allow", {}, False,
+     "git init -q \"$HOME/other\" && printf 'plain\\n' >\"$HOME/other/a.txt\""),
+    ("backstop-write-outside-link", wrote("~/link.txt"), "allow", {}, False,
+     "printf 'plain\\n' >\"$HOME/notes.txt\" && ln -s notes.txt \"$HOME/link.txt\""),
+    ("backstop-write-outside-empty", wrote("~/empty.txt"), "allow", {}, False, ": >\"$HOME/empty.txt\""),
+    ("backstop-write-outside-nul", wrote("~/bin.dat"), "allow", {"bin.dat": nul}, False,
+     "mv bin.dat \"$HOME/bin.dat\""),
+    ("backstop-write-outside-lockfile", wrote("~/go.sum"), "defer target-lockfile", {}, False,
+     "printf 'm v1 h1:x\\n' >\"$HOME/go.sum\""),
+    ("backstop-write-outside-unreadable", wrote("~/locked.txt"), "defer target-read", {}, False,
+     "printf 'plain\\n' >\"$HOME/locked.txt\" && chmod 000 \"$HOME/locked.txt\""),
+    # POST_TOOL_PATH_SCAN_MAX_BYTES and one byte more.
+    ("backstop-write-outside-too-large", wrote("~/big.txt"), "defer target-size", {}, False,
+     "head -c 10485761 /dev/zero | tr '\\000' '\\n' >\"$HOME/big.txt\""),
     ("backstop-write-pattern", wrote("{{REPO}}/star*"), "defer target-path", {"star*": "plain\n"}, False, None),
     ("backstop-write-control", wrote("{{REPO}}/a\nb"), "defer target-bytes", {}, False, None),
     ("backstop-write-number", wrote(3), "defer target", {}, False, None),
@@ -566,15 +594,17 @@ for name, script, native in [
     ("pack-empty-directory", 'mkdir -p "$p"', "allow"),
 ]:
     # The CLI applies a pack to PreToolUse alone (and after a tool, to a file
-    # it scans directly, which the core leaves to it), so a prompt, a Read's
-    # output and a backstop that covers what changed are answered beside one;
-    # the settings file still leaves them to the CLI.
+    # it scans directly, whose personal exceptions change the scan), so a
+    # prompt, a Read's output and a backstop that covers what changed are
+    # answered beside one; the settings file still leaves them to the CLI.
     prompt_native = native if native == "defer personal-settings" else "allow"
     pack_cases.append({"name": name, "steps": [warm, packs_setup(script)] +
                        [{"args": ["hook-pre-tool"], "input": step, "native": native} for step in pack_steps] +
                        [{"args": ["hook-user-prompt"], "input": pr("plain"), "native": prompt_native},
                         {"args": ["hook-post-tool"], "input": po(read_out("plain\n")), "native": prompt_native},
                         {"args": ["hook-post-tool"], "input": bash(), "native": prompt_native},
-                        {"args": ["hook-post-tool"], "input": wrote("{{REPO}}/README.md"), "native": prompt_native}]})
+                        {"args": ["hook-post-tool"], "input": wrote("{{REPO}}/README.md"), "native": prompt_native},
+                        setup("printf 'plain\\n' >\"$HOME/notes.txt\""),
+                        {"args": ["hook-post-tool"], "input": wrote("~/notes.txt"), "native": native}]})
 json.dump(pack_cases, open(packs, "w"), indent=1, ensure_ascii=True)
 open(packs, "a").write("\n")
