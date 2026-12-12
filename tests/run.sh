@@ -3989,6 +3989,10 @@ run_expect 0 "a protected name split by brace expansion is held like the name wr
   sh "$ROOT/tests/brace-expansion-paths.sh"
 run_expect 0 "a jq filter that prints the whole environment object is blocked quoted or not; one named member passes" \
   sh "$ROOT/tests/jq-env-dump.sh"
+# Moved from partition 2, then from partition 7, whose macOS job ran 22 minutes
+# with it; about 8 minutes here. tests/partition-membership.sh keeps it here.
+run_expect 0 "sed addresses, echo words and plain heredoc expansions are data; real reads stay blocked" \
+  sh "$ROOT/tests/bash-path-text-data.sh"
 fi # end of shard 6
 
 if in_shard 2; then
@@ -6031,10 +6035,6 @@ run_expect 0 "deny-read mask rules mask matches or block without content" sh "$R
 fi # end of shard 2
 
 if in_shard 7; then
-# Moved from partition 2, whose macOS job ran 19 to 24 minutes against the
-# 25-minute job limit. tests/partition-membership.sh keeps these two here.
-run_expect 0 "sed addresses, echo words and plain heredoc expansions are data; real reads stay blocked" \
-  sh "$ROOT/tests/bash-path-text-data.sh"
 # Moved from partition 3, whose macOS job ran 23 to 25 minutes against the
 # 25-minute job limit; this suite took 457 seconds of it. Not partition 8:
 # on Linux it shares the command runner with this partition, and

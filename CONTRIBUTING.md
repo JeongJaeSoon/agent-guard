@@ -513,8 +513,9 @@ showed partition 6 at 21 minutes and partition 2 at 20.6, so
 `tests/deny-path-regex-cache.sh` (about 5 minutes) moved from 6 to 8, and
 `tests/tracked-file-exception.sh`, `tests/path-operands-only.sh` and
 `tests/redaction-wrapped-values.sh` (about 4 minutes together) moved from 2 to
-the same Claude navigation job; this overrides the partition 2 and 6
-placements named above.
+the same Claude navigation job. A second dispatch showed partition 7 at 22
+minutes, so `tests/bash-path-text-data.sh` (about 8 minutes) moved from 7 to 6.
+These moves override the partition 2, 6 and 7 placements named above.
 Partition 8 had room on macOS but not on Linux, where
 `tests/gate-producer-signal.sh` (Linux only) makes it the slowest partition
 of the command runner. `tests/hook-extract-signal.sh` (Linux only, about 2 minutes) runs
