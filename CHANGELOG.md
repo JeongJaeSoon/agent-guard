@@ -1,3 +1,9 @@
+## v3.21.0 - 2026-12-12
+
+- ci: macOS partition 1 시간 초과 해소를 위해 hook-launcher 스위트를 navigation 잡으로 이동 (#855)
+- feat(native): 저장소 밖에 쓴 파일을 hook 코어가 직접 스캔하고, 출력 probe를 스캔보다 먼저 돌린다 (#853)
+- feat(launcher): use the native hook core by default and skip it for PreToolUse calls it never answers (#852)
+
 ## v3.20.1 - 2026-12-12
 
 - fix: 중괄호 확장 경로, 따옴표 jq 환경 덤프, 줄 끝에서 열린 코드 스팬을 같은 판정으로 읽는다 (#850)
