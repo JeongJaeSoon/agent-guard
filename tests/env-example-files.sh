@@ -136,6 +136,20 @@ shell 2 "an example-named symlink to a real env file through glob magic" \
 shell 2 "a real env file after an example file under glob magic" \
   "git grep -n NAME -- ':(glob).env.example' .env"
 shell 2 "top magic resolves from the repository top" "git grep -n NAME -- ':(top).env.example'"
+# An expansion given to echo or printf cannot move the directory a relative
+# example name resolves from; one that may be a command or run as code can.
+shell 0 "an example file linted before an echo of the status" \
+  'bunx biome check apps/control-host/src/api/keys.ts tests/architecture.baseline.ts changelog.d .env.example; echo exit=$?'
+shell 0 "an example file read before a printf of a variable" 'npx eslint .env.example; printf "%s\n" "$HOME"'
+shell 0 "an echo of a variable before an example file is read" 'echo "$(pwd)" $HOME | cat; cat .env.example'
+shell 0 "an example file under a static cd before an echo of the status" 'cd ./infra && cat app.env.sample; echo exit=$?'
+shell 2 "an example file after an expansion in command position" '$X sub; cat .env.example'
+shell 2 "an example file after eval of a variable" 'eval "$X"; cat .env.example'
+shell 2 "an example file after an expansion on a later line" 'echo $X
+$Y sub; cat .env.example'
+shell 2 "an example file after an expansion behind a background job" 'echo $X & $Y sub; cat .env.example'
+shell 2 "a real env file beside an example file after an echo" 'echo exit=$?; cat .env.example .env'
+shell 2 "an example-named symlink to a real env file before an echo" 'cat infra/link.env.example; echo exit=$?'
 shell 2 "a pathspec word that names a symlink to a real env file" "cat ':(literal)infra/svc.env.template'"
 shell 2 "a pathspec word whose zsh glob group names a symlink to a real env file" \
   "git grep -n NAME -- ':(glob)infra/svc.env.template'"

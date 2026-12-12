@@ -7137,13 +7137,43 @@ bash_cwd_change() {
   return 0
 }
 
+# Status 0 when record $1 is an expanded word (kind 1 or 4) given to `echo` or
+# `printf` named by a literal word: neither command changes this shell's
+# directory or runs an argument as code here, and a substitution in the word
+# runs in a subshell. Call it once per record, in order, with
+# cwd_command_next=1 before the first.
+cwd_inert_argument() {
+  cwd_inert_token=${1#?}
+  case "$1" in
+    3*) cwd_command_next=1; return 1 ;;
+    [04]*)
+      case "${cwd_inert_token##*/}" in
+        ';'|'&&'|'||'|'|') cwd_command_next=1; return 1 ;;
+      esac
+      ;;
+  esac
+  if [ "$cwd_command_next" -eq 1 ]; then
+    cwd_command_next=0
+    case "$1" in
+      0echo|0printf) cwd_inert_command=1 ;;
+      *) cwd_inert_command=0 ;;
+    esac
+    return 1
+  fi
+  case "$1" in
+    [14]*) [ "$cwd_inert_command" -eq 1 ] ;;
+    *) return 1 ;;
+  esac
+}
+
 # A relative template token can be resolved safely only when the command keeps
 # the event workdir as its path base. Refuse the exception when shell syntax is
 # dynamic or a command can rebase later relative operands (`cd`, `env -C`,
 # `find -execdir`, and common `-C`/directory forms), unless
 # bash_command_rebase_target can name the single static base. Absolute template
 # paths are unaffected because their resolution does not depend on command-local
-# cwd.
+# cwd. An expanded argument of echo or printf is not dynamic syntax here
+# (cwd_inert_argument).
 bash_command_may_rebase_relative_paths() (
   set -f
   bash_command_sources_script "$1" && return 0
@@ -7157,8 +7187,9 @@ bash_command_may_rebase_relative_paths() (
   set -- $cwd_records
   IFS=$old_ifs
 
-  cwd_option_owner=
+  cwd_option_owner= cwd_command_next=1
   for cwd_record in "$@"; do
+    cwd_inert_argument "$cwd_record" && continue
     case "$cwd_record" in
       4';'|4'&&'|4'||'|4'|') cwd_option_owner=; continue ;;
       1*|2*|4*) return 0 ;;
@@ -7209,8 +7240,9 @@ bash_command_rebase_target() (
   rebase_owner=
   rebase_target=
   rebase_count=0
-  rebase_expect=
+  rebase_expect= cwd_command_next=1
   for rebase_record in "$@"; do
+    cwd_inert_argument "$rebase_record" && continue
     rebase_token=${rebase_record#?}
     case "$rebase_token" in
       *[' 	']*)
