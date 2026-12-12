@@ -836,20 +836,58 @@ fn parse_call(input: &[u8]) -> Step<Call> {
 // .tool_input.command that check_bash_command can block on without a deny
 // pattern matching the command as written; "bash-c" is a command with none
 // of them. A command of another type, or an empty one, is "bash-command".
+// A byte outside printable ASCII and newline is "bash-bytes-ctl" (another
+// control byte or DEL), else "bash-bytes-tab", else UTF-8 only:
+// "bash-bytes-utf8-c" or "-utf8-q" when the command would be bash-c or bash-q*
+// with each such character as one byte that no rule or word holds, and
+// "-utf8-x" otherwise.
 fn bash_defer_reason(tool_input: &Value) -> Step<&'static str> {
     let command = match tool_input.get("command") {
-        Some(Value::String(command)) if !command.is_empty() => command.as_bytes(),
+        Some(Value::String(command)) if !command.is_empty() => command,
         _ => return Ok("bash-command"),
     };
     if command
-        .iter()
-        .any(|b| *b != b'\n' && !(0x20..0x7f).contains(b))
+        .bytes()
+        .all(|b| b == b'\n' || (0x20..0x7f).contains(&b))
     {
-        return Ok("bash-bytes");
+        return bash_ascii_reason(command.as_bytes());
     }
-    const CHARACTERS: [(&[u8], &str); 9] = [
+    if command
+        .bytes()
+        .any(|b| (b < 0x20 && !matches!(b, b'\t' | b'\n')) || b == 0x7f)
+    {
+        return Ok("bash-bytes-ctl");
+    }
+    if command.contains('\t') {
+        return Ok("bash-bytes-tab");
+    }
+    // '#' is neither a word boundary nor a name byte, so a character joined to
+    // a quote splices and one after "sh" reads as code.
+    let ascii: Vec<u8> = command
+        .chars()
+        .map(|c| if c.is_ascii() { c as u8 } else { b'#' })
+        .collect();
+    Ok(match bash_ascii_reason(&ascii)? {
+        "bash-c" => "bash-bytes-utf8-c",
+        "bash-q1" | "bash-q2" => "bash-bytes-utf8-q",
+        _ => "bash-bytes-utf8-x",
+    })
+}
+
+fn holds(text: &[u8], word: &[u8]) -> bool {
+    text.windows(word.len()).any(|w| w == word)
+}
+
+// A printable ASCII command (newlines allowed). One with a quote or backslash
+// is bash-q* or bash-quote-*, from bash_quoted_subset.
+fn bash_ascii_reason(command: &[u8]) -> Step<&'static str> {
+    if command.iter().any(|b| b"'\"\\".contains(b)) {
+        let probe = live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
+        let (Ok(code) | Err(code)) = bash_quoted_subset(command, probe);
+        return Ok(code);
+    }
+    const CHARACTERS: [(&[u8], &str); 8] = [
         (b"\n", "bash-newline"),
-        (b"'\"\\", "bash-quote"),
         (b"`", "bash-backquote"),
         (b"$", "bash-dollar"),
         (b"()", "bash-paren"),
@@ -863,26 +901,136 @@ fn bash_defer_reason(tool_input: &Value) -> Step<&'static str> {
             return Ok(code);
         }
     }
-    let contains = |text: &[u8], word: &[u8]| text.windows(word.len()).any(|w| w == word);
     // Names a case-insensitive file system still runs, and the words
     // bash_personal_config_write, the live probe and the container boundary
     // read.
     let lower = command.to_ascii_lowercase();
     let probe = live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
-    if contains(command, probe)
-        || [&b"agent-guard"[..], b"docker", b"podman", b"nerdctl"]
-            .iter()
-            .any(|word| contains(&lower, word))
-    {
+    if holds(command, probe) || BLOCKED_WORDS.iter().any(|word| holds(&lower, word)) {
         return Ok("bash-word");
     }
-    if contains(&lower, b"git") {
+    if holds(&lower, b"git") {
         return Ok("bash-git");
     }
-    if contains(&lower, b"gh") {
+    if holds(&lower, b"gh") {
         return Ok("bash-gh");
     }
     Ok("bash-c")
+}
+
+const BLOCKED_WORDS: [&[u8]; 4] = [b"agent-guard", b"docker", b"podman", b"nerdctl"];
+
+// The quoted subset Q (design B1 §1.2): printable ASCII whose quotes each wrap
+// a whole word, with no word a shell reads as code and, inside quotes or out,
+// nothing class C defers on. Ok is "bash-q1" (single quotes only) or "bash-q2"
+// (a double quote); Err names the first rule failed, in this order:
+// - splice: a quote not at a word boundary (start or end, space, newline, ;
+//   | & >), so it joins text the shell reads as one word (c'u'rl, --x="v");
+// - nest: a quote of the other kind inside one; open: an unclosed quote;
+// - code: what check_bash_command's guard reruns as a command line of its own
+//   (sh -c, ssh, su, eval, ...), in either reading below;
+// - backslash, dollar, backquote, paren, glob, brace, tilde, redirect-in,
+//   newline: that character anywhere, a quoted one included;
+// - word, git, gh: as bash_ascii_reason, in either reading below.
+// Words are found ignoring case in the command and in it with every ' and "
+// removed (shell_dequote_for_policy's copy), each stricter than the shell.
+// A byte outside printable ASCII and newline is "bash-bytes", before all.
+fn bash_quoted_subset(command: &[u8], probe: &[u8]) -> Result<&'static str, &'static str> {
+    if command
+        .iter()
+        .any(|b| *b != b'\n' && !(0x20..0x7f).contains(b))
+    {
+        return Err("bash-bytes");
+    }
+    let boundary = |b: Option<&u8>| b.is_none_or(|b| b" \n;|&>".contains(b));
+    let mut open = None;
+    for (at, &b) in command.iter().enumerate() {
+        match (open, b) {
+            (None, b'\'' | b'"') => {
+                if !boundary(at.checked_sub(1).and_then(|before| command.get(before))) {
+                    return Err("bash-quote-splice");
+                }
+                open = Some(b);
+            }
+            (Some(quote), _) if b == quote => {
+                if !boundary(command.get(at + 1)) {
+                    return Err("bash-quote-splice");
+                }
+                open = None;
+            }
+            (Some(_), b'\'' | b'"') => return Err("bash-quote-nest"),
+            _ => {}
+        }
+    }
+    if open.is_some() {
+        return Err("bash-quote-open");
+    }
+    let lower = command.to_ascii_lowercase();
+    let dequoted: Vec<u8> = lower
+        .iter()
+        .copied()
+        .filter(|b| !matches!(b, b'\'' | b'"'))
+        .collect();
+    let readings = [&lower[..], &dequoted[..]];
+    let found = |word: &[u8]| readings.iter().any(|text| holds(text, word));
+    // The case glob: *sh|*sh[!A-Za-z0-9_.-]*|*eval*|*trap[[:space:]]*|... .
+    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
+    let followed_by = |text: &[u8], word: &[u8], next: &dyn Fn(u8) -> bool| {
+        text.windows(word.len() + 1)
+            .any(|w| w.starts_with(word) && next(w[word.len()]))
+    };
+    let code = readings.iter().any(|text| {
+        text.ends_with(b"sh")
+            || followed_by(text, b"sh", &|b| !name_byte(b))
+            || [&b"trap"[..], b"watch", b"su"]
+                .iter()
+                .any(|word| followed_by(text, word, &|b| b.is_ascii_whitespace()))
+    }) || [
+        &b"eval"[..],
+        b"source",
+        b". ",
+        b"xargs",
+        b"python",
+        b"perl",
+        b"ruby",
+        b"node",
+        b"php",
+    ]
+    .iter()
+    .any(|word| found(word));
+    if code {
+        return Err("bash-quote-code");
+    }
+    const CHARACTERS: [(&[u8], &str); 9] = [
+        (b"\\", "bash-quote-backslash"),
+        (b"$", "bash-quote-dollar"),
+        (b"`", "bash-quote-backquote"),
+        (b"()", "bash-quote-paren"),
+        (b"*?[]", "bash-quote-glob"),
+        (b"{}", "bash-quote-brace"),
+        (b"~", "bash-quote-tilde"),
+        (b"<", "bash-quote-redirect-in"),
+        (b"\n", "bash-quote-newline"),
+    ];
+    for (set, code) in CHARACTERS {
+        if command.iter().any(|b| set.contains(b)) {
+            return Err(code);
+        }
+    }
+    if found(&probe.to_ascii_lowercase()) || BLOCKED_WORDS.iter().any(|word| found(word)) {
+        return Err("bash-quote-word");
+    }
+    if found(b"git") {
+        return Err("bash-quote-git");
+    }
+    if found(b"gh") {
+        return Err("bash-quote-gh");
+    }
+    Ok(if command.contains(&b'"') {
+        "bash-q2"
+    } else {
+        "bash-q1"
+    })
 }
 
 // '.tool_input.a // .tool_input.b // empty' read with jq -r: the first value
@@ -3213,14 +3361,26 @@ mod tests {
                 "bash-c",
             ),
             ("cat a.txt 2>&1 >> b; echo done &", "bash-c"),
-            ("printf ok \u{e9}", "bash-bytes"),
-            ("printf ok\t1", "bash-bytes"),
-            ("printf ok\r", "bash-bytes"),
-            ("printf \u{7f}", "bash-bytes"),
+            ("printf ok\r", "bash-bytes-ctl"),
+            ("printf \u{7f}", "bash-bytes-ctl"),
+            ("printf \u{1b}", "bash-bytes-ctl"),
+            ("printf ok\t1\r", "bash-bytes-ctl"),
+            ("printf ok\t1", "bash-bytes-tab"),
+            ("printf \u{e9}\t1", "bash-bytes-tab"),
+            ("printf ok \u{e9}", "bash-bytes-utf8-c"),
+            ("ls \u{d55c}\u{ae00}.txt", "bash-bytes-utf8-c"),
+            ("echo '\u{d55c}\u{ae00}'", "bash-bytes-utf8-q"),
+            ("grep -n \"\u{2014}\" a.txt", "bash-bytes-utf8-q"),
+            ("git commit -m '\u{d55c}'", "bash-bytes-utf8-x"),
+            ("printf \u{e9}\nls", "bash-bytes-utf8-x"),
+            // The character joins the quote to its word, or ends a word in sh.
+            ("echo \u{e9}'a'", "bash-bytes-utf8-x"),
+            ("sh\u{e9} 'a'", "bash-bytes-utf8-x"),
             ("ls\nls", "bash-newline"),
-            ("echo 'a'", "bash-quote"),
-            ("echo \"a\"", "bash-quote"),
-            ("echo a\\ b", "bash-quote"),
+            ("echo 'a'", "bash-q1"),
+            ("echo \"a\"", "bash-q2"),
+            ("echo a\\ b", "bash-quote-backslash"),
+            ("ls\n'a'", "bash-quote-newline"),
             ("echo `id`", "bash-backquote"),
             ("echo $HOME", "bash-dollar"),
             ("(ls)", "bash-paren"),
@@ -3246,14 +3406,16 @@ mod tests {
             ("git docker", "bash-word"),
         ] {
             assert_eq!(of(command), Ok(code), "{command:?}");
+            assert!(reason_code_shape(code), "{code}");
         }
         // The probe word first, before any feature it holds.
         assert_eq!(of(&format!("echo {probe}")), Ok("bash-word"));
         assert!(!probe.to_ascii_lowercase().contains("agent-guard"));
         // Each character class before the later ones.
-        assert_eq!(of("echo \u{e9}\n'"), Ok("bash-bytes"));
-        assert_eq!(of("echo '\n'"), Ok("bash-newline"));
-        assert_eq!(of("echo \"`$(*{~<git"), Ok("bash-quote"));
+        assert_eq!(of("echo \u{e9}\n'"), Ok("bash-bytes-utf8-x"));
+        assert_eq!(of("echo '\n'"), Ok("bash-quote-newline"));
+        assert_eq!(of("echo \"`$(*{~<git"), Ok("bash-quote-open"));
+        assert_eq!(of("echo \"`$(*{~<git\""), Ok("bash-quote-dollar"));
         assert_eq!(of("echo `$(*{~<git"), Ok("bash-backquote"));
         assert_eq!(of("echo $(*{~<git"), Ok("bash-dollar"));
         assert_eq!(of("echo (*{~<git"), Ok("bash-paren"));
@@ -3279,6 +3441,122 @@ mod tests {
         ] {
             assert!(matches!(parse_call(event.as_bytes()), Err("tool-input")));
         }
+    }
+
+    #[test]
+    fn the_quoted_subset_takes_whole_quoted_words_only() {
+        let probe = live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=").unwrap();
+        let of = |command: &str| bash_quoted_subset(command.as_bytes(), probe);
+        let quoted_probe = format!("echo '{}'", std::str::from_utf8(probe).unwrap());
+        for (command, code) in [
+            ("grep -n 'foo' README.md", Ok("bash-q1")),
+            ("ls 'docs'", Ok("bash-q1")),
+            ("echo '' 'a b'", Ok("bash-q1")),
+            ("ls 'a'|wc;echo 'b'&&ls 'c'>f", Ok("bash-q1")),
+            ("ls 'sh.txt' 'ssh-keygen.md'", Ok("bash-q1")),
+            ("echo 'it is!'", Ok("bash-q1")),
+            ("grep -n \"foo\" README.md", Ok("bash-q2")),
+            ("echo \"a\" 'b'", Ok("bash-q2")),
+            // Q2: whole words only.
+            ("c'u'rl x", Err("bash-quote-splice")),
+            ("curl 'x'", Ok("bash-q1")),
+            ("echo --body=\"a\"", Err("bash-quote-splice")),
+            ("X='v' ls", Err("bash-quote-splice")),
+            ("echo 'a'b", Err("bash-quote-splice")),
+            ("echo 'a''b'", Err("bash-quote-splice")),
+            ("echo \"it's\"", Err("bash-quote-nest")),
+            ("echo '\"a\"'", Err("bash-quote-nest")),
+            ("echo \"its\"", Ok("bash-q2")),
+            ("echo 'a", Err("bash-quote-open")),
+            ("echo 'a' \"b", Err("bash-quote-open")),
+            ("echo 'a'", Ok("bash-q1")),
+            // Q3: a word the shell reruns as code, quoted or not.
+            ("bash -c 'ls'", Err("bash-quote-code")),
+            ("echo 'push'", Err("bash-quote-code")),
+            ("echo 'sh'x", Err("bash-quote-splice")),
+            ("EVAL 'ls'", Err("bash-quote-code")),
+            ("trap 'ls' EXIT", Err("bash-quote-code")),
+            ("watch 'ls'", Err("bash-quote-code")),
+            ("source 'a'", Err("bash-quote-code")),
+            (". 'a'", Err("bash-quote-code")),
+            ("ls | xargs 'wc'", Err("bash-quote-code")),
+            ("python3 'a'", Err("bash-quote-code")),
+            ("perl 'a'", Err("bash-quote-code")),
+            ("ruby 'a'", Err("bash-quote-code")),
+            ("node 'a'", Err("bash-quote-code")),
+            ("php 'a'", Err("bash-quote-code")),
+            ("ls 'trapdoor' 'wash.d' 'sum'", Ok("bash-q1")),
+            // Q1: class C's characters, inside quotes too.
+            ("echo 'a' b\\ c", Err("bash-quote-backslash")),
+            ("echo 'a' b c", Ok("bash-q1")),
+            ("echo '$HOME'", Err("bash-quote-dollar")),
+            ("echo 'HOME'", Ok("bash-q1")),
+            ("echo '`id`'", Err("bash-quote-backquote")),
+            ("echo '(a)'", Err("bash-quote-paren")),
+            ("ls '*.rs'", Err("bash-quote-glob")),
+            ("ls 'a?'", Err("bash-quote-glob")),
+            ("echo '[a]'", Err("bash-quote-glob")),
+            ("echo '{a}'", Err("bash-quote-brace")),
+            ("ls '~/x'", Err("bash-quote-tilde")),
+            ("wc -l 'a' < b", Err("bash-quote-redirect-in")),
+            ("wc -l 'a' > b", Ok("bash-q1")),
+            ("echo 'a\nb'", Err("bash-quote-newline")),
+            ("echo 'a'\nls", Err("bash-quote-newline")),
+            // Q4: blocked words, ignoring case.
+            ("docker ps 'a'", Err("bash-quote-word")),
+            ("echo 'Agent-Guard'", Err("bash-quote-word")),
+            ("echo 'nerdctl' 'podman'", Err("bash-quote-word")),
+            (quoted_probe.as_str(), Err("bash-quote-word")),
+            ("git log 'a'", Err("bash-quote-git")),
+            ("echo 'GIT'", Err("bash-quote-git")),
+            ("gh pr view '1'", Err("bash-quote-gh")),
+            ("echo 'high'", Err("bash-quote-gh")),
+            ("echo 'docket' 'gi' 'h'", Ok("bash-q1")),
+            // Each rule before the later ones.
+            ("eval 'a", Err("bash-quote-open")),
+            ("eval '\"'", Err("bash-quote-nest")),
+            ("eval c'a'", Err("bash-quote-splice")),
+            ("eval 'a' \\$", Err("bash-quote-code")),
+            (
+                "echo '\\$`(*{~<\ndocker git gh'",
+                Err("bash-quote-backslash"),
+            ),
+            ("echo '$`(*{~<\ndocker git gh'", Err("bash-quote-dollar")),
+            ("echo '`(*{~<\ndocker git gh'", Err("bash-quote-backquote")),
+            ("echo '(*{~<\ndocker git gh'", Err("bash-quote-paren")),
+            ("echo '*{~<\ndocker git gh'", Err("bash-quote-glob")),
+            ("echo '{~<\ndocker git gh'", Err("bash-quote-brace")),
+            ("echo '~<\ndocker git gh'", Err("bash-quote-tilde")),
+            ("echo '<\ndocker git gh'", Err("bash-quote-redirect-in")),
+            ("echo '\ndocker git gh'", Err("bash-quote-newline")),
+            ("echo 'docker git gh'", Err("bash-quote-word")),
+            ("echo 'git gh'", Err("bash-quote-git")),
+            ("echo 'gh'", Err("bash-quote-gh")),
+            // Bytes the callers classify first.
+            ("echo '\u{e9}'", Err("bash-bytes")),
+            ("echo 'a'\t", Err("bash-bytes")),
+        ] {
+            assert_eq!(of(command), code, "{command:?}");
+            let (Ok(code) | Err(code)) = code;
+            assert!(reason_code_shape(code), "{code}");
+        }
+        // Commands the shell blocks though neither they nor their copy with
+        // the quotes removed match a deny pattern (design B1 §1.5).
+        for command in [
+            "sh -c 'env' x",
+            "ssh host 'env' x",
+            "su -c 'set' root",
+            "g'i't commit --no-verify -m x",
+        ] {
+            assert!(of(command).is_err(), "{command:?}");
+        }
+    }
+
+    fn reason_code_shape(code: &str) -> bool {
+        code.len() <= 64
+            && code
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b" -".contains(&b))
     }
 
     #[test]
