@@ -317,8 +317,6 @@ fi
 run_expect 0 "private metadata-only audit logging contract" sh "$ROOT/tests/audit-log.sh"
 run_expect 0 "failed tool output is reported, not masked, on PostToolUseFailure" \
   sh "$ROOT/tests/post-tool-failure.sh"
-run_expect 0 "plugin hook launcher selects a complete root and applies the infrastructure policy" \
-  sh "$ROOT/tests/hook-launcher.sh"
 run_expect 0 "bin/lib is read only from the CLI's own directory, and an unusable lib file stops every command by the infrastructure policy" \
   sh "$ROOT/tests/lib-files.sh"
 run_expect 0 "portable audit retention contract" sh "$ROOT/tests/unit-audit-retention.sh"
@@ -6083,6 +6081,14 @@ run_expect 0 "logging off writes no state unless AGENT_GUARD_SCAN_CACHE=on, whic
 fi # end of shard 8
 
 if in_shard 5; then
+# Moved from partition 1, whose macOS job ran 20 to 25 minutes against the
+# 25-minute job limit; this suite took 644 to 692 seconds of it. The Claude
+# navigation job takes about 2 minutes on macOS. Once, not per host.
+# tests/partition-membership.sh keeps it here.
+if in_navigation_host claude; then
+run_expect 0 "plugin hook launcher selects a complete root and applies the infrastructure policy" \
+  sh "$ROOT/tests/hook-launcher.sh"
+fi
 # A shell cd moves the commit to another repository: the scan must follow a
 # literal cd and fail per the infrastructure policy (closed here) on one it
 # cannot resolve. The hook runs with cwd=a; the command is then really run

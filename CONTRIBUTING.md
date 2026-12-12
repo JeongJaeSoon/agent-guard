@@ -479,7 +479,7 @@ configuration and sessions.
 | 2 | Command policies (with 7 and 8 on Linux; alone on macOS) | Command policies, git aliases and mask suites, plus the Bash text-as-data and operand fixture suites moved from partition 1 |
 | 3 | Core, host adapters and Git (with 1 and 6 on Linux; `Core, host adapters and Git (partition 3)` on macOS) | Auto-staging cases and the heaviest hook fixture suites |
 | 4 | CLI, scanner and output | Real scanner integration, output masking, PII and shell setup |
-| 5 | Shell navigation (Claude), Shell navigation (Codex) | Shell navigation, split by host |
+| 5 | Shell navigation (Claude), Shell navigation (Codex) | Shell navigation, split by host, plus `tests/hook-launcher.sh` (moved from partition 1) in the Claude worker |
 | 6 | Core, host adapters and Git (with 1 and 3 on Linux; `Core, host adapters and Git (partition 6)` on macOS) | The suites moved from partition 1 that each run the hook hundreds of times: the search, gh/jq program, here-document, environment-lookup, tool-coverage, plugin-management and long-input suites |
 | 7 | Command policies (with 2 and 8 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh`, moved from partition 2, and `tests/message-value-prose.sh`, moved from partition 3 |
 | 8 | Command policies (with 2 and 7 on Linux; `Command policies (partition 8)` on macOS) | `tests/deny-rule-characters.sh`, moved from partition 3 |
@@ -506,6 +506,9 @@ minutes at most): partition 3 took 22 minutes and partition 7 took 24 before
 `tests/handback-values.sh` to partition 2 and
 `tests/tool-coverage.sh` and `tests/gh-program-segments.sh` from 6 to 3. `tests/log-off-state-cache.sh` moved from partition 4, which took 17 to 21
 minutes on macOS, to partition 8.
+`tests/hook-launcher.sh` (644 to 692 seconds on macOS) moved from partition 1,
+whose macOS job reached the 25-minute limit, to the Claude navigation job, which
+took about 2 minutes. It runs once, in that host's worker.
 Partition 8 had room on macOS but not on Linux, where
 `tests/gate-producer-signal.sh` (Linux only) makes it the slowest partition
 of the command runner. `tests/hook-extract-signal.sh` (Linux only, about 2 minutes) runs
