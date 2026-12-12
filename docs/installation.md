@@ -30,12 +30,12 @@ codex plugin add agent-guard@agent-guard
 
 After 3.19.2, both marketplace catalogs fetch the plugin from its release tag
 (a `git-subdir` source with `ref` set to `vX.Y.Z`). That tag is a commit beside
-`main` that adds the experimental macOS arm64 hook core
+`main` that adds the macOS arm64 hook core
 (`libexec/agent-guard-hook` and its `.sha256`) to the reviewed release tree;
-no branch holds the binary. The core runs only with
-`AGENT_GUARD_NATIVE_HOOKS=on` or `ab`, which is off by default
-([configuration](configuration.md)); other platforms use the shell path with
-the same decisions. `main` names the latest release tag, so a marketplace added
+no branch holds the binary. The hooks use the core by default; set
+`AGENT_GUARD_NATIVE_HOOKS=off` in the host's environment to turn it off
+([configuration](configuration.md)). Other platforms, and a plugin without
+the core, use the shell path with the same decisions. `main` names the latest release tag, so a marketplace added
 without a tag installs that release. Between the merge of a release pull
 request and its publication, `main` already names the new tag, and installing
 from such a marketplace fails until the tag exists; a marketplace pinned to a

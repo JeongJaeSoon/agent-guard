@@ -5706,7 +5706,7 @@
       ]
      }
     },
-    "native": "defer tool"
+    "native": "untraced"
    }
   ]
  },
@@ -5741,7 +5741,77 @@
       "new_source": "x"
      }
     },
-    "native": "defer tool"
+    "native": "untraced"
+   }
+  ]
+ },
+ {
+  "name": "pre-bash",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -la",
+      "description": "List files"
+     }
+    },
+    "native": "untraced"
+   }
+  ]
+ },
+ {
+  "name": "pre-grep",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Grep",
+     "tool_input": {
+      "pattern": "TODO",
+      "path": "{{REPO}}"
+     }
+    },
+    "native": "untraced"
    }
   ]
  },

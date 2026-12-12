@@ -25,7 +25,8 @@ mkdir -p "$HOME"
 PERSONAL="$ROOT/tests/helpers/agent-guard-personal"
 OUT="$CASE/out"
 ERR="$CASE/err"
-unset AGENT_GUARD_SESSION_ID AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_WARNING_DIR AGENT_GUARD_HOOK_TIMING
+unset AGENT_GUARD_SESSION_ID AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_WARNING_DIR AGENT_GUARD_HOOK_TIMING \
+  AGENT_GUARD_NATIVE_HOOKS
 
 pass=0
 fail=0
@@ -1226,10 +1227,35 @@ done
 PATH=$timing_path
 unset FAKE_NOW
 
-# 19. AGENT_GUARD_NATIVE_HOOKS=on offers a Claude PreToolUse or PostToolUse
-# call, or a prompt from either host, to the native core in libexec when its .sha256 matches; the core's 0 or 2 is the answer,
-# and anything else (3, a crash, a hang) runs the binary on an unread copy of
-# the same input. Off, nothing changes and no extra command runs.
+# 19. AGENT_GUARD_NATIVE_HOOKS unset, empty or on offers a Claude PreToolUse
+# or PostToolUse call, or a prompt from either host, to the native core in
+# libexec on macOS arm64 when its .sha256 matches; the core's 0 or 2 is the
+# answer, and anything else (3, a crash, a hang) runs the binary on an unread
+# copy of the same input. A PreToolUse call the core never answers (any tool
+# but Read, Write and Edit) skips the core. Off, nothing changes and no extra
+# command runs. uname answers macOS arm64 unless FAKE_UNAME says otherwise,
+# so this runs on any runner.
+NU="$CASE/native-uname"
+mkdir -p "$NU"
+{
+  printf '#!/bin/sh\nreal=%s\n' "$(command -v uname)"
+  cat <<'EOF'
+[ "$*" = -sm ] || exec "$real" "$@"
+printf '%s\n' "${FAKE_UNAME-Darwin arm64}"
+EOF
+} >"$NU/uname"
+chmod 755 "$NU/uname"
+PATH="$NU:$PATH"
+# The launcher skips the core for a PreToolUse call that cannot name Read,
+# Write or Edit, so parse_call must answer no other tool: it takes only those
+# and Bash, and defers every Bash call. A change there fails here until the
+# launcher's list follows it.
+parse_call=$(sed -n '/^fn parse_call(/,/^}/p' "$ROOT/native/hook-core/src/main.rs")
+case $parse_call in
+  *'if !matches!(tool, Some("Read" | "Write" | "Edit" | "Bash")) {'*'return Err("tool");'*'if tool == Some("Bash") {'*'return Err(bash_defer_reason(tool_input)?);'*)
+    ok "the core answers a PreToolUse call only for Read, Write and Edit, the launcher's list" ;;
+  *) bad "the core answers a PreToolUse call only for Read, Write and Edit, the launcher's list" ;;
+esac
 # shellcheck disable=SC2016 # expanded by the fake binary, not here
 native_bin='IFS= read -r p || :; if (: <&6) 2>/dev/null; then echo fd6-open; fi; if (: <&7) 2>/dev/null; then echo fd7-open; fi; printf "got=%s\n" "$p"'
 # Leading parentheses keep each case pattern balanced inside $(...) for bash 3.2.
@@ -1275,19 +1301,24 @@ for shell in $shells; do
   mkdir -p "$NT"
   CL="$CASE/native-core-$shell.log"
   payload='{"session_id":"native-session-word","tool_name":"Read","tool_input":{"file_path":"/native/path/word"}}'
-  # native MODE VALUE HOST SUB [ENV...]: one launcher call.
+  # native MODE VALUE HOST SUB [ENV...]: one launcher call. VALUE unset runs
+  # it without AGENT_GUARD_NATIVE_HOOKS.
   native() {
     na_mode=$1 na_value=$2 na_host=$3 na_sub=$4
     shift 4
     rm -f "$CL" "$CL.trace-name" "$CL.trace-mode"
-    printf '%s' "$payload" | timed env TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE="$na_mode" \
-      AGENT_GUARD_NATIVE_HOOKS="$na_value" "$@" \
+    if [ "$na_value" = unset ]; then
+      set -- -u AGENT_GUARD_NATIVE_HOOKS TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE="$na_mode" "$@"
+    else
+      set -- TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE="$na_mode" AGENT_GUARD_NATIVE_HOOKS="$na_value" "$@"
+    fi
+    printf '%s' "$payload" | timed env "$@" \
       "$PERSONAL" --run "$shell" "$NL" "$na_host" "$na_sub" "$NC/3.0.9"
   }
   no_leftover() { [ -z "$(ls -A "$NT")" ]; }
 
   off_ok=yes
-  for value in '' 1 ON yes AB 'ab '; do
+  for value in off 1 ON yes AB 'ab ' OFF; do
     native allow "$value" claude hook-pre-tool
     [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] || off_ok="no ($value)"
   done
@@ -1297,28 +1328,150 @@ for shell in $shells; do
     bad "$shell: native hooks off leaves the call to the binary: $off_ok"
   fi
 
-  # Off, the launcher runs none of the commands the native path uses; on is
-  # the control that the shims are used.
+  # Unset and empty are on: the core's allow is the answer.
+  default_ok=yes
+  for value in unset '' on; do
+    native allow "$value" claude hook-pre-tool
+    [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ ! -s "$ERR" ] \
+      && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] && no_leftover || default_ok="no (${value:-empty})"
+  done
+  if [ "$default_ok" = yes ]; then
+    ok "$shell: native hooks unset or empty offer the call to the core, as on does"
+  else
+    bad "$shell: native hooks unset or empty offer the call to the core, as on does: $default_ok"
+  fi
+
+  # Off, the launcher runs none of the commands the native path uses; the
+  # default is the control that the shims are used.
   NS="$CASE/native-shims-$shell"
   mkdir -p "$NS"
-  for n in sha256sum mktemp cat rm sleep; do
+  for n in uname sha256sum mktemp cat grep rm sleep; do
     real=$(command -v "$n") || continue
     printf '#!/bin/sh\necho %s >>"$SHIM_LOG"\nexec %s "$@"\n' "$n" "$real" >"$NS/$n"
     chmod 755 "$NS/$n"
   done
-  rm -f "$CASE/native-shims.log"
-  printf '%s' "$payload" | timed env -u AGENT_GUARD_NATIVE_HOOKS SHIM_LOG="$CASE/native-shims.log" \
-    PATH="$NS:$PATH" TMPDIR="$NT" "$PERSONAL" --run "$shell" "$NL" claude hook-pre-tool "$NC/3.0.9"
-  off_status=$?
-  off_log=$(tr '\n' ' ' <"$CASE/native-shims.log" 2>/dev/null)
-  printf '%s' "$payload" | timed env AGENT_GUARD_NATIVE_HOOKS=on SHIM_LOG="$CASE/native-shims.log" \
-    CORE_LOG="$CL" PATH="$NS:$PATH" TMPDIR="$NT" "$PERSONAL" --run "$shell" "$NL" claude hook-pre-tool "$NC/3.0.9"
+  # shim_log VALUE [ENV...]: one deferred call through the shims; sets
+  # shim_status and shim_ran, the commands it ran on one line.
+  shim_log() {
+    rm -f "$CASE/native-shims.log"
+    sl_value=$1
+    shift
+    native defer "$sl_value" claude hook-pre-tool SHIM_LOG="$CASE/native-shims.log" PATH="$NS:$PATH" "$@"
+    shim_status=$?
+    shim_ran=$(tr '\n' ' ' 2>/dev/null <"$CASE/native-shims.log")
+  }
+  shim_log off
+  off_status=$shim_status off_log=$shim_ran
+  shim_log unset
   if [ "$off_status" -eq 0 ] && [ -z "$off_log" ] \
+      && grep -qx uname "$CASE/native-shims.log" \
       && grep -qx sha256sum "$CASE/native-shims.log" \
-      && grep -qx mktemp "$CASE/native-shims.log"; then
+      && grep -qx mktemp "$CASE/native-shims.log" \
+      && grep -qx grep "$CASE/native-shims.log"; then
     ok "$shell: native hooks off runs no extra command"
   else
     bad "$shell: native hooks off runs no extra command (off: $off_log)"
+  fi
+
+  # By default the binary answers, with no extra command, when the core is
+  # missing; before the input is saved on another platform or with a core
+  # that does not match its pin. Each case runs on as well.
+  absent_ok=yes
+  for value in unset on; do
+    mv "$NX/agent-guard-hook" "$CASE/native-core-away"
+    shim_log "$value"
+    mv "$CASE/native-core-away" "$NX/agent-guard-hook"
+    [ "$shim_status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] \
+      && [ -z "$shim_ran" ] || absent_ok="no ($value: missing core: $shim_ran)"
+    for platform in 'Linux x86_64' 'Linux aarch64' 'Darwin x86_64' ''; do
+      shim_log "$value" FAKE_UNAME="$platform"
+      [ "$shim_status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] \
+        && [ "$shim_ran" = 'uname ' ] && no_leftover || absent_ok="no ($value: '$platform': $shim_ran)"
+    done
+    cp "$NX/agent-guard-hook.sha256" "$CASE/native-pin"
+    printf '%064d  agent-guard-hook\n' 0 >"$NX/agent-guard-hook.sha256"
+    shim_log "$value"
+    cp "$CASE/native-pin" "$NX/agent-guard-hook.sha256"
+    [ "$shim_status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] \
+      && [ "$shim_ran" = 'uname sha256sum ' ] && no_leftover || absent_ok="no ($value: pin: $shim_ran)"
+  done
+  if [ "$absent_ok" = yes ]; then
+    ok "$shell: a missing core, another platform or a pin mismatch leaves the call to the binary"
+  else
+    bad "$shell: a missing core, another platform or a pin mismatch leaves the call to the binary: $absent_ok"
+  fi
+
+  # The core answers a PreToolUse call only for Read, Write and Edit
+  # (parse_call in native/hook-core/src/main.rs); every other tool, Bash
+  # included, gets the binary on the saved input without the core, also on
+  # the real host's compact JSON with the name's quotes escaped inside a
+  # string. Whatever could name one of the three still starts it: an exact
+  # "Read" anywhere, a \u00 escape, or a grep that fails. The core here
+  # allows, so a call it was offered has no output.
+  skip_bad=
+  # skip_case LABEL RAN PAYLOAD [ENV...]: RAN is core or binary.
+  skip_case() {
+    sc_label=$1 sc_ran=$2 sc_keep=$payload
+    payload=$3
+    shift 3
+    native allow unset claude hook-pre-tool "$@"
+    sc_status=$?
+    case $sc_ran in
+      core) [ "$sc_status" -eq 0 ] && [ ! -s "$OUT" ] && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] ;;
+      *) [ "$sc_status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] ;;
+    esac && [ ! -s "$ERR" ] && no_leftover || skip_bad="$skip_bad ($sc_label)"
+    payload=$sc_keep
+  }
+  skip_case bash binary '{"session_id":"s","tool_name":"Bash","tool_input":{"command":"grep \"Read\" a","description":"Read a"}}'
+  for tool in Grep Glob Agent Task WebFetch MultiEdit NotebookEdit mcp__notes__read read Readme; do
+    skip_case "$tool" binary "{\"tool_name\":\"$tool\",\"tool_input\":{\"path\":\"Write.md\",\"pattern\":\"Edit Read\"}}"
+  done
+  skip_case 'no name' binary '{"tool_input":{}}'
+  skip_case 'not JSON' binary 'Read Write Edit'
+  for tool in Read Write Edit; do
+    skip_case "$tool" core "{\"tool_name\":\"$tool\",\"tool_input\":{}}"
+    skip_case "spaced $tool" core "{\"tool_name\" : \"$tool\",\"tool_input\":{}}"
+  done
+  # The escape is built here: an editor that reads JSON escapes would turn a
+  # written one into its letter.
+  ue=$(printf '%s%s' '\' u)
+  skip_case 'escaped name' core "{\"tool_name\":\"R${ue}0065ad\",\"tool_input\":{}}"
+  skip_case 'escaped upper' core "{\"tool_name\":\"${ue}0052ead\",\"tool_input\":{}}"
+  skip_case 'later name' core '{"tool_name":"Bash","tool_input":{},"tool_name":"Write"}'
+  skip_case 'exact value' core '{"tool_name":"Bash","tool_input":{"description":"Edit"}}'
+  skip_case 'control escape' core '{"tool_name":"Bash","tool_input":{"command":"printf \u001b"}}'
+  NG="$CASE/native-grep-$shell"
+  mkdir -p "$NG"
+  printf '#!/bin/sh\nexit 2\n' >"$NG/grep"
+  chmod 755 "$NG/grep"
+  skip_case 'grep fails' core '{"tool_name":"Bash","tool_input":{"command":"ls"}}' PATH="$NG:$PATH"
+  printf '#!/bin/sh\nexit 127\n' >"$NG/grep"
+  skip_case 'grep missing' core '{"tool_name":"Bash","tool_input":{"command":"ls"}}' PATH="$NG:$PATH"
+  # After the tool ran the core is offered every tool's output.
+  payload_keep=$payload
+  payload='{"tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"a"}}'
+  native allow unset claude hook-post-tool
+  [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-post-tool|$payload" ] \
+    && no_leftover || skip_bad="$skip_bad (PostToolUse Bash)"
+  # A skipped call is timed as the binary's, with its tool; under ab it
+  # picks no arm, on either millisecond.
+  SK="$CASE/native-skip-$shell"
+  payload='{"tool_name":"Bash","tool_input":{"command":"ls"}}'
+  native allow on claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SK"
+  [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover \
+    && timing_last "$(timing_newest "$SK")" claude hook-pre-tool shell 0 Bash || skip_bad="$skip_bad (timed)"
+  for ms in 000 001; do
+    native allow ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SK-ab" \
+      PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS="$ms"
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && [ ! -e "$CL.trace-name" ] \
+      && no_leftover && timing_last3 "$(timing_newest "$SK-ab")" claude hook-pre-tool shell 0 Bash - - \
+      || skip_bad="$skip_bad (ab $ms)"
+  done
+  payload=$payload_keep
+  if [ -z "$skip_bad" ]; then
+    ok "$shell: a PreToolUse call the core never answers skips it, and one it may answer does not"
+  else
+    bad "$shell: a PreToolUse call the core never answers skips it, and one it may answer does not:$skip_bad"
   fi
 
   # The core's allow is the answer: the binary does not run, the core read
@@ -1338,11 +1491,13 @@ for shell in $shells; do
   # the core or the binary answered, from the first 4096 bytes of the input
   # alone; a name it cannot read whole and plain is -. Neither the core nor
   # the binary inherits the writer's reader (fd 6): both stand-ins report one.
+  # PostToolUse, since PreToolUse offers the core only a call that may name
+  # a tool it answers.
   # tool_case EXPECTED MODE PAYLOAD
   tool_case() {
     tc_keep=$payload
     payload=$3
-    native "$2" on claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S"
+    native "$2" on claude hook-post-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S"
     tc_status=$?
     tc_core=$(cat "$CL" 2>/dev/null)
     payload=$tc_keep
@@ -1350,8 +1505,8 @@ for shell in $shells; do
       allow) tc_path=native; [ ! -s "$OUT" ] || return 1 ;;
       *) tc_path=shell; [ "$(cat "$OUT")" = "got=$3" ] || return 1 ;;
     esac
-    [ "$tc_status" -eq 0 ] && [ "$tc_core" = "$NC/3.0.9 claude hook-pre-tool|$3" ] \
-      && timing_last "$(timing_newest "$S")" claude hook-pre-tool "$tc_path" 0 "$1"
+    [ "$tc_status" -eq 0 ] && [ "$tc_core" = "$NC/3.0.9 claude hook-post-tool|$3" ] \
+      && timing_last "$(timing_newest "$S")" claude hook-post-tool "$tc_path" 0 "$1"
   }
   name64=$(printf '%064d' 0)
   pad=$(printf '%04070d' 0)
@@ -1691,7 +1846,7 @@ EOF
   # A PATH without cat, which the binary does not need, leaves the call to it.
   NP="$CASE/native-nocat-$shell"
   mkdir -p "$NP"
-  for n in sh "$shell" sha256sum shasum mktemp rm rmdir sleep; do
+  for n in sh "$shell" uname sha256sum shasum mktemp rm rmdir sleep; do
     real=$(command -v "$n") && ln -sf "$real" "$NP/$n"
   done
   native allow on claude hook-pre-tool PATH="$NP"
