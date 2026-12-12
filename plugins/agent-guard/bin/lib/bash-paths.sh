@@ -1745,8 +1745,8 @@ bash_strip_allowed_tokens() {
     bash_rebase_target=
     # Both checks below start from these records.
     git_command_records_to "$1"
-    if bash_command_may_rebase_relative_paths "$1"; then
-      bash_rebase_target=$(bash_command_rebase_target "$1") \
+    if bash_command_may_rebase_relative_paths "$1" echo; then
+      bash_rebase_target=$(bash_command_rebase_target "$1" echo) \
         || bash_relative_env_exception_safe=0
     fi
     shell_words_marker "$1"
@@ -7138,11 +7138,14 @@ bash_cwd_change() {
 }
 
 # Status 0 when record $1 is an expanded word (kind 1 or 4) given to `echo` or
-# `printf` named by a literal word: neither command changes this shell's
-# directory or runs an argument as code here, and a substitution in the word
-# runs in a subshell. Call it once per record, in order, with
-# cwd_command_next=1 before the first.
+# `printf` named by a literal word, and its expansions are plain parameter
+# references (`$?`, `$NAME`): neither command changes this shell's directory
+# or runs an argument as code. A substitution, `${...}` (`${X@P}` runs one),
+# or arithmetic may run code that moves or links files, so it stays. Call it
+# once per record, in order, with cwd_command_next=1 before the first; it
+# answers only when cwd_inert_mode is echo.
 cwd_inert_argument() {
+  [ "${cwd_inert_mode-}" = echo ] || return 1
   cwd_inert_token=${1#?}
   case "$1" in
     3*) cwd_command_next=1; return 1 ;;
@@ -7161,7 +7164,12 @@ cwd_inert_argument() {
     return 1
   fi
   case "$1" in
-    [14]*) [ "$cwd_inert_command" -eq 1 ] ;;
+    [14]*)
+      case "$cwd_inert_token" in
+        *'$('*|*'${'*|*'$['*|*'`'*|*'$') return 1 ;;
+      esac
+      [ "$cwd_inert_command" -eq 1 ]
+      ;;
     *) return 1 ;;
   esac
 }
@@ -7172,10 +7180,11 @@ cwd_inert_argument() {
 # `find -execdir`, and common `-C`/directory forms), unless
 # bash_command_rebase_target can name the single static base. Absolute template
 # paths are unaffected because their resolution does not depend on command-local
-# cwd. An expanded argument of echo or printf is not dynamic syntax here
-# (cwd_inert_argument).
+# cwd. With echo as $2, an expanded argument of echo or printf is not dynamic
+# syntax (cwd_inert_argument).
 bash_command_may_rebase_relative_paths() (
   set -f
+  cwd_inert_mode=${2-}
   bash_command_sources_script "$1" && return 0
   # No records is no cd only when the tokenizer read the command.
   git_command_records_to "$1" || return 0
@@ -7224,9 +7233,11 @@ bash_command_may_rebase_relative_paths() (
 # Fail, leaving the caller conservative, unless exactly one cwd change names a
 # static target. Callers check a token against the event workdir AND this
 # target, so position within the command does not matter, and a wrong guess
-# (`git commit -C <rev>`) only adds a base that must also be safe.
+# (`git commit -C <rev>`) only adds a base that must also be safe. $2 is as for
+# bash_command_may_rebase_relative_paths.
 bash_command_rebase_target() (
   set -f
+  cwd_inert_mode=${2-}
   bash_command_sources_script "$1" && return 1
   git_command_records_to "$1"
   rebase_records=$GCR_OUT

@@ -136,12 +136,16 @@ shell 2 "an example-named symlink to a real env file through glob magic" \
 shell 2 "a real env file after an example file under glob magic" \
   "git grep -n NAME -- ':(glob).env.example' .env"
 shell 2 "top magic resolves from the repository top" "git grep -n NAME -- ':(top).env.example'"
-# An expansion given to echo or printf cannot move the directory a relative
-# example name resolves from; one that may be a command or run as code can.
+# A plain variable given to echo or printf cannot move the directory a
+# relative example name resolves from, or link a file there; a substitution,
+# a `${...}` form, or an expansion that may be a command or run as code can.
 shell 0 "an example file linted before an echo of the status" \
   'bunx biome check apps/control-host/src/api/keys.ts tests/architecture.baseline.ts changelog.d .env.example; echo exit=$?'
 shell 0 "an example file read before a printf of a variable" 'npx eslint .env.example; printf "%s\n" "$HOME"'
-shell 0 "an echo of a variable before an example file is read" 'echo "$(pwd)" $HOME | cat; cat .env.example'
+shell 0 "an echo of variables before an example file is read" 'echo "$PWD" $HOME | cat; cat .env.example'
+shell 2 "an example file after an echo of a command substitution" 'echo "$(ln -sf $T .env.example)"; cat .env.example'
+shell 2 "an example file after an echo of a backquoted command" 'echo `ln -sf $T .env.example`; cat .env.example'
+shell 2 "an example file after an echo of a prompt expansion" 'echo "${X@P}"; cat .env.example'
 shell 0 "an example file under a static cd before an echo of the status" 'cd ./infra && cat app.env.sample; echo exit=$?'
 shell 2 "an example file after an expansion in command position" '$X sub; cat .env.example'
 shell 2 "an example file after eval of a variable" 'eval "$X"; cat .env.example'

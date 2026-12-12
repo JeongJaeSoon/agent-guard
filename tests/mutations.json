@@ -8133,6 +8133,26 @@
     ]
   },
   {
+    "id": "cwd-inert-argument-runs-code",
+    "rule": "cwd_inert_argument: a substitution, ${...} or arithmetic in an echo argument may run code",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        *'$('*|*'${'*|*'$['*|*'`'*|*'$') return 1 ;;\n",
+    "new": "",
+    "tests": [
+      "tests/env-example-files.sh"
+    ]
+  },
+  {
+    "id": "cwd-inert-argument-every-caller",
+    "rule": "cwd_inert_argument: only the template exemption asks for echo arguments to be left out",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "  [ \"${cwd_inert_mode-}\" = echo ] || return 1\n",
+    "new": "",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
     "id": "cwd-inert-argument-rebase-target-skipped",
     "rule": "bash_command_rebase_target: an expanded echo argument does not hide the one static cd target",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
