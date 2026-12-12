@@ -161,18 +161,22 @@ name to the core alone as `AGENT_GUARD_NATIVE_TRACE` unless that is already
 set, and deletes it once the core ends. The core writes only its answer
 there, never call content.
 
-With `AGENT_GUARD_NATIVE_HOOKS=on` (off by default, experimental), the hook
-launcher saves the hook input of a Claude `PreToolUse` call, which can hold
-file paths and content, of a Claude `PostToolUse` call, which also holds the
-tool's output, or of a Claude or Codex `UserPromptSubmit` call, which holds
-the prompt, once in a new run directory under `TMPDIR`
+On macOS arm64 with the hook core in the plugin, and unless
+`AGENT_GUARD_NATIVE_HOOKS` is `off` (or any value other than `on` or `ab`),
+the hook launcher saves the hook input of a Claude `PreToolUse` call, which
+can hold file paths and content, of a Claude `PostToolUse` call, which also
+holds the tool's output, or of a Claude or Codex `UserPromptSubmit` call,
+which holds the prompt, once in a new run directory under `TMPDIR`
 (`agent-guard-run.<pid>.<random>`, created by `mktemp -d` with mode 0700,
 holding one file created with mode 0600 that never replaces an existing
 name). It opens the file twice and deletes the file and the directory before
 the native core starts, so the input stays readable only through those open
 descriptors: one for the core, one for the CLI if the core leaves the call to
-it. A directory left by a launcher that was killed in between is removed by
-the CLI's run-directory cleanup, as for its own scan input files.
+it. Before deleting it the launcher runs `grep -F` over the file to tell
+whether a `PreToolUse` call could name a tool the core answers; a call that
+cannot goes to the CLI the same way without starting the core. A directory
+left by a launcher that was killed in between is removed by the CLI's
+run-directory cleanup, as for its own scan input files.
 
 For a `Write` or `Edit` call the native core scans the proposed text
 itself, and for a prompt the prompt: it writes the text to a file created

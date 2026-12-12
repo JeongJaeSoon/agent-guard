@@ -618,6 +618,10 @@ cp -R "$ROOT/plugins/agent-guard" "$LP"
 mkdir -p "$LP/libexec"
 printf '%s\n' '#!/bin/sh' 'cat >/dev/null' 'echo called >>"$CORE_LOG"' 'exit 0' >"$LP/libexec/agent-guard-hook"
 chmod 755 "$LP/libexec/agent-guard-hook"
+# The launcher offers a core only on macOS arm64; uname says so on any runner.
+mkdir -p "$CASE/uname-bin"
+printf '#!/bin/sh\n[ "$*" = -sm ] || exec %s "$@"\necho "Darwin arm64"\n' "$(command -v uname)" >"$CASE/uname-bin/uname"
+chmod 755 "$CASE/uname-bin/uname"
 if (cd "$LP/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } >agent-guard-hook.sha256) 2>/dev/null; then
   printf 'plain\n' >"$W/notes.txt"
   READ_NOTES=$(call Read "{\"file_path\":\"$W/notes.txt\"}")
@@ -628,7 +632,7 @@ if (cd "$LP/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guar
     rm -f "$CASE/core.log"
     lb=
     [ -n "${2:-}" ] || lb=AGENT_GUARD_GITLEAKS_BIN=
-    (cd "$W" && printf '%s' "$READ_NOTES" | env CORE_LOG="$CASE/core.log" AGENT_GUARD_NATIVE_HOOKS=on $lb \
+    (cd "$W" && printf '%s' "$READ_NOTES" | env CORE_LOG="$CASE/core.log" AGENT_GUARD_NATIVE_HOOKS=on $lb PATH="$CASE/uname-bin:$PATH" \
       AGENT_GUARD_WARNING_DIR="$CASE/warn-launch" "$GUARD" --run sh "$1" claude hook-pre-tool "$LP") >"$CASE/out" 2>"$CASE/err"
     status=$?
   }
@@ -640,7 +644,7 @@ if (cd "$LP/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guar
   pack noread.json '{"id":"noread","version":1,"rules":[{"id":"no-read","events":["PreToolUse"],"when":{"tool_name":"^Read$"},"effect":"deny"}]}'
   rm -f "$CASE/core.log"
   (cd "$W" && printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"plain"}' \
-    | env CORE_LOG="$CASE/core.log" AGENT_GUARD_NATIVE_HOOKS=on AGENT_GUARD_GITLEAKS_BIN= \
+    | env CORE_LOG="$CASE/core.log" AGENT_GUARD_NATIVE_HOOKS=on AGENT_GUARD_GITLEAKS_BIN= PATH="$CASE/uname-bin:$PATH" \
       AGENT_GUARD_WARNING_DIR="$CASE/warn-launch" "$GUARD" --run sh "$LAUNCHER" claude hook-user-prompt "$LP") \
     >"$CASE/out" 2>"$CASE/err"
   status=$?

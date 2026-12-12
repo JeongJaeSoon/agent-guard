@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: f8d4358a5240ab3b660a19707ffac739f731172e -->
+<!-- translated-from: docs/installation.md; source-blob: a50d2af1351e42e2b8304194deedf21fdae7ac5e -->
 
 <a id="installing-agent-guard"></a>
 
@@ -29,7 +29,7 @@ codex plugin marketplace add JeongJaeSoon/agent-guard@vX.Y.Z
 codex plugin add agent-guard@agent-guard
 ```
 
-3.19.2より後のリリースでは、2つのmarketplaceカタログはどちらもプラグインをリリースタグから取得します（`ref` が `vX.Y.Z` の `git-subdir` source）。このタグは `main` の横にあるコミットで、確認済みのリリースツリーに実験的なmacOS arm64用hookコア（`libexec/agent-guard-hook` とその `.sha256`）を追加します。どのブランチにもバイナリはありません。コアは `AGENT_GUARD_NATIVE_HOOKS=on` または `ab` のときだけ動き、既定ではオフです（[設定（英語）](configuration.md)）。他のプラットフォームは同じ判定を下すshellの経路を使います。`main` は最新のリリースタグを指すため、タグなしで追加したmarketplaceもそのリリースを導入します。リリースPRのマージから公開までの間は `main` がすでに新しいタグを指すため、そうしたmarketplaceからの導入はタグができるまで失敗します。公開済みのタグに固定したmarketplaceは影響を受けません。
+3.19.2より後のリリースでは、2つのmarketplaceカタログはどちらもプラグインをリリースタグから取得します（`ref` が `vX.Y.Z` の `git-subdir` source）。このタグは `main` の横にあるコミットで、確認済みのリリースツリーにmacOS arm64用hookコア（`libexec/agent-guard-hook` とその `.sha256`）を追加します。どのブランチにもバイナリはありません。hookは既定でコアを使います。オフにするにはhostの環境で `AGENT_GUARD_NATIVE_HOOKS=off` を設定してください（[設定（英語）](configuration.md)）。他のプラットフォームとコアのないプラグインは、同じ判定を下すshellの経路を使います。`main` は最新のリリースタグを指すため、タグなしで追加したmarketplaceもそのリリースを導入します。リリースPRのマージから公開までの間は `main` がすでに新しいタグを指すため、そうしたmarketplaceからの導入はタグができるまで失敗します。公開済みのタグに固定したmarketplaceは影響を受けません。
 
 プラグインを導入しても `PATH` に `agent-guard` は追加されません。表の `agent-guard plugin update` を使うにはスタンドアロンCLIかHomebrewのCLIが必要です。どちらもなければmarketplaceを削除し、新しいタグで上記のコマンドを再実行して更新してください。marketplaceの削除では、そのプラグインも削除されます。その後hostを再起動します。
 

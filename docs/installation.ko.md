@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: f8d4358a5240ab3b660a19707ffac739f731172e -->
+<!-- translated-from: docs/installation.md; source-blob: a50d2af1351e42e2b8304194deedf21fdae7ac5e -->
 
 <a id="installing-agent-guard"></a>
 
@@ -29,7 +29,7 @@ codex plugin marketplace add JeongJaeSoon/agent-guard@vX.Y.Z
 codex plugin add agent-guard@agent-guard
 ```
 
-3.19.2 이후 릴리스부터 두 marketplace 카탈로그는 플러그인을 릴리스 태그에서 받습니다(`ref`가 `vX.Y.Z`인 `git-subdir` source). 이 태그는 `main` 옆의 커밋으로, 검토한 릴리스 트리에 실험적인 macOS arm64 hook 코어(`libexec/agent-guard-hook`과 그 `.sha256`)를 더합니다. 어느 브랜치에도 바이너리는 없습니다. 코어는 `AGENT_GUARD_NATIVE_HOOKS=on` 또는 `ab`일 때만 실행되며 기본값은 꺼짐입니다([설정(영어)](configuration.md)). 다른 플랫폼은 같은 판정을 내리는 셸 경로를 사용합니다. `main`은 최신 릴리스 태그를 가리키므로 태그 없이 추가한 marketplace도 그 릴리스를 설치합니다. 릴리스 PR이 병합된 뒤 게시되기 전까지는 `main`이 이미 새 태그를 가리키므로, 그런 marketplace에서는 태그가 생길 때까지 설치가 실패합니다. 게시된 태그에 고정한 marketplace는 영향을 받지 않습니다.
+3.19.2 이후 릴리스부터 두 marketplace 카탈로그는 플러그인을 릴리스 태그에서 받습니다(`ref`가 `vX.Y.Z`인 `git-subdir` source). 이 태그는 `main` 옆의 커밋으로, 검토한 릴리스 트리에 macOS arm64 hook 코어(`libexec/agent-guard-hook`과 그 `.sha256`)를 더합니다. 어느 브랜치에도 바이너리는 없습니다. hook은 기본으로 코어를 사용합니다. 끄려면 host의 환경에 `AGENT_GUARD_NATIVE_HOOKS=off`를 설정하세요([설정(영어)](configuration.md)). 다른 플랫폼과 코어가 없는 플러그인은 같은 판정을 내리는 셸 경로를 사용합니다. `main`은 최신 릴리스 태그를 가리키므로 태그 없이 추가한 marketplace도 그 릴리스를 설치합니다. 릴리스 PR이 병합된 뒤 게시되기 전까지는 `main`이 이미 새 태그를 가리키므로, 그런 marketplace에서는 태그가 생길 때까지 설치가 실패합니다. 게시된 태그에 고정한 marketplace는 영향을 받지 않습니다.
 
 플러그인을 설치해도 `PATH`에 `agent-guard`가 추가되지는 않습니다. 따라서 표의 `agent-guard plugin update` 경로에는 독립 CLI 또는 Homebrew CLI가 필요합니다. 둘 다 없다면 marketplace를 제거하고 위 명령을 새 태그로 다시 실행해 업데이트하세요. marketplace를 제거하면 설치된 플러그인도 제거됩니다. 완료 후 host를 재시작하세요.
 

@@ -440,9 +440,10 @@ enum Traced {
 /// `defer scan-timeout` on such a step is the same slow runner: the scanner
 /// outran its limit and the core handed the call to the CLI, which is still
 /// compared. It is counted apart (Slow). Any other line is unexpected, the
-/// deadline and the git timeout included.
+/// deadline and the git timeout included. `untraced` marks a call the launcher
+/// must not offer the core: any line the core traced is unexpected.
 fn traced(expected: &str, decided: &[String]) -> Traced {
-    if decided == [expected] {
+    if decided == [expected] || expected == "untraced" && decided.is_empty() {
         Traced::Expected
     } else if expected == "allow" && decided == ["defer late"] {
         Traced::Late
@@ -789,6 +790,14 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             "AGENT_GUARD_NATIVE_TRACE".into(),
             trace_dir.path().join("trace").display().to_string(),
         ));
+    }
+    // Every other side runs the CLI alone, since the launcher offers a call
+    // to an installed core by default; a side's own setting comes later.
+    for (index, side) in sides.iter_mut().enumerate() {
+        if !(native && index == 1) {
+            side.env
+                .insert(0, ("AGENT_GUARD_NATIVE_HOOKS".into(), "off".into()));
+        }
     }
     let scanner = absolute(args.opt(
         "--scanner",
@@ -1530,6 +1539,12 @@ mod tests {
         assert_eq!(
             traced("defer scan-finding", &lines(&["defer scan-finding"])),
             Traced::Expected
+        );
+        assert_eq!(traced("untraced", &lines(&[])), Traced::Expected);
+        assert_eq!(traced("allow", &lines(&[])), Traced::Unexpected);
+        assert_eq!(
+            traced("untraced", &lines(&["defer tool"])),
+            Traced::Unexpected
         );
         assert_eq!(traced("allow", &lines(&["defer late"])), Traced::Late);
         assert_eq!(

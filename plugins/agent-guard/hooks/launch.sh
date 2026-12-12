@@ -51,9 +51,9 @@
 # in Unix seconds, host, hook subcommand, the path that ran (shell, native, or
 # none when no binary ran), the exit status the host sees, wall milliseconds
 # from the policy decision below, and the tool name. Format 1 had no tool
-# name. This shell reads the input only for the native core
-# (AGENT_GUARD_NATIVE_HOOKS=on or ab), so the tool is named only for a call
-# offered to that core, and is - for every other call.
+# name. This shell reads the input only for the native core (see
+# AGENT_GUARD_NATIVE_HOOKS below), so the tool is named only for a call whose
+# input it saved for that core, and is - for every other call.
 # With AGENT_GUARD_NATIVE_HOOKS=ab every record is format 3, which adds two
 # fields: the arm (n when the core ran, s when the call was picked to skip
 # it, - when no arm was picked) and the core's answer from the first 64 bytes
@@ -614,19 +614,20 @@ got=
 child=
 trap 'got=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
 exec 3<&0
-# AGENT_GUARD_NATIVE_HOOKS=on (experimental) first offers the call to the
-# native core packaged beside the binary, when its shipped checksum matches.
-# The core answers only an allow it can prove the binary would give; for
-# anything else it exits 3 without output or state change, and the binary
-# runs as usual. The input is saved once in a private run directory (mktemp
+# AGENT_GUARD_NATIVE_HOOKS unset, empty or on first offers the call to the
+# native core packaged beside the binary, on macOS arm64 when its shipped
+# checksum matches. The core answers only an allow it can prove the binary
+# would give; for anything else it exits 3 without output or state change,
+# and the binary runs as usual. The input is saved once in a private run directory (mktemp
 # -d, mode 700, a 600 file created with noclobber), opened twice, and removed
 # before the core starts, so the binary reads its own unread copy; a leftover
 # is removed by the CLI's run-directory reaping, and one that cannot be
 # removed at once is reported and the binary answers. Input that cannot be saved
 # before any of it is read leaves the call to the binary; a save that fails
 # partway blocks, since the input is gone. A core that crashes, or has not
-# ended within 3 seconds, is stopped and the binary runs. Any other value
-# runs no extra command.
+# ended within 3 seconds, is stopped and the binary runs. A PreToolUse call
+# the core never answers goes to the binary once its input is saved, without
+# starting the core. off, or any value but on and ab, runs no extra command.
 # AGENT_GUARD_NATIVE_HOOKS=ab is on, except that a timed call (see
 # AGENT_GUARD_HOOK_TIMING) whose start millisecond is odd skips the core once
 # its input is saved, as a deferral would, so each record compares the two
@@ -635,12 +636,17 @@ exec 3<&0
 # AGENT_GUARD_NATIVE_TRACE, unless that is already set, for the record's
 # reason.
 native_run() {
-  # Only a macOS arm64 release packages a core; one that cannot start on
-  # this machine is a failed core, and the binary runs.
+  # Only macOS arm64 has a core, but a release tag carries it to every
+  # platform, so elsewhere the binary answers before any input is saved. A
+  # core that still cannot start is a failed core, and the binary runs.
   nr=${x%/bin/agent-guard}
   nb="$nr/libexec/agent-guard-hook"
   [ -f "$nb" ] && [ ! -L "$nb" ] && [ -x "$nb" ] \
     && [ -f "$nb.sha256" ] && [ ! -L "$nb.sha256" ] || return 0
+  case $(uname -sm 2>/dev/null) in
+    'Darwin arm64') ;;
+    *) return 0 ;;
+  esac
   ne=
   IFS= read -r ne <"$nb.sha256" || return 0
   na=$(cd "$nr/libexec" 2>/dev/null && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } 2>/dev/null) || return 0
@@ -666,7 +672,7 @@ native_run() {
   if [ -n "$got" ]; then
     rm -f "$nd/input" 2>/dev/null
     rmdir "$nd" 2>/dev/null
-    [ ! -e "$nd/input" ] || echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and unset AGENT_GUARD_NATIVE_HOOKS if this repeats" >&2
+    [ ! -e "$nd/input" ] || echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and set AGENT_GUARD_NATIVE_HOOKS=off if this repeats" >&2
     echo "agent-guard: the hook was stopped before it finished its check$unchecked; blocking because $because" >&2
     timing_log native 2
     exit 2
@@ -680,10 +686,21 @@ native_run() {
       || ! { command exec 4<"$nd/input" 5<"$nd/input"; } 2>/dev/null; then
     rm -f "$nd/input" 2>/dev/null
     rmdir "$nd" 2>/dev/null
-    [ ! -e "$nd/input" ] || echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and unset AGENT_GUARD_NATIVE_HOOKS if this repeats" >&2
-    echo "agent-guard: the hook input could not be saved for the native check$unchecked; blocking because $because; retry the call, or unset AGENT_GUARD_NATIVE_HOOKS if it keeps failing" >&2
+    [ ! -e "$nd/input" ] || echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and set AGENT_GUARD_NATIVE_HOOKS=off if this repeats" >&2
+    echo "agent-guard: the hook input could not be saved for the native check$unchecked; blocking because $because; retry the call, or set AGENT_GUARD_NATIVE_HOOKS=off if it keeps failing" >&2
     timing_log native 2
     exit 2
+  fi
+  # The core answers a PreToolUse call only for Read, Write and Edit
+  # (parse_call in native/hook-core/src/main.rs) and leaves every other tool,
+  # Bash included, to the binary. A JSON parser reads one of those names only
+  # from "Read", "Write" or "Edit" as written or from a string with a \u00
+  # escape, so input without any of them skips the core. A grep that fails or
+  # is missing leaves the call to the core.
+  nk=
+  if [ "$sub" = hook-pre-tool ]; then
+    LC_ALL=C grep -F -q -e '"Read"' -e '"Write"' -e '"Edit"' -e '\u00' "$nd/input" 2>/dev/null
+    [ "$?" -ne 1 ] || nk=1
   fi
   # A third reader, for the timing writer alone: every command this shell
   # starts closes it.
@@ -692,7 +709,12 @@ native_run() {
   if [ -e "$nd/input" ] || [ -L "$nd/input" ]; then
     # The input stays on disk: no native answer, and the user is told.
     exec 4<&- 3<&5 5<&-
-    echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and unset AGENT_GUARD_NATIVE_HOOKS if this repeats" >&2
+    echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and set AGENT_GUARD_NATIVE_HOOKS=off if this repeats" >&2
+    return 0
+  fi
+  # Under ab such a call picks no arm: it is not offered to the core.
+  if [ -n "$nk" ]; then
+    exec 4<&- 3<&5 5<&-
     return 0
   fi
   if [ "$narm" = - ]; then
@@ -739,7 +761,7 @@ native_run() {
   case "$s" in 0|2) timing_log native "$s"; exit "$s" ;; esac
   exec 3<&5 5<&-
 }
-case "${AGENT_GUARD_NATIVE_HOOKS:-}:$host:$sub" in
+case "${AGENT_GUARD_NATIVE_HOOKS:-on}:$host:$sub" in
   on:claude:hook-pre-tool|ab:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;
   # A pack decides PreToolUse alone; after a tool it adds exceptions only for
   # the file a file tool wrote, which the core leaves to the binary.

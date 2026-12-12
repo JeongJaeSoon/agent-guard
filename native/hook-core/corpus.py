@@ -154,8 +154,12 @@ write_cases = [
     ("edit-empty", wr("", tool="Edit", key="new_string", extra={"old_string": "old"}), "allow", {}),
     ("edit-lockfile", wr("plain", path="{{REPO}}/go.sum", tool="Edit", key="new_string", extra={"old_string": "o"}), "allow", {}),
     ("edit-token", wr("{{TOKEN}}", tool="Edit", key="new_string", extra={"old_string": "o"}), "defer scan-finding", {}),
-    ("multiedit", ev({"file_path": "{{REPO}}/a.txt", "edits": [{"old_string": "a", "new_string": "b"}]}, "MultiEdit"), "defer tool", {}),
-    ("notebookedit", ev({"notebook_path": "{{REPO}}/a.ipynb", "new_source": "x"}, "NotebookEdit"), "defer tool", {}),
+    # The core answers no other tool before it runs, so the launcher does not
+    # start it.
+    ("multiedit", ev({"file_path": "{{REPO}}/a.txt", "edits": [{"old_string": "a", "new_string": "b"}]}, "MultiEdit"), "untraced", {}),
+    ("notebookedit", ev({"notebook_path": "{{REPO}}/a.ipynb", "new_source": "x"}, "NotebookEdit"), "untraced", {}),
+    ("pre-bash", ev({"command": "ls -la", "description": "List files"}, "Bash"), "untraced", {}),
+    ("pre-grep", ev({"pattern": "TODO", "path": "{{REPO}}"}, "Grep"), "untraced", {}),
     # The helper client, installed where setup --install-gitleaks-helper puts
     # it (the case's helper field): a stand-in that records each call in a
     # file the helper owns, the same turned off, one that cannot run, and the

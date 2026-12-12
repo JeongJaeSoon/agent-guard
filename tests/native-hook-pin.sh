@@ -5,7 +5,8 @@
 # native/hook-core/reviewed-cli.sha256) is answered by the CLI alone: the core
 # defers at its root check, and the result is the one AGENT_GUARD_NATIVE_HOOKS
 # off gives. A UNAME_ variable, which changes what uname answers the CLI,
-# defers too, as do a relative PWD and a setting the core does not know; the
+# defers too (or, naming another machine, keeps the launcher from starting
+# the core), as do a relative PWD and a setting the core does not know; the
 # shell integration's marker does not. macOS arm64 only.
 set -u
 src=${1:?plugin root with libexec/agent-guard-hook required}
@@ -92,7 +93,18 @@ check() {
 }
 check bin-changed root-bin
 check lib-changed root-lib
-check unchanged env-uname UNAME_MACHINE=x86_64
+check unchanged env-uname UNAME_RELEASE=99.0.0
+# One that makes uname name another machine stops the launcher before the
+# core starts.
+run unchanged off UNAME_MACHINE=x86_64
+run unchanged on UNAME_MACHINE=x86_64
+if [ "$(cat "$work/status.off")" = 0 ] && [ ! -e "$work/trace" ] \
+    && cmp -s "$work/status.off" "$work/status.on" && cmp -s "$work/out.off" "$work/out.on" && cmp -s "$work/err.off" "$work/err.on"; then
+  echo "ok - unchanged UNAME_MACHINE=x86_64: the launcher does not start the core and the CLI alone answers"
+else
+  echo "not ok - unchanged UNAME_MACHINE=x86_64: the launcher does not start the core and the CLI alone answers (trace: $(cat "$work/trace" 2>/dev/null))" >&2
+  fail=1
+fi
 check unchanged env-pwd PWD=.
 # A setting the core does not know defers; the marker the shell integration
 # exports into every hook, which only SessionStart reads, does not.
