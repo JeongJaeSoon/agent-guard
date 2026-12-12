@@ -1706,6 +1706,20 @@ env_exception_literal_shell_token() {
   env_exception_token=$literal_env_value
 }
 
+# Set env_exception_token to the name under a quoted `:(glob)` or `:(literal)`
+# git pathspec, and env_pathspec_magic to the magic word, or return 1. The
+# name passes the same literal rules, so it holds no wildcard and matches only
+# itself. `:(top)` and `:/` resolve from the repository top, not the workdir
+# the exception checks, so they are not taken.
+env_exception_pathspec_token() {
+  case "$1" in
+    \':\(glob\)*|\":\(glob\)*) env_pathspec_magic=glob ;;
+    \':\(literal\)*|\":\(literal\)*) env_pathspec_magic=literal ;;
+    *) return 1 ;;
+  esac
+  env_exception_literal_shell_token "${1%"${1#?}"}${1#?":($env_pathspec_magic)"}"
+}
+
 # A template *name* that is actually a symlink to a deny-listed secret is NOT
 # stripped: mirroring the Read path (matches_deny_path), the token is resolved
 # and kept when its target is itself deny-listed, so the whole-command deny gate
@@ -1744,27 +1758,36 @@ bash_strip_allowed_tokens() {
     set -- $words
     unset IFS
     result= shell_words_nl=
+    # Status 0 when name $1 is safe to read from the event workdir and from
+    # the one static directory the command may change to.
+    env_token_path_is_safe() {
+      normalized=$(normalize_path "$1")
+      bash_rebased_token=
+      case "$normalized" in
+        /*) ;;
+        *)
+          [ "$bash_relative_env_exception_safe" -eq 1 ] || return 1
+          [ -z "$bash_rebase_target" ] \
+            || bash_rebased_token=$(normalize_path "$bash_rebase_target/$normalized")
+          ;;
+      esac
+      bash_env_exception_path_is_safe "$normalized" \
+        && { [ -z "$bash_rebased_token" ] \
+          || bash_env_exception_path_is_safe "$bash_rebased_token"; }
+    }
     for token in "$@"; do
-      env_exception_token=
-      env_exception_literal_shell_token "$token" 2>/dev/null || :
+      env_exception_token= env_pathspec_magic=
+      env_exception_literal_shell_token "$token" 2>/dev/null \
+        || env_exception_pathspec_token "$token" 2>/dev/null || :
+      # A pathspec word is also a file name to any other command, and zsh
+      # reads its parentheses as a glob group if eval parses it again.
       if [ -n "$env_exception_token" ] \
-        && candidate_has_default_env_exception "$env_exception_token"; then
-        normalized=$(normalize_path "$env_exception_token")
-        bash_rebased_token=
-        case "$normalized" in
-          /*) bash_env_token_context_safe=1 ;;
-          *)
-            bash_env_token_context_safe=$bash_relative_env_exception_safe
-            [ -z "$bash_rebase_target" ] \
-              || bash_rebased_token=$(normalize_path "$bash_rebase_target/$normalized")
-            ;;
-        esac
-        if [ "$bash_env_token_context_safe" -eq 1 ] \
-          && bash_env_exception_path_is_safe "$normalized" \
-          && { [ -z "$bash_rebased_token" ] \
-            || bash_env_exception_path_is_safe "$bash_rebased_token"; }; then
-          continue
-        fi
+        && candidate_has_default_env_exception "$env_exception_token" \
+        && env_token_path_is_safe "$env_exception_token" \
+        && { [ -z "$env_pathspec_magic" ] \
+          || { env_token_path_is_safe ":($env_pathspec_magic)$env_exception_token" \
+            && env_token_path_is_safe ":$env_pathspec_magic$env_exception_token"; }; }; then
+        continue
       fi
       shell_words_append "$token"
     done

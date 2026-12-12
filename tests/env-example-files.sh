@@ -35,6 +35,11 @@ for f in $TRACKED; do printf 'NAME=placeholder\n' >"$REPO/$f"; done
 # Untracked: a real env file, and an example-named symlink that points at it.
 printf 'NAME=placeholder\n' >"$REPO/.env"
 ln -s "$REPO/.env" "$REPO/infra/link.env.example"
+# The same name under the pathspec word itself, and under zsh's reading of its
+# parentheses as a glob group, links to the real env file.
+mkdir "$REPO/:(literal)infra" "$REPO/:globinfra"
+ln -s "$REPO/.env" "$REPO/:(literal)infra/svc.env.template"
+ln -s "$REPO/.env" "$REPO/:globinfra/svc.env.template"
 
 failed=0
 checked=0
@@ -104,6 +109,36 @@ shell 2 "a real env file attached to an item comment" 'orca bot item set 135 --c
 shell 2 "an item comment built from a real env file" 'orca bot item set 135 --comment "$(cat .env)"'
 shell 2 "a read after the item comment" 'orca bot item set 135 --comment "checked .env.example"; cat .env'
 shell 2 "another orca command with a comment option" 'orca worktree create --comment "from .env.local" x'
+
+# A git pathspec with `:(glob)` or `:(literal)` magic and no wildcard names
+# one file: its name is judged as the plain name is. A wildcard that can reach
+# a protected name outside the template and source-module exemptions blocks
+# (`.envexample`, `x.env.local.test.ts`, `.env.test.ts`).
+shell 0 "git grep of an example file through glob magic" \
+  "git grep -n \"AUTH_MODE\\|SCHEDULER\" -- ':(glob)*.example' ':(glob).env.example'"
+shell 0 "git grep of an example file through literal magic" \
+  'git grep -n NAME -- ":(literal)infra/app.env.sample"'
+shell 0 "git checkout of a tracked example file" 'git checkout origin/main -- .env.example'
+shell 0 "git checkout of a tracked example file through glob magic" \
+  "git checkout origin/main -- ':(glob).env.example'"
+shell 0 "an env source-module test file named in place of the glob" \
+  'git ls-files -- "tests/docs*.test.ts" "tests/env.test.ts" "apps/docs/**/*.test.ts"'
+shell 2 "a glob that can match a dotenv name ending in example without a separator" \
+  "git grep -n \"AUTH_MODE\\|SCHEDULER\" -- ':(glob)*.example' ':(glob).env*example'"
+shell 2 "a glob that can match a multi-part env test name" \
+  'git ls-files -- "tests/docs*.test.ts" "tests/*env*.test.ts" "apps/docs/**/*.test.ts"'
+shell 2 "a real env file through glob magic" "git grep -n NAME -- ':(glob).env'"
+shell 2 "git checkout of a real env file through glob magic" "git checkout origin/main -- ':(glob).env'"
+shell 2 "git checkout of a real env file" 'git checkout origin/main -- .env'
+shell 2 "git show of a real env file" 'git show HEAD:.env'
+shell 2 "an example-named symlink to a real env file through glob magic" \
+  "git grep -n NAME -- ':(glob)infra/link.env.example'"
+shell 2 "a real env file after an example file under glob magic" \
+  "git grep -n NAME -- ':(glob).env.example' .env"
+shell 2 "top magic resolves from the repository top" "git grep -n NAME -- ':(top).env.example'"
+shell 2 "a pathspec word that names a symlink to a real env file" "cat ':(literal)infra/svc.env.template'"
+shell 2 "a pathspec word whose zsh glob group names a symlink to a real env file" \
+  "git grep -n NAME -- ':(glob)infra/svc.env.template'"
 
 # A secret inside an example file is still masked in the Read output.
 S=AGENT_GUARD_TEST

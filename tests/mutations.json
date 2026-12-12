@@ -8071,5 +8071,35 @@
     "tests": [
       "tests/unit-deny-path.sh"
     ]
+  },
+  {
+    "id": "bash-env-pathspec-magic-ignored",
+    "rule": "bash_strip_allowed_tokens: a quoted :(glob) or :(literal) pathspec with an exempt name is judged as the plain name",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      env_exception_literal_shell_token \"$token\" 2>/dev/null \\\n        || env_exception_pathspec_token \"$token\" 2>/dev/null || :\n",
+    "new": "      env_exception_literal_shell_token \"$token\" 2>/dev/null || :\n",
+    "tests": [
+      "tests/env-example-files.sh"
+    ]
+  },
+  {
+    "id": "bash-env-pathspec-word-unchecked",
+    "rule": "bash_strip_allowed_tokens: the whole pathspec word must also be safe as a file name",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          || { env_token_path_is_safe \":($env_pathspec_magic)$env_exception_token\" \\\n            && env_token_path_is_safe \":$env_pathspec_magic$env_exception_token\"; }; }; then\n",
+    "new": "          || env_token_path_is_safe \":$env_pathspec_magic$env_exception_token\"; }; then\n",
+    "tests": [
+      "tests/env-example-files.sh"
+    ]
+  },
+  {
+    "id": "bash-env-pathspec-zsh-group-unchecked",
+    "rule": "bash_strip_allowed_tokens: zsh's glob-group reading of the pathspec word must also be safe",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "            && env_token_path_is_safe \":$env_pathspec_magic$env_exception_token\"; }; }; then\n",
+    "new": "            ; }; }; then\n",
+    "tests": [
+      "tests/env-example-files.sh"
+    ]
   }
 ]
