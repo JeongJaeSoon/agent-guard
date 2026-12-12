@@ -8023,6 +8023,77 @@
     ]
   },
   {
+    "id": "handback-value-word-placeholder",
+    "rule": "obvious_word_placeholder: the bare word value names a value in prose",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "v ~ /^(redacted|value)$/",
+    "new": "v ~ /^redacted$/",
+    "tests": [
+      "tests/handback-values.sh"
+    ]
+  },
+  {
+    "id": "handback-span-tail-mask-marker",
+    "rule": "span_words: the mask marker a document shows is not a value word",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "if (substr(k, 1, 10) == \"[REDACTED]\") {",
+    "new": "if (0) {",
+    "tests": [
+      "tests/handback-values.sh"
+    ]
+  },
+  {
+    "id": "handback-span-tail-mask-marker-alone",
+    "rule": "span_words: only sentence marks or a Korean particle may follow the mask marker",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "if (k == \"\" || k ~ (\"^(\" hangul \")+$\")) continue",
+    "new": "continue",
+    "tests": [
+      "tests/handback-values.sh"
+    ]
+  },
+  {
+    "id": "handback-span-tail-own-key",
+    "rule": "span_words: a later secret key with its own delimiter is an assignment the scan judges by itself",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "\"[\\\"'\\''`]?[=:]\")) continue",
+    "new": "\"[\\\"'\\''`]?[=:]\")) {}",
+    "tests": [
+      "tests/handback-values.sh"
+    ]
+  },
+  {
+    "id": "handback-refused-span-closed-line",
+    "rule": "closed_key_quote: a refused span whose quotes close on its line takes no value words from the lines below",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        if (gsub(quote, quote, after) % 2) refused_span = after \"\\n\" leaf_tail\n",
+    "new": "        refused_span = after \"\\n\" leaf_tail\n",
+    "tests": [
+      "tests/redaction-doc-prose.sh"
+    ]
+  },
+  {
+    "id": "handback-refused-span-open-quote",
+    "rule": "closed_key_quote: a quote still open at the end of the span line carries the value words of the lines below",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        if (gsub(quote, quote, after) % 2) refused_span = after \"\\n\" leaf_tail\n",
+    "new": "",
+    "tests": [
+      "tests/handback-values.sh",
+      "tests/redaction-doc-prose.sh"
+    ]
+  },
+  {
+    "id": "handback-span-tail-sentence-mark",
+    "rule": "closed_key_quote: sentence marks glued to the closing quote are not a word of the tail",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      sub(/^[,.;:)!?]+/, \"\", rest)\n",
+    "new": "",
+    "tests": [
+      "tests/handback-values.sh"
+    ]
+  },
+  {
     "id": "bash-jq-env-member-file-exists",
     "rule": "bash_neutralize_jq_env_members: an env-named file where relative names resolve keeps the member",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
