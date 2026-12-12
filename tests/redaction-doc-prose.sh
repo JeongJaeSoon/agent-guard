@@ -4,9 +4,10 @@ set -u
 # A document that explains masking names keys and shows empty-key code spans
 # (`token=`), the bare word `value` and the mask marker. Read through the
 # Read tool, its lines that name the value of an example must come back
-# unchanged, while a value glued to the key in such a line is masked, and a
-# provider token after an empty-key span, on its line or the next, is masked
-# and blocks.
+# unchanged, and the lines below a masked span whose quotes close keep their
+# words. A value glued to the key in such a line, a value later on the span
+# line, and a provider token after an empty-key span, on its line or the next,
+# are masked and block.
 # Kept out of tests/run.sh: the monolith is already near ShellCheck's memory
 # limit in CI, so each added line there risks the Lint job.
 
@@ -18,15 +19,16 @@ CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-doc-prose.XXXXXX") || exit 1
 [ -n "$CASE" ] || exit 1
 CASE=$(CDPATH= cd -- "$CASE" && pwd -P) || exit 1
 trap 'rm -rf "$CASE"' EXIT INT TERM
-# A host that passes the variable empty means "no real gitleaks": PATH then
-# holds only run.sh's mock, which cannot find a provider token.
+# A host that passes the variable empty means "no real gitleaks": the mock
+# then runs every check except the one only the real scanner can pass.
 GITLEAKS=${AGENT_GUARD_TEST_REAL_GITLEAKS-$(command -v gitleaks 2>/dev/null || true)}
-if [ -z "$GITLEAKS" ]; then
-  printf 'skip - real gitleaks is not installed\n'
-  exit 0
+if [ -n "$GITLEAKS" ]; then
+  unset AGENT_GUARD_GITLEAKS_BIN
+  PATH="$(dirname "$GITLEAKS"):$PATH"
+else
+  export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 fi
-unset AGENT_GUARD_GITLEAKS_BIN AGENT_GUARD_OUTPUT_REDACT AI_AGENT
-PATH="$(dirname "$GITLEAKS"):$PATH"
+unset AGENT_GUARD_OUTPUT_REDACT AI_AGENT
 mkdir "$CASE/home" "$CASE/work"
 export HOME="$CASE/home" AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_PII_HOOK_MODE=off AGENT_GUARD_PROMPT_GUARD_MODE=block
@@ -82,6 +84,18 @@ masked() {
   fi
 }
 
+# $1 label, $2 text the hook rewrites, $3 line below that must come back whole.
+kept() {
+  read_file "$1" "$2"
+  if [ "$read_status" -ne 0 ] || [ ! -s "$CASE/out" ]; then
+    bad "Read: $1: the text was not rewritten (status $read_status)"
+  elif ! grep -Fq -- "$3" "$CASE/out"; then
+    bad "Read: $1: the line below was masked"
+  else
+    ok "Read: $1"
+  fi
+}
+
 read_file 'doc' "$doc"
 if [ "$read_status" -eq 0 ] && [ ! -s "$CASE/out" ]; then
   ok 'Read: a document about masking comes back unchanged'
@@ -98,13 +112,34 @@ same_line="$logs The token $provider belongs to the worker."
 masked 'a provider token later on the line of an empty-key span' "$same_line" "$provider" 'consecutive masked lines merge'
 prompt 2 "$same_line" 'a provider token later on the line of an empty-key span blocks'
 
+same_secret="$logs The password $secret belongs to the worker."
+masked 'a value later on the line of an empty-key span' "$same_secret" "$secret" 'consecutive masked lines merge'
+prompt 2 "$same_secret" 'a value later on the line of an empty-key span blocks'
+
+# A refused span whose quotes all close on its line takes no value words from
+# the lines below, so words such as digest names there stay.
+digest='The digest is sha256 and the body is base64 in every event.'
+kept 'the line after an empty-key span keeps its words' "$(printf '%s\n%s' "$logs" "$digest")" "$digest"
+upload='Each upload is checked with sha256 before it is stored.'
+kept 'a later paragraph keeps its words' "$(printf '%s\n\n%s' "$logs" "$upload")" "$upload"
+
+# Only the real scanner finds this one: the key-name heuristic no longer
+# reads the line below a closed span.
 next_line=$(printf '%s\n%s is the token for the next step.' "$logs" "$provider")
-masked 'a provider token on the line after an empty-key span' "$next_line" "$provider" 'consecutive masked lines merge'
+if [ -n "$GITLEAKS" ]; then
+  masked 'a provider token on the line after an empty-key span' "$next_line" "$provider" 'consecutive masked lines merge'
+fi
 prompt 2 "$next_line" 'a provider token on the line after an empty-key span blocks'
 
 korean_next=$(printf '%s\n%s 토큰으로 다음 단계를 실행한다.' "$korean" "$provider")
 masked 'a provider token on the line after a Korean empty-key span' "$korean_next" "$provider" '로그 규칙은'
 prompt 2 "$korean_next" 'a provider token on the line after a Korean empty-key span blocks'
+
+# A quote left open at the end of the span line carries the reading onto the
+# next line, so a value there is still the key-name heuristic's to find.
+korean_secret=$(printf '%s\n%s 비밀번호로 다음 단계를 실행한다.' "$korean" "$secret")
+masked 'a value on the line after a Korean empty-key span' "$korean_secret" "$secret" '로그 규칙은'
+prompt 2 "$korean_secret" 'a value on the line after a Korean empty-key span blocks'
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

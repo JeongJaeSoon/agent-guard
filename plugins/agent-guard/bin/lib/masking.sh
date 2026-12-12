@@ -703,7 +703,10 @@ secretish_env_values() {
       # The old reading may take only the text up to the next quote; the
       # value words after it are masked along with it.
       if (n < 0 || exempt_tail(assignment, rest)) {
-        refused_span = after "\n" leaf_tail
+        refused_span = after
+        # The lines below hold value words of this span only when a quote on
+        # this line is still open at its end.
+        if (gsub(quote, quote, after) % 2) refused_span = after "\n" leaf_tail
         return 0
       }
       return n == 0 || n > 1

@@ -8063,6 +8063,27 @@
     ]
   },
   {
+    "id": "handback-refused-span-closed-line",
+    "rule": "closed_key_quote: a refused span whose quotes close on its line takes no value words from the lines below",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        if (gsub(quote, quote, after) % 2) refused_span = after \"\\n\" leaf_tail\n",
+    "new": "        refused_span = after \"\\n\" leaf_tail\n",
+    "tests": [
+      "tests/redaction-doc-prose.sh"
+    ]
+  },
+  {
+    "id": "handback-refused-span-open-quote",
+    "rule": "closed_key_quote: a quote still open at the end of the span line carries the value words of the lines below",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        if (gsub(quote, quote, after) % 2) refused_span = after \"\\n\" leaf_tail\n",
+    "new": "",
+    "tests": [
+      "tests/handback-values.sh",
+      "tests/redaction-doc-prose.sh"
+    ]
+  },
+  {
     "id": "handback-span-tail-sentence-mark",
     "rule": "closed_key_quote: sentence marks glued to the closing quote are not a word of the tail",
     "file": "plugins/agent-guard/bin/lib/masking.sh",

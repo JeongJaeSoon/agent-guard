@@ -83,5 +83,19 @@
     "expected": "block",
     "description": "an empty key span, then a later key span that holds a generated value",
     "text": "A fragment such as `token=` and the form `password={{SECRET}}` are both masked by the same rule whenever the worker writes its logs to the console."
+  },
+  {
+    "id": "rd-closed-spans-same-line-secret",
+    "classification": "must-fail",
+    "expected": "block",
+    "description": "two empty key spans whose quotes close on the line, a generated value later on that line, then a line of prose",
+    "text": "Strings holding `token=` or `secret=` are masked as {{SECRET}} here.\nThe digest is sha256 in every event."
+  },
+  {
+    "id": "rd-open-quote-next-digits",
+    "classification": "must-fail",
+    "expected": "block",
+    "description": "a quote left open at the end of the span line carries the reading onto digits on the next line",
+    "text": "The log rule masks `token=` and `then\n{{DIGITS}}` in strings."
   }
 ]
