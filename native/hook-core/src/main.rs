@@ -4544,6 +4544,15 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
                 false,
             ),
             ("set API_KEY=<your api key> in the file".to_string(), false),
+            // Prose that names keys and the mask marker (#847).
+            (
+                format!(
+                    "The worker replaces the values of keys such as `api_key` with \
+                     `[REDACTED]`. Inside a string, `api_k{}=value` masks only the value.",
+                    "ey"
+                ),
+                false,
+            ),
             (format!("DB_PASS{}={value}", "WORD"), true),
             (
                 format!("deploy notes\n\nexport API_TOK{}={value}", "EN"),
