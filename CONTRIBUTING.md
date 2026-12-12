@@ -514,8 +514,13 @@ showed partition 6 at 21 minutes and partition 2 at 20.6, so
 `tests/tracked-file-exception.sh`, `tests/path-operands-only.sh` and
 `tests/redaction-wrapped-values.sh` (about 4 minutes together) moved from 2 to
 the same Claude navigation job. A second dispatch showed partition 7 at 22
-minutes, so `tests/bash-path-text-data.sh` (about 8 minutes) moved from 7 to 6.
-These moves override the partition 2, 6 and 7 placements named above.
+minutes, so `tests/bash-path-text-data.sh` moved from 7 to 6; a third showed
+partition 6 at 24 minutes (that suite took 448 seconds) and partition 3 at 21,
+so it moved on to partition 2 (10 minutes without it) and
+`tests/tool-coverage.sh` and `tests/gh-program-segments.sh` (about 4 minutes)
+moved from 3 to 7. These moves override the placements named above.
+Measured job time is about the suite sum plus 0 to 6 minutes of runner
+variance, so compare sums when choosing a move.
 Partition 8 had room on macOS but not on Linux, where
 `tests/gate-producer-signal.sh` (Linux only) makes it the slowest partition
 of the command runner. `tests/hook-extract-signal.sh` (Linux only, about 2 minutes) runs

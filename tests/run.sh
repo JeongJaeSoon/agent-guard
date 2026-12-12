@@ -3989,10 +3989,6 @@ run_expect 0 "a protected name split by brace expansion is held like the name wr
   sh "$ROOT/tests/brace-expansion-paths.sh"
 run_expect 0 "a jq filter that prints the whole environment object is blocked quoted or not; one named member passes" \
   sh "$ROOT/tests/jq-env-dump.sh"
-# Moved from partition 2, then from partition 7, whose macOS job ran 22 minutes
-# with it; about 8 minutes here. tests/partition-membership.sh keeps it here.
-run_expect 0 "sed addresses, echo words and plain heredoc expansions are data; real reads stay blocked" \
-  sh "$ROOT/tests/bash-path-text-data.sh"
 fi # end of shard 6
 
 if in_shard 2; then
@@ -5425,12 +5421,6 @@ grep -E 'mode [0-9]|owned|owner|access control|directory above|work tree|HOME in
 fi # end of shard 2
 
 if in_shard 3; then
-# tool-coverage.sh and gh-program-segments.sh moved from partition 6, whose macOS job
-# took 21 minutes of the 25 after deny-path-regex-cache.sh joined it.
-run_expect 0 "every tool a shipped PreToolUse matcher sends reaches a check" \
-  sh "$ROOT/tests/tool-coverage.sh"
-run_expect 0 "a gh query program in any segment or loop body reads as program text while nothing can change which gh runs; real reads stay blocked" \
-  sh "$ROOT/tests/gh-program-segments.sh"
 run_expect 0 "the commit/push gate reads a word that may be git, =git and a git-commit or git-push file as git" \
   sh "$ROOT/tests/gate-git-words.sh"
 
@@ -6031,6 +6021,11 @@ alias_case codex secret 0 'git nosuch'
 run_expect 0 "mask-file masks values per format and fails closed" sh "$ROOT/tests/mask-file.sh"
 run_expect 0 "deny-read mask mode returns a masked view or blocks without content" sh "$ROOT/tests/deny-read-mask.sh"
 run_expect 0 "deny-read mask rules mask matches or block without content" sh "$ROOT/tests/deny-read-mask-rules.sh"
+# Moved from partition 2, then from partition 7, then from partition 6, whose
+# macOS job ran 24 minutes with it; 448 seconds. The partition 2 job took 10
+# minutes without it. tests/partition-membership.sh keeps it here.
+run_expect 0 "sed addresses, echo words and plain heredoc expansions are data; real reads stay blocked" \
+  sh "$ROOT/tests/bash-path-text-data.sh"
 
 fi # end of shard 2
 
@@ -6044,6 +6039,12 @@ run_expect 0 "gh/git message values leave out no protected read" \
   sh "$ROOT/tests/message-value-prose.sh"
 run_expect 0 "a commit concluding a merge scans only lines new to every parent; new values still block" \
   sh "$ROOT/tests/merge-commit-candidate.sh"
+# Moved from partition 3, whose macOS job reached 21 minutes; about 4 minutes.
+# tests/partition-membership.sh keeps them here.
+run_expect 0 "every tool a shipped PreToolUse matcher sends reaches a check" \
+  sh "$ROOT/tests/tool-coverage.sh"
+run_expect 0 "a gh query program in any segment or loop body reads as program text while nothing can change which gh runs; real reads stay blocked" \
+  sh "$ROOT/tests/gh-program-segments.sh"
 fi # end of shard 7
 
 if in_shard 8; then
