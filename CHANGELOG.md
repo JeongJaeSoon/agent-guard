@@ -1,3 +1,19 @@
+## v3.20.0 - 2026-12-12
+
+- chore(native): hook 코어 검토 핀을 #844·#845·#847·#848 이후 CLI에 맞춘다 (#846)
+- fix(bash): 와일드카드 없는 :(glob)·:(literal) pathspec의 면제 이름을 평문 이름처럼 판정한다 (#848)
+- fix(scan): 가림 규칙을 설명하는 문서의 예시 단어를 값으로 읽지 않는다 (#847)
+- fix(bash): 명령 치환·함수 본문·여러 줄 jq 필터의 env 멤버를 경로로 읽지 않는다 (#845)
+- fix(bash): 검색 패턴 자리의 글자를 경로로 읽지 않고, 거절 문구가 Grep 도구 없는 세션도 안내한다 (#844)
+- fix(scan): Idempotency-Key 헤더의 UUID 값을 secret으로 오탐하지 않는다 (#843)
+- fix(native): Native platform artifacts 체크가 hook 코어 잡까지 기다린다 (#841)
+- test(native): hook 코어 차등 비교의 unlisted helper 사례가 러너 속도에 따라 갈리지 않게 한다 (#839)
+- test(helper): 메모리 상한 종료 케이스의 scan이 느린 러너에서도 helper 기한 안에 끝나게 한다 (#838)
+- feat(marketplace): Claude·Codex 카탈로그가 릴리스 태그에서 plugin을 받는다 (#837)
+- feat(release): 릴리스 태그를 검증된 hook 코어를 더한 main 옆 커밋에 단다 (#836)
+- fix(git): merge를 마무리하는 커밋은 모든 parent에 없는 줄만 검사한다 (#826)
+- feat(native): PostToolUse 출력의 bearer·JWT와 binary payload를 CLI 검사로 확인하고 판정한다 (#829)
+
 ## v3.19.2 - 2026-12-08
 
 - fix(tests): policy-pack step matches the ab launcher line (#833)
