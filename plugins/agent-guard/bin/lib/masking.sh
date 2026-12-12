@@ -571,6 +571,18 @@ secretish_env_values() {
           emit_secret(word_core(words[i]))
       }
     }
+    # text, and the lines below it in the leaf when a backquote is still open
+    # at the end of the line: a code span the line leaves open closes on a
+    # line below, and a value may stand inside it or right after it. The
+    # reading that recorded the value may have paired that backquote with
+    # another one, so the whole line is counted. A prompt is blocked for the
+    # value already recorded, so only the masked output needs this (#847
+    # reads the lines below the same way for a refused key span).
+    function open_span_tail(text) {
+      if (index(text, "\n") || gsub(/`/, "`", key_scan_source) % 2 == 0)
+        return text
+      return text "\n" leaf_tail
+    }
     # A value ends where it is closed off from what follows: at the end of
     # the line, before a space or a tab, or after closing punctuation or a
     # Korean particle glued to it that is followed by one of those. A lone
@@ -1673,7 +1685,7 @@ secretish_env_values() {
     function emit_value(source, start, assignment, require_credential, \
                         raw, leading, quote, end, \
                         value, token, trailing, ch, route, \
-                        extent, wrap, lead, closer, rest, glued) {
+                        extent, wrap, lead, closer, rest, glued, glued_span) {
       next_rescan_cover_start = 0
       next_rescan_cover_end = 0
       refused_span = ""
@@ -1714,11 +1726,14 @@ secretish_env_values() {
           # A short tail maps in context, and the context must be the text
           # the line holds: the key, then the quotes before the tail.
           glued_prefix = substr(source, start, glued - start)
+          # The text closed_key_quote refused stays the span of this value:
+          # the glued reading starts a span of its own.
+          glued_span = refused_span
           emit_value(source, glued, assignment, require_credential)
           glued_prefix = ""
           next_rescan_cover_start = 0
           next_rescan_cover_end = 0
-          refused_span = ""
+          refused_span = glued_span
         }
         value = substr(raw, 1, end - 1)
         # Empty quotes glued to a word (`""<value>`) are one shell word, and
@@ -1914,12 +1929,12 @@ secretish_env_values() {
                        start + length(leading),
                        length(value), source,
                        length(assignment glued_prefix leading))
-          emit_value_words(refused_span, value)
+          emit_value_words(open_span_tail(refused_span), value)
           return 0
         }
         if (emit_secret(value, char_length(token))) {
           if (extent != "") emit_extent(extent)
-          emit_value_words(refused_span, value)
+          emit_value_words(open_span_tail(refused_span), value)
         }
         return 0
       }
@@ -1927,7 +1942,7 @@ secretish_env_values() {
       # is classified on its trimmed copy just above, so recording only the
       # padded literal left a bare recurrence of the same credential further
       # down unmasked. Record both forms, exactly as the multiline close does.
-      if (emit_captured(value)) emit_value_words(refused_span, value)
+      if (emit_captured(value)) emit_value_words(open_span_tail(refused_span), value)
       # Coordinates are relative to this scan_line source. Once scan_line
       # advances past the assignment delimiter it translates them to the new
       # `rest`, allowing only mappings from this exact emitted value occurrence

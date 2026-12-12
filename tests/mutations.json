@@ -8232,5 +8232,134 @@
     "tests": [
       "tests/env-example-files.sh"
     ]
+  },
+  {
+    "id": "brace-scan-sequence-skipped",
+    "rule": "bash_deny_path_scan: a brace sequence is expanded, not only a comma list",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    *'{'*','*'}'*|*'{'*'..'*'}'*) ;;\n    *) return 1 ;;\n  esac\n  dps_code=",
+    "new": "    *'{'*','*'}'*) ;;\n    *) return 1 ;;\n  esac\n  dps_code=",
+    "tests": [
+      "tests/brace-expansion-paths.sh"
+    ]
+  },
+  {
+    "id": "brace-scan-expanded-copy-unread",
+    "rule": "bash_deny_path_scan: the brace-expanded copy is scanned",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    bash_deny_path_scan_text \"$dps_expanded\"\n",
+    "new": "    false\n",
+    "tests": [
+      "tests/brace-expansion-paths.sh"
+    ]
+  },
+  {
+    "id": "brace-scan-shell-program-skipped",
+    "rule": "bash_deny_path_scan: a quoted program a shell runs expands its own braces",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "  for dps_text in \"$1\" ${dps_code:+\"$dps_code\"}; do",
+    "new": "  for dps_text in \"$1\"; do",
+    "tests": [
+      "tests/brace-expansion-paths.sh"
+    ]
+  },
+  {
+    "id": "brace-scan-over-limit-passes",
+    "rule": "bash_deny_path_scan: a command whose braces make too many words is held",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        deny_path_report=\"brace expansion makes more words than the deny-read path check reads\"\n        deny_path_regex=\n        return 0",
+    "new": "        deny_path_report=\"brace expansion makes more words than the deny-read path check reads\"\n        deny_path_regex=\n        return 1",
+    "tests": [
+      "tests/brace-expansion-paths.sh"
+    ]
+  },
+  {
+    "id": "brace-expand-heredoc-body-verbatim",
+    "rule": "shell_expand_braces_for_policy: a here-document body is expanded as code",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          out = out bodyline(l) (e ? \"\\n\" : \"\")",
+    "new": "          out = out l (e ? \"\\n\" : \"\")",
+    "tests": [
+      "tests/brace-expansion-paths.sh"
+    ]
+  },
+  {
+    "id": "brace-expand-long-sequence-first-term",
+    "rule": "shell_expand_braces_for_policy: a sequence too long to list stands for any digits",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      if (cnt > 64) return \"*\"",
+    "new": "      if (cnt > 64) return a",
+    "tests": [
+      "tests/brace-expansion-paths.sh"
+    ]
+  },
+  {
+    "id": "brace-expand-quoted-braces-active",
+    "rule": "shell_expand_braces_for_policy: quoted and escaped braces do not expand",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    function addq(t,   k) { wt = wt t; for (k = 1; k <= length(t); k++) wm = wm \"0\" }",
+    "new": "    function addq(t,   k) { wt = wt t; for (k = 1; k <= length(t); k++) wm = wm \"1\" }",
+    "tests": [
+      "tests/brace-expansion-paths.sh"
+    ]
+  },
+  {
+    "id": "pattern-copies-lines-not-joined",
+    "rule": "bash_pattern_copies: a command that may run jq is also read on one line",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "            t = ENVIRON[\"PC_TEXT\"]; gsub(/\\\\\\n/, \"\", t); gsub(/\\n/, \" \", t)",
+    "new": "            t = ENVIRON[\"PC_TEXT\"]",
+    "tests": [
+      "tests/jq-env-dump.sh"
+    ]
+  },
+  {
+    "id": "pattern-copies-shell-program-unjoined",
+    "rule": "check_bash_command: a program a shell runs is read with the same copies as the command",
+    "old": "                bash_pattern_copies \"$dp_program\"\n",
+    "new": "                pc_text=$dp_program\n",
+    "tests": [
+      "tests/jq-env-dump.sh"
+    ]
+  },
+  {
+    "id": "jq-env-dump-line-unmatched",
+    "rule": "deny-bash-patterns: a jq filter that uses the whole env object is blocked",
+    "file": "plugins/agent-guard/config/deny-bash-patterns.txt",
+    "old": "(jq|gojq|jaq)['\"]?",
+    "new": "(jqq|gojq|jaq)['\"]?",
+    "tests": [
+      "tests/jq-env-dump.sh"
+    ]
+  },
+  {
+    "id": "jq-env-dump-arg-pair-unknown",
+    "rule": "deny-bash-patterns: an --arg pair before the jq filter is read as an option and its value",
+    "file": "plugins/agent-guard/config/deny-bash-patterns.txt",
+    "old": "--(arg|argjson|slurpfile|rawfile)[[:space:]]+",
+    "new": "--(argjson|slurpfile|rawfile)[[:space:]]+",
+    "tests": [
+      "tests/jq-env-dump.sh"
+    ]
+  },
+  {
+    "id": "gh-jq-env-dump-line-unmatched",
+    "rule": "deny-bash-patterns: a gh --jq filter that uses the whole env object is blocked",
+    "file": "plugins/agent-guard/config/deny-bash-patterns.txt",
+    "old": "gh['\"]?[[:space:]]+",
+    "new": "ghh['\"]?[[:space:]]+",
+    "tests": [
+      "tests/jq-env-dump.sh"
+    ]
+  },
+  {
+    "id": "handback-open-span-tail-dropped",
+    "rule": "secretish_env_values: a code span left open at the line end also records the lines below on the masked output",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      return text \"\\n\" leaf_tail\n    }",
+    "new": "      return text\n    }",
+    "tests": [
+      "tests/handback-values.sh"
+    ]
   }
 ]

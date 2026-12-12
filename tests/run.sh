@@ -3991,6 +3991,10 @@ run_expect 0 "a jq in any segment or loop body reads its program as jq text whil
 # took about 6 minutes of it.
 run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
   sh "$ROOT/tests/deny-path-regex-cache.sh"
+run_expect 0 "a protected name split by brace expansion is held like the name written out; ordinary lists and literal braces pass" \
+  sh "$ROOT/tests/brace-expansion-paths.sh"
+run_expect 0 "a jq filter that prints the whole environment object is blocked quoted or not; one named member passes" \
+  sh "$ROOT/tests/jq-env-dump.sh"
 fi # end of shard 6
 
 if in_shard 2; then
