@@ -382,7 +382,11 @@ fn run(args: &[OsString]) -> Step<()> {
                 deny_read_clear(leaf, &env.home, &patterns)?;
             }
         }
-        Call::Scan(Some(text)) => scan_clean(&env, &root, &gitleaks, &version, text, None)?,
+        Call::Scan(Some(text)) => {
+            let here = shell_pwd()?;
+            let from = ScanFrom::Hook(&here);
+            scan_clean(&env, &root, &gitleaks, &version, text, from)?
+        }
         Call::Scan(None) => {}
         Call::Prompt(text) => {
             // A notice the CLI would print with this prompt, checked before
@@ -391,29 +395,32 @@ fn run(args: &[OsString]) -> Step<()> {
             // scan_text_direct: printf '%s\n'.
             let mut scanned = text.clone();
             scanned.push(b'\n');
-            scan_clean(&env, &root, &gitleaks, &version, &scanned, None)?;
+            let here = shell_pwd()?;
+            let from = ScanFrom::Hook(&here);
+            scan_clean(&env, &root, &gitleaks, &version, &scanned, from)?;
             let awk = path_lookup(&env.path, "awk")?;
             probe_clean(&awk, &rundir()?, "probe", &plaintext_framed(text))?;
         }
         Call::Post(backstop, output) => {
-            // The CLI's own detectors of these words, before any scan starts.
+            // The CLI's own detectors of these words and its assignment probe,
+            // before any scan starts: each finding is an output the CLI
+            // rewrites, and every check must pass in any order.
             if let Some(output) = output {
                 if output.binary {
                     binary_payloads_absent(&jq, &rundir()?, &input)?;
                 }
+                let awk = path_lookup(&env.path, "awk")?;
                 if output.tokens {
                     let grep = path_lookup(&env.path, "grep")?;
-                    let awk = path_lookup(&env.path, "awk")?;
                     token_records_absent(&grep, &awk, &rundir()?, &output.strings)?;
                 }
+                probe_clean(&awk, &rundir()?, "json", &output.framed)?;
             }
             if let Some(backstop) = backstop {
                 backstop_clean(&env, &root, &gitleaks, &version, backstop)?;
             }
             if let Some(output) = output {
                 scan_output_clean(&env, &root, &gitleaks, &version, &output.strings)?;
-                let awk = path_lookup(&env.path, "awk")?;
-                probe_clean(&awk, &rundir()?, "json", &output.framed)?;
             }
         }
     }
@@ -1180,22 +1187,29 @@ struct RepoDir<'a> {
     oldpwd: &'a Path,
 }
 
+// Where gitleaks_scan runs: hook input (stdin) from the run directory, which
+// the shell enters from the directory it is in then (OLDPWD); the
+// repository's own content (repo-stdin) from the directory the shell is in.
+enum ScanFrom<'a> {
+    Hook(&'a Path),
+    Repo(RepoDir<'a>),
+}
+
 // gitleaks_scan, through the helper client when the CLI would select one: for
-// hook input (repo None) from the run directory this process made and owns,
-// holding no ignore file; for the repository's own content (repo-stdin) from
-// the directory the CLI's shell is in, without the hook-input flag. Only exit
-// 0 with no output is clean; a finding, an error, a signal or a scan past
-// SCAN_LIMIT defers, and the CLI scans and reports.
+// hook input from the run directory this process made and owns, holding no
+// ignore file; for the repository's own content without the hook-input flag.
+// Only exit 0 with no output is clean; a finding, an error, a signal or a
+// scan past SCAN_LIMIT defers, and the CLI scans and reports.
 fn scan_clean(
     env: &Env,
     root: &Path,
     gitleaks: &str,
     version: &str,
     text: &[u8],
-    repo: Option<RepoDir>,
+    from: ScanFrom,
 ) -> Step<()> {
     let dir = rundir()?;
-    if repo.is_none() {
+    if matches!(from, ScanFrom::Hook(_)) {
         match fs::symlink_metadata(dir.join(".gitleaksignore")) {
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             _ => return Err("scan-dir"),
@@ -1213,17 +1227,16 @@ fn scan_clean(
         command.args(["--state-dir", &env.state_dir, "--"]);
     }
     command.arg("stdin");
-    match &repo {
+    match &from {
         // cd -P sets PWD to the directory entered, which a client may read,
-        // and exports OLDPWD, the shell's directory before it (an inherited
-        // PWD that names the working directory, else the physical one); exec
-        // in that subshell passes no _.
-        None => command
+        // and exports OLDPWD, the shell's directory before it; exec in that
+        // subshell passes no _.
+        ScanFrom::Hook(oldpwd) => command
             .arg(GITLEAKS_HOOK_INPUT_FLAG)
             .current_dir(&dir)
             .env("PWD", fs::canonicalize(&dir).map_err(|_| "scan-dir")?)
-            .env("OLDPWD", shell_pwd()?),
-        Some(repo) => command
+            .env("OLDPWD", oldpwd),
+        ScanFrom::Repo(repo) => command
             .current_dir(repo.dir)
             .env("PWD", repo.dir)
             .env("OLDPWD", repo.oldpwd),
@@ -1253,9 +1266,9 @@ fn scan_clean(
 
 // hook_post_tool's changed-file backstops for a mutation tool:
 // scan_working_tree_in, then scan_post_tool_write_target. Clean only when git
-// answers as the CLI expects, no added line or untracked file goes through
-// the lockfile filter, every scan the CLI would make is clean, and a file
-// tool's target needs no direct scan.
+// answers as the CLI expects, no added line, untracked file or directly
+// scanned target goes through the lockfile filter, and every scan the CLI
+// would make is clean.
 fn backstop_clean(
     env: &Env,
     root: &Path,
@@ -1284,8 +1297,13 @@ fn backstop_clean(
     if let Some(top) = &top {
         working_tree_clean(env, root, gitleaks, version, &git, workdir, &here, top)?;
     }
-    match &backstop.target {
-        Some(target) => target_covered(env, &git, &from_workdir, top.as_deref(), target),
+    let Some(target) = &backstop.target else {
+        return Ok(());
+    };
+    match target_covered(env, &git, &from_workdir, top.as_deref(), target)? {
+        // post_tool_scan_target scans from a subshell that entered the
+        // working directory.
+        Some(real) => target_clean(env, root, gitleaks, version, workdir, &real),
         None => Ok(()),
     }
 }
@@ -1346,11 +1364,13 @@ fn working_tree_clean(
         // scan_text_direct: printf '%s\n'.
         let mut scanned = tracked;
         scanned.push(b'\n');
-        scan_clean(env, root, gitleaks, version, &scanned, Some(from_workdir))?;
+        let from = ScanFrom::Repo(from_workdir);
+        scan_clean(env, root, gitleaks, version, &scanned, from)?;
     }
     let blob = untracked_blob(git, &from_top)?;
     if !blob.is_empty() {
-        scan_clean(env, root, gitleaks, version, &blob, Some(from_top))?;
+        let from = ScanFrom::Repo(from_top);
+        scan_clean(env, root, gitleaks, version, &blob, from)?;
     }
     Ok(())
 }
@@ -1418,9 +1438,10 @@ fn tracked_text(git: &Path, from_workdir: &RepoDir, from_top: &RepoDir) -> Step<
     })
 }
 
-// SCAN_COMPONENT_MAX_BYTES: a third of the default SCAN_INPUT_MAX_BYTES,
-// which only an AGENT_GUARD_ setting this core defers on can raise.
-const SCAN_COMPONENT_LIMIT: usize = 10_485_760 / 3;
+// The default SCAN_INPUT_MAX_BYTES, which only an AGENT_GUARD_ setting this
+// core defers on can raise, and SCAN_COMPONENT_MAX_BYTES, a third of it.
+const SCAN_INPUT_LIMIT: usize = 10_485_760;
+const SCAN_COMPONENT_LIMIT: usize = SCAN_INPUT_LIMIT / 3;
 
 // extract_added_records with filter_lockfile_records, for a diff naming no
 // lockfile: each line added in a hunk, without its +, newline-terminated.
@@ -1526,18 +1547,18 @@ fn untracked_blob(git: &Path, at: &RepoDir) -> Step<Vec<u8>> {
     Ok(blob)
 }
 
-// scan_post_tool_write_target for the one file a file tool wrote, after a
-// clean working-tree backstop: nothing to do when normalize_path and
+// scan_write_target_path for the one file a file tool wrote, after a clean
+// working-tree backstop: nothing to scan (None) when normalize_path and
 // resolve_path leave no regular file, or when the backstop covered it
-// (git_backstop_covers_path). A file it did not cover is scanned directly
-// by the CLI, with personal exceptions and the lockfile filter; that defers.
+// (git_backstop_covers_path); otherwise the resolved file, which the CLI
+// scans directly.
 fn target_covered(
     env: &Env,
     git: &Path,
     at: &RepoDir,
     top: Option<&str>,
     target: &str,
-) -> Step<()> {
+) -> Step<Option<PathBuf>> {
     let home = if env.home.is_empty() { "/" } else { &env.home };
     let mut path = target.strip_prefix("file://").unwrap_or(target).to_string();
     if path == "~" {
@@ -1550,7 +1571,7 @@ fn target_covered(
     }
     // [ -f ] in the working directory, which a resolved path names too.
     if path.is_empty() || !fs::metadata(at.dir.join(&path)).is_ok_and(|m| m.is_file()) {
-        return Ok(());
+        return Ok(None);
     }
     // realpath(1) as macOS ships it, which is realpath(3).
     if path_lookup(&env.path, "realpath")? != Path::new("/bin/realpath") {
@@ -1566,7 +1587,10 @@ fn target_covered(
     {
         return Err("target-path");
     }
-    let top = top.ok_or("target-uncovered")?;
+    // Outside a repository the CLI has no root to compare and scans.
+    let Some(top) = top else {
+        return Ok(Some(real));
+    };
     let dir = real.parent().ok_or("target-path")?.as_os_str();
     match git_output(
         git,
@@ -1580,7 +1604,7 @@ fn target_covered(
         4096,
     )? {
         (Some(0), out) if trim_newlines(&out) == top.as_bytes() => {}
-        _ => return Err("target-uncovered"),
+        _ => return Ok(Some(real)),
     }
     let (status, state) = git_output(
         git,
@@ -1600,10 +1624,49 @@ fn target_covered(
         4096,
     )?;
     if status == Some(0) && (state.starts_with(b"H ") || state.starts_with(b"? ")) {
-        Ok(())
+        Ok(None)
     } else {
-        Err("target-uncovered")
+        Ok(Some(real))
     }
+}
+
+// scan_write_target_path's direct scan of file REAL: within
+// POST_TOOL_PATH_SCAN_MAX_BYTES, with no policy pack whose personal
+// exceptions could take it (they change the scan's flags) and no lockfile
+// for filter_lockfile_hashes to filter, the snapshot's bytes as hook input,
+// from the shell in WORKDIR. A file that cannot be read defers, as wc -c and
+// cat failing do.
+fn target_clean(
+    env: &Env,
+    root: &Path,
+    gitleaks: &str,
+    version: &str,
+    workdir: &Path,
+    real: &Path,
+) -> Step<()> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW_NONBLOCK)
+        .open(real)
+        .map_err(|_| "target-read")?;
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("target-read");
+    }
+    let mut snapshot = Vec::new();
+    file.take(SCAN_INPUT_LIMIT as u64 + 1)
+        .read_to_end(&mut snapshot)
+        .map_err(|_| "target-read")?;
+    if snapshot.len() > SCAN_INPUT_LIMIT {
+        return Err("target-size");
+    }
+    policy_packs_absent(&env.home)?;
+    // lockfile_whole_kind of the resolved path's last name.
+    let name = real.file_name().unwrap_or_default();
+    if LOCKFILES.iter().any(|lock| OsStr::new(lock) == name) {
+        return Err("target-lockfile");
+    }
+    let from = ScanFrom::Hook(workdir);
+    scan_clean(env, root, gitleaks, version, &snapshot, from)
 }
 
 fn trim_newlines(mut text: &[u8]) -> &[u8] {
@@ -2063,6 +2126,8 @@ fn injection_notices_absent(tmpdir: &str, uid: u32) -> Step<()> {
 
 // The directory sh starts in: the inherited PWD when it is absolute and names
 // the working directory, else the working directory's physical path.
+// The shell's directory as it exports it: an inherited PWD that names the
+// working directory, else the physical one.
 fn shell_pwd() -> Step<PathBuf> {
     let here = std::env::current_dir().map_err(|_| "scan-dir")?;
     let real = fs::canonicalize(&here).map_err(|_| "scan-dir")?;
@@ -4098,11 +4163,15 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
         ] {
             assert_eq!(cli_target(&work, &home, &target, workdir), cli, "{target}");
             let expected = if cli == "clean" {
-                Ok(())
+                None
             } else {
-                Err("target-uncovered")
+                let path = target.strip_prefix("file://").unwrap_or(&target);
+                let path = path
+                    .strip_prefix("~/")
+                    .map_or(workdir.join(path), |p| home.join(p));
+                Some(fs::canonicalize(path).unwrap())
             };
-            assert_eq!(rust(&target, workdir), expected, "{target}");
+            assert_eq!(rust(&target, workdir), Ok(expected), "{target}");
         }
         // Outside a repository nothing is covered.
         let at = RepoDir {
@@ -4111,12 +4180,58 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
         };
         assert_eq!(
             target_covered(&env, &git, &at, None, outside.to_str().unwrap()),
-            Err("target-uncovered")
+            Ok(Some(fs::canonicalize(&outside).unwrap()))
         );
-        assert_eq!(target_covered(&env, &git, &at, None, "missing"), Ok(()));
+        assert_eq!(target_covered(&env, &git, &at, None, "missing"), Ok(None));
         // A path with these characters is left to the CLI.
         fs::write(repo.join("star*"), "s\n").unwrap();
         assert_eq!(rust(&abs("star*"), &repo), Err("target-path"));
+        fs::remove_dir_all(&work).unwrap();
+    }
+
+    // The direct scan's own checks, each before a scan starts: a regular file
+    // it can read, POST_TOOL_PATH_SCAN_MAX_BYTES, no policy pack whose
+    // personal exceptions could take the file, and no lockfile to filter.
+    #[test]
+    fn a_direct_scan_defers_before_scanning() {
+        let work = fresh_dir("direct");
+        let home = work.join("home");
+        fs::create_dir(&home).unwrap();
+        let env = Env {
+            home: home.to_str().unwrap().to_string(),
+            path: Vec::new(),
+            state_dir: String::new(),
+            tmpdir: String::new(),
+            gitleaks_dir: String::new(),
+        };
+        let direct =
+            |path: &Path| target_clean(&env, &work, "/nonexistent/gitleaks", "8.30.1", &work, path);
+        let plain = work.join("plain");
+        fs::write(&plain, "plain\n").unwrap();
+        let fifo = work.join("fifo");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.unwrap().success());
+        std::os::unix::fs::symlink(&plain, work.join("link")).unwrap();
+        // A link is read as the file the CLI resolved it to, never followed.
+        let locked = work.join("locked");
+        fs::write(&locked, "plain\n").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let link = work.join("link");
+        let missing = work.join("missing");
+        for path in [&fifo, &work, &link, &missing, &locked] {
+            assert_eq!(direct(path), Err("target-read"), "{}", path.display());
+        }
+        let lock = work.join("go.sum");
+        let file = fs::File::create(&lock).unwrap();
+        file.set_len(SCAN_INPUT_LIMIT as u64 + 1).unwrap();
+        assert_eq!(direct(&lock), Err("target-size"));
+        file.set_len(SCAN_INPUT_LIMIT as u64).unwrap();
+        assert_eq!(direct(&lock), Err("target-lockfile"));
+        let packs = home.join(POLICY_PERSONAL_DIR);
+        fs::create_dir_all(&packs).unwrap();
+        fs::write(packs.join("x.json"), "{}").unwrap();
+        assert_eq!(direct(&lock), Err("policy-pack"));
+        assert_eq!(direct(&plain), Err("policy-pack"));
         fs::remove_dir_all(&work).unwrap();
     }
 
@@ -4888,7 +5003,7 @@ echo x86_64
                 scanner.to_str().unwrap(),
                 "8.30.1",
                 b"x\n",
-                None,
+                ScanFrom::Hook(Path::new("/")),
             )
         };
         // The scanner reads its input, from the run directory, with the CLI's
@@ -4959,7 +5074,7 @@ BEGIN {{ exit (ENVIRON[\"PWD\"] == \"{}\" && ENVIRON[\"OLDPWD\"] == \"{}\" && !(
                 "8.30.1",
                 b"x
 ",
-                None
+                ScanFrom::Hook(&shell_pwd().unwrap())
             ),
             Ok(())
         );
