@@ -317,8 +317,6 @@ fi
 run_expect 0 "private metadata-only audit logging contract" sh "$ROOT/tests/audit-log.sh"
 run_expect 0 "failed tool output is reported, not masked, on PostToolUseFailure" \
   sh "$ROOT/tests/post-tool-failure.sh"
-run_expect 0 "plugin hook launcher selects a complete root and applies the infrastructure policy" \
-  sh "$ROOT/tests/hook-launcher.sh"
 run_expect 0 "bin/lib is read only from the CLI's own directory, and an unusable lib file stops every command by the infrastructure policy" \
   sh "$ROOT/tests/lib-files.sh"
 run_expect 0 "portable audit retention contract" sh "$ROOT/tests/unit-audit-retention.sh"
@@ -3987,10 +3985,6 @@ run_expect 0 "an empty call named like a protected extension inside quoted code 
   sh "$ROOT/tests/empty-call-text.sh"
 run_expect 0 "a jq in any segment or loop body reads its program as jq text while nothing can change which jq runs; real reads stay blocked" \
   sh "$ROOT/tests/jq-program-segments.sh"
-# Moved from partition 3, whose macOS job took 22 of the 25 minutes; this suite
-# took about 6 minutes of it.
-run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
-  sh "$ROOT/tests/deny-path-regex-cache.sh"
 run_expect 0 "a protected name split by brace expansion is held like the name written out; ordinary lists and literal braces pass" \
   sh "$ROOT/tests/brace-expansion-paths.sh"
 run_expect 0 "a jq filter that prints the whole environment object is blocked quoted or not; one named member passes" \
@@ -5427,12 +5421,6 @@ grep -E 'mode [0-9]|owned|owner|access control|directory above|work tree|HOME in
 fi # end of shard 2
 
 if in_shard 3; then
-# tool-coverage.sh and gh-program-segments.sh moved from partition 6, whose macOS job
-# took 21 minutes of the 25 after deny-path-regex-cache.sh joined it.
-run_expect 0 "every tool a shipped PreToolUse matcher sends reaches a check" \
-  sh "$ROOT/tests/tool-coverage.sh"
-run_expect 0 "a gh query program in any segment or loop body reads as program text while nothing can change which gh runs; real reads stay blocked" \
-  sh "$ROOT/tests/gh-program-segments.sh"
 run_expect 0 "the commit/push gate reads a word that may be git, =git and a git-commit or git-push file as git" \
   sh "$ROOT/tests/gate-git-words.sh"
 
@@ -5846,21 +5834,10 @@ run_expect 0 "a field value that repeats the field name is code on both hosts; c
 fi # end of shard 3
 
 if in_shard 2; then
-# Moved here from partition 1, which alone took 24 to 25 minutes on macOS.
-# tests/partition-membership.sh keeps them in this partition.
-run_expect 0 "a committed file is not blocked by its name; untracked, linked, outside and remote paths stay blocked" \
-  sh "$ROOT/tests/tracked-file-exception.sh"
-run_expect 0 "program text of known tools is not a path operand; operands, literals that name a file and shell code stay blocked" \
-  sh "$ROOT/tests/path-operands-only.sh"
 run_expect 0 "a \$ that no shell expands is a literal word character; every other \$ stays an expansion" \
   sh "$ROOT/tests/dollar-literal-words.sh"
 run_expect 0 "a command the tokenizer cannot read closes the relative path exceptions and reaches the git gate's failure policy" \
   sh "$ROOT/tests/tokenizer-failure.sh"
-run_expect 0 "bracketed values mask whole and spaced angle placeholders are judged as one value on both hosts" \
-  sh "$ROOT/tests/redaction-wrapped-values.sh"
-# Moved from partition 7, whose macOS job ran 24 minutes of the 25 allowed.
-run_expect 0 "hand-back reports that name credential settings without values pass, real values still block" \
-  sh "$ROOT/tests/handback-values.sh"
 # A git alias runs the git command it expands to, read from the configuration
 # that command reads: its -c options and GIT_CONFIG_* variables, the repository
 # it runs in, include files and the global file. The hook runs with cwd=a and
@@ -6041,14 +6018,15 @@ alias_case codex secret 0 'git nosuch'
 run_expect 0 "mask-file masks values per format and fails closed" sh "$ROOT/tests/mask-file.sh"
 run_expect 0 "deny-read mask mode returns a masked view or blocks without content" sh "$ROOT/tests/deny-read-mask.sh"
 run_expect 0 "deny-read mask rules mask matches or block without content" sh "$ROOT/tests/deny-read-mask-rules.sh"
+# Moved from partition 2, then from partition 7, then from partition 6, whose
+# macOS job ran 24 minutes with it; 448 seconds. The partition 2 job took 10
+# minutes without it. tests/partition-membership.sh keeps it here.
+run_expect 0 "sed addresses, echo words and plain heredoc expansions are data; real reads stay blocked" \
+  sh "$ROOT/tests/bash-path-text-data.sh"
 
 fi # end of shard 2
 
 if in_shard 7; then
-# Moved from partition 2, whose macOS job ran 19 to 24 minutes against the
-# 25-minute job limit. tests/partition-membership.sh keeps these two here.
-run_expect 0 "sed addresses, echo words and plain heredoc expansions are data; real reads stay blocked" \
-  sh "$ROOT/tests/bash-path-text-data.sh"
 # Moved from partition 3, whose macOS job ran 23 to 25 minutes against the
 # 25-minute job limit; this suite took 457 seconds of it. Not partition 8:
 # on Linux it shares the command runner with this partition, and
@@ -6058,6 +6036,16 @@ run_expect 0 "gh/git message values leave out no protected read" \
   sh "$ROOT/tests/message-value-prose.sh"
 run_expect 0 "a commit concluding a merge scans only lines new to every parent; new values still block" \
   sh "$ROOT/tests/merge-commit-candidate.sh"
+# handback-values.sh moved from partition 2, whose macOS job ran 22.7 minutes
+# (1357 seconds, 271 of them outside the timed suites); about 6 minutes.
+# The other two moved from partition 3, which reached 21 minutes; about 4
+# minutes. tests/partition-membership.sh keeps all three here.
+run_expect 0 "hand-back reports that name credential settings without values pass, real values still block" \
+  sh "$ROOT/tests/handback-values.sh"
+run_expect 0 "every tool a shipped PreToolUse matcher sends reaches a check" \
+  sh "$ROOT/tests/tool-coverage.sh"
+run_expect 0 "a gh query program in any segment or loop body reads as program text while nothing can change which gh runs; real reads stay blocked" \
+  sh "$ROOT/tests/gh-program-segments.sh"
 fi # end of shard 7
 
 if in_shard 8; then
@@ -6080,9 +6068,30 @@ run_expect 0 "a hook process that dies by a signal reads the event again or foll
 # nothing from partition 4.
 run_expect 0 "logging off writes no state unless AGENT_GUARD_SCAN_CACHE=on, which caches without an event log (#510)" \
   "$REAL_SH" "$ROOT/tests/log-off-state-cache.sh"
+# Moved from partition 3 (22 of 25 minutes on macOS), then from partition 6,
+# whose macOS job reached 21 minutes; about 5 minutes here, in the lightest
+# macOS partition. tests/partition-membership.sh keeps it here.
+run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
+  sh "$ROOT/tests/deny-path-regex-cache.sh"
 fi # end of shard 8
 
 if in_shard 5; then
+# Moved from partition 1, whose macOS job ran 20 to 25 minutes against the
+# 25-minute job limit; this suite took 644 to 692 seconds of it. The Claude
+# navigation job takes about 2 minutes on macOS. Once, not per host.
+# tests/partition-membership.sh keeps it here.
+if in_navigation_host claude; then
+run_expect 0 "plugin hook launcher selects a complete root and applies the infrastructure policy" \
+  sh "$ROOT/tests/hook-launcher.sh"
+# Moved from partition 2, whose macOS job ran 20 to 21 minutes; about 4 minutes
+# of suites. tests/partition-membership.sh keeps them here.
+run_expect 0 "a committed file is not blocked by its name; untracked, linked, outside and remote paths stay blocked" \
+  sh "$ROOT/tests/tracked-file-exception.sh"
+run_expect 0 "program text of known tools is not a path operand; operands, literals that name a file and shell code stay blocked" \
+  sh "$ROOT/tests/path-operands-only.sh"
+run_expect 0 "bracketed values mask whole and spaced angle placeholders are judged as one value on both hosts" \
+  sh "$ROOT/tests/redaction-wrapped-values.sh"
+fi
 # A shell cd moves the commit to another repository: the scan must follow a
 # literal cd and fail per the infrastructure policy (closed here) on one it
 # cannot resolve. The hook runs with cwd=a; the command is then really run
