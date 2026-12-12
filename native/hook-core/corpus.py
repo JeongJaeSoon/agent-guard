@@ -396,6 +396,19 @@ post_cases = [
     ("post-pii-mask", po(read_out("plain\n")), "defer env-setting", {"AGENT_GUARD_PII_HOOK_MODE": "mask"}),
     ("post-deny-read-mask", po(read_out("plain\n")), "defer env-setting", {"AGENT_GUARD_DENY_READ_MODE": "mask"}),
 ]
+# An assignment in a tool's output is what the CLI's probe finds, which the
+# core runs before any scan; a bare token is left to the scan.
+assigned = {"post-helper-finding", "post-read-token", "post-bearer-finding", "post-base64-finding",
+            "post-base64-helper-finding"}
+post_cases = [(name, step_input, "defer probe-finding" if name in assigned else native, env, *helper)
+              for name, step_input, native, env, *helper in post_cases]
+post_cases += [
+    ("post-helper-finding-bare", po(read_out("{{TOKEN}}\n")), "defer scan-finding", {}, "listed"),
+    ("post-read-token-bare", po(read_out("{{TOKEN}}\n")), "defer scan-finding", {}),
+    ("post-bearer-finding-bare", po(read_out("Bear" + "er ab\n{{TOKEN}}\n")), "defer scan-finding", {}),
+    ("post-base64-helper-finding-bare", po(read_out("base64 note\n{{TOKEN}}\n")), "defer scan-finding", {},
+     "listed"),
+]
 # Not the outputs over 64 KiB: the stand-in's record of one passes the file
 # size limit the scan runs under (ulimit -f 128 in dash), so the record is cut
 # and the CLI masks the output; the core's unit tests hold that limit.
@@ -506,8 +519,8 @@ backstop_cases = [
      "mv bin.dat \"$HOME/bin.dat\""),
     ("backstop-write-outside-lockfile", wrote("~/go.sum"), "defer target-lockfile", {}, False,
      "printf 'm v1 h1:x\\n' >\"$HOME/go.sum\""),
-    ("backstop-write-outside-unreadable", wrote("~/locked.txt"), "defer target-read", {}, False,
-     "printf 'plain\\n' >\"$HOME/locked.txt\" && chmod 000 \"$HOME/locked.txt\""),
+    # An unreadable target (defer target-read) is in the core's unit tests:
+    # the comparison reads every file a step leaves.
     # POST_TOOL_PATH_SCAN_MAX_BYTES and one byte more.
     ("backstop-write-outside-too-large", wrote("~/big.txt"), "defer target-size", {}, False,
      "head -c 10485761 /dev/zero | tr '\\000' '\\n' >\"$HOME/big.txt\""),
@@ -538,8 +551,8 @@ for name, step_input, native, files, stage, script, *helper in backstop_cases:
 for name, native in (("warm-post-read-clean", "allow"), ("warm-post-read-key-block", "defer scan-finding"),
                      ("warm-post-bash-clean", "allow"), ("warm-post-write-clean", "allow"),
                      ("warm-post-mcp-nested-token", "defer scan-finding"),
-                     ("warm-post-mcp-text-assignment", "defer scan-finding"),
-                     ("warm-post-bash-assignment", "defer scan-finding"),
+                     ("warm-post-mcp-text-assignment", "defer probe-finding"),
+                     ("warm-post-bash-assignment", "defer probe-finding"),
                      ("warm-post-bash-token", "defer scan-finding"),
                      ("warm-post-bash-key-block", "defer scan-finding"),
                      ("warm-post-bash-changed-tree", "allow"),

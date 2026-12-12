@@ -402,24 +402,25 @@ fn run(args: &[OsString]) -> Step<()> {
             probe_clean(&awk, &rundir()?, "probe", &plaintext_framed(text))?;
         }
         Call::Post(backstop, output) => {
-            // The CLI's own detectors of these words, before any scan starts.
+            // The CLI's own detectors of these words and its assignment probe,
+            // before any scan starts: each finding is an output the CLI
+            // rewrites, and every check must pass in any order.
             if let Some(output) = output {
                 if output.binary {
                     binary_payloads_absent(&jq, &rundir()?, &input)?;
                 }
+                let awk = path_lookup(&env.path, "awk")?;
                 if output.tokens {
                     let grep = path_lookup(&env.path, "grep")?;
-                    let awk = path_lookup(&env.path, "awk")?;
                     token_records_absent(&grep, &awk, &rundir()?, &output.strings)?;
                 }
+                probe_clean(&awk, &rundir()?, "json", &output.framed)?;
             }
             if let Some(backstop) = backstop {
                 backstop_clean(&env, &root, &gitleaks, &version, backstop)?;
             }
             if let Some(output) = output {
                 scan_output_clean(&env, &root, &gitleaks, &version, &output.strings)?;
-                let awk = path_lookup(&env.path, "awk")?;
-                probe_clean(&awk, &rundir()?, "json", &output.framed)?;
             }
         }
     }

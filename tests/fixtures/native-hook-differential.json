@@ -382,7 +382,7 @@
       "interrupted": false
      }
     },
-    "native": "defer scan-finding"
+    "native": "defer probe-finding"
    }
   ]
  },
@@ -755,7 +755,7 @@
      },
      "tool_response": "status ok\nAPI_KEY={{HEX}}"
     },
-    "native": "defer scan-finding"
+    "native": "defer probe-finding"
    }
   ]
  },
@@ -11244,7 +11244,7 @@
       }
      }
     },
-    "native": "defer scan-finding"
+    "native": "defer probe-finding"
    }
   ],
   "helper": "listed"
@@ -11289,7 +11289,7 @@
       }
      }
     },
-    "native": "defer scan-finding"
+    "native": "defer probe-finding"
    }
   ]
  },
@@ -11876,7 +11876,7 @@
       }
      }
     },
-    "native": "defer scan-finding"
+    "native": "defer probe-finding"
    }
   ]
  },
@@ -12481,7 +12481,7 @@
       }
      }
     },
-    "native": "defer scan-finding"
+    "native": "defer probe-finding"
    }
   ]
  },
@@ -12525,7 +12525,7 @@
       }
      }
     },
-    "native": "defer scan-finding"
+    "native": "defer probe-finding"
    }
   ],
   "helper": "listed"
@@ -23344,6 +23344,184 @@
   }
  },
  {
+  "name": "post-helper-finding-bare",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     },
+     "tool_response": {
+      "type": "text",
+      "file": {
+       "filePath": "{{REPO}}/src/lib.js",
+       "content": "{{TOKEN}}\n",
+       "numLines": 1,
+       "startLine": 1,
+       "totalLines": 1
+      }
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ],
+  "helper": "listed"
+ },
+ {
+  "name": "post-read-token-bare",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     },
+     "tool_response": {
+      "type": "text",
+      "file": {
+       "filePath": "{{REPO}}/src/lib.js",
+       "content": "{{TOKEN}}\n",
+       "numLines": 1,
+       "startLine": 1,
+       "totalLines": 1
+      }
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ]
+ },
+ {
+  "name": "post-bearer-finding-bare",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     },
+     "tool_response": {
+      "type": "text",
+      "file": {
+       "filePath": "{{REPO}}/src/lib.js",
+       "content": "Bearer ab\n{{TOKEN}}\n",
+       "numLines": 2,
+       "startLine": 1,
+       "totalLines": 2
+      }
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ]
+ },
+ {
+  "name": "post-base64-helper-finding-bare",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     },
+     "tool_response": {
+      "type": "text",
+      "file": {
+       "filePath": "{{REPO}}/src/lib.js",
+       "content": "base64 note\n{{TOKEN}}\n",
+       "numLines": 2,
+       "startLine": 1,
+       "totalLines": 2
+      }
+     }
+    },
+    "native": "defer scan-finding"
+   }
+  ],
+  "helper": "listed"
+ },
+ {
   "name": "post-read-text-bytes",
   "steps": [
    {
@@ -26966,54 +27144,6 @@
      }
     },
     "native": "defer target-lockfile"
-   }
-  ]
- },
- {
-  "name": "backstop-write-outside-unreadable",
-  "steps": [
-   {
-    "args": [
-     "hook-pre-tool"
-    ],
-    "input": {
-     "hook_event_name": "PreToolUse",
-     "session_id": "parity",
-     "cwd": "{{REPO}}",
-     "tool_name": "Read",
-     "tool_input": {
-      "file_path": "{{REPO}}/README.md"
-     }
-    }
-   },
-   {
-    "args": [
-     "exec",
-     "--",
-     "sh",
-     "-c",
-     "printf 'plain\\n' >\"$HOME/locked.txt\" && chmod 000 \"$HOME/locked.txt\""
-    ],
-    "stdin": ""
-   },
-   {
-    "args": [
-     "hook-post-tool"
-    ],
-    "input": {
-     "hook_event_name": "PostToolUse",
-     "session_id": "parity",
-     "cwd": "{{REPO}}",
-     "tool_name": "Write",
-     "tool_input": {
-      "file_path": "~/locked.txt",
-      "content": "x"
-     },
-     "tool_response": {
-      "filePath": "~/locked.txt"
-     }
-    },
-    "native": "defer target-read"
    }
   ]
  },
