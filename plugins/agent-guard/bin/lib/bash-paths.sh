@@ -2969,7 +2969,7 @@ search_operand_spans() {
         # a file, and --and, --or, --not and parentheses build an
         # expression: none of them is listed.
         noarg = "nhHiIawvlLocEGPFzqpWr"; numarg = "ABCm"; wordarg = ""
-        longs = "^--(cached|untracked|ignore-case|word-regexp|line-number|column|name-only|files-with-matches|files-without-match|only-matching|count|extended-regexp|basic-regexp|fixed-strings|perl-regexp|invert-match|text|no-color|heading|break|show-function|function-context|full-name|quiet|recursive)$"
+        longs = "^--(cached|untracked|no-index|ignore-case|word-regexp|line-number|column|name-only|files-with-matches|files-without-match|only-matching|count|extended-regexp|basic-regexp|fixed-strings|perl-regexp|invert-match|text|no-color|heading|break|show-function|function-context|full-name|quiet|recursive)$"
         longv = "^--(max-depth|max-count|threads|color|context|after-context|before-context)="
       } else if (rg) {
         noarg = "iISsnNlcovwxFUuHLPazqbp0"; numarg = "ABCmjMd"; wordarg = "gtTEr"
