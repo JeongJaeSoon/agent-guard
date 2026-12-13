@@ -17,9 +17,12 @@ if [ "$release_sha" != "$sha" ]; then
     || { echo 'native source and release trees differ' >&2; exit 2; }
 fi
 gh api "repos/$repo/actions/workflows/native-platforms.yml/runs?head_sha=$sha&per_page=100" > "$tmp/runs.json"
+# The workflow runs only when dispatched: on the release branch at the
+# candidate's head, or on main at the merge commit when release verification
+# needs the exact merge commit. An earlier main push run still counts.
 run=$(jq -r --arg sha "$sha" '[.workflow_runs[] | select(.head_sha == $sha and
   ((.head_branch == "main" and .event == "push") or
-   (.event == "workflow_dispatch" and (.head_branch | startswith("release/")))))]
+   (.event == "workflow_dispatch" and (.head_branch == "main" or (.head_branch | startswith("release/"))))))]
   | map(select(.status == "completed")) | sort_by(.id) | last | select(.conclusion == "success") | .id' "$tmp/runs.json")
 [ -n "$run" ] && [ "$run" != null ] || { echo 'no successful native workflow for checked source SHA' >&2; exit 2; }
 for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do

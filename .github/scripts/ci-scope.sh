@@ -9,7 +9,7 @@
 # with the same Linux check names and the macOS legs, and only that run counts
 # for the release, so the PR run would test the same tree twice. A push of an
 # ordinary PR merge (ORDINARY=true from reuse-tested-tree.sh) runs every suite
-# on Linux only. Other pushes, schedule and manual runs run everything.
+# on Linux only. Other pushes and manual runs run everything.
 # Changed paths are read only for the pull requests that can use them; an
 # unreadable list never skips a suite.
 set -eu

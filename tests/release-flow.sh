@@ -364,12 +364,44 @@ awk '/^      - name: Dispatch candidate verification/ { on = 1; next } on && /^ 
 ) || fail 'the publish fallback dispatch step runs'
 grep -Fxq 'workflow run performance.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback measures the merge commit'
 cut -f1 "$ROOT/.github/release-checks.tsv" | sort -u | while IFS= read -r workflow; do
-  if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$ROOT/.github/workflows/$workflow" | grep -Eq '^  push:'; then
+  if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$ROOT/.github/workflows/$workflow" | grep -Eq '^  push:' \
+    && [ "$workflow" != gitleaks-helper.yml ]; then
     if grep -Fq "workflow run $workflow " "$case_dir/dispatch.log"; then fail "push-triggered $workflow is not dispatched again"; fi
   else
     grep -Fxq "workflow run $workflow --ref main" "$case_dir/dispatch.log" || fail "fallback dispatches $workflow, which has no push trigger"
   fi
 done
+# The macOS qualification of a release runs only where release verification
+# dispatches it: native platforms has no push trigger, so the loop above
+# dispatches it, and the helper's push run is Linux only, so it is dispatched
+# although it has one. Both must be required checks.
+grep -Fxq 'workflow run native-platforms.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches native platforms'
+grep -Fxq 'workflow run gitleaks-helper.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches the warm gitleaks helper, whose push run has no macOS job'
+requires() { # $1 manifest, $2 workflow, $3 check name
+  grep -Fxq -- "$(printf '%s\t%s' "$2" "$3")" "$1"
+}
+requires "$ROOT/.github/release-checks.tsv" native-platforms.yml 'Native platform artifacts' || fail 'release requires the native platform artifacts check'
+requires "$ROOT/.github/release-checks.tsv" gitleaks-helper.yml 'Warm gitleaks helper (macos-15)' || fail 'release requires the helper macOS check'
+# Must fail: a manifest without either line does not require it.
+grep -Fv 'Native platform artifacts' "$ROOT/.github/release-checks.tsv" > "$case_dir/tsv-no-native"
+grep -Fv 'Warm gitleaks helper (macos-15)' "$ROOT/.github/release-checks.tsv" > "$case_dir/tsv-no-helper"
+if requires "$case_dir/tsv-no-native" native-platforms.yml 'Native platform artifacts'; then fail 'control: the manifest without native platforms still requires it'; fi
+if requires "$case_dir/tsv-no-helper" gitleaks-helper.yml 'Warm gitleaks helper (macos-15)'; then fail 'control: the manifest without the helper still requires it'; fi
+# Must fail: without the helper exception its push trigger hides it from the
+# dispatch, so its macOS check would never report on the merge commit.
+awk '/\[ "\$workflow" != gitleaks-helper.yml \] \\$/ { skip = 1; next } skip && /^ *&& awk/ { sub(/&& awk/, "if awk"); skip = 0 } { print }' \
+  "$case_dir/dispatch-step.sh" > "$case_dir/dispatch-step-no-exception.sh"
+if cmp -s "$case_dir/dispatch-step.sh" "$case_dir/dispatch-step-no-exception.sh"; then fail 'control: the helper exception was not found to remove'; fi
+cp "$case_dir/dispatch.log" "$case_dir/dispatch.expected"
+(
+  cd "$pub"
+  : > "$case_dir/dispatch.log"
+  MODE=publish SOURCE_SHA="$(git rev-parse HEAD)" RELEASE_SHA="$(git rev-parse HEAD)" RELEASE_BRANCH=main bash "$case_dir/dispatch-step-no-exception.sh" > /dev/null
+) || fail 'the dispatch step without the helper exception runs'
+if grep -Fxq 'workflow run gitleaks-helper.yml --ref main' "$case_dir/dispatch.log"; then fail 'control: the helper is dispatched without its exception'; fi
+grep -Fxq 'workflow run native-platforms.yml --ref main' "$case_dir/dispatch.log" || fail 'control: native platforms is dispatched either way'
+cp "$case_dir/dispatch.expected" "$case_dir/dispatch.log"
+printf 'ok - release verification dispatches native platforms and the helper macOS check\n'
 grep -Fxq 'workflow run mutation-check.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches the mutation check'
 # A retried publication does not dispatch a workflow that already passed there.
 current=$(git -C "$pub" rev-parse HEAD)
@@ -546,62 +578,11 @@ ordinary_pr
 (GITHUB_REF=refs/heads/other; expect_tested 'reuse=false ordinary=false ' 'a push to another branch never reuses') || exit 1
 printf 'ok - main push reuses only a passed PR run that recorded the same tree\n'
 
-export GITHUB_EVENT_NAME=schedule
-# A nightly reuses the newest earlier nightly that ran the matrix itself (it
-# holds a tested-tree record) when that one passed and nothing started later
-# failed; a nightly that reused evidence records nothing.
-nightly_run() { # $1 id, $2 start day, $3 conclusion, $4 recorded (true|false)
-  jq -nc --arg sha "$merge" --argjson id "$1" --arg day "$2" --arg c "$3" \
-    '{id:$id,head_sha:$sha,event:"schedule",path:".github/workflows/ci.yml",run_started_at:("2026-11-" + $day + "T00:00:00Z"),status:"completed",conclusion:$c}'
-  if [ "$4" = true ]; then
-    printf '{"artifacts":[{"name":"tested-tree","expired":false}]}\n' > "$case_dir/artifacts-$1.json"
-  else
-    printf '{"artifacts":[]}\n' > "$case_dir/artifacts-$1.json"
-  fi
-}
-nightlies() { # rows from nightly_run, one page
-  jq -s '[{workflow_runs:.}]' > "$case_dir/ci.yml.json"
-}
-{ nightly_run 8 20 success true; } | nightlies
-expect_tested 'reuse=true ordinary=false ' 'an unchanged main skips the nightly run'
-grep -Fxq 'source_run=8' "$case_dir/tested" || fail 'the nightly names the run that ran the matrix'
-(GITHUB_RUN_ATTEMPT=2; export GITHUB_RUN_ATTEMPT; expect_tested 'reuse=false ordinary=false ' 'a re-run nightly runs everything') || exit 1
-{ nightly_run 8 20 success true; nightly_run 7 21 success false; } | nightlies
-expect_tested 'reuse=true ordinary=false ' 'a later reusing nightly passes on the same evidence'
-# A passed, B reused it, then A was re-run and failed: A started last.
-{ nightly_run 7 21 failure true; nightly_run 8 20 success false; } | nightlies
-expect_tested 'reuse=false ordinary=false ' 'a re-run full nightly that failed runs again'
-# B re-ran only a cheap job and passed; A, the newest full run, failed before.
-{ nightly_run 7 21 failure true; nightly_run 8 22 success false; } | nightlies
-expect_tested 'reuse=false ordinary=false ' 'a reusing nightly never stands in for a failed full run'
-{ nightly_run 8 20 success true; nightly_run 10 21 failure false; } | nightlies
-expect_tested 'reuse=false ordinary=false ' 'a later failed nightly at the same commit runs again'
-{ nightly_run 4 19 failure true; nightly_run 8 20 success true; } | nightlies
-expect_tested 'reuse=true ordinary=false ' 'an older failure before the green full nightly does not count'
-{ nightly_run 8 20 success false; } | nightlies
-expect_tested 'reuse=false ordinary=false ' 'a nightly without any full-matrix record runs'
-{ nightly_run 9 20 success true; } | nightlies
-expect_tested 'reuse=false ordinary=false ' 'its own run is never evidence'
-for change in '.status = "in_progress"' '.event = "push"' \
-  '.head_sha = "0000000000000000000000000000000000000000"' '.path = ".github/workflows/other.yml"'; do
-  nightly_run 8 20 success true | jq -c "$change" | nightlies
-  expect_tested 'reuse=false ordinary=false ' "nightly with $change runs"
-done
-{ nightly_run 8 20 success true; nightly_run 10 21 success true | jq -c 'del(.run_started_at) | .status = "queued"'; } | nightlies
-expect_tested 'reuse=false ordinary=false ' 'a nightly without a start time runs'
-for field in head_sha event path; do
-  { nightly_run 8 20 success true; nightly_run 10 21 failure false | jq -c "del(.$field)"; } | nightlies
-  expect_tested 'reuse=false ordinary=false ' "a newer nightly without $field runs"
-done
-{ nightly_run 8 20 success true; } | nightlies
-printf '{"artifacts":{"x":{"name":"tested-tree","expired":false}}}\n' > "$case_dir/artifacts-8.json"
-expect_tested 'reuse=false ordinary=false ' 'a nightly artifact list that is not an array runs'
-{ nightly_run 8 20 success true; } | nightlies
-printf '{"message":"error"}\n' > "$case_dir/artifacts-8.json"
-expect_tested 'reuse=false ordinary=false ' 'an unreadable nightly record runs'
-printf '{"workflow_runs":[42]}\n' > "$case_dir/ci.yml.json"
-expect_tested 'reuse=false ordinary=false ' 'a malformed nightly entry runs'
-: > "$case_dir/workflow-api-error"
-expect_tested 'reuse=false ordinary=false ' 'a failed nightly lookup runs'
-rm "$case_dir/workflow-api-error"
-printf 'ok - a nightly run is skipped only after a green nightly at the same commit\n'
+# CI has no nightly run: an earlier green schedule run at the commit, which the
+# script once accepted as evidence, is no evidence for any event now.
+ordinary_pr
+printf '{"workflow_runs":[{"id":8,"head_sha":"%s","event":"schedule","path":".github/workflows/ci.yml","run_started_at":"2026-11-20T00:00:00Z","status":"completed","conclusion":"success"}]}\n' "$merge" > "$case_dir/ci.yml.json"
+pages
+printf '{"artifacts":[{"name":"tested-tree","expired":false}]}\n' > "$case_dir/artifacts-8.json"
+(GITHUB_EVENT_NAME=schedule; GITHUB_RUN_ID=10; export GITHUB_RUN_ID; expect_tested 'reuse=false ordinary=false ' 'a schedule run never reuses a schedule run') || exit 1
+printf 'ok - no event reuses a green nightly run\n'
