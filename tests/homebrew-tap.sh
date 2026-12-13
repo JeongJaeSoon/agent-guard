@@ -76,6 +76,12 @@ awk '/on_macos do/ { m = NR } /on_intel do/ { if (m && NR > m) i = 1 }
   || fail 'Intel caveat is not nested under on_macos'
 grep -Fq 'Intel Mac (x86_64) support ended after Agent Guard v3.8.2.' "$CASE/caveats.rb" \
   || fail 'Intel caveat does not name the last supported release'
+# The formula names the repository directly, so a Homebrew install never relies
+# on GitHub redirects after an owner change.
+grep -Fxq '  homepage "https://github.com/JeongJaeSoon/agent-guard"' "$CASE/new.rb" \
+  || fail 'formula homepage is not the repository'
+grep -Fxq '  url "https://github.com/JeongJaeSoon/agent-guard/releases/download/v3.6.0/agent-guard-3.6.0.tar.gz"' "$CASE/new.rb" \
+  || fail 'formula url is not the release tarball of the repository'
 
 # reset MAIN_FORMULA: a tap whose main carries MAIN_FORMULA and nothing else.
 reset() {
@@ -96,6 +102,10 @@ cmp -s "$branch_rb" "$CASE/new.rb" || fail 'release branch does not carry the ne
 cmp -s "$CASE/tap/branches/main/agent-guard.rb" "$CASE/old.rb" || fail 'publish wrote to main'
 [ -f "$CASE/tap/prs/release_agent-guard-v3.6.0" ] || fail 'no pull request was opened'
 [ "$(mutations)" = 3 ] || fail "first publish made $(mutations) writes, want 3 (branch, file, PR)"
+# The tap stays on the personal account whoever owns the agent-guard repository.
+if grep '^api ' "$CASE/tap/calls" | grep -vq ' repos/JeongJaeSoon/homebrew-tap/'; then
+  fail "publish called a repository other than JeongJaeSoon/homebrew-tap: $(cat "$CASE/tap/calls")"
+fi
 
 : >"$CASE/tap/calls"
 publish 3.6.0 "$CASE/new.rb" || fail "rerun failed: $(cat "$CASE/out")"

@@ -44,3 +44,6 @@ done
 
 echo "remaining references (expected only in the kept files):"
 git grep -cF "$old_owner/$repo" || true
+# The Go module path is linked into the helper binaries, so their pinned sums change.
+echo "next: replace the sum lines of plugins/agent-guard/config/gitleaks-helper.sha256 with the output of"
+echo "      sh scripts/build-gitleaks-helper.sh --print-pins   (needs Go; the release helper assets change)"
