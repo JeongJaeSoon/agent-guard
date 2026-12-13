@@ -3979,6 +3979,9 @@ run_expect 0 "a gh --jq value is a jq filter and does not stop a later jq rewrit
   sh "$ROOT/tests/gh-jq-option.sh"
 run_expect 0 "a quoted word rg, grep or echo only reads is data for the deny patterns; real variable dumps stay blocked" \
   sh "$ROOT/tests/deny-pattern-data-words.sh"
+run_expect 0 "a secret name read per command: one in another command passes; one curl or wget carries or is fed stays blocked" \
+  env AGENT_GUARD_TEST_FIXTURE="$ROOT/tests/fixtures/network-command-secret-names.json" \
+  sh "$ROOT/tests/deny-pattern-data-words.sh"
 run_expect 0 "a variable dump in text a shell runs stays blocked when it starts after a quote or inside a substitution" \
   sh "$ROOT/tests/shell-fed-dump-text.sh"
 run_expect 0 "an empty call named like a protected extension inside quoted code passes; quoted file names, redirects, globs and calls with arguments stay blocked" \
