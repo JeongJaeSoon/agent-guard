@@ -942,6 +942,31 @@ secretish_env_values() {
       }
       return 0
     }
+    # An arrow function or a function type after the key
+    # (`token = (id: string) =>`, `token: (id: string) => Promise<T>;`)
+    # starts with its parameter list, not a value. The token cut at the
+    # first space took `(id:` as the value, and the value words read after
+    # it made every identifier below a literal masked across the output.
+    # Each parameter is a name with no digit, an optional `?` and an
+    # optional type of the same names with generic brackets, `[]` and
+    # unions; a return type of that shape may follow the list. Then `=>`,
+    # which an env, YAML or INI value does not hold. A digit, a quote or any
+    # other symbol in the list keeps the value reading. arrow_end is the
+    # length of the list and the arrow; a quoted body after the arrow is
+    # read as the value.
+    function arrow_parameters(raw,   e, inner, n, params, i) {
+      if (substr(raw, 1, 1) != "(" || !(e = index(raw, ")"))) return 0
+      if (!match(substr(raw, e + 1), /^([ \t]*:[ \t]*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*([ \t]*[|&][ \t]*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*)*)?[ \t]*=>/))
+        return 0
+      arrow_end = e + RLENGTH
+      inner = substr(raw, 2, e - 2)
+      if (inner ~ /^[ \t]*$/) return 1
+      n = split(inner, params, ",")
+      for (i = 1; i <= n; i++)
+        if (params[i] !~ /^[ \t]*(\.\.\.)?[A-Za-z_$]+\??([ \t]*:[ \t]*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*([ \t]*[|&][ \t]*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*)*)?[ \t]*$/)
+          return 0
+      return 1
+    }
     # An object member whose value reads another object (a key, a colon, then
     # `config.` and a field name, then a comma) has the shape
     # looks_like_reference accepts after `=`: a lowercase head, a
@@ -1777,6 +1802,12 @@ secretish_env_values() {
           refused_span = substr(raw, end + 1) "\n" leaf_tail
         }
       } else {
+        if (arrow_parameters(raw)) {
+          if (substr(raw, arrow_end + 1) ~ /^[ \t]*["'\''`]/)
+            return emit_value(source, start + length(leading) + arrow_end, \
+                              assignment, require_credential)
+          return 0
+        }
         if (empty_note(assignment, leading, raw)) return 0
         if (prose_sentence(assignment, leading, raw)) return 0
         value = raw

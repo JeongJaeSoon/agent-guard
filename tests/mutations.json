@@ -220,6 +220,36 @@
     ]
   },
   {
+    "id": "arrow-parameters-no-arrow",
+    "rule": "arrow_parameters: a parameter list is followed by =>",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "[ \\t]*=>/))\n",
+    "new": "/))\n",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "arrow-parameters-digit",
+    "rule": "arrow_parameters: a parameter name holds no digit",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        if (params[i] !~ /^[ \\t]*(\\.\\.\\.)?[A-Za-z_$]+\\??",
+    "new": "        if (params[i] !~ /^[ \\t]*(\\.\\.\\.)?[A-Za-z0-9_$]+\\??",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "arrow-parameters-quoted-body",
+    "rule": "arrow_parameters: a quoted body after the arrow is read as the value",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "          if (substr(raw, arrow_end + 1) ~ /^[ \\t]*[\"'\\''`]/)\n",
+    "new": "          if (0)\n",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
     "id": "handback-operator-default",
     "rule": "operator_reference (#607): the operand is empty",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
