@@ -247,9 +247,9 @@ printf 'ok - reuse never accepts failed, partial, foreign-app, pull_request or o
 
 release_yml="$ROOT/.github/workflows/release.yml"
 awk '/^  verify:/ { on = 1 } /^  publish:/ { on = 0 } on' "$release_yml" > "$case_dir/verify-job"
-grep -Fxq '    timeout-minutes: 180' "$case_dir/verify-job" || fail 'verify job has a long hard upper bound'
+grep -Fxq '    timeout-minutes: 210' "$case_dir/verify-job" || fail 'verify job has a long hard upper bound'
 grep -Fq 'release-checks.sh "$SOURCE_SHA" 0 "$workflow"' "$case_dir/verify-job" || fail 'dispatch step skips already successful workflows'
-grep -Fq 'release-checks.sh "$RELEASE_HEAD_SHA" 7200' "$case_dir/verify-job" || fail 'verify waits for a long runner queue'
+grep -Fq 'release-checks.sh "$RELEASE_HEAD_SHA" 9000' "$case_dir/verify-job" || fail 'verify waits for a long runner queue and the capped matrices'
 grep -Fq 'release-performance.sh "$RELEASE_HEAD_SHA" 3000' "$case_dir/verify-job" || fail 'verify waits for the measurement within the job bound'
 printf 'ok - verify survives a long queue within a hard job bound\n'
 
