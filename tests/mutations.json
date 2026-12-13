@@ -223,8 +223,8 @@
     "id": "arrow-parameters-no-arrow",
     "rule": "arrow_parameters: a parameter list is followed by =>",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "[ \\t]*=>/))\n",
-    "new": "/))\n",
+    "old": "          || !(a = index(substr(raw, e + 1), \"=>\")) \\\n",
+    "new": "",
     "tests": [
       "tests/source-text-redaction.sh"
     ]
@@ -233,8 +233,8 @@
     "id": "arrow-parameters-digit",
     "rule": "arrow_parameters: a parameter name holds no digit",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (params[i] !~ /^[ \\t]*(\\.\\.\\.)?[A-Za-z_$]+\\??",
-    "new": "        if (params[i] !~ /^[ \\t]*(\\.\\.\\.)?[A-Za-z0-9_$]+\\??",
+    "old": "        if (!sub(/^[ \\t]*(\\.\\.\\.)?[A-Za-z_$]+\\??/",
+    "new": "        if (!sub(/^[ \\t]*(\\.\\.\\.)?[A-Za-z0-9_$]+\\??/",
     "tests": [
       "tests/source-text-redaction.sh"
     ]
