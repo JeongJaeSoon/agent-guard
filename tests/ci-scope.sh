@@ -66,20 +66,18 @@ check pull_request release/v1.2.3 subset 'docs/installation.md' false
 check pull_request release/v1.2.3 subset 'plugins/agent-guard/bin/agent-guard' false
 check push main full 'docs/installation.md' true
 # A main push of an ordinary PR merge runs every suite on Linux only; the
-# macOS legs run on release merges, manual runs (release verification) and
-# the nightly run. Only an explicit ordinary=true narrows it.
+# macOS legs run on release merges and manual runs (release verification).
+# Only an explicit ordinary=true narrows it.
 ordinary=true
 check push main main
 check push main main 'docs/installation.md' true
 check pull_request feature/ci subset
 check pull_request release/v1.2.3 subset '' false
-check schedule main full
 check workflow_dispatch main full
 for ordinary in false '' TRUE yes; do
   check push main full
 done
 unset ordinary
-check schedule main full
 
 # Pin the wiring as well as the producer: no event-specific name fallback.
 grep -Fq 'name: ${{ needs.secret-guard.outputs.check_prefix }} (${{ matrix.os }})' "$ROOT/.github/workflows/ci.yml"
@@ -112,11 +110,28 @@ if awk '/^    if:/ { on = 1 } on && /matrix[.]/ { found = 1 } /^    [a-z-]+:/ &&
 fi
 [ "$(grep -c "needs.secret-guard.outputs.tests == 'true'" "$ROOT/.github/workflows/ci.yml")" -ge 7 ]
 grep -Fq "github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')" "$ROOT/.github/workflows/native-redaction.yml"
-# Release verification dispatches native platforms at the release PR's SHA.
-if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$ROOT/.github/workflows/native-platforms.yml" | grep -q '^  pull_request:'; then
-  printf 'not ok - no pull request runs native platforms\n'
-  exit 1
-fi
+# Release verification dispatches native platforms at the release PR's SHA, and
+# that dispatch, or a manual run, is the only way it runs: no pull request, no
+# push to main (about 3.3 runner hours a day, #827) and no schedule does.
+triggers() { awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on && /^  [a-z_]+:/ { sub(/^  /, ""); sub(/:.*$/, ""); print }' "$1" | tr '\n' ' '; }
+trigger_tmp=$(mktemp -d)
+[ "$(triggers "$ROOT/.github/workflows/native-platforms.yml")" = 'workflow_dispatch ' ] \
+  || { printf 'not ok - native platforms runs only when dispatched: %s\n' "$(triggers "$ROOT/.github/workflows/native-platforms.yml")"; exit 1; }
+# Must fail: a copy that regains a push, pull request or schedule trigger.
+for extra in push pull_request schedule; do
+  awk -v extra="  $extra:" '{ print } /^on:$/ { print extra }' "$ROOT/.github/workflows/native-platforms.yml" > "$trigger_tmp/native.yml"
+  [ "$(triggers "$trigger_tmp/native.yml")" != 'workflow_dispatch ' ] || { printf 'not ok - control: a %s trigger is not seen\n' "$extra"; rm -rf "$trigger_tmp"; exit 1; }
+done
+# CI has no nightly run either: a main push covers its Linux checks and the
+# macOS legs belong to release verification (about 2.6 runner hours a day).
+[ "$(triggers "$ROOT/.github/workflows/ci.yml")" = 'workflow_dispatch pull_request push ' ] \
+  || { printf 'not ok - CI runs on dispatch, pull requests and pushes only: %s\n' "$(triggers "$ROOT/.github/workflows/ci.yml")"; rm -rf "$trigger_tmp"; exit 1; }
+awk '{ print } /^on:$/ { print "  schedule:" }' "$ROOT/.github/workflows/ci.yml" > "$trigger_tmp/ci.yml"
+[ "$(triggers "$trigger_tmp/ci.yml")" != 'workflow_dispatch pull_request push ' ] \
+  || { printf 'not ok - control: a CI schedule is not seen\n'; rm -rf "$trigger_tmp"; exit 1; }
+! grep -Fq 'schedule' "$ROOT/.github/workflows/ci.yml" \
+  || { printf 'not ok - ci.yml has no schedule condition left\n'; rm -rf "$trigger_tmp"; exit 1; }
+rm -rf "$trigger_tmp"
 
 # Performance measurement runs nightly, manually and on release PRs, outside
 # the native qualification run that release reads. Only the schedule-only
@@ -360,11 +375,27 @@ grep -Fq 'name: Packaged performance evidence' "$perf" || fail 'packaged measure
 for text in 'Packaged performance evidence' 'continue-on-error: true'; do
   if grep -Fq "$text" "$native"; then fail "native qualification has no $text"; fi
 done
-grep -Fq 'needs: [platform, installation, release-evidence' "$native" || fail 'native aggregate waits for qualification or verified reuse'
+grep -Fq 'needs: [platform, installation, hook-core]' "$native" || fail 'native aggregate waits for the platform, installation and hook core jobs'
+# No push run exists to reuse, so every run executes the platforms itself: the
+# aggregate has no reuse path that passes without them.
+if grep -Eq 'release-evidence|reuse-release-tree|REUSED' "$native"; then fail 'native platforms has no reused-tree path'; fi
 # Release verification treats the aggregate check as the end of the run and
 # publish then takes artifacts only from a completed run (#840's dry run).
 native_jobs=$(awk '/^jobs:$/ { on = 1; next } on && /^[^ ]/ { exit } on && /^  [a-z0-9_-]+:$/ { sub(/^  /, ""); sub(/:$/, ""); print }' "$native")
 native_complete=$(awk '/^  complete:$/ { on = 1; next } on && /^  [^ ]/ { exit } on' "$native")
+# Run the aggregate's own shell block: it passes only when the platforms, the
+# installation and the hook core all succeeded. Must fail: any other result.
+native_agg_tmp=$(mktemp -d)
+printf '%s\n' "$native_complete" | awk '/^        run: \|$/ { on = 1; next } on && /^          / { print substr($0, 11) }' > "$native_agg_tmp/aggregate.sh"
+[ -s "$native_agg_tmp/aggregate.sh" ] || fail 'the native aggregate has a run block'
+for outcome in 'success success success 0' 'failure success success 1' 'success failure success 1' 'success success failure 1' 'skipped success success 1' 'success success skipped 1'; do
+  # shellcheck disable=SC2086
+  set -- $outcome
+  got=0
+  RESULT=$1 INSTALL=$2 HOOK_CORE=$3 sh -e "$native_agg_tmp/aggregate.sh" > /dev/null 2>&1 || got=1
+  [ "$got" = "$4" ] || fail "native aggregate with platform=$1 installation=$2 hook-core=$3 exits $got, want $4"
+done
+rm -rf "$native_agg_tmp"
 native_needs=$(printf '%s\n' "$native_complete" | sed -n 's/^    needs: \[\(.*\)\]$/\1/p' | tr -d ' ' | tr ',' '\n')
 [ -n "$native_jobs" ] && [ -n "$native_needs" ] || fail 'native jobs and aggregate needs are readable'
 for job in $native_jobs; do
@@ -374,7 +405,7 @@ for job in $native_jobs; do
   pass=$((pass + 1))
 done
 printf '%s\n' "$native_complete" | grep -Fxq '          test "$HOOK_CORE" = success' \
-  || fail 'native aggregate fails without a hook core, reused tree or not'
+  || fail 'native aggregate fails without a hook core'
 grep -Fq 'sh .github/scripts/release-performance.sh "$SOURCE_SHA"' "$ROOT/.github/workflows/release.yml" \
   || fail 'release requires the shared performance classification'
 grep -Fq 'performance-verdict.sh' "$ROOT/.github/scripts/release-performance.sh" \
@@ -411,9 +442,11 @@ grep -Fq 'uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9' 
 awk '/^  push:$/ { on = 1; next } on && /^    branches: \[main\]$/ { ok = 1 } on && /^[a-z]/ { exit } END { exit !ok }' "$count" \
   || fail 'main runs store the valgrind cache every PR can restore'
 # The warm gitleaks helper (#537) runs its macOS job on a pull request only
-# when the helper itself changes; pushes and manual runs use both platforms.
+# when the helper itself changes, never on a push to main; manual runs, which
+# include release verification at the release SHA, use both platforms.
+helper_script=$ROOT/.github/scripts/gitleaks-helper-scope.sh
 helper_scope() { # $1 event, stdin changed paths -> the platform list
-  sh "$ROOT/.github/scripts/gitleaks-helper-scope.sh" "$1" | sed -n 's/^matrix=//p' | jq -r '[.include[].os] | join(" ")'
+  sh "$helper_script" "$1" | sed -n 's/^matrix=//p' | jq -r '[.include[].os] | join(" ")'
 }
 helper_case() { # $1 event, $2 expected platforms, $3 changed paths (newline separated)
   got=$(printf '%s' "$3" | helper_scope "$1") || fail "helper scope runs for $1"
@@ -421,8 +454,18 @@ helper_case() { # $1 event, $2 expected platforms, $3 changed paths (newline sep
   pass=$((pass + 1))
 }
 both='ubuntu-24.04 macos-15'
-helper_case push "$both" ''
+helper_case push ubuntu-24.04 ''
 helper_case workflow_dispatch "$both" ''
+# Must fail: a script that sends a push to macOS too is seen.
+helper_mutant=$(mktemp)
+awk '/^if \[ "\$\{1:\?event name required\}" = push \]; then$/ { print "if false; then"; next } { print }' "$ROOT/.github/scripts/gitleaks-helper-scope.sh" > "$helper_mutant"
+if cmp -s "$helper_mutant" "$ROOT/.github/scripts/gitleaks-helper-scope.sh"; then fail 'control: the push rule was not found to remove'; fi
+[ "$(helper_script=$helper_mutant; helper_scope push </dev/null)" != ubuntu-24.04 ] || fail 'control: a push that runs macOS is not seen'
+rm -f "$helper_mutant"
+# Release verification requires the macOS check that only a dispatch reports.
+grep -Fxq "$(printf 'gitleaks-helper.yml\tWarm gitleaks helper (macos-15)')" "$ROOT/.github/release-checks.tsv" || fail 'release requires the helper macOS check'
+grep -Fq 'name: Warm gitleaks helper (${{ matrix.os }})' "$ROOT/.github/workflows/gitleaks-helper.yml" || fail 'the helper job name carries its platform'
+pass=$((pass + 3))
 helper_case pull_request "$both" 'native/gitleaks-helper/cmd/agent-guard-scan/main.go'
 helper_case pull_request "$both" 'scripts/build-gitleaks-helper.sh'
 helper_case pull_request "$both" 'scripts/gitleaks-helper-notices.sh'
@@ -571,10 +614,9 @@ if (cd "$repo" && sh "$sites_script" no-such-revision HEAD >/dev/null 2>&1); the
 pass=$((pass + 17))
 rm -rf "$sites_tmp"
 trap - 0
-# Evidence wiring: a main push of a tested tree and an unchanged nightly run
-# reuse earlier results; a failed lookup runs everything.
+# Evidence wiring: a main push of a tested tree reuses the PR run's results; a
+# failed lookup runs everything.
 ci_yml="$ROOT/.github/workflows/ci.yml"
-awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$ci_yml" | grep -Fxq '  schedule:' || fail 'CI runs a nightly full matrix'
 evidence=$(awk '/^  release-evidence:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$ci_yml")
 printf '%s\n' "$evidence" | grep -Fq 'sh .github/scripts/reuse-release-tree.sh >> "$GITHUB_OUTPUT"' || fail 'release merges keep release evidence'
 printf '%s\n' "$evidence" | grep -Fq 'sh .github/scripts/reuse-tested-tree.sh ci.yml >> "$GITHUB_OUTPUT"' || fail 'CI reads its own tested-tree evidence'
@@ -584,7 +626,7 @@ guard=$(awk '/^  secret-guard:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } 
 printf '%s\n' "$guard" | grep -Fq 'ORDINARY: ${{ needs.release-evidence.outputs.ordinary }}' || fail 'scope reads the ordinary merge'
 printf '%s\n' "$guard" | grep -Fq 'sh .github/scripts/ci-scope.sh "$EVENT_NAME" "$HEAD_REF" "$ORDINARY"' || fail 'scope receives the ordinary merge'
 # Only a PR run whose suites ran records the tree its main push may reuse.
-printf '%s\n' "$guard" | grep -Fq "if: (github.event_name == 'pull_request' && steps.scope.outputs.tests == 'true') || (github.event_name == 'schedule' && needs.release-evidence.outputs.reuse != 'true')" || fail 'only a PR run whose suites ran or a nightly that ran the matrix records its tree'
+printf '%s\n' "$guard" | grep -Fq "if: github.event_name == 'pull_request' && steps.scope.outputs.tests == 'true'" || fail 'only a PR run whose suites ran records its tree'
 printf '%s\n' "$guard" | grep -Fq 'name: tested-tree' || fail 'the PR run uploads the tested tree'
 # The record follows the scan and never fails the required job.
 printf '%s\n' "$guard" | awk '/name: Scan for secrets/ { scan = NR } /name: Record the tested tree/ { rec = NR } END { exit !(scan && rec > scan) }' \
@@ -605,7 +647,7 @@ fi
 # A failed evidence job reuses nothing.
 grep -Fq "if: \${{ !cancelled() && needs.secret-guard.result == 'success' && needs.release-evidence.outputs.reuse != 'true' }}" "$ci_yml" || fail 'shards run when evidence fails'
 grep -Fq "if: \${{ !cancelled() && needs.release-evidence.outputs.reuse != 'true' }}" "$ci_yml" || fail 'Lint runs when evidence fails'
-printf '%s\n' "$evidence" | grep -Fxq "    if: github.event_name == 'push' || github.event_name == 'schedule'" || fail 'only main pushes and nightly runs look up evidence'
+printf '%s\n' "$evidence" | grep -Fxq "    if: github.event_name == 'push'" || fail 'only main pushes look up evidence'
 printf '%s\n' "$evidence" | grep -Fq "fetch-depth: \${{ github.event_name == 'push' && '0' || '1' }}" || fail 'a main push keeps full history'
 # release-evidence is skipped on PRs, and a skip passes down every needs
 # chain: a job with needs and no status function never reports its check.
@@ -699,7 +741,7 @@ grep -Fxq '    sh "$ROOT/tests/real-gitleaks-rules.sh"' "$ROOT/tests/gitleaks-pr
 [ "$(grep -rl AGENT_GUARD_TEST_RULE_SUITES_STEP "$ROOT/.github")" = "$ci_yml" ] || fail 'only ci.yml moves the rule suites to a step'
 printf '%s\n' "$shards_job" | grep -Fxq "          AGENT_GUARD_TEST_RULE_SUITES_STEP: \${{ runner.os == 'Linux' && '1' || '' }}" \
   || fail 'ci.yml moves the rule suites to a step on Linux only'
-for rule_run in 'pull_request release/v1.2.3' 'push main' 'push main true' 'schedule main' 'workflow_dispatch main'; do
+for rule_run in 'pull_request release/v1.2.3' 'push main' 'push main true' 'workflow_dispatch main'; do
   # shellcheck disable=SC2086
   sh "$ROOT/.github/scripts/ci-scope.sh" $rule_run </dev/null | sed -n 's/^include=//p' \
     | jq -e 'any(.[]; .bundle == "navigation-codex" and (has("os") | not))' >/dev/null \

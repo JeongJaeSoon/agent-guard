@@ -7,8 +7,10 @@
 # only when the helper itself changes: its sources, build scripts, own tests,
 # fake helper fixture, this script or the workflow. A pull request that only
 # touches the CLI or other fixtures runs the Linux job, whose routing through
-# the CLI is also covered by tests/gitleaks-helper-routing.sh. Every other
-# event (push to main, manual runs) runs both platforms and reads no input.
+# the CLI is also covered by tests/gitleaks-helper-routing.sh. A push to main
+# runs Linux only; macOS runs where release verification dispatches this
+# workflow at the release SHA, and on a manual run, which uses both platforms.
+# Any other event runs both. Only a pull request reads input.
 set -eu
 # Match bytes, not characters: git prints a name that is not valid UTF-8 as
 # raw bytes, which a UTF-8 locale's '.' would not match.
@@ -18,7 +20,10 @@ linux='{"os":"ubuntu-24.04","archive":"linux_x64","checksum":"551f6fc83ea457d62a
 macos='{"os":"macos-15","archive":"darwin_arm64","checksum":"b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5"}'
 
 platforms=both
-if [ "${1:?event name required}" = pull_request ]; then
+if [ "${1:?event name required}" = push ]; then
+  platforms=linux
+fi
+if [ "$1" = pull_request ]; then
   platforms=linux
   # Git still C-quotes a path holding a quote, backslash, tab or newline even
   # with core.quotePath=false; such a line cannot be matched safely, so it

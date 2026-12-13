@@ -10,10 +10,9 @@
 # the run succeeded and its tested-tree artifact (the tree of the merge commit
 # it checked out, recorded only when its suites ran) equals this commit's
 # tree. ordinary=true marks a merge of a non-release PR; release merges keep
-# reuse-release-tree.sh and the full matrix. A schedule run reuses the newest
-# earlier schedule run at the same commit that ran the matrix itself, when it
-# passed and no schedule run started after it failed. A failed lookup prints
-# reuse=false ordinary=false, which runs everything.
+# reuse-release-tree.sh and the full matrix. Any other event, and a failed
+# lookup, print reuse=false (and ordinary=false on a failure), which runs
+# everything.
 set -eu
 workflow=${1:?workflow file required}
 case "$workflow" in *[!a-z0-9.-]*|'') exit 2 ;; esac
@@ -68,44 +67,12 @@ pr_tree_passed() {
   [ "$recorded" = "$tree" ] || return 1
   printf 'source_sha=%s\nsource_run=%s\n' "$head" "$run"
 }
-schedule_passed() {
-  # A re-run keeps the run id; it must run, not find an older success.
-  [ "${GITHUB_RUN_ATTEMPT:-1}" = 1 ] || return 1
-  gh api --paginate --slurp "repos/$repo/actions/workflows/$workflow/runs?head_sha=$sha&event=schedule&per_page=100" > "$work/runs" || return 2
-  jq -e 'type == "array" and all(.[]; .workflow_runs | type == "array")' "$work/runs" > /dev/null || return 2
-  jq -c --arg sha "$sha" --arg path ".github/workflows/$workflow" --argjson self "${GITHUB_RUN_ID:?}" '
-    [.[].workflow_runs[]]
-    | if any(.[]; [.head_sha, .event, .path] | any(type != "string")) then error("unreadable run") else . end
-    | map(select(.head_sha == $sha and .event == "schedule" and .path == $path and .id != $self))
-    | if any(.[]; (.run_started_at | type) != "string") then error("unordered runs") else . end
-    | if any(.[]; (.status | type) != "string" or (.status == "completed" and (.conclusion | type) != "string")) then error("run without a result") else . end
-    | sort_by([.run_started_at, .id]) | reverse | .[]
-    | {id, done: (.status == "completed"), passed: (.status == "completed" and .conclusion == "success")}' "$work/runs" > "$work/nightly" || return 2
-  # Newest first: the newest nightly that ran the matrix itself (it holds a
-  # tested-tree record) must have passed, and no nightly started after it may
-  # have failed or still run. A nightly that reused evidence records nothing.
-  while IFS= read -r row; do
-    id=$(printf '%s\n' "$row" | jq -r '.id | tostring') || return 2
-    case "$id" in *[!0-9]*|'') return 2 ;; esac
-    printf '%s\n' "$row" | jq -e '.passed' > /dev/null || return 1
-    gh api "repos/$repo/actions/runs/$id/artifacts?name=tested-tree" > "$work/artifacts" || return 2
-    jq -e '.artifacts | type == "array" and all(.[]; (.name | type) == "string" and (.expired | type) == "boolean")' "$work/artifacts" > /dev/null || return 2
-    found=$(jq -r '[.artifacts[] | select(.name == "tested-tree" and .expired == false)] | length == 1' "$work/artifacts") || return 2
-    if [ "$found" = true ]; then
-      printf 'source_sha=%s\nsource_run=%s\n' "$sha" "$id"
-      return 0
-    fi
-  done < "$work/nightly"
-  return 1
-}
 reuse=false
 status=0
 case "${GITHUB_EVENT_NAME:-}:${GITHUB_REF:-}" in
   push:refs/heads/main)
     merged_pr || status=$?
     if [ "$status" -eq 0 ]; then pr_tree_passed > "$work/source" || status=$?; fi ;;
-  schedule:refs/heads/main)
-    schedule_passed > "$work/source" || status=$? ;;
   *) status=1 ;;
 esac
 case "$status" in

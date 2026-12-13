@@ -345,9 +345,12 @@ jobs:
             git fetch origin main
             [ "$(git rev-parse origin/main)" = "$SOURCE_SHA" ] || exit 1
             # The merge push starts the rest; a required workflow without a
-            # push trigger would otherwise never report on this SHA.
+            # push trigger would otherwise never report on this SHA. The
+            # warm gitleaks helper has one, but its push run holds no macOS
+            # job, so only a dispatch can report the macOS check.
             cut -f1 .github/release-checks.tsv | sort -u | while IFS= read -r workflow; do
-              if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' ".github/workflows/$workflow" | grep -Eq '^  push:'; then
+              if [ "$workflow" != gitleaks-helper.yml ] \
+                && awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' ".github/workflows/$workflow" | grep -Eq '^  push:'; then
                 continue
               fi
               if sh .github/scripts/release-checks.sh "$SOURCE_SHA" 0 "$workflow" > /dev/null 2>&1; then

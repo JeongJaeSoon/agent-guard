@@ -122,6 +122,26 @@ reject() {
   fi
   printf 'ok - release rejects %s\n' "$1"
 }
+# The workflow has no push trigger: the release verification run at the exact
+# merge commit is a dispatch on main, the candidate's is one on its release
+# branch. Any other branch or event is not the qualification.
+dispatch_run() { # $1 event, $2 branch, $3 conclusion
+  jq -n --arg sha "$sha" --arg event "$1" --arg branch "$2" --arg conclusion "$3" \
+    '{workflow_runs:[{id:1,head_sha:$sha,head_branch:$branch,event:$event,status:"completed",conclusion:$conclusion}]}' > "$case_dir/runs.json"
+}
+dispatch_run workflow_dispatch main success
+sh "$prepare" "$sha" "$case_dir/dispatch-main" > /dev/null
+dispatch_run workflow_dispatch release/v1.2.3 success
+sh "$prepare" "$sha" "$case_dir/dispatch-release" > /dev/null
+printf 'ok - a dispatch on main or on a release branch qualifies the source\n'
+reject_run() { # $1 event, $2 branch, $3 conclusion, $4 name
+  dispatch_run "$1" "$2" "$3"
+  reject "$4"
+}
+reject_run workflow_dispatch feature/x success dispatch-on-another-branch
+reject_run workflow_dispatch main failure failed-dispatch-on-main
+reject_run pull_request main success pull-request-run
+reject_run schedule main success scheduled-run
 write_run "$sha" failure
 reject failed-workflow
 { run_row 1 completed success; run_row 2 completed failure; } | jq -s '{workflow_runs:.}' > "$case_dir/runs.json"

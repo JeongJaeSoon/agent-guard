@@ -33,12 +33,24 @@ for wf in "$ROOT"/.github/workflows/*.yml; do
 done
 [ "$checked" -ge 10 ] || fail "only $checked workflows checked"
 
-# The macOS workflows that run on main pushes must replace superseded pushes.
-for name in ci native-platforms; do
-  wf="$ROOT/.github/workflows/$name.yml"
-  grep -Fq "github.event_name == 'push' && github.ref" "$wf" || fail "$name.yml: main push runs are not grouped by ref"
-  grep -Fq 'cancel-in-progress: ${{ github.event_name == '"'pull_request'"' || github.event_name == '"'push'"' }}' "$wf" || fail "$name.yml: main push runs do not cancel superseded runs"
-done
+# CI runs its macOS legs on main only for a release merge, and a push of any
+# kind must replace superseded pushes.
+wf="$ROOT/.github/workflows/ci.yml"
+grep -Fq "github.event_name == 'push' && github.ref" "$wf" || fail "ci.yml: main push runs are not grouped by ref"
+grep -Fq 'cancel-in-progress: ${{ github.event_name == '"'pull_request'"' || github.event_name == '"'push'"' }}' "$wf" || fail "ci.yml: main push runs do not cancel superseded runs"
+# Native platforms runs only when dispatched (release verification or a manual
+# run): no run is superseded by another, so it has no group to cancel in. A
+# push or pull request trigger would need one back.
+native="$ROOT/.github/workflows/native-platforms.yml"
+if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$native" | grep -Eq '^  (push|pull_request|schedule):'; then
+  fail 'native-platforms.yml: runs on an event other than dispatch'
+fi
+if grep -q '^concurrency:' "$native"; then fail 'native-platforms.yml: a dispatch-only workflow has no group to cancel in'; fi
+# Must fail: the same check on a copy with a push trigger and no group.
+mutant=$(mktemp)
+awk '{ print } /^on:$/ { print "  push:" }' "$native" > "$mutant"
+if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$mutant" | grep -Eq '^  (push|pull_request|schedule):'; then :; else fail 'control: a push trigger is not seen'; fi
+rm -f "$mutant"
 printf 'ok - dispatch runs never share a cancellable group (%s workflows)\n' "$checked"
 
 # The runners are shared with other repositories: the long matrices of a
