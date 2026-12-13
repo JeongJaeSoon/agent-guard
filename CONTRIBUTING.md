@@ -318,8 +318,8 @@ between it and the previous function, both parse as complete shell code, so
 a definition inside a string or here-document is not one. A literal is a
 plain word, a single-quoted string, or a double-quoted one whose only
 expansions are `$NAME`. Mutants in a function the change only calls, or that
-reads a changed literal, are not selected; the nightly run on main and
-release verification run every group. `sh tests/mutation-select.sh` tests the
+reads a changed literal, are not selected; release verification runs every
+group, six at a time. There is no nightly run. `sh tests/mutation-select.sh` tests the
 selector. Release PRs run none, since release verification
 dispatches every group at the same SHA.
 
@@ -364,7 +364,17 @@ The release candidate runs the full matrix once. Publication reuses those
 results only for an identical, reviewed release tree with one merge parent
 equal to the PR base. Otherwise it requires checks on the merge commit. Manual dispatch
 runs the full Linux/macOS matrix on the selected ref, so the main/release
-matrix can be verified before merging a CI change.
+matrix can be verified before merging a CI change. A release PR's own run
+reports every required name but skips the suites: release verification
+dispatches the full run at the same SHA, with the same Linux names.
+
+The account's runners are shared with other repositories (40 jobs and 5
+macOS runners at a time), so this repository keeps to about half: the macOS
+legs are a job of their own that runs two at a time, the rule mutation groups
+run six at a time, and Native platform artifacts runs its macOS jobs one
+after another. The Experimental native redactor workflow runs on pull
+requests and manual runs only; its macOS developer tools job runs on release
+PRs.
 
 | Check | Coverage |
 | --- | --- |
@@ -373,11 +383,11 @@ matrix can be verified before merging a CI change.
 | Named suites (macos-latest) | Core, host adapters and Git as three jobs (partition 1 under that name, partitions 3 and 6 as `Core, host adapters and Git (partition 3)` and `(partition 6)`) and Command policies as three (partition 2 under that name, partitions 7 and 8 as `Command policies (partition 7)` and `(partition 8)`), plus every other partition, on release merges, the nightly run and manual dispatch (release verification dispatches it at the release PR's SHA), with the mock scanner |
 | Test (ubuntu-latest), Test (macos-latest) | Full-matrix aggregate on release merges, the nightly run and manual dispatch; names consumed by release |
 | Main subset test (ubuntu-latest), Main subset test (macos-latest) | Linux aggregate on a main push of an ordinary PR merge |
-| PR subset test (ubuntu-latest), PR subset test (macos-latest) | PR aggregate (release PRs included) of every selected shard, including cancelled/failed jobs |
+| PR subset test (ubuntu-latest), PR subset test (macos-latest) | PR aggregate of every selected shard, including cancelled/failed jobs; a release PR's shards skip their suites |
 | Lint | ShellCheck on tracked shell scripts and actionlint on workflows |
 | Plugin Layout | Codex, Claude, marketplaces, release archive, and submission metadata |
 | HOL Plugin Scanner | Independent plugin scanner |
-| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; a pull request that changes the CLI, the mutation list, the checker or test code runs the groups holding its selected mutants, the nightly run checks every group once per main commit, and release verification dispatches every group at the release SHA |
+| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; a pull request that changes the CLI, the mutation list, the checker or test code runs the groups holding its selected mutants, and release verification dispatches every group at the release SHA |
 
 Only the Linux scanner job (partition 4) and the Linux Codex navigation job
 install the pinned, checksum-verified real scanner, the second for the rule
@@ -390,7 +400,7 @@ runs the validator's `--all` mode; submission validation stays separate.
 
 Dispatch `release.yml` on current `main` with the bump or explicit version.
 Preparation opens a release PR. Verification dispatches the required workflows
-with the built-in token and waits up to an hour for missing or unfinished
+with the built-in token and waits up to 150 minutes for missing or unfinished
 checks. Failed checks fail immediately. It also waits for performance evidence.
 Only verification holds the Actions dispatch permission; workflow defaults
 remain read-only. No additional credential or repository setting is needed.

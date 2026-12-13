@@ -34,9 +34,24 @@ done
 [ "$checked" -ge 10 ] || fail "only $checked workflows checked"
 
 # The macOS workflows that run on main pushes must replace superseded pushes.
-for name in ci native-platforms native-redaction; do
+for name in ci native-platforms; do
   wf="$ROOT/.github/workflows/$name.yml"
   grep -Fq "github.event_name == 'push' && github.ref" "$wf" || fail "$name.yml: main push runs are not grouped by ref"
   grep -Fq 'cancel-in-progress: ${{ github.event_name == '"'pull_request'"' || github.event_name == '"'push'"' }}' "$wf" || fail "$name.yml: main push runs do not cancel superseded runs"
 done
 printf 'ok - dispatch runs never share a cancellable group (%s workflows)\n' "$checked"
+
+# The runners are shared with other repositories: the long matrices of a
+# release verification hold at most these many runners at a time.
+job_block() { awk -v job="  $2:" '$0 == job { on = 1; next } on && /^  [a-z][a-z0-9-]*:$/ { exit } on' "$ROOT/.github/workflows/$1"; }
+job_block mutation-check.yml mutation-check | grep -Fxq '      max-parallel: 6' || fail 'mutation groups run six at a time'
+job_block ci.yml test-shard-macos | grep -Fxq '      max-parallel: 2' || fail 'macOS legs run two at a time'
+job_block ci.yml test-shard | grep -Fxq '        os: [ubuntu-latest]' || fail 'the uncapped shard job is Linux only'
+# Native platform artifacts runs its macOS jobs one after another: the hook
+# core waits for the platform and installation matrices, and still runs when
+# they were skipped on a reused release tree.
+hook=$(job_block native-platforms.yml hook-core)
+printf '%s\n' "$hook" | grep -Fxq '    needs: [platform, installation]' \
+  && printf '%s\n' "$hook" | grep -Fxq '    if: ${{ !cancelled() }}' \
+  || fail 'the native hook core waits for the other macOS jobs and is never skipped by them'
+printf 'ok - long matrices hold a bounded share of the shared runners\n'

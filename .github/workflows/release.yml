@@ -296,7 +296,8 @@ jobs:
       always() && needs.plan.result == 'success' &&
       (needs.plan.outputs.mode == 'publish' || needs.prepare.result == 'success')
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    # The checks wait plus the measurement wait, with room for the steps.
+    timeout-minutes: 210
     permissions:
       actions: write
       checks: read
@@ -364,8 +365,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_HEAD_SHA: ${{ steps.source.outputs.source_sha }}
+        # The capped matrices (six mutation groups, two macOS legs at a time)
+        # took up to 105 minutes in the measured runs; 150 leaves room for a
+        # queue on the shared runners.
         run: |
-          sh .github/scripts/release-checks.sh "$RELEASE_HEAD_SHA" 7200
+          sh .github/scripts/release-checks.sh "$RELEASE_HEAD_SHA" 9000
           sh .github/scripts/release-performance.sh "$RELEASE_HEAD_SHA" 3000
   publish:
     needs: [plan, prepare, verify]

@@ -5,12 +5,11 @@ name: Rule mutation check
 # A pull request runs only the mutants .github/scripts/mutation-select.sh
 # picks for its change (every one when the selection cannot be made), and a
 # release PR none, since release verification dispatches every group at the
-# release SHA (.github/release-checks.tsv). A manual run runs every group, and
-# so does the nightly run unless that commit already passed one.
+# release SHA (.github/release-checks.tsv). A manual run runs every group.
+# There is no nightly run: every release candidate already runs every group,
+# and nothing reaches a user without one.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '17 19 * * *'
   pull_request:
     paths:
       - plugins/agent-guard/bin/agent-guard
@@ -99,9 +98,6 @@ jobs:
     name: Select rule mutations
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      actions: read
-      contents: read
     outputs:
       mode: ${{ steps.select.outputs.mode }}
       ids: ${{ steps.select.outputs.ids }}
@@ -120,7 +116,6 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -u
           # Prints mode=all|some|none; anything unexpected selects all.
@@ -137,11 +132,6 @@ jobs:
                     fi
                   fi ;;
               esac ;;
-            schedule)
-              # The nightly run checks main once per commit.
-              passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mutation-check.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=100" \
-                --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")] | length') || passed=0
-              [ "$passed" != 0 ] && mode=none ;;
           esac
           exclude='[]'
           ids=
@@ -166,13 +156,18 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # The runners are shared with other repositories. Six groups at a time
+      # finish a full run in 80 to 105 minutes (measured 2026-12-07..13),
+      # inside the wait of release verification; the groups are listed
+      # longest first so that no long group starts last.
+      max-parallel: 6
       matrix:
         # Every id falls in exactly one group (tests/mutation-check.sh --lint
         # checks it): handback-* in handback, and bash-*, deny-chars-* and
         # everything else spread by position over the bash-N, deny-chars-N
         # and core-N shards. Keep each shard under about 35 minutes; add a
         # core-N, bash-N or deny-chars-N entry when one grows past that.
-        group: [core-1, core-2, core-3, core-4, core-5, core-6, handback, bash-1, bash-2, bash-3, bash-4, bash-5, bash-6, bash-7, bash-8, deny-chars-1, deny-chars-2, deny-chars-3]
+        group: [bash-1, bash-2, bash-3, bash-4, bash-5, bash-6, bash-7, bash-8, core-1, core-2, core-3, core-4, core-5, core-6, handback, deny-chars-1, deny-chars-2, deny-chars-3]
         exclude: ${{ fromJSON(needs.select.result == 'success' && needs.select.outputs.exclude || '[]') }}
     steps:
       - name: Checkout

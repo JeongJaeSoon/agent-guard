@@ -11,12 +11,16 @@ check() {
     main) expected=$(printf '%s\n' 'oses=["ubuntu-latest"]' 'check_prefix=Main subset test') ;;
   esac
   # The include list is checked below; here it only has to be valid JSON
-  # with macOS legs exactly on full runs.
+  # with no OS of its own, and the macOS legs a complete list on full runs.
   include=$(printf '%s\n' "$actual" | sed -n 's/^include=//p')
-  printf '%s\n' "$include" | jq -e '.' > /dev/null || { printf 'not ok - include is JSON for %s\n' "$event"; exit 1; }
-  macos_legs=$(printf '%s\n' "$include" | jq '[.[] | select(.os == "macos-latest")] | length')
-  case "$scope:$macos_legs" in full:6|subset:0|main:0) ;; *) printf 'not ok - macOS legs for %s/%s: %s\n' "$event" "$branch" "$macos_legs"; exit 1 ;; esac
-  actual=$(printf '%s\n' "$actual" | grep -v '^include=')
+  printf '%s\n' "$include" | jq -e 'type == "array" and length == 5 and all(.[]; has("os") | not)' > /dev/null \
+    || { printf 'not ok - include is the Linux suites for %s\n' "$event"; exit 1; }
+  macos=$(printf '%s\n' "$actual" | sed -n 's/^macos=//p')
+  macos_legs=$(printf '%s\n' "$macos" | jq '[.[] | select(.os == "macos-latest" and (.suite | type) == "string" and (.shards | type) == "string" and .timeout_minutes == 25)] | length') \
+    || { printf 'not ok - macos is JSON for %s\n' "$event"; exit 1; }
+  [ "$macos_legs" = "$(printf '%s\n' "$macos" | jq length)" ] || { printf 'not ok - every macOS leg is complete for %s\n' "$event"; exit 1; }
+  case "$scope:$macos_legs" in full:9|subset:0|main:0) ;; *) printf 'not ok - macOS legs for %s/%s: %s\n' "$event" "$branch" "$macos_legs"; exit 1 ;; esac
+  actual=$(printf '%s\n' "$actual" | grep -v '^include=\|^macos=')
   expected=$(printf '%s\ntests=%s' "$expected" "$tests")
   if [ "$actual" != "$expected" ]; then
     printf 'not ok - CI scope for %s/%s [%s]\n' "$event" "$branch" "$changed"
@@ -33,10 +37,11 @@ check pull_request prerelease/v1 subset
 check pull_request feature/release/v1 subset
 check pull_request Release/v1 subset
 check pull_request 'release-x/v1' subset
-# Release verification dispatches the full run at the release PR's SHA.
-check pull_request release/ subset
-check pull_request release/v1.2.3 subset
-check pull_request release/nested/version subset
+# Release verification dispatches the full run at the release PR's SHA, so
+# the release PR's own run skips the suites.
+check pull_request release/ subset '' false
+check pull_request release/v1.2.3 subset '' false
+check pull_request release/nested/version subset '' false
 check push main full
 check push release/v1.2.3 full
 check push refs/tags/v1.2.3 full
@@ -44,7 +49,8 @@ check workflow_dispatch feature/ci full
 check workflow_dispatch main full
 check release v1.2.3 full
 # Documentation-only pull requests skip the suites; any other path, an
-# unreadable list or a quoted path runs them. Release PRs and main never skip.
+# unreadable list or a quoted path runs them. Main never skips; a release PR
+# always does, whatever it changes.
 check pull_request feature/docs subset 'docs/installation.md' false
 check pull_request feature/docs subset 'README.md
 README.ko.md
@@ -56,7 +62,8 @@ check pull_request feature/docs subset 'CHANGELOG.md' true
 check pull_request feature/docs subset 'docs.sh' true
 check pull_request feature/docs subset '"docs/a\tb.md"' true
 check pull_request feature/docs subset '' true
-check pull_request release/v1.2.3 subset 'docs/installation.md' true
+check pull_request release/v1.2.3 subset 'docs/installation.md' false
+check pull_request release/v1.2.3 subset 'plugins/agent-guard/bin/agent-guard' false
 check push main full 'docs/installation.md' true
 # A main push of an ordinary PR merge runs every suite on Linux only; the
 # macOS legs run on release merges, manual runs (release verification) and
@@ -65,7 +72,7 @@ ordinary=true
 check push main main
 check push main main 'docs/installation.md' true
 check pull_request feature/ci subset
-check pull_request release/v1.2.3 subset
+check pull_request release/v1.2.3 subset '' false
 check schedule main full
 check workflow_dispatch main full
 for ordinary in false '' TRUE yes; do
@@ -75,14 +82,30 @@ unset ordinary
 check schedule main full
 
 # Pin the wiring as well as the producer: no event-specific name fallback.
-grep -Fq 'os: ${{ fromJSON(needs.secret-guard.outputs.oses) }}' "$ROOT/.github/workflows/ci.yml"
 grep -Fq 'name: ${{ needs.secret-guard.outputs.check_prefix }} (${{ matrix.os }})' "$ROOT/.github/workflows/ci.yml"
-grep -Fq 'needs: [secret-guard, test-shard, release-evidence, long-input]' "$ROOT/.github/workflows/ci.yml"
-grep -Fq 'oses: ${{ steps.scope.outputs.oses }}' "$ROOT/.github/workflows/ci.yml"
+grep -Fq 'needs: [secret-guard, test-shard, test-shard-macos, release-evidence, long-input]' "$ROOT/.github/workflows/ci.yml"
 grep -Fq 'check_prefix: ${{ steps.scope.outputs.check_prefix }}' "$ROOT/.github/workflows/ci.yml"
 # macOS legs and the suites are gated on the same scope decision; every
 # Linux leg still starts, so each required name reports.
 grep -Fq 'include: ${{ fromJSON(needs.secret-guard.outputs.include) }}' "$ROOT/.github/workflows/ci.yml"
+grep -Fq 'macos: ${{ steps.scope.outputs.macos }}' "$ROOT/.github/workflows/ci.yml"
+# The macOS legs are a job of their own, so that one cap holds the account's
+# macOS runners; their check names are the ones release.yml consumes.
+macos_job=$(awk '/^  test-shard-macos:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$ROOT/.github/workflows/ci.yml")
+printf '%s\n' "$macos_job" | grep -Fxq '    name: ${{ matrix.suite }} (${{ matrix.os }})' \
+  && printf '%s\n' "$macos_job" | grep -Fxq '        include: ${{ fromJSON(needs.secret-guard.outputs.macos) }}' \
+  && printf '%s\n' "$macos_job" | grep -Fxq '      max-parallel: 2' \
+  && printf '%s\n' "$macos_job" | grep -Fq "needs.secret-guard.outputs.macos != '[]'" \
+  || { printf 'not ok - the macOS legs are one capped job named by suite and OS\n'; exit 1; }
+linux_job=$(awk '/^  test-shard:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$ROOT/.github/workflows/ci.yml")
+printf '%s\n' "$linux_job" | grep -Fxq '        os: [ubuntu-latest]' || { printf 'not ok - the shard job runs Linux only\n'; exit 1; }
+# Every macOS check name release.yml requires is a leg of a full run.
+full_macos=$(sh "$ROOT/.github/scripts/ci-scope.sh" workflow_dispatch main </dev/null | sed -n 's/^macos=//p' \
+  | jq -r '.[] | "\(.suite) (\(.os))"')
+awk -F '\t' '$1 == "ci.yml" && $2 ~ /[(]macos-latest[)]$/ && $2 !~ /^Test / { print $2 }' "$ROOT/.github/release-checks.tsv" \
+  | while IFS= read -r name; do
+    printf '%s\n' "$full_macos" | grep -Fxq -- "$name" || { printf 'not ok - release requires a macOS leg a full run lacks: %s\n' "$name"; exit 1; }
+  done || exit 1
 # The matrix context does not exist in a job-level condition.
 if awk '/^    if:/ { on = 1 } on && /matrix[.]/ { found = 1 } /^    [a-z-]+:/ && !/^    if:/ { on = 0 } END { exit !found }' "$ROOT/.github/workflows/ci.yml"; then
   fail 'no job-level condition reads the matrix'
@@ -112,8 +135,17 @@ trap 'rm -rf "$aggregate_tmp"' 0
 printf '%s\n' "$aggregate" | awk '/^        run: \|$/ { on = 1; next } on && /^          / { print substr($0, 11) }' \
   >"$aggregate_tmp/check.sh"
 [ -s "$aggregate_tmp/check.sh" ] || fail 'the aggregate has an executable result check'
+# A subset run selects no macOS leg; the cases below the loop give a full run.
+export MACOS_LEGS='[]' MACOS_RESULT=skipped
 REUSED=false EVIDENCE_RESULT=skipped SHARDS_RESULT=success LONG_INPUT_RESULT=success sh "$aggregate_tmp/check.sh" || fail 'both successful inputs pass'
 for result in failure cancelled skipped ''; do
+  # A full run, or a scope that could not be read, needs every macOS leg.
+  for legs in '[{"os":"macos-latest"}]' ''; do
+    if MACOS_LEGS=$legs MACOS_RESULT=$result REUSED=false EVIDENCE_RESULT=skipped SHARDS_RESULT=success LONG_INPUT_RESULT=success \
+        sh "$aggregate_tmp/check.sh" >/dev/null 2>&1; then
+      fail "a non-successful macOS leg fails the aggregate ($result, legs '$legs')"
+    fi
+  done
   if REUSED=false EVIDENCE_RESULT=skipped SHARDS_RESULT=success LONG_INPUT_RESULT="$result" sh "$aggregate_tmp/check.sh" >/dev/null 2>&1; then
     fail 'a non-successful timing matrix fails the aggregate'
   fi
@@ -126,9 +158,17 @@ for result in failure cancelled skipped ''; do
 done
 REUSED=true EVIDENCE_RESULT=success SHARDS_RESULT=skipped LONG_INPUT_RESULT=success sh "$aggregate_tmp/check.sh" \
   || fail 'verified release evidence can replace ordinary shards when timings pass'
+MACOS_LEGS='[{"os":"macos-latest"}]' MACOS_RESULT=success REUSED=false EVIDENCE_RESULT=skipped SHARDS_RESULT=success LONG_INPUT_RESULT=success \
+  sh "$aggregate_tmp/check.sh" || fail 'a full run passes with every leg'
+MACOS_LEGS='[{"os":"macos-latest"}]' MACOS_RESULT=skipped REUSED=true EVIDENCE_RESULT=success SHARDS_RESULT=skipped LONG_INPUT_RESULT=success \
+  sh "$aggregate_tmp/check.sh" || fail 'verified release evidence replaces the macOS legs too'
+printf '%s\n' "$aggregate" | grep -Fq 'MACOS_LEGS: ${{ needs.secret-guard.outputs.macos }}' \
+  && printf '%s\n' "$aggregate" | grep -Fq 'MACOS_RESULT: ${{ needs.test-shard-macos.result }}' \
+  || fail 'the aggregate receives the macOS legs and their result'
+unset MACOS_LEGS MACOS_RESULT
 rm -rf "$aggregate_tmp"
 trap - 0
-pass=$((pass + 14))
+pass=$((pass + 25))
 # Publication and release-tree reuse share the required-check manifest.
 for variant in mawk gawk busybox; do
   check=$(printf 'ci.yml\tLarge hook inputs (%s)' "$variant")
@@ -549,13 +589,19 @@ printf '%s\n' "$guard" | grep -Fq 'name: tested-tree' || fail 'the PR run upload
 # The record follows the scan and never fails the required job.
 printf '%s\n' "$guard" | awk '/name: Scan for secrets/ { scan = NR } /name: Record the tested tree/ { rec = NR } END { exit !(scan && rec > scan) }' \
   || fail 'the secret scan runs before the tree record'
-for wf in ci native-redaction legacy-tools; do
+for wf in ci legacy-tools; do
   [ "$(grep -c 'continue-on-error: true' "$ROOT/.github/workflows/$wf.yml")" -eq 2 ] || fail "$wf: a failed tree record never fails the job"
   grep -Fq 'overwrite: true' "$ROOT/.github/workflows/$wf.yml" || fail "$wf: a re-run replaces the tree record"
 done
-for gated in native-redaction legacy-tools; do
-  grep -Fq 'name: tested-tree' "$ROOT/.github/workflows/$gated.yml" || fail "$gated PR runs record the tested tree"
-done
+grep -Fq 'name: tested-tree' "$ROOT/.github/workflows/legacy-tools.yml" || fail "legacy-tools PR runs record the tested tree"
+# The native redactor has no main push run, so it records and reuses nothing.
+native_redaction="$ROOT/.github/workflows/native-redaction.yml"
+if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$native_redaction" | grep -Eq '^  (push|schedule):'; then
+  fail 'the native redactor runs on pull requests and manual runs only'
+fi
+if grep -Eq 'tested-tree|reuse-tested-tree|continue-on-error' "$native_redaction"; then
+  fail 'the native redactor neither records nor reuses a tested tree'
+fi
 # A failed evidence job reuses nothing.
 grep -Fq "if: \${{ !cancelled() && needs.secret-guard.result == 'success' && needs.release-evidence.outputs.reuse != 'true' }}" "$ci_yml" || fail 'shards run when evidence fails'
 grep -Fq "if: \${{ !cancelled() && needs.release-evidence.outputs.reuse != 'true' }}" "$ci_yml" || fail 'Lint runs when evidence fails'
@@ -571,11 +617,8 @@ unguarded=$(awk '
 [ -z "$unguarded" ] || fail "jobs skipped on PRs with release-evidence: $unguarded"
 # Agent Guard must report even when the evidence job fails.
 printf '%s\n' "$guard" | grep -Fxq '    if: ${{ !cancelled() }}' || fail 'Agent Guard does not depend on evidence success'
-for gated in native-redaction legacy-tools; do
-  wf="$ROOT/.github/workflows/$gated.yml"
-  grep -Fq "sh .github/scripts/reuse-tested-tree.sh $gated.yml >> \"\$GITHUB_OUTPUT\"" "$wf" || fail "$gated reads its own tested-tree evidence"
-done
-[ "$(grep -c "needs.evidence.outputs.reuse != 'true'" "$ROOT/.github/workflows/native-redaction.yml")" -eq 2 ] || fail 'only the native contracts and scanner partition jobs are reused'
+grep -Fq 'sh .github/scripts/reuse-tested-tree.sh legacy-tools.yml >> "$GITHUB_OUTPUT"' "$ROOT/.github/workflows/legacy-tools.yml" \
+  || fail 'legacy-tools reads its own tested-tree evidence'
 # Partition 4 runs as parts 1-3: part 1 in the contracts job, the others in the
 # scanner partition matrix, so no part is left out of the workflow.
 run_parts=$(sed -n 's/^if in_part \([0-9]*\); then$/\1/p' "$ROOT/tests/run.sh" | sort -u | tr '\n' ' ')

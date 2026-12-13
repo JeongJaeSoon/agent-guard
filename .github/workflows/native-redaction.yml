@@ -1,20 +1,9 @@
 name: Experimental native redactor
+# No main push run: the pull request already ran these contracts on the tree
+# it merges, and a release PR runs the macOS developer tools job; Native
+# platform artifacts builds and compares the macOS hook core on every main
+# push.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'native/**'
-      - 'bench/native/**'
-      - 'scripts/devtools.sh'
-      - 'scripts/build-hook-core.sh'
-      - 'scripts/bump-release-version.sh'
-      - 'plugins/agent-guard/bin/agent-guard'
-      - 'plugins/agent-guard/hooks/launch.sh'
-      - 'plugins/agent-guard/bin/lib/**'
-      - 'tests/**'
-      - 'plugins/agent-guard/config/**'
-      - '.github/workflows/ci.yml'
-      - '.github/workflows/native-redaction.yml'
   pull_request:
     paths:
       - 'native/**'
@@ -33,56 +22,14 @@ on:
 permissions:
   contents: read
 
-# Replace only obsolete runs of the same PR or of an older main push. Manual
-# runs have unique groups.
+# Replace only obsolete runs of the same PR. Manual runs have unique groups.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  evidence:
-    # A main push skips the contracts its PR run already passed on the same
-    # tree; the macOS developer tools job never runs on pull requests.
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-    outputs:
-      reuse: ${{ steps.tested.outputs.reuse }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - id: tested
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: sh .github/scripts/reuse-tested-tree.sh native-redaction.yml >> "$GITHUB_OUTPUT"
-      # The tree this run tests (a PR run checks out its merge commit); the main
-      # push of the same tree reuses this run only through this record. Without
-      # it the main push runs again, so a failed upload never fails the job.
-      - name: Record the tested tree
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        run: |
-          mkdir -p "$RUNNER_TEMP/tested-tree"
-          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree/tree"
-      - name: Upload the tested tree
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tested-tree
-          path: ${{ runner.temp }}/tested-tree/tree
-          retention-days: 30
-          # A re-run keeps the run id and must replace the earlier record.
-          overwrite: true
   contracts:
     name: Native redactor contracts
-    needs: evidence
-    # A failed lookup leaves reuse empty and runs the contracts.
-    if: ${{ !cancelled() && needs.evidence.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -147,8 +94,6 @@ jobs:
     # Parts 2 and 3 of partition 4: the gitleaks-heavy suites (readiness cache,
     # killed hook processes, .gitleaksignore) that ran inside the contracts job.
     name: Native scanner partition (part ${{ matrix.part }})
-    needs: evidence
-    if: ${{ !cancelled() && needs.evidence.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -213,7 +158,7 @@ jobs:
 
   developer-tools:
     name: Developer tools (${{ matrix.os }})
-    # macOS runners queue for hours: release PRs, main pushes and manual runs.
+    # macOS runners queue for hours: release PRs and manual runs only.
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')
     runs-on: ${{ matrix.os }}
     # The macOS native hook differential alone took 14 minutes for 371 cases

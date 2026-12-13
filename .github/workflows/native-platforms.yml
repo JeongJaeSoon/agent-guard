@@ -154,8 +154,13 @@ jobs:
   # The experimental hook core of this SHA, for a later release step to pick
   # up. It runs on a reused release tree too, since that is the SHA a release
   # needs the core of. A core that differs from the CLI fails the run.
+  # It waits for the other macOS jobs of this run, so the run holds one of the
+  # account's shared macOS runners at a time; a skipped or failed job before
+  # it does not skip it.
   hook-core:
     name: Native hook core (aarch64-apple-darwin)
+    needs: [platform, installation]
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     # The differential alone took 14 minutes for 371 cases (2026-12-06);
     # runner speed varies up to 2x.
