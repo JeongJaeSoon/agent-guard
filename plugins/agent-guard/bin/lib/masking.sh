@@ -648,16 +648,21 @@ secretish_env_values() {
     # least prose_tail_words words of letters, or no word of letters at all
     # (`#587`). A shorter English run can be a generated passphrase, so it
     # keeps the old reading.
-    function prose_tail(text, n, words, i, w, letters) {
+    function prose_tail(text, letters) {
       if (span_words(text) < 0) return 0
+      letters = prose_letters(text)
+      return letters <= 0 || letters >= prose_tail_words
+    }
+    # -1 for text with a Korean word, else its count of words of letters.
+    function prose_letters(text,   n, words, i, w, letters) {
       n = split(text, words, /[ \t\r\n]+/)
       letters = 0
       for (i = 1; i <= n; i++) {
         w = edge_core(words[i])
-        if (w ~ hangul) return 1
+        if (w ~ hangul) return -1
         if (w ~ /^[A-Za-z]+$/) letters++
       }
-      return letters == 0 || letters >= prose_tail_words
+      return letters
     }
     # A quote right after the delimiter can close a quote that opened before
     # the key instead of opening a value: `` `API_KEY=` is read at ... ``,
@@ -665,20 +670,14 @@ secretish_env_values() {
     # as an opening quote made the
     # rest of the leaf, or the text up to the next such quote, the value.
     #
-    # That reading also protected a value placed after the empty key, on the
-    # same line or on a later one, so the empty reading is taken only when
-    # none can be there. The same quote is still open before the key on the
-    # line: it occurs an odd number of times there, and the last one starts
-    # a word, so a closed string or an apostrophe earlier on the line does
-    # not turn the opening quote of a value into a closing one. The key is
-    # not closed by a quote of its own, and nothing is glued to
-    # the closing quote. Every word from it to the end of what the old
-    # reading took as the value is checked, through the end of the line, or
-    # up to the next such quote in the leaf (to the end of the leaf without
-    # one) when the line has no other. A value word there, or a single word
-    # standing alone, keeps the old reading. Raw exec probes see one
-    # physical line at a time and cannot check the lines below, so they keep
-    # the old reading too.
+    # That reading also protected a value after the empty key, on its line or
+    # a later one, so the empty reading needs: the same quote open before the
+    # key, an odd number of times with its last one starting a word; no quote
+    # closing the key; nothing glued to the closing quote; and no value word
+    # or lone word from it through the line, or when the line has no other,
+    # up to the next such quote in the leaf (or its end). Otherwise the old
+    # reading stays, judged by prose_capture. Raw exec probes see one line,
+    # so they keep it.
     #
     # Residual, accepted: a short all-lowercase password written after the
     # closed key among other words reads as prose, as credential_shaped
@@ -1121,24 +1120,12 @@ secretish_env_values() {
       if (trimmed != v && emit_secret(trimmed)) recorded = 1
       return recorded
     }
-    # A quote right after the key that may close a code span opened before
-    # it, which closed_key_quote refused for a word in the text after it
-    # (span_refused), keeps the old reading: everything up to the next such
-    # quote is the value. In a document that is often whole sentences and
-    # the lines below them. When that text reads as prose by the measure
-    # prose_tail uses (a Korean word, or prose_tail_words words of letters),
-    # only its words that span_words rejects are recorded, each on its own.
-    # A shorter text, which can be a passphrase of plain words, is still
-    # recorded whole.
-    function prose_capture(v,   n, words, i, w, letters) {
-      n = split(v, words, /[ \t\r\n]+/)
-      letters = 0
-      for (i = 1; i <= n; i++) {
-        w = edge_core(words[i])
-        if (w ~ hangul) return 1
-        if (w ~ /^[A-Za-z]+$/) letters++
-      }
-      return letters >= prose_tail_words
+    # A value closed_key_quote refused as a code span (span_refused) runs to
+    # the next such quote, often across sentences. When it reads as prose,
+    # only its words span_words rejects are recorded; a shorter one may be a
+    # passphrase and is recorded whole.
+    function prose_capture(v) {
+      return (v = prose_letters(v)) < 0 || v >= prose_tail_words
     }
     function emit_span_words(v,   n, words, i, w) {
       n = split(v, words, /[ \t\r\n]+/)
@@ -1148,7 +1135,7 @@ secretish_env_values() {
         emit_secret(w == "" ? words[i] : w)
       }
     }
-    # The close of a multiline capture (open_guard 2: a span capture).
+    # open_guard 2: a multiline span capture.
     function close_capture(v) {
       if (open_guard == 2 && prose_capture(v)) emit_span_words(v)
       else emit_captured(v)
@@ -1737,8 +1724,7 @@ secretish_env_values() {
     function emit_value(source, start, assignment, require_credential, \
                         raw, leading, quote, end, \
                         value, token, trailing, ch, route, \
-                        extent, wrap, lead, closer, rest, glued, glued_span, \
-                        span_line) {
+                        extent, wrap, lead, closer, rest, glued, glued_span) {
       next_rescan_cover_start = 0
       next_rescan_cover_end = 0
       refused_span = ""
@@ -1769,8 +1755,7 @@ secretish_env_values() {
           if (require_credential && guard_rescan) return 0
           open_quote = quote
           open_value = raw
-          # 2: a span capture, judged at its close by close_capture.
-          open_guard = require_credential ? 1 : (span_refused ? 2 : 0)
+          open_guard =require_credential ? 1 : (span_refused ? 2 : 0)
           return 1
         }
         # Text glued to the closing quote continues the value, as the shell
@@ -1999,16 +1984,11 @@ secretish_env_values() {
         }
         return 0
       }
-      # emit_captured, not emit_secret: a padded quoted value (`" <secret> "`)
-      # is classified on its trimmed copy just above, so recording only the
-      # padded literal left a bare recurrence of the same credential further
-      # down unmasked. Record both forms, exactly as the multiline close does.
+      # emit_captured records a padded value (`" <secret> "`) trimmed and
+      # whole, as the multiline close does. The line of a refused span holds
+      # the word that refused it.
       if (span_refused && prose_capture(value)) {
-        # The words after the quote on its line, the capture among them:
-        # one of them made closed_key_quote refuse the span.
-        span_line = refused_span
-        sub(/\n.*$/, "", span_line)
-        emit_span_words(span_line)
+        emit_span_words(substr(refused_span, 1, index(refused_span "\n", "\n") - 1))
         emit_value_words(open_span_tail(refused_span), value)
       } else if (emit_captured(value))
         emit_value_words(open_span_tail(refused_span), value)
