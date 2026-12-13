@@ -21,6 +21,13 @@
     "text": "`token=` 조각이 든 문자열은 `[REDACTED]`가 된다. 이어진 가린 줄은 한 줄로 합친다."
   },
   {
+    "id": "rd-sentence-mark-next-span",
+    "classification": "must-pass",
+    "expected": "pass",
+    "description": "a period glued to the closing quote of an empty key span, then a short text up to the next span",
+    "text": "The log rule replaces a fragment such as `token=`. The `worker` keeps the rest of the line as it was in the log."
+  },
+  {
     "id": "rd-sentence-mark-after-span",
     "classification": "must-pass",
     "expected": "pass",

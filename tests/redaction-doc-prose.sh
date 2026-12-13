@@ -145,5 +145,40 @@ korean_secret=$(printf '%s\n%s 비밀번호로 다음 단계를 실행한다.' "
 masked 'a value on the line after a Korean empty-key span' "$korean_secret" "$secret" '로그 규칙은'
 prompt 2 "$korean_secret" 'a value on the line after a Korean empty-key span blocks'
 
+# A backquote after an empty-key span that the scan reads as opening a value
+# (a word such as field's after it is not plain prose) runs to the next
+# backquote, here on a line two paragraphs down. Read as prose, only the
+# words that can be values are masked, not the paragraphs in between.
+colon_doc=$(printf '%s\n\n%s\n\n%s' \
+  'The mapper hides the whole text when a field'"'"'s value follows a colon, so a YAML file holding `password:` disappears from the events. The lists also differ.' \
+  '## Who can read the events' \
+  'Events are read only by a principal with the `sessions:read` scope, and other sessions answer 404.')
+read_file 'span capture' "$colon_doc"
+if [ "$read_status" -eq 0 ] && [ ! -s "$CASE/out" ]; then
+  ok 'Read: paragraphs after a span capture come back unchanged'
+else
+  bad "Read: paragraphs after a span capture come back unchanged (status $read_status)"
+fi
+prompt 0 "$colon_doc" 'a document with a span capture across paragraphs passes'
+
+# Controls: a value inside such a capture is still masked, and a capture of
+# fewer than eight words, which can be a passphrase, is still masked whole.
+colon_secret=$(printf '%s\n%s\n%s' \
+  'The mapper hides the whole text when a field'"'"'s value follows a colon, so a YAML file holding `password:` disappears from the events. The lists also differ.' \
+  "The worker reads $secret from the vault at start." \
+  'Events are read only by a principal with the `sessions:read` scope.')
+masked 'a value inside a span capture across lines' "$colon_secret" "$secret" 'The lists also differ.'
+prompt 2 "$colon_secret" 'a value inside a span capture across lines blocks'
+short_capture=$(printf '%s\n%s' 'Set `API_KEY=` here, it'"'"'s' 'correct horse battery staple` in the vault.')
+masked 'a short span capture across lines' "$short_capture" 'battery staple' 'in the vault.'
+prompt 2 "$short_capture" 'a short span capture across lines blocks'
+
+# A real multiline value after a quote that opens it is masked whole.
+pk_line=$(od -An -N30 -tx1 /dev/urandom | tr -d ' \n')
+pk_doc=$(printf '%s\n%s\n%s\n%s' "PRIVATE_KEY=\"-----BEGIN OPENSSH PRIV""ATE KEY-----" "$pk_line" "-----END OPENSSH PRIV""ATE KEY-----\"" 'The key above is for the worker.')
+masked 'a quoted key block across lines' "$pk_doc" "$pk_line" 'The key above is for the worker.'
+token_doc=$(printf '%s\n%s\n%s' "api_token: \"$secret" "$pk_line\"" 'The token above is for the worker.')
+masked 'a quoted token that continues on the next line' "$token_doc" "$pk_line" 'The token above is for the worker.'
+
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
