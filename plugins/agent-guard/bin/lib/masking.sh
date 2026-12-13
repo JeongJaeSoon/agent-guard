@@ -715,6 +715,7 @@ secretish_env_values() {
       # The old reading may take only the text up to the next quote; the
       # value words after it are masked along with it.
       if (n < 0 || exempt_tail(assignment, rest)) {
+        span_refused = 1
         refused_span = after
         # The lines below hold value words of this span only when a quote on
         # this line is still open at its end.
@@ -1125,6 +1126,38 @@ secretish_env_values() {
       trimmed = edge_trim(v)
       if (trimmed != v && emit_secret(trimmed)) recorded = 1
       return recorded
+    }
+    # A quote right after the key that may close a code span opened before
+    # it, which closed_key_quote refused for a word in the text after it
+    # (span_refused), keeps the old reading: everything up to the next such
+    # quote is the value. In a document that is often whole sentences and
+    # the lines below them. When that text reads as prose by the measure
+    # prose_tail uses (a Korean word, or prose_tail_words words of letters),
+    # only its words that span_words rejects are recorded, each on its own.
+    # A shorter text, which can be a passphrase of plain words, is still
+    # recorded whole.
+    function prose_capture(v,   n, words, i, w, letters) {
+      n = split(v, words, /[ \t\r\n]+/)
+      letters = 0
+      for (i = 1; i <= n; i++) {
+        w = edge_core(words[i])
+        if (w ~ hangul) return 1
+        if (w ~ /^[A-Za-z]+$/) letters++
+      }
+      return letters >= prose_tail_words
+    }
+    function emit_span_words(v,   n, words, i, w) {
+      n = split(v, words, /[ \t\r\n]+/)
+      for (i = 1; i <= n; i++) {
+        if (words[i] == "" || span_words(words[i]) >= 0) continue
+        w = edge_core(words[i])
+        emit_secret(w == "" ? words[i] : w)
+      }
+    }
+    # The close of a multiline capture (open_guard 2: a span capture).
+    function close_capture(v) {
+      if (open_guard == 2 && prose_capture(v)) emit_span_words(v)
+      else emit_captured(v)
     }
     # Returns 1 when the value was recorded, so a caller can add a wider
     # extent of the same occurrence only when the value itself qualified.
@@ -1710,7 +1743,8 @@ secretish_env_values() {
     function emit_value(source, start, assignment, require_credential, \
                         raw, leading, quote, end, \
                         value, token, trailing, ch, route, \
-                        extent, wrap, lead, closer, rest, glued, glued_span) {
+                        extent, wrap, lead, closer, rest, glued, glued_span, \
+                        span_line) {
       next_rescan_cover_start = 0
       next_rescan_cover_end = 0
       refused_span = ""
@@ -1720,6 +1754,7 @@ secretish_env_values() {
       sub(/^[ \t]+/, "", raw)
       quote = substr(raw, 1, 1)
       if (quote == "\"" || quote == "'\''" || quote == "`") {
+        span_refused = 0
         if (leading == "" && !main_reading \
             && closed_key_quote(source, start, assignment, raw, quote))
           return 0
@@ -1740,7 +1775,8 @@ secretish_env_values() {
           if (require_credential && guard_rescan) return 0
           open_quote = quote
           open_value = raw
-          open_guard = require_credential
+          # 2: a span capture, judged at its close by close_capture.
+          open_guard = require_credential ? 1 : (span_refused ? 2 : 0)
           return 1
         }
         # Text glued to the closing quote continues the value, as the shell
@@ -1973,7 +2009,15 @@ secretish_env_values() {
       # is classified on its trimmed copy just above, so recording only the
       # padded literal left a bare recurrence of the same credential further
       # down unmasked. Record both forms, exactly as the multiline close does.
-      if (emit_captured(value)) emit_value_words(open_span_tail(refused_span), value)
+      if (span_refused && prose_capture(value)) {
+        # The words after the quote on its line, the capture among them:
+        # one of them made closed_key_quote refuse the span.
+        span_line = refused_span
+        sub(/\n.*$/, "", span_line)
+        emit_span_words(span_line)
+        emit_value_words(open_span_tail(refused_span), value)
+      } else if (emit_captured(value))
+        emit_value_words(open_span_tail(refused_span), value)
       # Coordinates are relative to this scan_line source. Once scan_line
       # advances past the assignment delimiter it translates them to the new
       # `rest`, allowing only mappings from this exact emitted value occurrence
@@ -2128,8 +2172,8 @@ secretish_env_values() {
         # carries leading spaces into closed_value, and the whitespace test
         # would reject the credential before emit_captured could trim it.
         # Internal whitespace is untouched, so it still marks prose.
-        if (!open_guard || credential_shaped(edge_trim(closed_value))) {
-          emit_captured(closed_value)
+        if (open_guard != 1 || credential_shaped(edge_trim(closed_value))) {
+          close_capture(closed_value)
           open_quote = ""
           open_value = ""
           open_guard = 0
@@ -2314,8 +2358,8 @@ secretish_env_values() {
       scan_line(line)
       # Truncated output can omit a closing quote. Redact the leaf remainder.
       if (open_quote != "") {
-        if (!open_guard || credential_shaped(edge_trim(open_value)))
-          emit_captured(open_value)
+        if (open_guard != 1 || credential_shaped(edge_trim(open_value)))
+          close_capture(open_value)
         else
           guard_rescan_leaf(open_value)
       }
@@ -2383,8 +2427,8 @@ secretish_env_values() {
         # it a >64 KiB invalid-UTF-8 capture ending in an unterminated prose
         # chain was replaced wholesale, contradicting the gate everywhere else.
         if (!probe_found && open_quote != "") {
-          if (!open_guard || credential_shaped(edge_trim(open_value)))
-            emit_captured(open_value)
+          if (open_guard != 1 || credential_shaped(edge_trim(open_value)))
+            close_capture(open_value)
           else
             guard_rescan_leaf(open_value)
         }

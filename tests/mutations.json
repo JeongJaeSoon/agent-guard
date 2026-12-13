@@ -240,6 +240,26 @@
     ]
   },
   {
+    "id": "span-capture-short-whole",
+    "rule": "prose_capture: a span capture of fewer than prose_tail_words letter words is recorded whole",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      return letters >= prose_tail_words\n    }\n    function emit_span_words(",
+    "new": "      return 1\n    }\n    function emit_span_words(",
+    "tests": [
+      "tests/redaction-doc-prose.sh"
+    ]
+  },
+  {
+    "id": "span-capture-rejected-words",
+    "rule": "emit_span_words: a word of a prose span capture that span_words rejects is recorded",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        if (words[i] == \"\" || span_words(words[i]) >= 0) continue\n",
+    "new": "        continue\n",
+    "tests": [
+      "tests/redaction-doc-prose.sh"
+    ]
+  },
+  {
     "id": "arrow-parameters-quoted-body",
     "rule": "arrow_parameters: a quoted body after the arrow is read as the value",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
