@@ -3,14 +3,14 @@ name: CI
 on:
   workflow_dispatch:
   pull_request:
+  # An ordinary merge runs Linux only, so the macOS legs run on release merges
+  # and on manual runs, which include release verification at the release SHA.
+  # There is no nightly run: it skipped a main that had not changed, so it
+  # tested only commits a push had already run on Linux, and macOS is checked
+  # before a release only (about 2.6 runner hours a day).
   push:
     branches:
       - main
-  # An ordinary merge runs Linux only, so the macOS legs run nightly on main
-  # (skipped when main has not changed since the last green nightly run) and
-  # on manual runs, which include release verification at the release SHA.
-  schedule:
-    - cron: '41 18 * * *'
 
 # Replace only obsolete runs: of the same PR, or of an older main push. Manual
 # runs keep unique groups, so the release gate's dispatch at a release SHA is
@@ -35,9 +35,9 @@ env:
 
 jobs:
   release-evidence:
-    # Only a main push or a nightly run can reuse evidence; pull requests and
-    # manual runs skip this job, so the required scan never waits for it.
-    if: github.event_name == 'push' || github.event_name == 'schedule'
+    # Only a main push can reuse evidence; pull requests and manual runs skip
+    # this job, so the required scan never waits for it.
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     # Agent Guard waits for this job; a stalled lookup must not hold it.
     timeout-minutes: 5
@@ -60,8 +60,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: sh .github/scripts/reuse-release-tree.sh >> "$GITHUB_OUTPUT"
-      # A main push of a tree its PR run already passed, or a nightly run of
-      # an unchanged main, reuses that run.
+      # A main push of a tree its PR run already passed reuses that run.
       - id: tested
         if: steps.release.outputs.reuse != 'true'
         env:
@@ -76,9 +75,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      oses: ${{ steps.scope.outputs.oses }}
       check_prefix: ${{ steps.scope.outputs.check_prefix }}
       include: ${{ steps.scope.outputs.include }}
+      macos: ${{ steps.scope.outputs.macos }}
       tests: ${{ steps.scope.outputs.tests }}
     steps:
       - name: Checkout
@@ -110,17 +109,16 @@ jobs:
           gitleaks-checksum: ${{ env.GITLEAKS_CHECKSUM_LINUX_X64 }}
 
       # The tree this run tests (a PR run checks out its merge commit); the main
-      # push of the same tree, or the next nightly, reuses this run only
-      # through this record. A nightly that reused evidence records nothing. Without
+      # push of the same tree reuses this run only through this record. Without
       # it the main push runs again, so a failed upload never fails the job.
       - name: Record the tested tree
-        if: (github.event_name == 'pull_request' && steps.scope.outputs.tests == 'true') || (github.event_name == 'schedule' && needs.release-evidence.outputs.reuse != 'true')
+        if: github.event_name == 'pull_request' && steps.scope.outputs.tests == 'true'
         continue-on-error: true
         run: |
           mkdir -p "$RUNNER_TEMP/tested-tree"
           git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree/tree"
       - name: Upload the tested tree
-        if: (github.event_name == 'pull_request' && steps.scope.outputs.tests == 'true') || (github.event_name == 'schedule' && needs.release-evidence.outputs.reuse != 'true')
+        if: github.event_name == 'pull_request' && steps.scope.outputs.tests == 'true'
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -138,10 +136,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.secret-guard.outputs.oses) }}
+        # Linux only; the macOS legs are test-shard-macos.
+        os: [ubuntu-latest]
         bundle: [core, commands, navigation-claude, navigation-codex, scanner]
         timeout_minutes: [25]
-        # Suites and, on full runs only, the macOS legs: see ci-scope.sh.
+        # Suites: see ci-scope.sh.
         include: ${{ fromJSON(needs.secret-guard.outputs.include) }}
     runs-on: ${{ matrix.os }}
     # Keep a bounded runner lifetime. Partitions are balanced by measured
@@ -240,11 +239,54 @@ jobs:
           TEST_JOB_TIMEOUT_MINUTES: ${{ matrix.timeout_minutes }}
         run: sh .github/scripts/test-timing-summary.sh
 
+  test-shard-macos:
+    # The macOS legs of a full run (release verification, manual runs and
+    # release merges), with the same check names as before.
+    name: ${{ matrix.suite }} (${{ matrix.os }})
+    needs: [secret-guard, release-evidence]
+    if: ${{ !cancelled() && needs.secret-guard.result == 'success' && needs.release-evidence.outputs.reuse != 'true' && needs.secret-guard.outputs.macos != '[]' }}
+    strategy:
+      fail-fast: false
+      # The macOS runners are shared with other repositories, five for the
+      # account: two at a time finish the nine legs in 75 to 90 minutes
+      # (measured 2026-12-07..13), inside the wait of release verification.
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.secret-guard.outputs.macos) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    steps:
+      - name: Record test job start
+        run: echo "TEST_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run tests
+        # The suites use the bundled mock scanner here; the real-gitleaks
+        # blocks run in the Linux jobs.
+        if: needs.secret-guard.outputs.tests == 'true'
+        env:
+          TEST_PARTITIONS: ${{ matrix.shards }}
+          AGENT_GUARD_TEST_NAVIGATION_HOST: ${{ matrix.navigation_host }}
+        run: |
+          jq --version
+          read -r -a partitions <<< "$TEST_PARTITIONS"
+          bash .github/scripts/run-test-bundle.sh "${partitions[@]}"
+
+      - name: Summarize suite timings and job time budget
+        if: always() && needs.secret-guard.outputs.tests == 'true'
+        env:
+          TEST_JOB_TIMEOUT_MINUTES: ${{ matrix.timeout_minutes }}
+        run: sh .github/scripts/test-timing-summary.sh
+
   test:
     # Only full coverage may produce the names release.yml consumes.
     # Any shard or awk timing failure fails both aggregate checks.
     name: ${{ needs.secret-guard.outputs.check_prefix }} (${{ matrix.os }})
-    needs: [secret-guard, test-shard, release-evidence, long-input]
+    needs: [secret-guard, test-shard, test-shard-macos, release-evidence, long-input]
     if: always()
     strategy:
       matrix:
@@ -255,6 +297,8 @@ jobs:
       - name: Require every test shard to pass
         env:
           SHARDS_RESULT: ${{ needs.test-shard.result }}
+          MACOS_RESULT: ${{ needs.test-shard-macos.result }}
+          MACOS_LEGS: ${{ needs.secret-guard.outputs.macos }}
           LONG_INPUT_RESULT: ${{ needs.long-input.result }}
           REUSED: ${{ needs.release-evidence.outputs.reuse }}
           EVIDENCE_RESULT: ${{ needs.release-evidence.result }}
@@ -269,6 +313,12 @@ jobs:
           fi
           if [ "$SHARDS_RESULT" != success ]; then
             echo "::error::test shards finished with: $SHARDS_RESULT" >&2
+            exit 1
+          fi
+          # Only a scope that selected no macOS leg may go without them; an
+          # unreadable scope requires them.
+          if [ "$MACOS_LEGS" != '[]' ] && [ "$MACOS_RESULT" != success ]; then
+            echo "::error::macOS test shards finished with: $MACOS_RESULT" >&2
             exit 1
           fi
 

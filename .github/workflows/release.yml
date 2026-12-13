@@ -296,7 +296,8 @@ jobs:
       always() && needs.plan.result == 'success' &&
       (needs.plan.outputs.mode == 'publish' || needs.prepare.result == 'success')
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    # The checks wait plus the measurement wait, with room for the steps.
+    timeout-minutes: 210
     permissions:
       actions: write
       checks: read
@@ -344,9 +345,12 @@ jobs:
             git fetch origin main
             [ "$(git rev-parse origin/main)" = "$SOURCE_SHA" ] || exit 1
             # The merge push starts the rest; a required workflow without a
-            # push trigger would otherwise never report on this SHA.
+            # push trigger would otherwise never report on this SHA. The
+            # warm gitleaks helper has one, but its push run holds no macOS
+            # job, so only a dispatch can report the macOS check.
             cut -f1 .github/release-checks.tsv | sort -u | while IFS= read -r workflow; do
-              if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' ".github/workflows/$workflow" | grep -Eq '^  push:'; then
+              if [ "$workflow" != gitleaks-helper.yml ] \
+                && awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' ".github/workflows/$workflow" | grep -Eq '^  push:'; then
                 continue
               fi
               if sh .github/scripts/release-checks.sh "$SOURCE_SHA" 0 "$workflow" > /dev/null 2>&1; then
@@ -364,8 +368,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_HEAD_SHA: ${{ steps.source.outputs.source_sha }}
+        # The capped matrices (six mutation groups, two macOS legs at a time)
+        # took up to 105 minutes in the measured runs; 150 leaves room for a
+        # queue on the shared runners.
         run: |
-          sh .github/scripts/release-checks.sh "$RELEASE_HEAD_SHA" 7200
+          sh .github/scripts/release-checks.sh "$RELEASE_HEAD_SHA" 9000
           sh .github/scripts/release-performance.sh "$RELEASE_HEAD_SHA" 3000
   publish:
     needs: [plan, prepare, verify]

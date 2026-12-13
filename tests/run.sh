@@ -219,12 +219,19 @@ run_expect 0 "status-label classification contracts" sh "$ROOT/tests/unit-status
 run_expect 0 "output token records: JWT records, then bearer records" sh "$ROOT/tests/unit-token-records.sh"
 run_expect 0 "leftmost assignment is a candidate on every installed awk" sh "$ROOT/tests/assignment-leftmost.sh"
 suite_shards=$(sed -n 's/^if in_shard \([0-9]*\); then$/\1/p' "$ROOT/tests/run.sh" | sort -u | tr '\n' ' ')
-ci_include=$(sh "$ROOT/.github/scripts/ci-scope.sh" push main < /dev/null | sed -n 's/^include=//p')
-ci_shards=$(printf '%s\n' "$ci_include" | jq -r '.[].shards' | tr ' ' '\n' | sort | tr '\n' ' ')
-ci_navigation_hosts=$(printf '%s\n' "$ci_include" | jq -r '.[].navigation_host // empty' | sort | tr '\n' ' ')
+# A full run lists the Linux suites and the macOS legs separately; each list
+# covers every shard (5 once per navigation host) and both hosts.
+ci_scope=$(sh "$ROOT/.github/scripts/ci-scope.sh" push main < /dev/null)
+ci_shards=
+ci_navigation_hosts=
+for ci_list in include macos; do
+  ci_include=$(printf '%s\n' "$ci_scope" | sed -n "s/^$ci_list=//p")
+  ci_shards="$ci_shards$ci_list: $(printf '%s\n' "$ci_include" | jq -r '.[].shards' | tr ' ' '\n' | sort | tr '\n' ' ')"
+  ci_navigation_hosts="$ci_navigation_hosts$ci_list: $(printf '%s\n' "$ci_include" | jq -r '.[].navigation_host // empty' | sort | tr '\n' ' ')"
+done
 if [ -n "$suite_shards" ] && [ "$suite_shards" = '1 2 3 4 5 6 7 8 ' ] \
-  && [ "$ci_shards" = '1 1 2 2 3 3 4 5 5 6 6 7 7 8 8 ' ] \
-  && [ "$ci_navigation_hosts" = 'claude codex ' ]; then
+  && [ "$ci_shards" = 'include: 1 2 3 4 5 5 6 7 8 macos: 1 2 3 4 5 5 6 7 8 ' ] \
+  && [ "$ci_navigation_hosts" = 'include: claude codex macos: claude codex ' ]; then
   ok "every test shard and navigation host runs in the CI matrix"
 else
   not_ok "every test shard and navigation host runs in the CI matrix (suite: $suite_shards; ci.yml: $ci_shards; navigation hosts: $ci_navigation_hosts)"
@@ -3979,6 +3986,8 @@ run_expect 0 "a gh --jq value is a jq filter and does not stop a later jq rewrit
   sh "$ROOT/tests/gh-jq-option.sh"
 run_expect 0 "a quoted word rg, grep or echo only reads is data for the deny patterns; real variable dumps stay blocked" \
   sh "$ROOT/tests/deny-pattern-data-words.sh"
+run_expect 0 "a secret name read per command: one in another command passes; one curl or wget carries or is fed stays blocked" \
+  sh "$ROOT/tests/network-command-secret-names.sh"
 run_expect 0 "a variable dump in text a shell runs stays blocked when it starts after a quote or inside a substitution" \
   sh "$ROOT/tests/shell-fed-dump-text.sh"
 run_expect 0 "an empty call named like a protected extension inside quoted code passes; quoted file names, redirects, globs and calls with arguments stay blocked" \

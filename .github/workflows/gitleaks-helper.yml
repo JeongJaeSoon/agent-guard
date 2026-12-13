@@ -33,8 +33,9 @@ env:
 jobs:
   scope:
     # macOS runners are scarce: a pull request runs the macOS helper job only
-    # when the helper itself changes (see the script). Pushes and manual runs
-    # use both.
+    # when the helper itself changes (see the script), and a push to main
+    # never does. Manual runs, which include the one release verification
+    # dispatches at the release SHA, use both.
     name: Warm gitleaks helper platforms
     runs-on: ubuntu-24.04
     timeout-minutes: 5

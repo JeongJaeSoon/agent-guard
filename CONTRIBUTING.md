@@ -318,8 +318,8 @@ between it and the previous function, both parse as complete shell code, so
 a definition inside a string or here-document is not one. A literal is a
 plain word, a single-quoted string, or a double-quoted one whose only
 expansions are `$NAME`. Mutants in a function the change only calls, or that
-reads a changed literal, are not selected; the nightly run on main and
-release verification run every group. `sh tests/mutation-select.sh` tests the
+reads a changed literal, are not selected; release verification runs every
+group, six at a time. There is no nightly run. `sh tests/mutation-select.sh` tests the
 selector. Release PRs run none, since release verification
 dispatches every group at the same SHA.
 
@@ -348,14 +348,18 @@ not among the policy settings, and add its row to
 
 ## CI checks
 
-CI runs on pull requests, pushes to `main` and nightly on `main`: the first
-validates a proposed change, the second validates the merged tree. A main
+CI runs on pull requests and pushes to `main`: the first validates a proposed
+change, the second validates the merged tree. A main
 push of an ordinary PR merge reuses the newest CI run at that PR's head when
 it succeeded and its `tested-tree` artifact (the tree of the merge commit the
 run checked out, recorded only when its suites ran) equals the pushed tree;
-otherwise it runs every suite on Linux only, under `Main subset test` names. The nightly run covers the macOS legs
-and is skipped when `main` has not changed since the last green nightly run.
-Any failed lookup runs everything. Plugin Validation and HOL scan
+otherwise it runs every suite on Linux only, under `Main subset test` names.
+There is no nightly run: it skipped a `main` that had not changed, so it
+repeated on macOS what the push had already run on Linux, and every tool the
+Linux jobs install is pinned by checksum. OS checks run before a release, not
+for each pull request or push: the macOS legs, Native platform artifacts and
+the warm gitleaks helper's macOS job run only in release verification (or a
+manual dispatch). Any failed lookup runs everything. Plugin Validation and HOL scan
 have the same triggers but own different checks; they are not duplicate suite
 runs. The release workflow relies on the existing check names and does not
 rerun the suite itself. The required check/workflow mapping lives in
@@ -364,20 +368,42 @@ The release candidate runs the full matrix once. Publication reuses those
 results only for an identical, reviewed release tree with one merge parent
 equal to the PR base. Otherwise it requires checks on the merge commit. Manual dispatch
 runs the full Linux/macOS matrix on the selected ref, so the main/release
-matrix can be verified before merging a CI change.
+matrix can be verified before merging a CI change. A release PR's own run
+reports every required name but skips the suites: release verification
+dispatches the full run at the same SHA, with the same Linux names.
+
+The account's runners are shared with other repositories (40 jobs and 5
+macOS runners at a time), so this repository keeps to about half: the macOS
+legs are a job of their own that runs two at a time, the rule mutation groups
+run six at a time, and Native platform artifacts runs its macOS jobs one
+after another. The Experimental native redactor workflow runs on pull
+requests and manual runs only; its macOS developer tools job runs on release
+PRs.
+
+Native platform artifacts (`native-platforms.yml`) runs only when dispatched,
+never for a pull request or a push to `main`. Release verification dispatches
+it at the release PR's SHA, or at the merge commit when the reviewed tree
+differs, and publication downloads the artifacts and the hook core from that
+run (`scripts/prepare-native-release.sh` accepts a dispatch on `main` or on a
+release branch). Its check, and the warm gitleaks helper's
+`Warm gitleaks helper (macos-15)` check, are in `.github/release-checks.tsv`,
+so publication needs both at the release SHA. The helper workflow still runs
+its Linux job on a push to `main`; its push run has no macOS job, so release
+verification dispatches it even though it has a push trigger. A pull request
+runs the helper's macOS job only when it changes the helper itself.
 
 | Check | Coverage |
 | --- | --- |
 | Agent Guard | Real scanner against the checked-out tree |
 | Named suites (ubuntu-latest) | All suite partitions on Linux; real scanner integration and smoke test in partition 4; the real-scanner rule suites as a step of Shell navigation (Codex) |
-| Named suites (macos-latest) | Core, host adapters and Git as three jobs (partition 1 under that name, partitions 3 and 6 as `Core, host adapters and Git (partition 3)` and `(partition 6)`) and Command policies as three (partition 2 under that name, partitions 7 and 8 as `Command policies (partition 7)` and `(partition 8)`), plus every other partition, on release merges, the nightly run and manual dispatch (release verification dispatches it at the release PR's SHA), with the mock scanner |
-| Test (ubuntu-latest), Test (macos-latest) | Full-matrix aggregate on release merges, the nightly run and manual dispatch; names consumed by release |
+| Named suites (macos-latest) | Core, host adapters and Git as three jobs (partition 1 under that name, partitions 3 and 6 as `Core, host adapters and Git (partition 3)` and `(partition 6)`) and Command policies as three (partition 2 under that name, partitions 7 and 8 as `Command policies (partition 7)` and `(partition 8)`), plus every other partition, on release merges and manual dispatch (release verification dispatches it at the release PR's SHA), with the mock scanner |
+| Test (ubuntu-latest), Test (macos-latest) | Full-matrix aggregate on release merges and manual dispatch; names consumed by release |
 | Main subset test (ubuntu-latest), Main subset test (macos-latest) | Linux aggregate on a main push of an ordinary PR merge |
-| PR subset test (ubuntu-latest), PR subset test (macos-latest) | PR aggregate (release PRs included) of every selected shard, including cancelled/failed jobs |
+| PR subset test (ubuntu-latest), PR subset test (macos-latest) | PR aggregate of every selected shard, including cancelled/failed jobs; a release PR's shards skip their suites |
 | Lint | ShellCheck on tracked shell scripts and actionlint on workflows |
 | Plugin Layout | Codex, Claude, marketplaces, release archive, and submission metadata |
 | HOL Plugin Scanner | Independent plugin scanner |
-| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; a pull request that changes the CLI, the mutation list, the checker or test code runs the groups holding its selected mutants, the nightly run checks every group once per main commit, and release verification dispatches every group at the release SHA |
+| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; a pull request that changes the CLI, the mutation list, the checker or test code runs the groups holding its selected mutants, and release verification dispatches every group at the release SHA |
 
 Only the Linux scanner job (partition 4) and the Linux Codex navigation job
 install the pinned, checksum-verified real scanner, the second for the rule
@@ -390,7 +416,7 @@ runs the validator's `--all` mode; submission validation stays separate.
 
 Dispatch `release.yml` on current `main` with the bump or explicit version.
 Preparation opens a release PR. Verification dispatches the required workflows
-with the built-in token and waits up to an hour for missing or unfinished
+with the built-in token and waits up to 150 minutes for missing or unfinished
 checks. Failed checks fail immediately. It also waits for performance evidence.
 Only verification holds the Actions dispatch permission; workflow defaults
 remain read-only. No additional credential or repository setting is needed.
@@ -580,9 +606,9 @@ success on the same SHA cannot replace full macOS evidence, and the full
 `Test` names are never emitted by a reduced run. Coverage and check identity
 share one scope decision in the Agent Guard job; test shards start after that
 job succeeds. `sh tests/ci-scope.sh` tests that decision and its workflow
-wiring. PRs and ordinary merges defer macOS coverage to the nightly run
-and release verification, so macOS-specific failures are found up to a day
-later.
+wiring. PRs and ordinary merges defer macOS coverage to release verification,
+so macOS-specific failures are found when a release is verified, not on the
+change that caused them.
 
 Legacy jq/awk and Rust contracts also run after relevant changes merge to
 main, under their own check names, unless the PR run of the same workflow

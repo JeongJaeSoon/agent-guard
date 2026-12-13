@@ -2631,6 +2631,107 @@ $pc_joined"
   esac
 }
 
+# The deny-bash-patterns entry that deny_patterns_match reads per command
+# (bash_network_command_scope), known by its exact text.
+DENY_PATTERN_PER_COMMAND='(curl|wget).*(TOKEN|SECRET|PASSWORD|API[_-]?KEY|ACCESS[_-]?KEY)|[$][{]?[#!]?[A-Za-z0-9_]*(TOKEN|SECRET|PASSWORD|API_?KEY|ACCESS_?KEY).*(curl|wget)'
+
+# Succeed when text $1, which DENY_PATTERN_PER_COMMAND matches on some line,
+# holds that match within one command: a curl or wget command whose own words
+# name a secret after the program, or one that an earlier stage of its
+# pipeline feeds with a secret-named variable. A secret name in another
+# command (an assignment for another program, a filter of curl's output) does
+# not count. The line-wide match stands, and this succeeds, when the text
+# cannot be read whole, or when curl or wget appears in a command other than
+# as its name after assignments only: a wrapper, an alias, a variable, a
+# function, a group or a quoted word may run it in a way not read here. A
+# group, a loop or a condition is one command, so a separator inside it ends
+# nothing.
+bash_network_command_scope() {
+  nc_records=$(git_command_records "$1" gate) || { producer_signal_mark "$?"; return 0; }
+  NC_RECORDS=$nc_records LC_ALL=C awk '
+    # Records a .. b are one stage of a pipeline. 1: the match holds.
+    function stage(a, b,   j, t, w) {
+      t = ""
+      for (j = a; j <= b; j++) t = t " " substr(rec[j], 2)
+      if (t !~ /curl|wget/) {
+        if (t ~ /[$][{]?[#!]?[A-Za-z0-9_]*(TOKEN|SECRET|PASSWORD|API_?KEY|ACCESS_?KEY)/) fed = 1
+        return 0
+      }
+      w = ""
+      for (j = a; j <= b; j++) {
+        w = substr(rec[j], 2)
+        if (substr(rec[j], 1, 1) !~ /[014]/ || w !~ /^[A-Za-z_][A-Za-z0-9_]*=/) break
+      }
+      if (j > b || substr(rec[j], 1, 1) != "0" || w !~ /(^|\/)(curl|wget)$/) return 1
+      return fed || t ~ /(curl|wget).*(TOKEN|SECRET|PASSWORD|API[_-]?KEY|ACCESS[_-]?KEY)/
+    }
+    BEGIN {
+      n = split(ENVIRON["NC_RECORDS"], rec, "\n")
+      if (!n) exit 0
+      depth = 0; cmdpos = 1; fed = 0; s = 1
+      for (i = 1; i <= n + 1; i++) {
+        sep = ""
+        if (i <= n) {
+          k = substr(rec[i], 1, 1); v = substr(rec[i], 2)
+          if (k == "2") exit 0
+          if (k == "3" && (v == "(" || v == "{" || v == "[")) { depth++; cmdpos = 1; continue }
+          if (k == "3" && (v == ")" || v == "}" || v == "]") \
+            || k == "0" && cmdpos && v ~ /^(fi|done|esac)$/) {
+            if (--depth < 0) exit 0
+            cmdpos = 0; continue
+          }
+          if (k == "0" && cmdpos && v ~ /^(if|while|until|for|case|select)$/) { depth++; continue }
+          # The & of 2>&1, |& or &> is no separator.
+          if (k == "3" && v == "&" && (rec[i - 1] ~ /[<>]$/ || rec[i - 1] == "0|" || rec[i + 1] ~ /^0>/)) continue
+          if (k == "0" && (v == ";" || v == "&&" || v == "||" || v == "|") || k == "3" && v == "&") {
+            cmdpos = 1
+            if (depth > 0) continue
+            sep = v
+          } else {
+            cmdpos = k == "0" && v ~ /^(!|do|then|else|elif|time)$/
+            continue
+          }
+        }
+        if (s < i && stage(s, i - 1)) exit 0
+        if (sep != "|") fed = 0
+        s = i + 1
+      }
+      exit (depth != 0 ? 0 : 1)
+    }' </dev/null
+  nc_status=$?
+  [ "$nc_status" -eq 1 ] && return 1
+  producer_signal_mark "$nc_status"
+  return 0
+}
+
+# grep -E -q -f "$patterns" over text $1, except that a match of
+# DENY_PATTERN_PER_COMMAND alone stands only where bash_network_command_scope
+# finds it; dp_scoped_hit is then set. Only a match pays for the second look.
+deny_patterns_match() {
+  dp_scoped_hit=
+  text_pipe "$1" grep -E -q -f "$patterns"
+  dpm_status=$?
+  [ "$dpm_status" -eq 0 ] || return "$dpm_status"
+  if [ -z "${dp_rest-}" ]; then
+    grep -q -x -F -e "$DENY_PATTERN_PER_COMMAND" -- "$patterns"
+    case "$?" in
+      0)
+        dp_rest=$(mktemp_file) || return 2
+        grep -v -x -F -e "$DENY_PATTERN_PER_COMMAND" -- "$patterns" >"$dp_rest"
+        [ "$?" -le 1 ] || return 2
+        ;;
+      1) dp_rest=- ;;
+      *) return 2 ;;
+    esac
+  fi
+  [ "$dp_rest" != - ] || return 0
+  text_pipe "$1" grep -E -q -f "$dp_rest"
+  dpm_status=$?
+  [ "$dpm_status" -eq 1 ] || return "$dpm_status"
+  bash_network_command_scope "$1" || return 1
+  dp_scoped_hit=1
+}
+
 # Print $1 with every word of the form
 #   "$(cat <<'EOF'
 #   text

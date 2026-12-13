@@ -8066,7 +8066,7 @@
   {
     "id": "bash-heredoc-data-rescan",
     "rule": "deny patterns: the command without its data bodies is scanned again",
-    "old": "            text_pipe \"$pattern_cmd\" grep -E -q -f \"$patterns\"\n            grep_status=$?",
+    "old": "            deny_patterns_match \"$pattern_cmd\"\n            grep_status=$?",
     "new": "            grep_status=1",
     "tests": [
       "tests/literal-substitution-text.sh"
@@ -8410,6 +8410,66 @@
     "new": "      return text\n    }",
     "tests": [
       "tests/handback-values.sh"
+    ]
+  },
+  {
+    "id": "network-scope-fed-stage",
+    "rule": "bash_network_command_scope: an earlier pipeline stage that expands a secret-named variable feeds curl",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (t ~ /[$][{]?[#!]?[A-Za-z0-9_]*(TOKEN|SECRET|PASSWORD|API_?KEY|ACCESS_?KEY)/) fed = 1\n",
+    "new": "",
+    "tests": [
+      "tests/network-command-secret-names.sh"
+    ]
+  },
+  {
+    "id": "network-scope-not-command-name",
+    "rule": "bash_network_command_scope: curl or wget other than as a plain command name keeps the line-wide match",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      if (j > b || substr(rec[j], 1, 1) != \"0\" || w !~ /(^|\\/)(curl|wget)$/) return 1",
+    "new": "      if (j > b || substr(rec[j], 1, 1) != \"0\" || w !~ /(^|\\/)(curl|wget)$/) return 0",
+    "tests": [
+      "tests/network-command-secret-names.sh"
+    ]
+  },
+  {
+    "id": "network-scope-group-whole",
+    "rule": "bash_network_command_scope: a separator inside a group ends no stage",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "            if (depth > 0) continue\n",
+    "new": "",
+    "tests": [
+      "tests/network-command-secret-names.sh"
+    ]
+  },
+  {
+    "id": "network-scope-fed-reset",
+    "rule": "bash_network_command_scope: only a pipe carries an expansion to the next stage",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (sep != \"|\") fed = 0\n",
+    "new": "",
+    "tests": [
+      "tests/network-command-secret-names.sh"
+    ]
+  },
+  {
+    "id": "network-scope-own-words",
+    "rule": "bash_network_command_scope: a secret name after curl in its own words holds the match",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      return fed || t ~ /(curl|wget).*(TOKEN|SECRET|PASSWORD|API[_-]?KEY|ACCESS[_-]?KEY)/",
+    "new": "      return fed",
+    "tests": [
+      "tests/network-command-secret-names.sh"
+    ]
+  },
+  {
+    "id": "deny-patterns-other-line-first",
+    "rule": "deny_patterns_match: a match of any other deny line blocks without the per-command reading",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "  [ \"$dpm_status\" -eq 1 ] || return \"$dpm_status\"\n  bash_network_command_scope",
+    "new": "  bash_network_command_scope",
+    "tests": [
+      "tests/bash-path-text-data.sh"
     ]
   }
 ]

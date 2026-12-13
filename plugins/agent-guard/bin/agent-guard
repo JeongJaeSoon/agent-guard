@@ -6792,7 +6792,8 @@ $joined_cmd"
         fi
         ;;
     esac
-    text_pipe "$pattern_cmd" grep -E -q -f "$patterns"
+    dp_rest=
+    deny_patterns_match "$pattern_cmd"
     grep_status=$?
     # Where a block is reported: the command as written, unless an exemption
     # above already changed its words.
@@ -6811,7 +6812,7 @@ $joined_cmd"
             dp_base=$dp_data
             bash_pattern_copies "$dp_data"
             pattern_cmd=$pc_text
-            text_pipe "$pattern_cmd" grep -E -q -f "$patterns"
+            deny_patterns_match "$pattern_cmd"
             grep_status=$?
           fi
           ;;
@@ -6825,7 +6826,7 @@ $joined_cmd"
       && [ -n "$dp_view" ]; then
       bash_pattern_copies "$dp_view"
       pattern_cmd=$pc_text
-      text_pipe "$pattern_cmd" grep -E -q -f "$patterns"
+      deny_patterns_match "$pattern_cmd"
       grep_status=$?
       [ "$dp_base" != "$cmd" ] || dp_where_text=$dp_view
     fi
@@ -6839,7 +6840,7 @@ $joined_cmd"
               dp_program=$(bash_shell_code_texts "$dp_base") || producer_signal_mark "$?"
               if [ "$?" -eq 0 ] && [ -n "$dp_program" ]; then
                 bash_pattern_copies "$dp_program"
-                text_pipe "$pc_text" grep -E -q -f "$patterns"
+                deny_patterns_match "$pc_text"
                 grep_status=$?
                 if [ "$grep_status" -eq 0 ]; then
                   pattern_cmd=$pc_text
@@ -6854,12 +6855,16 @@ $joined_cmd"
       esac
     fi
     rm -f "$patterns"
+    [ "${dp_rest:--}" = - ] || rm -f "$dp_rest"
     case "$grep_status" in
       0)
         info "$PROGRAM: blocked risky shell command by deny pattern"
         # Name the first matching line so the reader can tell which idiom
         # was caught. Only a block pays for this per-line search.
         dp_hit=$(grep -n -Ev '^[[:space:]]*(#|$)' "$DENY_BASH_PATTERNS" | while IFS= read -r dp_line; do
+          if [ -z "$dp_scoped_hit" ] && [ "${dp_line#*:}" = "$DENY_PATTERN_PER_COMMAND" ]; then
+            continue
+          fi
           if printf '%s\n' "$pattern_cmd" | grep -E -q -e "${dp_line#*:}"; then
             printf '%s' "${dp_line%%:*}"
             break
