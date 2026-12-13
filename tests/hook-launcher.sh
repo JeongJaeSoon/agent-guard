@@ -1257,7 +1257,7 @@ case $parse_call in
   *) bad "the core answers a PreToolUse call only for Read, Write and Edit, the launcher's list" ;;
 esac
 # shellcheck disable=SC2016 # expanded by the fake binary, not here
-native_bin='IFS= read -r p || :; if (: <&6) 2>/dev/null; then echo fd6-open; fi; if (: <&7) 2>/dev/null; then echo fd7-open; fi; printf "got=%s\n" "$p"'
+native_bin='IFS= read -r p || :; if (: <&4) 2>/dev/null; then echo fd4-open; fi; if (: <&6) 2>/dev/null; then echo fd6-open; fi; if (: <&7) 2>/dev/null; then echo fd7-open; fi; printf "got=%s\n" "$p"'
 # Leading parentheses keep each case pattern balanced inside $(...) for bash 3.2.
 native_core=$(cat <<'EOF'
 #!/bin/sh
@@ -1270,12 +1270,14 @@ if [ -n "${AGENT_GUARD_NATIVE_TRACE+set}" ]; then
   ls -l "$AGENT_GUARD_NATIVE_TRACE" >"$CORE_LOG.trace-mode" 2>/dev/null
   case "${CORE_MODE:-defer}" in
     (allow) printf "${CORE_TRACE:-allow\n}" >>"$AGENT_GUARD_NATIVE_TRACE" ;;
-    (defer) printf "${CORE_TRACE:-defer test-reason\n}" >>"$AGENT_GUARD_NATIVE_TRACE" ;;
+    (defer|slow) printf "${CORE_TRACE:-defer test-reason\n}" >>"$AGENT_GUARD_NATIVE_TRACE" ;;
   esac
 fi
 case "${CORE_MODE:-defer}" in
   (allow) exit 0 ;;
   (block) echo '{"decision":"block"}'; exit 2 ;;
+  (slow) sleep 1 ;;
+  (gone) exec "$CORE_LOG.no-such-program" ;;
   (crash) kill -SEGV "$$" ;;
   (hang) exec sleep 30 ;;
   (stubborn) trap '' TERM; exec sleep 30 ;;
@@ -1453,18 +1455,19 @@ for shell in $shells; do
   native allow unset claude hook-post-tool
   [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-post-tool|$payload" ] \
     && no_leftover || skip_bad="$skip_bad (PostToolUse Bash)"
-  # A skipped call is timed as the binary's, with its tool; under ab it
-  # picks no arm, on either millisecond.
+  # A skipped call is timed as the binary's, with its tool. Under ab a
+  # Glob call still picks no arm, on either millisecond.
   SK="$CASE/native-skip-$shell"
   payload='{"tool_name":"Bash","tool_input":{"command":"ls"}}'
   native allow on claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SK"
   [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover \
     && timing_last "$(timing_newest "$SK")" claude hook-pre-tool shell 0 Bash || skip_bad="$skip_bad (timed)"
+  payload='{"tool_name":"Glob","tool_input":{"pattern":"Bash"}}'
   for ms in 000 001; do
     native allow ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SK-ab" \
       PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS="$ms"
     [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && [ ! -e "$CL.trace-name" ] \
-      && no_leftover && timing_last3 "$(timing_newest "$SK-ab")" claude hook-pre-tool shell 0 Bash - - \
+      && no_leftover && timing_last3 "$(timing_newest "$SK-ab")" claude hook-pre-tool shell 0 Glob - - \
       || skip_bad="$skip_bad (ab $ms)"
   done
   payload=$payload_keep
@@ -1606,6 +1609,84 @@ for shell in $shells; do
   else
     bad "$shell: ab picks the arm from the start millisecond and records it with the core's filtered answer:$ab_bad"
     sed 's/^/  record: /' "$(timing_newest "$SA")" 2>/dev/null
+  fi
+
+  # Under ab a PreToolUse Bash call, which the core always defers, is offered
+  # to it: arm n runs the core before the binary, and arm s runs it once more
+  # from the timing writer after the binary answered, so both records carry
+  # its reason. Whatever that second run does, the binary's answer stands; a
+  # run that writes no trace leaves -.
+  SB="$CASE/native-ab-bash-$shell"
+  bash_bad=
+  payload_keep=$payload
+  payload='{"session_id":"s","tool_name":"Bash","tool_input":{"command":"ls"}}'
+  # bash_case LABEL MS MODE ARM REASON [ENV...]
+  bash_case() {
+    bc_label=$1 bc_ms=$2 bc_mode=$3 bc_arm=$4 bc_reason=$5
+    shift 5
+    native "$bc_mode" ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB" \
+      PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS="$bc_ms" "$@"
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] && no_leftover \
+      && [ "$(cat "$CL" 2>/dev/null)" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] \
+      && timing_last3 "$(timing_newest "$SB")" claude hook-pre-tool shell 0 Bash "$bc_arm" "$bc_reason" \
+      || bash_bad="$bash_bad ($bc_label)"
+  }
+  bash_case 'n defer' 000 defer n 'defer test-reason'
+  bash_case 's defer' 001 defer s 'defer test-reason'
+  case $(cat "$CL.trace-name" 2>/dev/null) in
+    "$NT"/agent-guard-trace.*) ;;
+    *) bash_bad="$bash_bad (s trace path)" ;;
+  esac
+  bash_case 's allow' 003 allow s allow
+  bash_case 's block' 005 block s -
+  bash_case 's crash' 007 crash s -
+  bash_case 's gone' 009 gone s -
+  bash_case 's helper' 011 defer s 'helper defer bash-c' CORE_TRACE='helper\ndefer bash-c\n'
+  # A trace the user set gets no second run on arm s; on and off never offer
+  # Bash, and with no usable core the call picks no arm.
+  native defer ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB" PATH="$CK:$PATH" \
+    FAKE_NOW=1796558400 FAKE_MS=013 AGENT_GUARD_NATIVE_TRACE="$CASE/native-user-trace-$shell"
+  [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover \
+    && timing_last3 "$(timing_newest "$SB")" claude hook-pre-tool shell 0 Bash s - || bash_bad="$bash_bad (s user trace)"
+  for value in on:Bash off:-; do
+    native defer "${value%:*}" claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB-${value%:*}" \
+      PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS=001
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover \
+      && timing_last "$(timing_newest "$SB-${value%:*}")" claude hook-pre-tool shell 0 "${value#*:}" \
+      || bash_bad="$bash_bad ($value)"
+  done
+  for ms in 000 001; do
+    native defer ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB" PATH="$CK:$PATH" \
+      FAKE_NOW=1796558400 FAKE_MS="$ms" FAKE_UNAME='Linux x86_64'
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover \
+      && timing_last3 "$(timing_newest "$SB")" claude hook-pre-tool shell 0 - - - || bash_bad="$bash_bad (no core $ms)"
+  done
+  # Untimed, ab still offers Bash to the core.
+  native defer ab claude hook-pre-tool
+  [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ -s "$CL" ] && [ ! -e "$CL.trace-name" ] \
+    && no_leftover || bash_bad="$bash_bad (untimed)"
+  # On the real clock a core that takes a second counts in arm n's duration
+  # and not in arm s's.
+  if [ "$have_ms" -eq 1 ]; then
+    bs_n= bs_s= bs_i=0
+    while [ "$bs_i" -lt 16 ] && { [ -z "$bs_n" ] || [ -z "$bs_s" ]; }; do
+      bs_i=$((bs_i + 1))
+      native slow ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB-real" FAKE_NOW=
+      bs_rec=$(tail -n 1 "$(timing_newest "$SB-real")" 2>/dev/null)
+      case $(printf '%s\n' "$bs_rec" | cut -f 9,10) in
+        "n	defer test-reason") bs_n=$(printf '%s\n' "$bs_rec" | cut -f 7) ;;
+        "s	defer test-reason") bs_s=$(printf '%s\n' "$bs_rec" | cut -f 7) ;;
+      esac
+    done
+    [ -n "$bs_n" ] && [ -n "$bs_s" ] && [ "$bs_n" -ge 1000 ] && [ "$bs_s" -lt 1000 ] \
+      || bash_bad="$bash_bad (real clock: n=${bs_n:-none} s=${bs_s:-none} ms in $bs_i calls)"
+  fi
+  payload=$payload_keep
+  if [ -z "$bash_bad" ]; then
+    ok "$shell: ab offers PreToolUse Bash to the core and records its reason on both arms without changing the answer"
+  else
+    bad "$shell: ab offers PreToolUse Bash to the core and records its reason on both arms without changing the answer:$bash_bad"
+    sed 's/^/  record: /' "$(timing_newest "$SB")" 2>/dev/null
   fi
 
   # On the real clock both arms occur (40 calls all on one arm: 2^-39).
