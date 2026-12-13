@@ -943,30 +943,24 @@ secretish_env_values() {
       }
       return 0
     }
-    # An arrow function or a function type after the key
-    # (`token = (id: string) =>`, `token: (id: string) => Promise<T>;`)
-    # starts with its parameter list, not a value. The token cut at the
-    # first space took `(id:` as the value, and the value words read after
-    # it made every identifier below a literal masked across the output.
-    # Each parameter is a name with no digit, an optional `?` and an
-    # optional type of the same names with generic brackets, `[]` and
-    # unions; a return type of that shape may follow the list. Then `=>`,
-    # which an env, YAML or INI value does not hold. A digit, a quote or any
-    # other symbol in the list keeps the value reading. arrow_end is the
-    # length of the list and the arrow; a quoted body after the arrow is
-    # read as the value.
-    function arrow_parameters(raw,   e, inner, n, params, i) {
-      if (substr(raw, 1, 1) != "(" || !(e = index(raw, ")"))) return 0
-      if (!match(substr(raw, e + 1), /^([ \t]*:[ \t]*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*([ \t]*[|&][ \t]*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*)*)?[ \t]*=>/))
+    # An arrow function or function type after the key (`token = (id: T) =>`)
+    # starts with its parameters, not a value: names with no digit, each with
+    # an optional TypeScript type, then `=>`. arrow_end ends the arrow.
+    function arrow_parameters(raw,   e, a, n, params, i) {
+      if (substr(raw, 1, 1) != "(" || !(e = index(raw, ")")) \
+          || !(a = index(substr(raw, e + 1), "=>")) \
+          || !ts_type(substr(raw, e + 1, a - 1)))
         return 0
-      arrow_end = e + RLENGTH
-      inner = substr(raw, 2, e - 2)
-      if (inner ~ /^[ \t]*$/) return 1
-      n = split(inner, params, ",")
+      arrow_end = e + a + 1
+      n = split(substr(raw, 2, e - 2), params, ",")
       for (i = 1; i <= n; i++)
-        if (params[i] !~ /^[ \t]*(\.\.\.)?[A-Za-z_$]+\??([ \t]*:[ \t]*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*([ \t]*[|&][ \t]*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*)*)?[ \t]*$/)
+        if (!sub(/^[ \t]*(\.\.\.)?[A-Za-z_$]+\??/, "", params[i]) \
+            || !ts_type(params[i]))
           return 0
       return 1
+    }
+    function ts_type(t) {
+      return t ~ /^[ \t]*(:[ \t]*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*([ \t]*[|&][ \t]*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*)*)?[ \t]*$/
     }
     # An object member whose value reads another object (a key, a colon, then
     # `config.` and a field name, then a comma) has the shape
