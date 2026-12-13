@@ -958,8 +958,10 @@ secretish_env_values() {
           return 0
       return 1
     }
+    # A union is written as its leading members, then the last: mawk 1.3.4
+    # fails a starred group that starts with a starred class after the first.
     function ts_type(t) {
-      return t ~ /^[ \t]*(:[ \t]*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*([ \t]*[|&][ \t]*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*)*)?[ \t]*$/
+      return t ~ /^[ \t]*(:[ \t]*([A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*[ \t]*[|&][ \t]*)*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*)?[ \t]*$/
     }
     # An object member whose value reads another object (a key, a colon, then
     # `config.` and a field name, then a comma) has the shape
