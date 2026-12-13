@@ -89,6 +89,18 @@ fi
 # Codex 0.153.4 omits Git refs from marketplace-list JSON. Its add command is
 # the read-safe identity probe: the same ref succeeds idempotently, while an
 # existing unpinned or different ref fails without changing manager state.
+# The *-source modes register AG_PLUGIN_TEST_SOURCE at the expected tag; a
+# re-add succeeds only from the same path at the same tag.
+if [ "$host" = codex ] && [ "${AG_PLUGIN_TEST_MARKETPLACE:-absent}" = git-source ] \
+    && [ "$#" -eq 4 ] && [ "$1 $2 $3" = 'plugin marketplace add' ]; then
+  [ "${4#*@}" = "$expected_tag" ] || exit 1
+  probe_repo=${4%@*}
+  case "$AG_PLUGIN_TEST_SOURCE" in
+    "$probe_repo"|"https://github.com/$probe_repo"|"https://github.com/$probe_repo.git") exit 0 ;;
+    *) exit 1 ;;
+  esac
+fi
+
 if [ "$host:$*" = "codex:plugin marketplace add JeongJaeSoon/agent-guard@$expected_tag" ]; then
   case "${AG_PLUGIN_TEST_MARKETPLACE:-absent}" in
     unpinned|old) exit 1 ;;
@@ -115,6 +127,18 @@ if [ "$1 $2 $3" = 'plugin marketplace list' ]; then
     claude:unpinned) printf '%s\n' '[{"name":"agent-guard","source":"github","repo":"JeongJaeSoon/agent-guard","installLocation":"/fixture/agent-guard"}]' ;;
     claude:old) printf '[{"name":"agent-guard","source":"github","repo":"JeongJaeSoon/agent-guard","ref":"%s","installLocation":"/fixture/agent-guard"}]\n' "$old_tag" ;;
     claude:conflict) printf '%s\n' '[{"name":"agent-guard","repo":"someone/else"}]' ;;
+    claude:github-source)
+      jq -nc --arg repo "$AG_PLUGIN_TEST_SOURCE" --arg ref "$expected_tag" \
+        '[{name: "agent-guard", source: "github", repo: $repo, ref: $ref, installLocation: "/fixture/agent-guard"}]'
+      ;;
+    claude:git-source)
+      jq -nc --arg url "$AG_PLUGIN_TEST_SOURCE" --arg ref "$expected_tag" \
+        '[{name: "agent-guard", source: "git", url: $url, ref: $ref, installLocation: "/fixture/agent-guard"}]'
+      ;;
+    codex:git-source)
+      jq -nc --arg source "$AG_PLUGIN_TEST_SOURCE" \
+        '{marketplaces: [{name: "agent-guard", marketplaceSource: {sourceType: "git", source: $source}}]}'
+      ;;
     codex:absent) printf '%s\n' '{"marketplaces":[]}' ;;
     codex:ok) printf '%s\n' '{"marketplaces":[{"name":"agent-guard","marketplaceSource":{"sourceType":"git","source":"https://github.com/JeongJaeSoon/agent-guard.git"}}]}' ;;
     codex:unpinned) printf '%s\n' '{"marketplaces":[{"name":"agent-guard","marketplaceSource":{"sourceType":"git","source":"https://github.com/JeongJaeSoon/agent-guard.git"}}]}' ;;

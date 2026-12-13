@@ -1387,5 +1387,141 @@ else
   not_ok 'status --check --host all exits 1 when hosts drift'
 fi
 
+# Marketplaces registered before the repository moved name its old path. The
+# owner stays a separate word so scripts/set-repo-owner.sh, which rewrites the
+# joined path, cannot turn these cases into ones for the current path.
+LEGACY_OWNER=JeongJaeSoon
+LEGACY_REPO=$LEGACY_OWNER/agent-guard
+
+# host|mode|registered source
+legacy_sources="claude|github-source|$LEGACY_REPO
+claude|git-source|https://github.com/$LEGACY_REPO
+claude|git-source|https://github.com/$LEGACY_REPO.git
+codex|git-source|$LEGACY_REPO
+codex|git-source|https://github.com/$LEGACY_REPO
+codex|git-source|https://github.com/$LEGACY_REPO.git"
+while IFS='|' read -r legacy_host legacy_mode legacy_source; do
+  new_case "legacy_install_${legacy_host}_$(printf '%s' "$legacy_source" | tr -c 'A-Za-z0-9' _)"
+  add_host "$legacy_host"
+  export AG_PLUGIN_TEST_MARKETPLACE="$legacy_mode" AG_PLUGIN_TEST_SOURCE="$legacy_source" AG_PLUGIN_TEST_INSTALLED=0
+  case "$legacy_host" in
+    claude) legacy_expect="claude plugin install agent-guard@agent-guard --scope user" ;;
+    codex) legacy_expect='codex plugin add agent-guard@agent-guard' ;;
+  esac
+  if run_guard plugin install --host "$legacy_host" \
+     && grep -Fxq "$legacy_expect" "$case_log" \
+     && ! grep -Fq 'marketplace add 94soon/' "$case_log" \
+     && ! grep -q 'marketplace remove' "$case_log" \
+     && { [ "$legacy_host" = claude ] \
+          || grep -Fxq "codex plugin marketplace add $LEGACY_REPO@$CLI_TAG" "$case_log"; }; then
+    ok "$legacy_host install keeps a marketplace registered from the old path $legacy_source"
+  else
+    not_ok "$legacy_host install keeps a marketplace registered from the old path $legacy_source"
+  fi
+
+  new_case "legacy_update_${legacy_host}_$(printf '%s' "$legacy_source" | tr -c 'A-Za-z0-9' _)"
+  add_host "$legacy_host"
+  export AG_PLUGIN_TEST_MARKETPLACE="$legacy_mode" AG_PLUGIN_TEST_SOURCE="$legacy_source" AG_PLUGIN_TEST_INSTALLED=old
+  case "$legacy_host" in
+    claude) legacy_expect="claude plugin update agent-guard@agent-guard --scope user" ;;
+    codex) legacy_expect='codex plugin marketplace upgrade agent-guard' ;;
+  esac
+  if run_guard plugin update --host "$legacy_host" \
+     && grep -Fxq "$legacy_expect" "$case_log" \
+     && ! grep -Fq 'marketplace add 94soon/' "$case_log" \
+     && ! grep -q 'marketplace remove' "$case_log"; then
+    ok "$legacy_host update goes through a marketplace registered from the old path $legacy_source"
+  else
+    not_ok "$legacy_host update goes through a marketplace registered from the old path $legacy_source"
+  fi
+done <<EOF
+$legacy_sources
+EOF
+
+# Only the old path itself: other owners, look-alike names, extra text around
+# the path, other hosts, a case variant and an empty source (the last, blank
+# line) stay refused.
+legacy_controls="someone/agent-guard
+https://github.com/someone/agent-guard.git
+$LEGACY_REPO-fork
+$LEGACY_OWNER/agent-guard2
+${LEGACY_OWNER}-x/agent-guard
+$LEGACY_REPO.evil
+evil$LEGACY_REPO
+https://github.com/$LEGACY_REPO.evil
+https://github.com/$LEGACY_REPO.git.evil
+https://github.com/evil$LEGACY_REPO
+https://github.com/$LEGACY_REPO/
+https://evil.example/https://github.com/$LEGACY_REPO
+https://gitlab.com/$LEGACY_REPO
+https://gitlab.com/$LEGACY_REPO.git
+https://github.com.evil.example/$LEGACY_REPO
+jeongjaesoon/agent-guard
+"
+for control_host in claude codex; do
+  while IFS= read -r control_source; do
+    for control_mode in github-source git-source; do
+      [ "$control_host:$control_mode" != codex:github-source ] || continue
+      for control_action in install update; do
+        new_case "legacy_control_${control_host}_${control_mode}_${control_action}_$(printf '%s' "$control_source" | tr -c 'A-Za-z0-9' _)"
+        add_host "$control_host"
+        export AG_PLUGIN_TEST_MARKETPLACE="$control_mode" AG_PLUGIN_TEST_SOURCE="$control_source" AG_PLUGIN_TEST_INSTALLED=old
+        if run_guard plugin "$control_action" --host "$control_host"; then
+          not_ok "$control_host $control_action refuses $control_mode '$control_source'"
+        elif [ "$?" -eq 2 ] \
+           && grep -q 'different source' "$case_dir/err" \
+           && ! grep -Eq 'marketplace (add|update|upgrade|remove)|plugin (install|update|add) agent-guard@agent-guard' "$case_log"; then
+          ok "$control_host $control_action refuses $control_mode '$control_source'"
+        else
+          not_ok "$control_host $control_action refuses $control_mode '$control_source'"
+        fi
+      done
+    done
+  done <<EOF
+$legacy_controls
+EOF
+done
+
+# An administrator's declaration of the old path is still an Agent Guard
+# declaration; otherwise the self-managed path would act on it.
+new_case claude_managed_legacy_install
+add_host claude
+export AG_PLUGIN_TEST_MARKETPLACE=github-source AG_PLUGIN_TEST_SOURCE="$LEGACY_REPO" AG_PLUGIN_TEST_INSTALLED=0
+write_managed_base "{\"extraKnownMarketplaces\":{\"agent-guard\":{\"source\":{\"source\":\"github\",\"repo\":\"$LEGACY_REPO\",\"ref\":\"$CLI_TAG\"}}}}"
+if run_guard plugin install --host claude; then
+  not_ok 'Claude install refuses a managed declaration of the old path'
+elif [ "$?" -eq 2 ] \
+   && grep -q 'ask the administrator to change the pinned marketplace ref' "$case_dir/err" \
+   && ! grep -Eq 'marketplace (add|update)|plugin (install|update|uninstall)' "$case_log"; then
+  ok 'Claude install refuses a managed declaration of the old path before mutation'
+else
+  not_ok 'Claude install refuses a managed declaration of the old path before mutation'
+fi
+
+new_case claude_managed_legacy_url_install
+add_host claude
+export AG_PLUGIN_TEST_MARKETPLACE=ok AG_PLUGIN_TEST_INSTALLED=0
+write_managed_fragment guard "{\"extraKnownMarketplaces\":{\"security\":{\"source\":{\"source\":\"git\",\"url\":\"https://github.com/$LEGACY_REPO.git\"}}}}"
+if run_guard plugin install --host claude; then
+  not_ok 'Claude install refuses a managed git URL declaration of the old path'
+elif [ "$?" -eq 2 ] \
+   && grep -q 'ask the administrator to change the pinned marketplace ref' "$case_dir/err" \
+   && ! grep -Eq 'marketplace (add|update)|plugin (install|update|uninstall)' "$case_log"; then
+  ok 'Claude install refuses a managed git URL declaration of the old path before mutation'
+else
+  not_ok 'Claude install refuses a managed git URL declaration of the old path before mutation'
+fi
+
+new_case claude_managed_legacy_lookalike
+add_host claude
+export AG_PLUGIN_TEST_MARKETPLACE=ok AG_PLUGIN_TEST_INSTALLED=0
+write_managed_base "{\"extraKnownMarketplaces\":{\"other\":{\"source\":{\"source\":\"github\",\"repo\":\"$LEGACY_REPO-fork\"}}}}"
+if run_guard plugin install --host claude \
+   && grep -Fxq 'claude plugin install agent-guard@agent-guard --scope user' "$case_log"; then
+  ok 'a managed look-alike of the old path stays unrelated'
+else
+  not_ok 'a managed look-alike of the old path stays unrelated'
+fi
+
 printf 'plugin management: %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

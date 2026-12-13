@@ -3970,6 +3970,7 @@ run_expect 0 "personal exceptions let one deny-read entry or one heuristic findi
   sh "$ROOT/tests/personal-exceptions.sh"
 run_expect 0 "large hook inputs stay within a control-relative budget" env AGENT_GUARD_TEST_REQUIRE_AWKS= AGENT_GUARD_TEST_LONG_INPUT_AWKS=default sh "$ROOT/tests/long-input.sh"
 run_expect 0 "host plugin lifecycle delegates safely" sh "$ROOT/tests/plugin-management.sh"
+run_expect 0 "set-repo-owner.sh keeps the CLI's legacy repository path" sh "$ROOT/tests/set-repo-owner.sh"
 run_expect 0 "grep/rg search patterns and new openssl outputs leave out no protected read" \
   sh "$ROOT/tests/search-operand-ground-truth.sh"
 run_expect 0 "runtime environment objects and jq interpolation leave out no protected read" \

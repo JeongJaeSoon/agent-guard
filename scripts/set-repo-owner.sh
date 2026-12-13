@@ -4,6 +4,7 @@
 # including the gitleaks helper Go module path. Kept on purpose:
 #   CHANGELOG.md                            released notes link to tags and commits as published
 #   tests/fixtures/handback-bot-mail.json   verbatim mail captured as scanner input
+#   AG_LEGACY_REPO in the CLI               installs registered from the old path keep working
 # Other references to the owner account (sponsor links, author URL, the
 # JeongJaeSoon/tap Homebrew tap) are not repository paths and stay unchanged.
 set -eu
@@ -36,7 +37,9 @@ git grep -lF "$old_owner/$repo" -- . \
   ':!tests/fixtures/handback-bot-mail.json' \
   ':!scripts/set-repo-owner.sh' |
 while IFS= read -r file; do
-  sed "s|$old_owner/$repo|$new_owner/$repo|g" "$file" > "$tmp"
+  keep=
+  [ "$file" != plugins/agent-guard/bin/agent-guard ] || keep='/^AG_LEGACY_REPO=/!'
+  sed "${keep}s|$old_owner/$repo|$new_owner/$repo|g" "$file" > "$tmp"
   # cat keeps the file's mode and inode.
   cat "$tmp" > "$file"
   echo "rewrote $file"
