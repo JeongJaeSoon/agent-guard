@@ -86,7 +86,16 @@ az[[:space:]]+account[[:space:]]+get-access-token
 # literally named `secrets`) over-blocks; rare enough to favor closing the dump.
 kubectl[[:space:]].*get.*[[:space:]]secrets?(/[^[:space:]]+)?[[:space:]].*(-o|--output)[[:space:]=]*(yaml|json|jsonpath|go-template)
 kubectl[[:space:]].*get.*(-o|--output)[[:space:]=]*(yaml|json|jsonpath|go-template).*[[:space:]]secrets?(/[^[:space:]]+)?([[:space:]]|$)
-(curl|wget).*(TOKEN|SECRET|PASSWORD|API[_-]?KEY|ACCESS[_-]?KEY)
+# A secret name in a curl or wget command (its URL, a header, data, a user or
+# a config option), or a secret-named variable expanded before one. Unlike the
+# other lines, this one is read per command (bash_network_command_scope in
+# bin/lib/bash-paths.sh): it holds when curl or wget names the secret after
+# the program, or an earlier stage of its pipeline expands the variable. A
+# name only in another command of the line passes, such as a `NAME=value`
+# assignment for a test run or a filter of curl's output. Where curl or wget
+# is not the command name of a plain command (a wrapper, a variable, a group,
+# a quoted word), the whole line is read as before.
+(curl|wget).*(TOKEN|SECRET|PASSWORD|API[_-]?KEY|ACCESS[_-]?KEY)|[$][{]?[#!]?[A-Za-z0-9_]*(TOKEN|SECRET|PASSWORD|API_?KEY|ACCESS_?KEY).*(curl|wget)
 # `curl -u user:password` (also `-uuser:password`, `--user user:password`,
 # `--user=user:password`, an empty user, the value in quotes, or `-u` last in a
 # short option group such as `-su`) puts the password in argv and the
