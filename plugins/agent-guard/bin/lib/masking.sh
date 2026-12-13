@@ -942,6 +942,27 @@ secretish_env_values() {
       }
       return 0
     }
+    # An arrow function or function type after the key (`token = (id: T) =>`)
+    # starts with its parameters, not a value: names with no digit, each with
+    # an optional TypeScript type, then `=>`. arrow_end ends the arrow.
+    function arrow_parameters(raw,   e, a, n, params, i) {
+      if (substr(raw, 1, 1) != "(" || !(e = index(raw, ")")) \
+          || !(a = index(substr(raw, e + 1), "=>")) \
+          || !ts_type(substr(raw, e + 1, a - 1)))
+        return 0
+      arrow_end = e + a + 1
+      n = split(substr(raw, 2, e - 2), params, ",")
+      for (i = 1; i <= n; i++)
+        if (!sub(/^[ \t]*(\.\.\.)?[A-Za-z_$]+\??/, "", params[i]) \
+            || !ts_type(params[i]))
+          return 0
+      return 1
+    }
+    # A union is written as its leading members, then the last: mawk 1.3.4
+    # fails a starred group that starts with a starred class after the first.
+    function ts_type(t) {
+      return t ~ /^[ \t]*(:[ \t]*([A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*[ \t]*[|&][ \t]*)*[A-Za-z_$][A-Za-z_$.]*(<[A-Za-z_$.<> |]*>)?(\[\])*)?[ \t]*$/
+    }
     # An object member whose value reads another object (a key, a colon, then
     # `config.` and a field name, then a comma) has the shape
     # looks_like_reference accepts after `=`: a lowercase head, a
@@ -1777,6 +1798,12 @@ secretish_env_values() {
           refused_span = substr(raw, end + 1) "\n" leaf_tail
         }
       } else {
+        if (arrow_parameters(raw)) {
+          if (substr(raw, arrow_end + 1) ~ /^[ \t]*["'\''`]/)
+            return emit_value(source, start + length(leading) + arrow_end, \
+                              assignment, require_credential)
+          return 0
+        }
         if (empty_note(assignment, leading, raw)) return 0
         if (prose_sentence(assignment, leading, raw)) return 0
         value = raw

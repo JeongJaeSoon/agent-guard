@@ -210,5 +210,40 @@ keeps '  TOKEN="$(cat /run/secrets/egress_token)"'
 keeps '  TOKEN="$(vault read -field token /secret/werft)"'
 keeps '    existingSecretName: werft-egress'
 
+# An arrow function or a function type after a token-named key opens with its
+# parameter list. Reading `(workspaceId:` as the value made every camelCase
+# identifier on the lines below a masked literal. A quoted body after the
+# arrow, a digit in the list and a parenthesised value without an arrow still
+# read as values.
+arrow_source='  const botToken = (workspaceId: string, appId: string) =>
+    lookupBotToken(secrets, workspaceId, appId);
+  const chatApi = createChatApi({ apiUrl: deps.apiUrl });
+  return createSessionHandler({ chatApi, botToken, leaseMs: deps.leaseMs });'
+keeps "$arrow_source"
+keeps '  botToken: (workspaceId: string, appId: string) => Promise<string | null>;'
+keeps 'const authToken = (id?: string, ...rest: string[]) => fetchToken(id);'
+keeps 'const apiKey = (): Promise<string> => loadKey();'
+keeps '  onSecret: (value: string | null) => void;'
+hides "const botToken = (workspaceId: string) => \"$secret\";" "$secret"
+hides "const botToken = () => '$secret';" "$secret"
+hides "const botToken = (a$secret: string) =>" "$secret"
+hides "BOT_TOKEN=(a$secret)" "$secret"
+letters=$(rand 8 | tr 0-9 g-p)
+hides "BOT_TOKEN=($letters)" "$letters"
+hides "$arrow_source
+  apiToken: \"$secret\"," "$secret"
+
+# The Read tool's result goes through the same detector.
+n=$((n + 1))
+jq -nc --arg c "$arrow_source" \
+  '{tool_name:"Read",tool_input:{file_path:"/src/a.ts"},tool_response:{type:"text",file:{filePath:"/src/a.ts",content:$c,numLines:4,startLine:1,totalLines:4}}}' \
+  | AGENT_GUARD_HOOK_HOST=claude "$BIN" hook-post-tool >"$CASE/out" 2>"$CASE/err"
+if [ $? -eq 0 ] && [ ! -s "$CASE/out" ]; then
+  ok "source text $n kept on claude Read"
+else
+  bad "source text $n rewritten on claude Read"
+  sed 's/^/  out: /' "$CASE/out"
+fi
+
 printf '# pass=%s fail=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

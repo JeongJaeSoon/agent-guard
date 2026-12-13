@@ -305,5 +305,31 @@
    "synth7%R%"
   ],
   "masked": "7→svc_pwd: [REDACTED]"
+ },
+ {
+  "id": "ts-arrow-two-params",
+  "input": "const botToken = (workspaceId: string, appId: string) =>",
+  "values": [],
+  "masked": "const botToken = (workspaceId: string, appId: string) =>"
+ },
+ {
+  "id": "ts-function-type-union-return",
+  "input": "  botToken: (workspaceId: string, appId: string) => Promise<string | null>;",
+  "values": [],
+  "masked": "  botToken: (workspaceId: string, appId: string) => Promise<string | null>;"
+ },
+ {
+  "id": "ts-arrow-rest-union-params",
+  "input": "const authToken = (id?: string | number, ...rest: Handler<T>[]) => fetchToken(id);",
+  "values": [],
+  "masked": "const authToken = (id?: string | number, ...rest: Handler<T>[]) => fetchToken(id);"
+ },
+ {
+  "id": "ts-arrow-quoted-body",
+  "input": "const botToken = (workspaceId: string) => \"synth7%R%\";",
+  "values": [
+   "synth7%R%"
+  ],
+  "masked": "const botToken = (workspaceId: string) => \"[REDACTED]\";"
  }
 ]
