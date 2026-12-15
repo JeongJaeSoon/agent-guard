@@ -631,8 +631,7 @@ exec 3<&0
 # AGENT_GUARD_NATIVE_HOOKS=ab is on, except that a timed call (see
 # AGENT_GUARD_HOOK_TIMING) whose start millisecond is odd skips the core once
 # its input is saved, as a deferral would, so each record compares the two
-# paths on the same kind of call. Under ab a PreToolUse Bash call is offered
-# to it too. A timed call that runs the core passes it a
+# paths on the same kind of call. A timed call that runs the core passes it a
 # private trace file (mktemp, removed once the core ends) as
 # AGENT_GUARD_NATIVE_TRACE, unless that is already set, for the record's
 # reason.
@@ -697,13 +696,13 @@ native_run() {
   # to the binary. A JSON parser reads one of the first three names only from
   # "Read", "Write" or "Edit" as written or from a string with a \u00 escape,
   # so input without any of them skips the core. A grep that fails or is
-  # missing leaves the call to the core. Under ab such a call is still offered
-  # when it holds "tool_name":"Bash" as the host's compact JSON writes it.
+  # missing leaves the call to the core. Such a call is still offered when it
+  # holds "tool_name":"Bash" as the host's compact JSON writes it.
   nk=
   if [ "$sub" = hook-pre-tool ]; then
     LC_ALL=C grep -F -q -e '"Read"' -e '"Write"' -e '"Edit"' -e '\u00' "$nd/input" 2>/dev/null
     [ "$?" -ne 1 ] || nk=1
-    if [ -n "$nk" ] && [ "${AGENT_GUARD_NATIVE_HOOKS:-}" = ab ] \
+    if [ -n "$nk" ] \
         && LC_ALL=C grep -F -q -e '"tool_name":"Bash"' "$nd/input" 2>/dev/null; then
       nk=
     fi
