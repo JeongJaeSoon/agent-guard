@@ -63,8 +63,8 @@ manifest="$PLUGIN/.claude-plugin/plugin.json"
 if jq -e '
   .name == "agent-guard"
   and .license == "MIT"
-  and .homepage == "https://github.com/JeongJaeSoon/agent-guard"
-  and .repository == "https://github.com/JeongJaeSoon/agent-guard"
+  and .homepage == "https://github.com/94soon/agent-guard"
+  and .repository == "https://github.com/94soon/agent-guard"
   and .author.url == "https://github.com/JeongJaeSoon"
   and (.description | test("no-telemetry"))
   and (.description | test("hooks inspect"))
@@ -101,11 +101,11 @@ if jq -e '
   and (.description | test("every enabled"))
   and (.description | test("PII"))
   and .source.source == "git-subdir"
-  and .source.url == "https://github.com/JeongJaeSoon/agent-guard.git"
+  and .source.url == "https://github.com/94soon/agent-guard.git"
   and .source.path == "plugins/agent-guard"
   and .source.ref == "main"
   and .source.sha == "<40-character-commit-sha-after-merge>"
-  and .homepage == "https://github.com/JeongJaeSoon/agent-guard"
+  and .homepage == "https://github.com/94soon/agent-guard"
 ' "$ENTRY" >/dev/null; then
   ok "optional marketplace entry template uses stable git-subdir metadata and a post-merge SHA placeholder"
 else
