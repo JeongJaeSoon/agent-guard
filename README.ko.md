@@ -1,15 +1,15 @@
-<!-- translated-from: README.md; source-blob: e223e5a90adbb6d98a95559972141a85c8027377 -->
+<!-- translated-from: README.md; source-blob: 3936324b46ecde27a222ecb16adab15e055b0be6 -->
 
 <p align="center">
-  <a href="https://github.com/JeongJaeSoon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
+  <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
 </p>
 
 <h1 align="center">Agent Guard</h1>
 
 <p align="center">
-  <a href="https://github.com/JeongJaeSoon/agent-guard/actions/workflows/ci.yml"><img src="https://github.com/JeongJaeSoon/agent-guard/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/JeongJaeSoon/agent-guard/releases/latest"><img src="https://img.shields.io/github/v/release/JeongJaeSoon/agent-guard" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/JeongJaeSoon/agent-guard" alt="MIT license"></a>
+  <a href="https://github.com/94soon/agent-guard/actions/workflows/ci.yml"><img src="https://github.com/94soon/agent-guard/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/94soon/agent-guard/releases/latest"><img src="https://img.shields.io/github/v/release/94soon/agent-guard" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/94soon/agent-guard" alt="MIT license"></a>
   <a href="https://pickaplugin.com/p/agent-guard"><img src="https://pickaplugin.com/badge/agent-guard.svg" alt="PickAPlugin 에디터 추천"></a>
 </p>
 
