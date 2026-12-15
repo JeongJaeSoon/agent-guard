@@ -176,7 +176,7 @@ cp "$CASE/pins.keep" "$PINS"
 setup --install-gitleaks-helper
 expect "the pinned helper is installed" '[ "$(status)" = 0 ] && [ -x "$INST/agent-guard-scan" ] && [ -x "$INST/agent-guard-gitleaks-helper" ]'
 expect "the download is this version's release asset for this platform, and nothing else" \
-  '[ "$(cat "$URLS")" = "https://github.com/JeongJaeSoon/agent-guard/releases/download/v$version/$asset" ]'
+  '[ "$(cat "$URLS")" = "https://github.com/94soon/agent-guard/releases/download/v$version/$asset" ]'
 expect "the installed files are regular, private to the user's directory, and match their recorded sums" \
   '[ ! -L "$INST/agent-guard-scan" ] && [ ! -L "$INST/agent-guard-gitleaks-helper" ] \
    && [ "$(ls -ld "$INST" | cut -c1-10)" = drwx------ ] && (cd "$INST" && shasum -a 256 -c SHA256SUMS >/dev/null 2>&1)'

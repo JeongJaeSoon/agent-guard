@@ -5,7 +5,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 sha=${1:?release commit required}
 out=${2:?new native artifact directory required}
 release_sha=${3:-$sha}
-repo=${GITHUB_REPOSITORY:-JeongJaeSoon/agent-guard}
+repo=${GITHUB_REPOSITORY:-94soon/agent-guard}
 case "$sha" in *[!0-9a-f]*|'') exit 2 ;; esac
 [ "${#sha}" -eq 40 ] || exit 2
 [ ! -e "$out" ] || { echo 'native release output already exists' >&2; exit 2; }

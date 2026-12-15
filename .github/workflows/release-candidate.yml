@@ -137,7 +137,7 @@ jobs:
             printf -- '- setup --install-gitleaks-helper downloads from v%s, which is not published; an installed helper keeps working.\n\n' "$RELEASE_VERSION"
             printf 'Claude Code:\n\n'
             printf '    claude plugin marketplace remove agent-guard\n'
-            printf '    claude plugin marketplace add JeongJaeSoon/agent-guard@%s\n' "$tag"
+            printf '    claude plugin marketplace add 94soon/agent-guard@%s\n' "$tag"
             printf '    claude plugin install agent-guard@agent-guard\n'
           } > "$notes"
           # The tag alone is pushed: no branch, and no moving major tag.
