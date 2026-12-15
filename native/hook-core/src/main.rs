@@ -218,6 +218,8 @@ compile_error!("no O_NOFOLLOW and O_NONBLOCK values for this platform");
 static COMMIT: Mutex<bool> = Mutex::new(false);
 static RUNDIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+// A Bash command's bash_features, for the defer line.
+static BASH_FEATURES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 // The scanner while it runs, so the deadline stops it before deferring.
 static CHILD: Mutex<Option<c_int>> = Mutex::new(None);
 
@@ -248,7 +250,10 @@ fn main() {
         }
         Err(reason) => {
             cleanup();
-            trace(&format!("defer {reason}"));
+            match BASH_FEATURES.get() {
+                Some(features) => trace(&format!("defer {reason} feat-{features}")),
+                None => trace(&format!("defer {reason}")),
+            }
             EXIT_DEFER
         }
     };
@@ -846,6 +851,7 @@ fn bash_defer_reason(tool_input: &Value) -> Step<&'static str> {
         Some(Value::String(command)) if !command.is_empty() => command,
         _ => return Ok("bash-command"),
     };
+    let _ = BASH_FEATURES.set(bash_features(command));
     if command
         .bytes()
         .all(|b| b == b'\n' || (0x20..0x7f).contains(&b))
@@ -973,32 +979,7 @@ fn bash_quoted_subset(command: &[u8], probe: &[u8]) -> Result<&'static str, &'st
         .collect();
     let readings = [&lower[..], &dequoted[..]];
     let found = |word: &[u8]| readings.iter().any(|text| holds(text, word));
-    // The case glob: *sh|*sh[!A-Za-z0-9_.-]*|*eval*|*trap[[:space:]]*|... .
-    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
-    let followed_by = |text: &[u8], word: &[u8], next: &dyn Fn(u8) -> bool| {
-        text.windows(word.len() + 1)
-            .any(|w| w.starts_with(word) && next(w[word.len()]))
-    };
-    let code = readings.iter().any(|text| {
-        text.ends_with(b"sh")
-            || followed_by(text, b"sh", &|b| !name_byte(b))
-            || [&b"trap"[..], b"watch", b"su"]
-                .iter()
-                .any(|word| followed_by(text, word, &|b| b.is_ascii_whitespace()))
-    }) || [
-        &b"eval"[..],
-        b"source",
-        b". ",
-        b"xargs",
-        b"python",
-        b"perl",
-        b"ruby",
-        b"node",
-        b"php",
-    ]
-    .iter()
-    .any(|word| found(word));
-    if code {
+    if code_word_in(&readings) {
         return Err("bash-quote-code");
     }
     const CHARACTERS: [(&[u8], &str); 9] = [
@@ -1031,6 +1012,316 @@ fn bash_quoted_subset(command: &[u8], probe: &[u8]) -> Result<&'static str, &'st
     } else {
         "bash-q1"
     })
+}
+
+// check_bash_command's case glob for a quoted word a shell reruns as code:
+// *sh|*sh[!A-Za-z0-9_.-]*|*eval*|*trap[[:space:]]*|... , on lowercase text.
+fn code_word_in(readings: &[&[u8]]) -> bool {
+    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
+    let followed_by = |text: &[u8], word: &[u8], next: &dyn Fn(u8) -> bool| {
+        text.windows(word.len() + 1)
+            .any(|w| w.starts_with(word) && next(w[word.len()]))
+    };
+    readings.iter().any(|text| {
+        text.ends_with(b"sh")
+            || followed_by(text, b"sh", &|b| !name_byte(b))
+            || [&b"trap"[..], b"watch", b"su"]
+                .iter()
+                .any(|word| followed_by(text, word, &|b| b.is_ascii_whitespace()))
+            || [
+                &b"eval"[..],
+                b"source",
+                b". ",
+                b"xargs",
+                b"python",
+                b"perl",
+                b"ruby",
+                b"node",
+                b"php",
+            ]
+            .iter()
+            .any(|word| holds(text, word))
+    })
+}
+
+// Non-ASCII characters that no case folding or canonical decomposition turns
+// into ASCII (not even in part, as = < > with a combining overlay) and that
+// no locale reads as a space: Hangul, CJK, kana, and common punctuation,
+// arrows, math, box drawing, symbols and emoji.
+const BASH_UTF8_OK: [(char, char); 22] = [
+    ('\u{b7}', '\u{b7}'),
+    ('\u{d7}', '\u{d7}'),
+    ('\u{f7}', '\u{f7}'),
+    ('\u{1100}', '\u{11ff}'),
+    ('\u{2010}', '\u{2027}'),
+    ('\u{2190}', '\u{21ff}'),
+    ('\u{2200}', '\u{225f}'),
+    ('\u{2261}', '\u{226d}'),
+    ('\u{2270}', '\u{22ff}'),
+    ('\u{2500}', '\u{25ff}'),
+    ('\u{2600}', '\u{27bf}'),
+    ('\u{3001}', '\u{303f}'),
+    ('\u{3040}', '\u{309f}'),
+    ('\u{30a0}', '\u{30ff}'),
+    ('\u{3130}', '\u{318f}'),
+    ('\u{3400}', '\u{4dbf}'),
+    ('\u{4e00}', '\u{9fff}'),
+    ('\u{ac00}', '\u{d7a3}'),
+    ('\u{1f300}', '\u{1f5ff}'),
+    ('\u{1f600}', '\u{1f64f}'),
+    ('\u{1f680}', '\u{1f6ff}'),
+    ('\u{1f900}', '\u{1f9ff}'),
+];
+
+// Subcommands that only read, with no option before them but these.
+const GIT_READ_ONLY: [&str; 16] = [
+    "status",
+    "diff",
+    "log",
+    "show",
+    "rev-parse",
+    "ls-files",
+    "ls-tree",
+    "cat-file",
+    "blame",
+    "describe",
+    "shortlog",
+    "rev-list",
+    "merge-base",
+    "grep",
+    "show-ref",
+    "for-each-ref",
+];
+// A group with no actions takes any.
+const GH_READ_ONLY: [(&str, &[&str]); 9] = [
+    ("pr", &["view", "list", "diff", "checks", "status"]),
+    ("issue", &["view", "list", "status"]),
+    ("run", &["view", "list", "watch"]),
+    ("repo", &["view"]),
+    ("release", &["view", "list"]),
+    ("workflow", &["view", "list"]),
+    ("search", &[]),
+    ("status", &[]),
+    ("auth", &["status"]),
+];
+
+// Design review-bash-arch S0: every feature of a Bash command that decides
+// whether scope S could answer it, one character each in FEATURE_CHARS
+// order, for the defer line ("defer bash-c feat-jn"), so the ab timing record
+// measures the share S would answer. No verdict reads them. Outside quotes
+// unless said:
+//   a backslash outside single quotes    n newline, anywhere
+//   b backquote outside single quotes    o an unclosed quote
+//   c control byte but tab and newline,  p a deny-read rule's longest literal,
+//     or DEL, anywhere                     ignoring case, quotes and \newline
+//   d $ outside single quotes            q the same for its last component
+//   e << (here-document, here-string)    r { with a comma or .. before its }
+//   f ( or )                             s $ or backquote in single quotes
+//   g *, ? or [                          t tab, anywhere
+//   h gh, every use read-only            u non-ASCII outside BASH_UTF8_OK
+//   i gh, a use not read-only            v non-ASCII inside it
+//   j git, every use read-only           w bash_ascii_reason's word or probe
+//   k git, a use not read-only           x code_word_in, with a quote or \
+//   l splice, m nest: bash_quoted_subset y ~
+//   z < not followed by <                1 *, ? or [ quoted or after \
+//   2 \x or \X, anywhere (the deny-read check reads a \xHH escape as a
+//     character, and a quoted glob character as a wildcard)
+// A word named git or gh (or a path ending in one) is a use; read-only is
+// GIT_READ_ONLY or GH_READ_ONLY up to the next ; | & ( ) or newline.
+const FEATURE_CHARS: &[u8; 28] = b"abcdefghijklmnopqrstuvwxyz12";
+fn bash_features(command: &str) -> String {
+    let mut on = [false; FEATURE_CHARS.len()];
+    let mut mark = |feature: u8| {
+        if let Some(at) = FEATURE_CHARS.iter().position(|f| *f == feature) {
+            on[at] = true;
+        }
+    };
+    let chars: Vec<char> = command.chars().collect();
+    let boundary = |c: Option<&char>| c.is_none_or(|c| " \n;|&>".contains(*c));
+    // Each word without its quotes and backslashes; None between commands.
+    let mut words: Vec<Option<String>> = Vec::new();
+    let mut word = String::new();
+    let end = |word: &mut String, words: &mut Vec<Option<String>>| {
+        if !word.is_empty() {
+            words.push(Some(std::mem::take(word)));
+        }
+    };
+    let (mut quote, mut brace, mut escaped) = (None, false, false);
+    let (mut at, mut dot) = (0, false);
+    while let Some(&c) = chars.get(at) {
+        let next = chars.get(at + 1);
+        at += 1;
+        let after_dot = std::mem::replace(&mut dot, false);
+        match c {
+            '\t' => mark(b't'),
+            '\n' => mark(b'n'),
+            _ if c < ' ' || c == '\u{7f}' => mark(b'c'),
+            _ if !c.is_ascii() => {
+                let ok = BASH_UTF8_OK.iter().any(|(lo, hi)| (*lo..=*hi).contains(&c));
+                mark(if ok { b'v' } else { b'u' })
+            }
+            _ => {}
+        }
+        if escaped {
+            escaped = false;
+            if matches!(c, '*' | '?' | '[') {
+                mark(b'1');
+            }
+            // A backslash-newline joins the lines.
+            if c != '\n' {
+                word.push(c);
+            }
+            continue;
+        }
+        match (quote, c) {
+            (Some(q), _) if c == q => {
+                if !boundary(next) {
+                    mark(b'l');
+                }
+                quote = None;
+                continue;
+            }
+            (Some('\''), '$' | '`') => mark(b's'),
+            (Some(_), '\'' | '"') => mark(b'm'),
+            (Some('"'), '$') => mark(b'd'),
+            (Some('"'), '`') => mark(b'b'),
+            (Some(_), '*' | '?' | '[') => mark(b'1'),
+            (Some('"') | None, '\\') => {
+                mark(b'a');
+                escaped = true;
+                continue;
+            }
+            (Some(_), _) => {}
+            (None, '\'' | '"') => {
+                if !boundary(at.checked_sub(2).and_then(|before| chars.get(before))) {
+                    mark(b'l');
+                }
+                quote = Some(c);
+                continue;
+            }
+            (None, '$') => mark(b'd'),
+            (None, '`') => mark(b'b'),
+            (None, '*' | '?' | '[') => mark(b'g'),
+            (None, '{') => brace = true,
+            (None, ',') if brace => mark(b'r'),
+            (None, '.') => {
+                if brace && after_dot {
+                    mark(b'r');
+                }
+                dot = true;
+            }
+            (None, '}') => brace = false,
+            (None, '~') => mark(b'y'),
+            (None, '<') => {
+                if next == Some(&'<') {
+                    mark(b'e');
+                    while chars.get(at) == Some(&'<') {
+                        at += 1;
+                    }
+                } else {
+                    mark(b'z');
+                }
+            }
+            (None, '(' | ')') => mark(b'f'),
+            _ => {}
+        }
+        if quote.is_some() {
+            word.push(c);
+        } else if matches!(c, ' ' | '\t' | '<' | '>') {
+            end(&mut word, &mut words);
+        } else if matches!(c, ';' | '|' | '&' | '(' | ')' | '\n') {
+            end(&mut word, &mut words);
+            words.push(None);
+        } else {
+            word.push(c);
+        }
+    }
+    end(&mut word, &mut words);
+    if quote.is_some() {
+        mark(b'o');
+    }
+
+    let lower = command.to_ascii_lowercase();
+    let dequoted = words.iter().flatten().fold(String::new(), |text, word| {
+        text + " " + &word.to_ascii_lowercase()
+    });
+    let readings = [lower.as_bytes(), dequoted.as_bytes()];
+    let found = |word: &[u8]| word.is_empty() || readings.iter().any(|text| holds(text, word));
+    for rule in DENY_READ_PATHS.split(|b| *b == b'\n') {
+        let rule = rule.trim_ascii().to_ascii_lowercase();
+        if rule.is_empty() || rule.starts_with(b"#") {
+            continue;
+        }
+        let longest = |part: &[u8]| {
+            let runs = part.split(|b| b"*?[]".contains(b));
+            runs.max_by_key(|run| run.len())
+                .unwrap_or_default()
+                .to_vec()
+        };
+        if found(&longest(&rule)) {
+            mark(b'p');
+        }
+        if found(&longest(
+            rule.rsplit(|b| *b == b'/').next().unwrap_or_default(),
+        )) {
+            mark(b'q');
+        }
+    }
+    let probe = match live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=") {
+        Ok(probe) => found(&probe.to_ascii_lowercase()),
+        Err(_) => true,
+    };
+    if probe || BLOCKED_WORDS.iter().any(|word| found(word)) {
+        mark(b'w');
+    }
+    if command.contains(['\'', '"', '\\']) && code_word_in(&readings) {
+        mark(b'x');
+    }
+    let (mut git, mut gh) = (None, None);
+    for (at, word) in words.iter().enumerate() {
+        let Some(word) = word else { continue };
+        let mut args = words[at + 1..].iter().map_while(|w| w.as_deref());
+        match word
+            .rsplit('/')
+            .next()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("git") => {
+                let read_only = loop {
+                    match args.next() {
+                        Some("-C") if args.next().is_some() => {}
+                        Some("--no-pager" | "-P" | "--no-optional-locks") => {}
+                        sub => break sub.is_some_and(|sub| GIT_READ_ONLY.contains(&sub)),
+                    }
+                };
+                git = Some(git.unwrap_or(true) && read_only);
+            }
+            Some("gh") => {
+                let (group, action) = (args.next(), args.next());
+                let read_only = GH_READ_ONLY.iter().any(|(name, actions)| {
+                    group == Some(*name)
+                        && (actions.is_empty() || action.is_some_and(|a| actions.contains(&a)))
+                });
+                gh = Some(gh.unwrap_or(true) && read_only);
+            }
+            _ => {}
+        }
+    }
+    for (state, read_only, other) in [(gh, b'h', b'i'), (git, b'j', b'k')] {
+        if let Some(all) = state {
+            mark(if all { read_only } else { other });
+        }
+    }
+    if command.contains("\\x") || command.contains("\\X") {
+        mark(b'2');
+    }
+    FEATURE_CHARS
+        .iter()
+        .zip(on)
+        .filter(|(_, on)| *on)
+        .map(|(feature, _)| char::from(*feature))
+        .collect()
 }
 
 // '.tool_input.a // .tool_input.b // empty' read with jq -r: the first value
@@ -3441,6 +3732,110 @@ mod tests {
         ] {
             assert!(matches!(parse_call(event.as_bytes()), Err("tool-input")));
         }
+    }
+
+    #[test]
+    fn a_bash_command_records_every_feature_scope_s_reads() {
+        let probe = std::str::from_utf8(live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=").unwrap())
+            .unwrap();
+        for (command, features) in [
+            ("ls -la /r && wc -l a.txt; make test | tee out.log > b", ""),
+            ("echo a\\ b", "a"),
+            ("echo \"a\\\"b\"", "a"),
+            ("echo 'a\\b'", ""),
+            ("echo `id`", "b"),
+            ("echo '`id`'", "s"),
+            ("printf ok\r", "c"),
+            ("printf \u{7f}", "c"),
+            ("echo \\\u{1b}", "ac"),
+            ("echo \"$HOME\" $PWD", "d"),
+            ("awk '{print $1}' a.txt", "s"),
+            ("echo \\$HOME", "a"),
+            ("cat <<EOF\nx\nEOF", "en"),
+            ("cat <<<x", "e"),
+            ("wc -l < a.txt", "z"),
+            ("(ls)", "f"),
+            ("echo '(a)'", ""),
+            ("ls *.txt a? [ab]", "g"),
+            ("grep -n 'a*b' a.txt", "1"),
+            ("echo \"a?\" '[b]'", "1"),
+            ("ls \\*", "a1"),
+            ("printf '\\x2e' \\X", "a2"),
+            ("echo {a,b}", "r"),
+            ("echo {a..c}", "r"),
+            ("echo a..b {x} .{.}", ""),
+            ("cat .e\\\nnv", "anpq"),
+            ("echo \".e\\\nnv\"", "anpq"),
+            ("find /r -exec ls {} +", ""),
+            ("echo '{a,b}'", ""),
+            ("echo {a} ,", ""),
+            ("gh pr view 1 && gh run list", "h"),
+            ("gh api repos/o/r", "i"),
+            ("gh pr view 1; gh pr create", "i"),
+            ("gh", "i"),
+            ("git status && git -C /r --no-pager log --oneline -3", "j"),
+            ("/usr/bin/git diff | head", "j"),
+            ("git commit -m 'x'", "k"),
+            ("git -c a=b status", "k"),
+            ("git -C", "k"),
+            ("GIT status", "j"),
+            ("git STATUS", "k"),
+            ("echo git", "k"),
+            ("ls .github high", ""),
+            ("c'u'rl x", "l"),
+            ("echo 'a''b'", "l"),
+            ("echo --body=\"a\"", "l"),
+            ("echo \"it's\"", "m"),
+            ("ls\nls", "n"),
+            ("echo 'a\nb'", "n"),
+            ("echo 'a", "o"),
+            ("cat .env", "pq"),
+            ("cat a.ENV", "pq"),
+            ("cat .e'n'v", "lpq"),
+            ("cat ~/.aws/credentials", "pqy"),
+            ("cat tsconfig.json", "q"),
+            ("ls /proc/1/environ", "pq"),
+            ("printf ok\t1", "t"),
+            ("ls \u{e9}", "u"),
+            ("ls \u{212a}", "u"),
+            ("ls \u{17f}", "u"),
+            ("ls \u{3000}", "u"),
+            ("ls \u{ff41}", "u"),
+            ("ls \u{2260} \u{226e} \u{226f}", "u"),
+            ("ls \u{2264} \u{2261}", "v"),
+            (
+                "ls \u{d55c}\u{ae00} \u{3042}\u{30a2}\u{6f22} \u{2014} \u{2192} \u{b7} \u{1f600}",
+                "v",
+            ),
+            ("Docker ps", "w"),
+            ("ls agent-guard", "w"),
+            ("bash -c 'ls'", "x"),
+            ("python3 'a.py'", "x"),
+            ("python3 a.py", ""),
+            ("ls ~", "y"),
+        ] {
+            assert_eq!(bash_features(command), features, "{command:?}");
+        }
+        assert_eq!(bash_features(&format!("echo {probe}")), "w");
+        let rest =
+            "echo {a,b} '$' '?' \\x c'u'rl \"'\" \t \u{e9} \u{d55c} docker 'sh' .env ~ <z 'open";
+        let all = format!("echo \\a `x` \r $d <<E (f)\n*g; gh api x; git commit; {rest}");
+        assert_eq!(bash_features(&all), "abcdefgiklmnopqrstuvwxyz12");
+        let all = format!("echo \\a `x` \r $d <<E (f)\n*g; gh pr view; git log; {rest}");
+        assert_eq!(bash_features(&all), "abcdefghjlmnopqrstuvwxyz12");
+        // The longest defer line fits the 64 bytes the timing record keeps.
+        let line = format!(
+            "defer bash-quote-redirect-in feat-{}",
+            std::str::from_utf8(FEATURE_CHARS).unwrap()
+        );
+        assert!(line.len() <= 64 && reason_code_shape(&line), "{line}");
+        // Recording the features leaves the reason as it was.
+        let event =
+            serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "git status"}});
+        assert_eq!(
+            parse_call(event.to_string().as_bytes()).err(),
+            Some("bash-git")
+        );
     }
 
     #[test]
