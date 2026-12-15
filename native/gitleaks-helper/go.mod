@@ -1,4 +1,4 @@
-module github.com/JeongJaeSoon/agent-guard/native/gitleaks-helper
+module github.com/94soon/agent-guard/native/gitleaks-helper
 
 go 1.24.11
 

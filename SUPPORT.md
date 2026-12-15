@@ -3,7 +3,7 @@
 ## Getting help
 
 - Usage questions, bug reports, and feature requests:
-  [GitHub Issues](https://github.com/JeongJaeSoon/agent-guard/issues)
+  [GitHub Issues](https://github.com/94soon/agent-guard/issues)
 - Maintainer contact and project ownership:
   [JeongJaeSoon on GitHub](https://github.com/JeongJaeSoon)
 - Sensitive security reports: follow the private process in
@@ -54,7 +54,7 @@ Windows is not currently supported. When no isolation tool is present,
 `agent-guard doctor` prints the repair command for your operating system;
 reinstalling gitleaks alone does not fix it.
 Host support and known coverage boundaries are documented in
-[docs/integrations.md](https://github.com/JeongJaeSoon/agent-guard/blob/main/docs/integrations.md).
+[docs/integrations.md](https://github.com/94soon/agent-guard/blob/main/docs/integrations.md).
 
 The latest 3.x release is the actively supported line. The 2.x moving tag
 receives security fixes only. General support is best effort; security reports

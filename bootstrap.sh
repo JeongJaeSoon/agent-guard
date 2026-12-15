@@ -2,7 +2,7 @@
 # Agent Guard bootstrap installer.
 #
 # Usage:
-#   curl -fsSL https://github.com/JeongJaeSoon/agent-guard/releases/latest/download/bootstrap.sh | sh
+#   curl -fsSL https://github.com/94soon/agent-guard/releases/latest/download/bootstrap.sh | sh
 #
 # Environment overrides:
 #   AGENT_GUARD_VERSION   pin a specific version (e.g. 2.0.0). Defaults to the
@@ -11,7 +11,7 @@
 #   AGENT_GUARD_BIN_DIR   directory the agent-guard symlink lives in (default:
 #                         $HOME/.local/bin).
 #   AGENT_GUARD_REPO      test seam, with AG_PLUGIN_TEST_MODE=1: the source repo
-#                         (default: JeongJaeSoon/agent-guard). Fork installs are
+#                         (default: 94soon/agent-guard). Fork installs are
 #                         not supported; outside tests it is deprecated.
 #   AGENT_GUARD_COMMAND_WRAPPING
 #                         command wrapping is installed on by default. Set to
@@ -21,7 +21,7 @@
 
 set -eu
 
-REPO=${AGENT_GUARD_REPO:-JeongJaeSoon/agent-guard}
+REPO=${AGENT_GUARD_REPO:-94soon/agent-guard}
 HOME_DIR=${AGENT_GUARD_HOME:-$HOME/.agent-guard}
 BIN_DIR=${AGENT_GUARD_BIN_DIR:-$HOME/.local/bin}
 VERSION=${AGENT_GUARD_VERSION:-}

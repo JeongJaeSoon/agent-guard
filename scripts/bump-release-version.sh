@@ -51,7 +51,7 @@ managed=deployment/claude-managed-settings.example.json
 if [ -f "$managed" ]; then
   rewrite "$managed" jq --arg ref "v${v}" '
     .extraKnownMarketplaces["agent-guard"].source.ref = $ref
-    | (.strictKnownMarketplaces[] | select(.source == "github" and .repo == "JeongJaeSoon/agent-guard") | .ref) = $ref
+    | (.strictKnownMarketplaces[] | select(.source == "github" and .repo == "94soon/agent-guard") | .ref) = $ref
   '
 fi
 # Replace any pinned semver in README install snippets (no-op if none).

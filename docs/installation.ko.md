@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: a50d2af1351e42e2b8304194deedf21fdae7ac5e -->
+<!-- translated-from: docs/installation.md; source-blob: 825e695b17d8ad5a6eda5553ef14b066dcd9ef5e -->
 
 <a id="installing-agent-guard"></a>
 
@@ -22,10 +22,10 @@ Agent Guard는 하나의 정책 CLI와 별도의 Claude Code·Codex 플러그인
 독립 CLI 없이 설치하려면 릴리스 태그에 고정한 marketplace를 추가하고 host 자체 명령으로 플러그인을 설치하세요. `vX.Y.Z`를 검토한 릴리스로 바꿉니다.
 
 ```sh
-claude plugin marketplace add JeongJaeSoon/agent-guard@vX.Y.Z --scope user
+claude plugin marketplace add 94soon/agent-guard@vX.Y.Z --scope user
 claude plugin install agent-guard@agent-guard --scope user
 
-codex plugin marketplace add JeongJaeSoon/agent-guard@vX.Y.Z
+codex plugin marketplace add 94soon/agent-guard@vX.Y.Z
 codex plugin add agent-guard@agent-guard
 ```
 
@@ -101,7 +101,7 @@ gitleaks 파일을 이 버전에 기록된 공식 빌드의 SHA-256과 비교하
 설치하지 않습니다. 직접 소스에서
 빌드한 것을 쓰려면 `AGENT_GUARD_GITLEAKS_HELPER`를 그 `agent-guard-scan`의 절대
 경로로 두세요. 같은 결과 보장, 실패 처리, 메모리, 개인정보는
-[warm gitleaks helper 안내(영어)](https://github.com/JeongJaeSoon/agent-guard/blob/main/docs/gitleaks-helper.md)에
+[warm gitleaks helper 안내(영어)](https://github.com/94soon/agent-guard/blob/main/docs/gitleaks-helper.md)에
 있습니다.
 
 ## 실행 의존성
@@ -146,7 +146,7 @@ agent-guard plugin uninstall --host claude
 
 `plugin status`는 버전이 어긋나도 종료 코드 0을 반환하므로 기존 스크립트는 그대로 동작합니다. drift를 감지하려면 `--check`를 추가하세요. `agent-guard plugin status --check --host all`은 marketplace 고정 태그나 설치된 플러그인 버전이 이 CLI와 다르면(`status`가 출력하는 drift와 같습니다) 1을 반환합니다. `--check`는 `status`에만 적용됩니다. `plugin update`가 2로 종료하면 사용자 조치가 필요하다는 뜻입니다. 예를 들어 다른 릴리스에 고정된 marketplace는 host 관리 도구로 제거한 뒤 다시 추가해야 하며, 명령이 정확한 절차를 출력합니다.
 
-이 명령은 원격 `JeongJaeSoon/agent-guard@v<CLI version>` marketplace를 사용하며 host CLI를 직접 호출합니다. 플러그인 캐시나 host 설정 파일을 직접 쓰지 않고, `sudo`를 호출하거나 host의 확인 절차를 우회하지 않습니다. 변경한 각 host를 재시작한 후 hook을 검증하세요.
+이 명령은 원격 `94soon/agent-guard@v<CLI version>` marketplace를 사용하며 host CLI를 직접 호출합니다. 플러그인 캐시나 host 설정 파일을 직접 쓰지 않고, `sudo`를 호출하거나 host의 확인 절차를 우회하지 않습니다. 변경한 각 host를 재시작한 후 hook을 검증하세요.
 
 `status`는 설치된 플러그인과 기대 버전의 차이를 marketplace 상태와 별도로 보고합니다. Claude Code의 JSON 상태는 설정된 marketplace ref를 노출합니다. Codex 0.153.4는 이를 노출하지 않으므로 Codex 상태에서는 태그 고정 여부를 보수적으로 미검증으로 표시합니다. `install` 또는 `update`가 기존 Codex marketplace를 재사용하기 전에 CLI는 Codex에 동일한 고정 소스를 다시 추가하도록 요청합니다. Codex는 같은 ref일 때만 이를 변경 없는 멱등 작업으로 취급하며, 고정되지 않았거나 ref가 다르면 상태 변경 없이 거부합니다.
 
@@ -161,7 +161,7 @@ CLI의 플러그인 수명주기 명령은 직접 관리하는 설치용입니�
 현재 릴리스를 설치합니다.
 
 ```sh
-curl -fsSL https://github.com/JeongJaeSoon/agent-guard/releases/latest/download/bootstrap.sh | sh
+curl -fsSL https://github.com/94soon/agent-guard/releases/latest/download/bootstrap.sh | sh
 ```
 
 bootstrapper는 버전별 릴리스 archive와 SHA-256 파일을 다운로드하고, 설치 파일을 바꾸기 전에 archive를 검증합니다. `~/.agent-guard`에 설치하고 `~/.local/bin`에 `agent-guard` 링크를 만듭니다. 그 뒤 의존성 상태를 보고하고 기본 shell integration을 설치합니다. `~/.local/bin`이 `PATH`에 있는지 확인한 후 실행하세요.
@@ -179,7 +179,7 @@ agent-guard check
 ```sh
 printf 'Reviewed release version (X.Y.Z): '
 IFS= read -r guard_version
-curl -fsSL "https://github.com/JeongJaeSoon/agent-guard/releases/download/v${guard_version}/bootstrap.sh" | \
+curl -fsSL "https://github.com/94soon/agent-guard/releases/download/v${guard_version}/bootstrap.sh" | \
   AGENT_GUARD_VERSION="$guard_version" \
   AGENT_GUARD_HOME="$HOME/.agent-guard" \
   AGENT_GUARD_BIN_DIR="$HOME/.local/bin" sh

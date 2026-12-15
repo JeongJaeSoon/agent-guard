@@ -3970,6 +3970,7 @@ run_expect 0 "personal exceptions let one deny-read entry or one heuristic findi
   sh "$ROOT/tests/personal-exceptions.sh"
 run_expect 0 "large hook inputs stay within a control-relative budget" env AGENT_GUARD_TEST_REQUIRE_AWKS= AGENT_GUARD_TEST_LONG_INPUT_AWKS=default sh "$ROOT/tests/long-input.sh"
 run_expect 0 "host plugin lifecycle delegates safely" sh "$ROOT/tests/plugin-management.sh"
+run_expect 0 "set-repo-owner.sh keeps the CLI's legacy repository path" sh "$ROOT/tests/set-repo-owner.sh"
 run_expect 0 "grep/rg search patterns and new openssl outputs leave out no protected read" \
   sh "$ROOT/tests/search-operand-ground-truth.sh"
 run_expect 0 "runtime environment objects and jq interpolation leave out no protected read" \
@@ -7734,7 +7735,7 @@ chmod +x "$RELEASE_BIN/curl"
 export MOCK_RELEASE_LOG="$RELEASE_CURL_LOG"
 INSTALLED_VERSION=$("$AG_CLI" version | awk 'NR == 1 { print $2 }')
 NEWER_VERSION=$(printf '%s\n' "$INSTALLED_VERSION" | awk -F. '{ printf "%s.%s.%s", $1, $2, $3 + 1 }')
-RELEASE_TAG_URL='https://github.com/JeongJaeSoon/agent-guard/releases/tag/v'
+RELEASE_TAG_URL='https://github.com/94soon/agent-guard/releases/tag/v'
 
 run_release_doctor() {
   : >"$RELEASE_CURL_LOG"
@@ -7813,7 +7814,7 @@ for bad_url in 'https://evil.example/releases/tag/v9.9.9' \
                "${RELEASE_TAG_URL}9.9.9/../../evil" \
                "${RELEASE_TAG_URL}9.9.9/extra" \
                "${RELEASE_TAG_URL}9.9.9 " \
-               'https://github.com/JeongJaeSoon/agent-guard/releases/tag/9.9.9'; do
+               'https://github.com/94soon/agent-guard/releases/tag/9.9.9'; do
   run_release_doctor "$bad_url"
   if grep -Fq 'installed; latest unknown' "$ERR" \
      && ! grep -Fq "$bad_url" "$ERR" && ! grep -Fq 'is available' "$ERR"; then
