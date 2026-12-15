@@ -18,7 +18,7 @@ die() { printf 'publish-homebrew-tap: %s\n' "$*" >&2; exit 1; }
 printf '%s\n' "$version" | grep -qE '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' \
   || die "version must be canonical X.Y.Z (got: $version)"
 [ -f "$formula" ] || die "formula not found: $formula"
-grep -qF "url \"https://github.com/JeongJaeSoon/agent-guard/releases/download/v${version}/agent-guard-${version}.tar.gz\"" "$formula" \
+grep -qF "url \"https://github.com/94soon/agent-guard/releases/download/v${version}/agent-guard-${version}.tar.gz\"" "$formula" \
   || die "$formula does not point at the v${version} release tarball"
 
 tmp=$(mktemp -d)
@@ -47,7 +47,7 @@ if cmp -s "$formula" "$tmp/main.rb"; then
   printf '%s\n' "${tap} main already carries agent-guard ${version}; nothing to do"
   exit 0
 fi
-current=$(sed -n 's|^  url "https://github.com/JeongJaeSoon/agent-guard/releases/download/v\([0-9.]*\)/.*|\1|p' "$tmp/main.rb")
+current=$(sed -n 's|^  url "https://github.com/94soon/agent-guard/releases/download/v\([0-9.]*\)/.*|\1|p' "$tmp/main.rb")
 [ -n "$current" ] || die "cannot find the release version in ${tap} main's ${path}"
 if version_gt "$current" "$version"; then
   die "${tap} main is at ${current}, newer than ${version}; refusing to downgrade"
@@ -84,7 +84,7 @@ printf '%s\n' \
   "Agent Guard v${version} 릴리스 자산 \`agent-guard.rb\`로 formula를 갱신한다." \
   "" \
   "agent-guard release workflow가 릴리스 tarball의 SHA-256으로 렌더링한 파일을 그대로 넣었다." \
-  "릴리스: https://github.com/JeongJaeSoon/agent-guard/releases/tag/v${version}" \
+  "릴리스: https://github.com/94soon/agent-guard/releases/tag/v${version}" \
   >"$tmp/body.md"
 gh pr create -R "$tap" --base main --head "$branch" \
   --title "agent-guard ${version}" --body-file "$tmp/body.md"

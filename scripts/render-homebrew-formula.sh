@@ -14,8 +14,8 @@ esac
 cat <<EOF
 class AgentGuard < Formula
   desc "Deterministic secret guardrails for AI coding agents"
-  homepage "https://github.com/JeongJaeSoon/agent-guard"
-  url "https://github.com/JeongJaeSoon/agent-guard/releases/download/v${version}/agent-guard-${version}.tar.gz"
+  homepage "https://github.com/94soon/agent-guard"
+  url "https://github.com/94soon/agent-guard/releases/download/v${version}/agent-guard-${version}.tar.gz"
   sha256 "${sha256}"
   license "MIT"
 

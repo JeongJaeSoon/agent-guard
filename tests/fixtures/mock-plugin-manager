@@ -101,7 +101,7 @@ if [ "$host" = codex ] && [ "${AG_PLUGIN_TEST_MARKETPLACE:-absent}" = git-source
   esac
 fi
 
-if [ "$host:$*" = "codex:plugin marketplace add JeongJaeSoon/agent-guard@$expected_tag" ]; then
+if [ "$host:$*" = "codex:plugin marketplace add 94soon/agent-guard@$expected_tag" ]; then
   case "${AG_PLUGIN_TEST_MARKETPLACE:-absent}" in
     unpinned|old) exit 1 ;;
   esac
@@ -123,9 +123,9 @@ fi
 if [ "$1 $2 $3" = 'plugin marketplace list' ]; then
   case "$host:${AG_PLUGIN_TEST_MARKETPLACE:-absent}" in
     claude:absent) printf '%s\n' '[]' ;;
-    claude:ok) printf '[{"name":"agent-guard","source":"github","repo":"JeongJaeSoon/agent-guard","ref":"%s","installLocation":"/fixture/agent-guard"}]\n' "$expected_tag" ;;
-    claude:unpinned) printf '%s\n' '[{"name":"agent-guard","source":"github","repo":"JeongJaeSoon/agent-guard","installLocation":"/fixture/agent-guard"}]' ;;
-    claude:old) printf '[{"name":"agent-guard","source":"github","repo":"JeongJaeSoon/agent-guard","ref":"%s","installLocation":"/fixture/agent-guard"}]\n' "$old_tag" ;;
+    claude:ok) printf '[{"name":"agent-guard","source":"github","repo":"94soon/agent-guard","ref":"%s","installLocation":"/fixture/agent-guard"}]\n' "$expected_tag" ;;
+    claude:unpinned) printf '%s\n' '[{"name":"agent-guard","source":"github","repo":"94soon/agent-guard","installLocation":"/fixture/agent-guard"}]' ;;
+    claude:old) printf '[{"name":"agent-guard","source":"github","repo":"94soon/agent-guard","ref":"%s","installLocation":"/fixture/agent-guard"}]\n' "$old_tag" ;;
     claude:conflict) printf '%s\n' '[{"name":"agent-guard","repo":"someone/else"}]' ;;
     claude:github-source)
       jq -nc --arg repo "$AG_PLUGIN_TEST_SOURCE" --arg ref "$expected_tag" \
@@ -140,9 +140,9 @@ if [ "$1 $2 $3" = 'plugin marketplace list' ]; then
         '{marketplaces: [{name: "agent-guard", marketplaceSource: {sourceType: "git", source: $source}}]}'
       ;;
     codex:absent) printf '%s\n' '{"marketplaces":[]}' ;;
-    codex:ok) printf '%s\n' '{"marketplaces":[{"name":"agent-guard","marketplaceSource":{"sourceType":"git","source":"https://github.com/JeongJaeSoon/agent-guard.git"}}]}' ;;
-    codex:unpinned) printf '%s\n' '{"marketplaces":[{"name":"agent-guard","marketplaceSource":{"sourceType":"git","source":"https://github.com/JeongJaeSoon/agent-guard.git"}}]}' ;;
-    codex:old) printf '%s\n' '{"marketplaces":[{"name":"agent-guard","marketplaceSource":{"sourceType":"git","source":"https://github.com/JeongJaeSoon/agent-guard.git"}}]}' ;;
+    codex:ok) printf '%s\n' '{"marketplaces":[{"name":"agent-guard","marketplaceSource":{"sourceType":"git","source":"https://github.com/94soon/agent-guard.git"}}]}' ;;
+    codex:unpinned) printf '%s\n' '{"marketplaces":[{"name":"agent-guard","marketplaceSource":{"sourceType":"git","source":"https://github.com/94soon/agent-guard.git"}}]}' ;;
+    codex:old) printf '%s\n' '{"marketplaces":[{"name":"agent-guard","marketplaceSource":{"sourceType":"git","source":"https://github.com/94soon/agent-guard.git"}}]}' ;;
     codex:conflict) printf '%s\n' '{"marketplaces":[{"name":"agent-guard","marketplaceSource":{"sourceType":"local","source":"/another/source"}}]}' ;;
   esac
   exit 0

@@ -29,11 +29,11 @@ git -C "$tap" -c user.name='Agent Guard release validation' \
   -c user.email='release-validation@example.invalid' -c commit.gpgsign=false \
   commit -m 'Create disposable release-validation tap'
 mkdir -p "$tap/Formula"
-curl -fsSL "https://github.com/JeongJaeSoon/agent-guard/releases/download/v$previous/agent-guard.rb" -o "$tap/Formula/agent-guard.rb"
+curl -fsSL "https://github.com/94soon/agent-guard/releases/download/v$previous/agent-guard.rb" -o "$tap/Formula/agent-guard.rb"
 brew install agent-guard-validation/releases/agent-guard > "$out/install-old.log" 2>&1
 agent-guard version | grep -F "agent-guard $previous"
 printf '%s\n' "$previous" > "$out/upgrade-from.txt"
-curl -fsSL "https://github.com/JeongJaeSoon/agent-guard/releases/download/v$version/agent-guard.rb" -o "$out/published-formula.rb"
+curl -fsSL "https://github.com/94soon/agent-guard/releases/download/v$version/agent-guard.rb" -o "$out/published-formula.rb"
 cp "$out/published-formula.rb" "$tap/Formula/agent-guard.rb"
 brew upgrade agent-guard-validation/releases/agent-guard > "$out/upgrade.log" 2>&1
 agent-guard version | grep -F "agent-guard $version"

@@ -44,8 +44,8 @@ import (
 	"github.com/zricethezav/gitleaks/v8/sources"
 	"github.com/zricethezav/gitleaks/v8/version"
 
-	"github.com/JeongJaeSoon/agent-guard/native/gitleaks-helper/internal/local"
-	"github.com/JeongJaeSoon/agent-guard/native/gitleaks-helper/internal/wire"
+	"github.com/94soon/agent-guard/native/gitleaks-helper/internal/local"
+	"github.com/94soon/agent-guard/native/gitleaks-helper/internal/wire"
 )
 
 const (

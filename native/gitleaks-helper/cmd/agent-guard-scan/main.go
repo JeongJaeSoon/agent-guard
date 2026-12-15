@@ -32,8 +32,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/JeongJaeSoon/agent-guard/native/gitleaks-helper/internal/local"
-	"github.com/JeongJaeSoon/agent-guard/native/gitleaks-helper/internal/wire"
+	"github.com/94soon/agent-guard/native/gitleaks-helper/internal/local"
+	"github.com/94soon/agent-guard/native/gitleaks-helper/internal/wire"
 )
 
 const (

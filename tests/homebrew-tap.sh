@@ -78,9 +78,9 @@ grep -Fq 'Intel Mac (x86_64) support ended after Agent Guard v3.8.2.' "$CASE/cav
   || fail 'Intel caveat does not name the last supported release'
 # The formula names the repository directly, so a Homebrew install never relies
 # on GitHub redirects after an owner change.
-grep -Fxq '  homepage "https://github.com/JeongJaeSoon/agent-guard"' "$CASE/new.rb" \
+grep -Fxq '  homepage "https://github.com/94soon/agent-guard"' "$CASE/new.rb" \
   || fail 'formula homepage is not the repository'
-grep -Fxq '  url "https://github.com/JeongJaeSoon/agent-guard/releases/download/v3.6.0/agent-guard-3.6.0.tar.gz"' "$CASE/new.rb" \
+grep -Fxq '  url "https://github.com/94soon/agent-guard/releases/download/v3.6.0/agent-guard-3.6.0.tar.gz"' "$CASE/new.rb" \
   || fail 'formula url is not the release tarball of the repository'
 
 # reset MAIN_FORMULA: a tap whose main carries MAIN_FORMULA and nothing else.

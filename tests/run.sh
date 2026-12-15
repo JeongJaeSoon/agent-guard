@@ -7735,7 +7735,7 @@ chmod +x "$RELEASE_BIN/curl"
 export MOCK_RELEASE_LOG="$RELEASE_CURL_LOG"
 INSTALLED_VERSION=$("$AG_CLI" version | awk 'NR == 1 { print $2 }')
 NEWER_VERSION=$(printf '%s\n' "$INSTALLED_VERSION" | awk -F. '{ printf "%s.%s.%s", $1, $2, $3 + 1 }')
-RELEASE_TAG_URL='https://github.com/JeongJaeSoon/agent-guard/releases/tag/v'
+RELEASE_TAG_URL='https://github.com/94soon/agent-guard/releases/tag/v'
 
 run_release_doctor() {
   : >"$RELEASE_CURL_LOG"
@@ -7814,7 +7814,7 @@ for bad_url in 'https://evil.example/releases/tag/v9.9.9' \
                "${RELEASE_TAG_URL}9.9.9/../../evil" \
                "${RELEASE_TAG_URL}9.9.9/extra" \
                "${RELEASE_TAG_URL}9.9.9 " \
-               'https://github.com/JeongJaeSoon/agent-guard/releases/tag/9.9.9'; do
+               'https://github.com/94soon/agent-guard/releases/tag/9.9.9'; do
   run_release_doctor "$bad_url"
   if grep -Fq 'installed; latest unknown' "$ERR" \
      && ! grep -Fq "$bad_url" "$ERR" && ! grep -Fq 'is available' "$ERR"; then

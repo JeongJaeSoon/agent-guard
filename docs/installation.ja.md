@@ -22,10 +22,10 @@ Agent Guardは、一つのポリシーCLIと、Claude Code・Codex用の個別�
 スタンドアロンCLIを使わない場合は、リリースタグに固定したmarketplaceを追加し、host自身のコマンドでプラグインを導入します。`vX.Y.Z` を確認済みのリリースに置き換えてください。
 
 ```sh
-claude plugin marketplace add JeongJaeSoon/agent-guard@vX.Y.Z --scope user
+claude plugin marketplace add 94soon/agent-guard@vX.Y.Z --scope user
 claude plugin install agent-guard@agent-guard --scope user
 
-codex plugin marketplace add JeongJaeSoon/agent-guard@vX.Y.Z
+codex plugin marketplace add 94soon/agent-guard@vX.Y.Z
 codex plugin add agent-guard@agent-guard
 ```
 
@@ -104,7 +104,7 @@ helperが別のAgent Guardバージョンまたはプラットフォーム用に
 ビルドしたものを使うには、
 `AGENT_GUARD_GITLEAKS_HELPER` をその `agent-guard-scan` の絶対パスにしてください。
 同じ結果の保証、失敗時の処理、メモリ、プライバシーは
-[warm gitleaks helperガイド（英語）](https://github.com/JeongJaeSoon/agent-guard/blob/main/docs/gitleaks-helper.md)にあります。
+[warm gitleaks helperガイド（英語）](https://github.com/94soon/agent-guard/blob/main/docs/gitleaks-helper.md)にあります。
 
 ## 実行時の依存関係
 
@@ -148,7 +148,7 @@ agent-guard plugin uninstall --host claude
 
 `plugin status` はバージョンが食い違っても終了コード0を返すため、既存のスクリプトはそのまま動きます。driftを検出するには `--check` を付けます。`agent-guard plugin status --check --host all` は、marketplaceの固定タグまたは導入済みプラグインのバージョンがこのCLIと異なる場合（`status` が表示するdriftと同じです）に1を返します。`--check` は `status` のみに適用されます。`plugin update` が2で終了した場合は、ユーザーの操作が必要という意味です。たとえば別のリリースに固定されたmarketplaceは、host管理ツールで削除して追加し直す必要があり、コマンドが正確な手順を表示します。
 
-これらのコマンドはリモートの `JeongJaeSoon/agent-guard@v<CLI version>` marketplaceを使い、host CLIを直接呼び出します。プラグインキャッシュやhost設定ファイルを自分で書き換えず、`sudo` の実行やhostの確認プロンプトの回避もしません。変更した各hostを再起動してからhookを検証してください。
+これらのコマンドはリモートの `94soon/agent-guard@v<CLI version>` marketplaceを使い、host CLIを直接呼び出します。プラグインキャッシュやhost設定ファイルを自分で書き換えず、`sudo` の実行やhostの確認プロンプトの回避もしません。変更した各hostを再起動してからhookを検証してください。
 
 `status` は、導入済みプラグインと期待するバージョンとの差をmarketplaceの状態とは別に報告します。Claude Codeは設定されたmarketplace refをJSONの状態出力に含めます。Codex 0.153.4は含めないため、Codexの状態では固定状態を保守的に未検証と表示します。`install` や `update` が既存のCodex marketplaceを再利用する前に、CLIは同じ固定ソースを再度追加するようCodexに要求します。Codexは同じrefの場合のみ冪等な変更なしの処理として扱い、固定されていないrefや異なるrefは状態を変更せず拒否します。
 
@@ -163,7 +163,7 @@ CLIのプラグイン管理は、自分で管理する導入を対象としま�
 現在のリリースを導入します。
 
 ```sh
-curl -fsSL https://github.com/JeongJaeSoon/agent-guard/releases/latest/download/bootstrap.sh | sh
+curl -fsSL https://github.com/94soon/agent-guard/releases/latest/download/bootstrap.sh | sh
 ```
 
 bootstrapperはバージョン付きのリリースarchiveとSHA-256ファイルをダウンロードし、導入済みファイルを変更する前にarchiveを検証します。`~/.agent-guard` に導入し、`~/.local/bin` に `agent-guard` のリンクを作成します。その後、依存関係の状態を報告し、既定のshell integrationを導入します。`~/.local/bin` が `PATH` にあることを確認して実行してください。
@@ -181,7 +181,7 @@ agent-guard check
 ```sh
 printf 'Reviewed release version (X.Y.Z): '
 IFS= read -r guard_version
-curl -fsSL "https://github.com/JeongJaeSoon/agent-guard/releases/download/v${guard_version}/bootstrap.sh" | \
+curl -fsSL "https://github.com/94soon/agent-guard/releases/download/v${guard_version}/bootstrap.sh" | \
   AGENT_GUARD_VERSION="$guard_version" \
   AGENT_GUARD_HOME="$HOME/.agent-guard" \
   AGENT_GUARD_BIN_DIR="$HOME/.local/bin" sh

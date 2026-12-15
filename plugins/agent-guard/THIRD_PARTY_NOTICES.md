@@ -39,9 +39,9 @@ file names every module. The archive also carries this file and Agent Guard's
 The helper links the gitleaks 8.30.1 Go module (MIT License) and the modules
 it depends on at the versions of the official gitleaks release. The license
 of each is listed in
-[`native/gitleaks-helper/module-licenses.txt`](https://github.com/JeongJaeSoon/agent-guard/blob/main/native/gitleaks-helper/module-licenses.txt),
+[`native/gitleaks-helper/module-licenses.txt`](https://github.com/94soon/agent-guard/blob/main/native/gitleaks-helper/module-licenses.txt),
 and the notices for the WebAssembly engine are in
-[`native/gitleaks-helper/embedded-licenses.txt`](https://github.com/JeongJaeSoon/agent-guard/blob/main/native/gitleaks-helper/embedded-licenses.txt).
+[`native/gitleaks-helper/embedded-licenses.txt`](https://github.com/94soon/agent-guard/blob/main/native/gitleaks-helper/embedded-licenses.txt).
 Two small formatting functions are copied from gitleaks 8.30.1 `cmd/root.go`
 under its MIT License. The client links only the Go standard library and
 `golang.org/x/sys` (BSD-3-Clause).
