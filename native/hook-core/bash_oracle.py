@@ -12,7 +12,11 @@ the CLI for its text costs nothing more; any other goes to the CLI through
 the launcher with AGENT_GUARD_NATIVE_HOOKS=off, which also fills the caches
 the core waits for, and then to the core again. A command the core answers
 must be one the CLI passed with status 0 and no output; any other fails the
-run, and so does a run where the core answered nothing.
+run, and so does a run where the core answered nothing. A command whose text
+the core proved (it waits only for a cache) must also be one the CLI passes,
+unless its scan found a secret: the clean cache the core waits for is what
+covers the scan, and it would otherwise hide a wrong text proof, since the
+CLI fills it for no command it blocks.
 
 Each worker has its own HOME, state directory and TMPDIR under /tmp (the
 gitleaks helper's socket path must stay short) and a git repository to run
@@ -134,7 +138,8 @@ def text_reason(line):
 
 
 lock = threading.Lock()
-totals = {"commands": 0, "text": 0, "cli": 0, "answered": 0, "cli_not_clean": 0}
+totals = {"commands": 0, "text": 0, "cli": 0, "proven": 0, "answered": 0, "cli_not_clean": 0}
+SECRET_BLOCK = b"shell command contains secret-like values"
 violations = []
 
 
@@ -186,14 +191,16 @@ def worker(index, batch):
                 clean = status == 0 and not out and not err
                 counted["cli_not_clean"] = int(not clean)
                 second = ask_core(data)
+                proven = [line for line in (first, second) if line.split(" ")[:2][-1] in WAITING or line == "allow"]
                 answered = [line for line in (first, second) if line == "allow" or line.startswith("defer bash-proven")]
-                if answered:
-                    counted["answered"] = 1
-                    if not clean:
-                        with lock:
-                            violations.append({"command": command, "core": answered[0], "status": status,
-                                               "stdout": out.decode(errors="replace")[:300],
-                                               "stderr": err.decode(errors="replace")[:300]})
+                counted["proven"] = int(bool(proven))
+                counted["answered"] = int(bool(answered))
+                scan_block = status == 2 and not out and SECRET_BLOCK in err
+                if (answered and not clean) or (proven and not clean and not scan_block):
+                    with lock:
+                        violations.append({"command": command, "core": (answered or proven)[0], "status": status,
+                                           "stdout": out.decode(errors="replace")[:300],
+                                           "stderr": err.decode(errors="replace")[:300]})
             with lock:
                 for key, n in counted.items():
                     totals[key] += n
