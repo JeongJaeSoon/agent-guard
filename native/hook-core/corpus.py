@@ -584,7 +584,6 @@ for name in ("warm-pre-write-clean", "warm-pre-edit-clean", "warm-pre-write-prot
 # CLI passes silently, and only once the CLI would fill no cache: a glob
 # command builds the deny-path regex file of the second mode, and the first
 # run of a command stores its clean scan.
-BASH_ALLOW = False
 def bash_pre(command, native):
     return {"args": ["hook-pre-tool"], "input": ev({"command": command}, "Bash"), "native": native}
 glob_step = bash_pre("ls *.md", "defer bash-glob feat-g")
@@ -601,9 +600,8 @@ for name, command, feat in [
     ("bash-hangul", "echo 한글 테스트", "feat-v"),
     ("bash-two-lines", "ls\npwd", "feat-n"),
 ]:
-    answer = "allow" if BASH_ALLOW else "defer bash-proven " + feat
     cases.append({"name": name, "steps": [warm, glob_step, bash_pre(command, "defer bash-scan-cache " + feat),
-                                          bash_pre(command, answer)]})
+                                          bash_pre(command, "allow")]})
 # Without a glob command only the literal regex file exists; another text
 # has no clean scan stored.
 cases.append({"name": "bash-one-regex-file", "steps": [warm, bash_pre("ls -la", "defer bash-path-cache feat-"),

@@ -132,26 +132,70 @@ else
   echo "not ok - unchanged ab Bash: the core defers with the command's features and the CLI alone answers (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
   fail=1
 fi
-# Commands stages S1-S2 prove still defer (bash-proven), and one whose deny
-# pattern matches only once its quotes are joined defers as the CLI blocks it.
-# A glob command has the CLI build both deny-path regex files, and the run
-# with off before each ab run stores the command's clean scan.
-payload=$(jq -nc --arg d "$work/repo" '{session_id:"pin",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"ls *.txt"},cwd:$d}')
+# Commands the core proves are answered by it, and one whose deny pattern
+# matches only once its quotes are joined defers as the CLI blocks it; either
+# way the host sees what the CLI alone gives. A glob command has the CLI build
+# both deny-path regex files, and the run with off before each ab run stores
+# the command's clean scan.
+bash_payload() {
+  jq -nc --arg c "$1" --arg d "$work/repo" '{session_id:"pin",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}'
+}
+payload=$(bash_payload 'ls *.txt')
 run unchanged off
-for bash_case in "0 bash-proven feat- ls -la && wc -l notes.txt" "0 bash-proven feat-j git status --short" \
-    "2 bash-pattern feat-l print'e'nv"; do
+for bash_case in "0 allow ls -la && wc -l notes.txt" "0 allow git status --short" \
+    "2 defer bash-pattern feat-l print'e'nv"; do
   set -- $bash_case
-  bash_status=$1 bash_reason=$2 bash_features=$3
-  shift 3
-  payload=$(jq -nc --arg c "$*" --arg d "$work/repo" '{session_id:"pin",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
+  bash_status=$1
+  if [ "$2" = allow ]; then
+    bash_trace=allow
+    shift 2
+  else
+    bash_trace="$2 $3 $4"
+    shift 4
+  fi
+  payload=$(bash_payload "$*")
   run unchanged off
   run unchanged ab
-  if [ "$(cat "$work/status.off")" = "$bash_status" ] && [ "$(cat "$work/trace" 2>/dev/null)" = "defer $bash_reason $bash_features" ] \
+  if [ "$(cat "$work/status.off")" = "$bash_status" ] && [ "$(cat "$work/trace" 2>/dev/null)" = "$bash_trace" ] \
       && cmp -s "$work/status.off" "$work/status.ab" && cmp -s "$work/out.off" "$work/out.ab" && cmp -s "$work/err.off" "$work/err.ab"; then
-    echo "ok - unchanged ab Bash $bash_reason: the core defers and the CLI alone answers (status $bash_status)"
+    echo "ok - unchanged ab Bash ($bash_trace): the host sees what the CLI alone gives (status $bash_status)"
   else
-    echo "not ok - unchanged ab Bash $bash_reason: the core defers and the CLI alone answers (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
+    echo "not ok - unchanged ab Bash ($bash_trace): the host sees what the CLI alone gives (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
     fail=1
   fi
 done
+# Timed ab picks an arm per call: the core answers an allowed command on arm
+# n, and on arm s it does not run, so either arm leaves one audit event. The
+# arm follows the start millisecond, so the call repeats until both occur
+# (40 calls on one arm: 2^-39). The timing writer runs after the answer, and
+# its record is the call's last write.
+payload=$(bash_payload 'ls -la && wc -l notes.txt')
+events() { ls "$work/state/agent-guard" | grep -c '^event-'; }
+records() { cat "$work/state/agent-guard"/hook-timing-*.log 2>/dev/null | grep -c '^3	'; }
+arm_n= arm_s= arm_bad= tries=0
+while [ "$tries" -lt 40 ] && { [ -z "$arm_n" ] || [ -z "$arm_s" ]; }; do
+  tries=$((tries + 1))
+  ev0=$(events) rc0=$(records)
+  printf '%s' "$payload" | (cd "$work/repo" && env -i PATH="$PATH" HOME="$work/home" XDG_STATE_HOME="$work/state" TMPDIR="$work/tmp" \
+    AGENT_GUARD_NATIVE_HOOKS=ab AGENT_GUARD_HOOK_TIMING=on \
+    sh "$work/unchanged/hooks/launch.sh" claude hook-pre-tool "$work/unchanged") >"$work/out.arm" 2>"$work/err.arm"
+  arm_status=$?
+  waited=0
+  while [ "$(records)" -le "$rc0" ] && [ "$waited" -lt 50 ]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  record=$(cat "$work/state/agent-guard"/hook-timing-*.log | grep '^3	' | tail -n 1)
+  case $arm_status:$(wc -c <"$work/out.arm" | tr -d ' '):$(wc -c <"$work/err.arm" | tr -d ' '):$(($(events) - ev0)):$(printf '%s\n' "$record" | cut -f 5,8,9,10) in
+    "0:0:0:1:native	Bash	n	allow") arm_n=1 ;;
+    "0:0:0:1:shell	Bash	s	-") arm_s=1 ;;
+    *) arm_bad="$arm_bad ($arm_status, $(($(events) - ev0)) events, $(printf '%s\n' "$record" | cut -f 5,8,9,10 | tr '\t' ' '))" ;;
+  esac
+done
+if [ -n "$arm_n" ] && [ -n "$arm_s" ] && [ -z "$arm_bad" ]; then
+  echo "ok - timed ab Bash: an allowed command leaves one audit event on either arm ($tries calls)"
+else
+  echo "not ok - timed ab Bash: an allowed command leaves one audit event on either arm (n=${arm_n:-none} s=${arm_s:-none} in $tries calls:$arm_bad)" >&2
+  fail=1
+fi
 exit "$fail"

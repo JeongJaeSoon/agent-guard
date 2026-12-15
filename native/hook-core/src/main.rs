@@ -434,7 +434,6 @@ fn run(args: &[OsString]) -> Step<()> {
         Call::Bash { text, .. } => {
             deny_path_caches_present(&env, &root)?;
             clean_cache_hit(&env, &root, text, start, uid, &probe, &version)?;
-            return Err("bash-proven");
         }
     }
     commit(&env.state_dir, uid, start, hook)?;
@@ -848,10 +847,10 @@ fn parse_call(input: &[u8]) -> Step<Call> {
     })
 }
 
-// Scope S of design review-bash-arch §1.5, stages S1-S2: a Bash command is a call
-// when bash_text_proven passes its text and JV_WORKDIR is a directory name
-// `CDPATH= cd --` enters as written; run checks the rest and, until stage S3,
-// defers it as bash-proven. Every other command defers here with
+// Scope S of design review-bash-arch §1.5: a Bash command is a call when
+// bash_text_proven passes its text and JV_WORKDIR is a directory name
+// `CDPATH= cd --` enters as written; run checks its deny patterns and the
+// caches the CLI would fill. Every other command defers here with
 // bash_defer_reason's code, and one of another type, or an empty one, with
 // "bash-command".
 fn bash_call(obj: &serde_json::Map<String, Value>, tool_input: &Value) -> Step<Call> {

@@ -1247,20 +1247,23 @@ EOF
 chmod 755 "$NU/uname"
 PATH="$NU:$PATH"
 # The launcher skips the core for a PreToolUse call that cannot name Read,
-# Write or Edit, so the core must answer no other tool: parse_call takes only
-# those and Bash, and run defers every Bash call once its caches are checked.
-# A change there fails here until the launcher's list follows it.
+# Write or Edit unless it is Bash, so the core must answer no other tool:
+# parse_call takes only those, and run answers a Bash call only once its deny
+# patterns and the caches the CLI would fill are checked. A change there
+# fails here until the launcher's list follows it.
 parse_call=$(sed -n '/^fn parse_call(/,/^}/p' "$ROOT/native/hook-core/src/main.rs")
 core_run=$(sed -n '/^fn run(/,/^}/p' "$ROOT/native/hook-core/src/main.rs")
+pc_label="the core answers a PreToolUse call only for Read, Write, Edit and a checked Bash command, the launcher's list"
 case $parse_call in
   *'if !matches!(tool, Some("Read" | "Write" | "Edit" | "Bash")) {'*'return Err("tool");'*'if tool == Some("Bash") {'*'return bash_call(obj, tool_input);'*)
     case $core_run in
-      *'if let Call::Bash { text, workdir } = &call {'*'bash_patterns_clear('*'state_dir_ok('*'Call::Bash { text, .. } => {'*'clean_cache_hit('*'return Err("bash-proven");'*'commit('*)
-        ok "the core answers a PreToolUse call only for Read, Write and Edit, the launcher's list" ;;
-      *) bad "the core answers a PreToolUse call only for Read, Write and Edit, the launcher's list" ;;
+      *'return Err("bash-proven")'*) bad "$pc_label" ;;
+      *'if let Call::Bash { text, workdir } = &call {'*'bash_patterns_clear('*'state_dir_ok('*'Call::Bash { text, .. } => {'*'deny_path_caches_present('*'clean_cache_hit('*'commit('*)
+        ok "$pc_label" ;;
+      *) bad "$pc_label" ;;
     esac
     ;;
-  *) bad "the core answers a PreToolUse call only for Read, Write and Edit, the launcher's list" ;;
+  *) bad "$pc_label" ;;
 esac
 # shellcheck disable=SC2016 # expanded by the fake binary, not here
 native_bin='IFS= read -r p || :; if (: <&4) 2>/dev/null; then echo fd4-open; fi; if (: <&6) 2>/dev/null; then echo fd6-open; fi; if (: <&7) 2>/dev/null; then echo fd7-open; fi; printf "got=%s\n" "$p"'
@@ -1617,43 +1620,38 @@ for shell in $shells; do
     sed 's/^/  record: /' "$(timing_newest "$SA")" 2>/dev/null
   fi
 
-  # Under ab a PreToolUse Bash call, which the core always defers, is offered
-  # to it: arm n runs the core before the binary, and arm s runs it once more
-  # from the timing writer after the binary answered, so both records carry
-  # its reason. Whatever that second run does, the binary's answer stands; a
-  # run that writes no trace leaves -.
+  # Under ab a PreToolUse Bash call is offered to the core as a Read is: arm n
+  # runs the core first and its answer stands, and arm s skips it, so the
+  # binary answers and the record has no reason.
   SB="$CASE/native-ab-bash-$shell"
   bash_bad=
   payload_keep=$payload
   payload='{"session_id":"s","tool_name":"Bash","tool_input":{"command":"ls"}}'
-  # bash_case LABEL MS MODE ARM REASON [ENV...]
+  # bash_case LABEL MS MODE PATH STATUS ARM REASON
   bash_case() {
-    bc_label=$1 bc_ms=$2 bc_mode=$3 bc_arm=$4 bc_reason=$5
-    shift 5
+    bc_label=$1 bc_ms=$2 bc_mode=$3 bc_path=$4 bc_status=$5 bc_arm=$6 bc_reason=$7
     native "$bc_mode" ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB" \
-      PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS="$bc_ms" "$@"
-    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] && no_leftover \
-      && [ "$(cat "$CL" 2>/dev/null)" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] \
-      && timing_last3 "$(timing_newest "$SB")" claude hook-pre-tool shell 0 Bash "$bc_arm" "$bc_reason" \
+      PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS="$bc_ms"
+    bc_got=$?
+    case $bc_path:$bc_status in
+      native:0) bc_out= ;;
+      native:2) bc_out='{"decision":"block"}' ;;
+      *) bc_out="got=$payload" ;;
+    esac
+    case $bc_arm in
+      n) [ "$(cat "$CL" 2>/dev/null)" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] ;;
+      *) [ ! -e "$CL" ] ;;
+    esac && [ "$bc_got" -eq "$bc_status" ] && [ "$(cat "$OUT")" = "$bc_out" ] && [ ! -s "$ERR" ] && no_leftover \
+      && timing_last3 "$(timing_newest "$SB")" claude hook-pre-tool "$bc_path" "$bc_status" Bash "$bc_arm" "$bc_reason" \
       || bash_bad="$bash_bad ($bc_label)"
   }
-  bash_case 'n defer' 000 defer n 'defer test-reason'
-  bash_case 's defer' 001 defer s 'defer test-reason'
-  case $(cat "$CL.trace-name" 2>/dev/null) in
-    "$NT"/agent-guard-trace.*) ;;
-    *) bash_bad="$bash_bad (s trace path)" ;;
-  esac
-  bash_case 's allow' 003 allow s allow
-  bash_case 's block' 005 block s -
-  bash_case 's crash' 007 crash s -
-  bash_case 's gone' 009 gone s -
-  bash_case 's helper' 011 defer s 'helper defer bash-c' CORE_TRACE='helper\ndefer bash-c\n'
-  # A trace the user set gets no second run on arm s; on and off never offer
-  # Bash, and with no usable core the call picks no arm.
-  native defer ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB" PATH="$CK:$PATH" \
-    FAKE_NOW=1796558400 FAKE_MS=013 AGENT_GUARD_NATIVE_TRACE="$CASE/native-user-trace-$shell"
-  [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover \
-    && timing_last3 "$(timing_newest "$SB")" claude hook-pre-tool shell 0 Bash s - || bash_bad="$bash_bad (s user trace)"
+  bash_case 'n allow' 000 allow native 0 n allow
+  bash_case 'n defer' 002 defer shell 0 n 'defer test-reason'
+  bash_case 'n block' 004 block native 2 n -
+  bash_case 's allow' 001 allow shell 0 s -
+  bash_case 's defer' 003 defer shell 0 s -
+  # on and off never offer Bash, and with no usable core the call picks no
+  # arm.
   for value in on:Bash off:-; do
     native defer "${value%:*}" claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB-${value%:*}" \
       PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS=001
@@ -1671,8 +1669,8 @@ for shell in $shells; do
   native defer ab claude hook-pre-tool
   [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ -s "$CL" ] && [ ! -e "$CL.trace-name" ] \
     && no_leftover || bash_bad="$bash_bad (untimed)"
-  # On the real clock a core that takes a second counts in arm n's duration
-  # and not in arm s's.
+  # On the real clock a core that takes a second counts in arm n's duration;
+  # arm s does not run it.
   if [ "$have_ms" -eq 1 ]; then
     bs_n= bs_s= bs_i=0
     while [ "$bs_i" -lt 16 ] && { [ -z "$bs_n" ] || [ -z "$bs_s" ]; }; do
@@ -1681,7 +1679,7 @@ for shell in $shells; do
       bs_rec=$(tail -n 1 "$(timing_newest "$SB-real")" 2>/dev/null)
       case $(printf '%s\n' "$bs_rec" | cut -f 9,10) in
         "n	defer test-reason") bs_n=$(printf '%s\n' "$bs_rec" | cut -f 7) ;;
-        "s	defer test-reason") bs_s=$(printf '%s\n' "$bs_rec" | cut -f 7) ;;
+        "s	-") bs_s=$(printf '%s\n' "$bs_rec" | cut -f 7) ;;
       esac
     done
     [ -n "$bs_n" ] && [ -n "$bs_s" ] && [ "$bs_n" -ge 1000 ] && [ "$bs_s" -lt 1000 ] \
@@ -1689,9 +1687,9 @@ for shell in $shells; do
   fi
   payload=$payload_keep
   if [ -z "$bash_bad" ]; then
-    ok "$shell: ab offers PreToolUse Bash to the core and records its reason on both arms without changing the answer"
+    ok "$shell: ab offers PreToolUse Bash to the core on arm n alone, whose answer stands"
   else
-    bad "$shell: ab offers PreToolUse Bash to the core and records its reason on both arms without changing the answer:$bash_bad"
+    bad "$shell: ab offers PreToolUse Bash to the core on arm n alone, whose answer stands:$bash_bad"
     sed 's/^/  record: /' "$(timing_newest "$SB")" 2>/dev/null
   fi
 

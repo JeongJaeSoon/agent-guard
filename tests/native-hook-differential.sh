@@ -2,8 +2,8 @@
 # native-hook-differential.sh DEVTOOLS SCANNER JQ OUT: with a built native hook
 # core in plugins/agent-guard/libexec, a hook call through the launcher with
 # AGENT_GUARD_NATIVE_HOOKS=on ends as the CLI alone ends it, over the generated
-# corpora, and the core answers only a Read, Write, Edit, prompt or tool
-# output the CLI allows.
+# corpora, and the core answers only a Read, Write, Edit, Bash command, prompt
+# or tool output the CLI allows.
 # DEVTOOLS is agent-guard-devtools, SCANNER the pinned gitleaks and JQ the
 # reference jq, all absolute; results go to the existing directory OUT.
 # native-redaction.yml, native-platforms.yml and release-candidate.yml run it.
@@ -38,7 +38,7 @@ fi
 "$devtools" cli-differential \
   --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
   --scanner "$scanner" --entry manifest --candidate-native \
-  --native-allow Read --native-allow Write --native-allow Edit --native-allow UserPromptSubmit \
+  --native-allow Read --native-allow Write --native-allow Edit --native-allow Bash --native-allow UserPromptSubmit \
   --native-allow PostToolUse:Read --native-allow PostToolUse:Grep --native-allow PostToolUse:Glob \
   --native-allow PostToolUse:WebFetch --native-allow PostToolUse:Agent \
   --native-allow PostToolUse:Bash --native-allow PostToolUse:Write --native-allow PostToolUse:Edit \
