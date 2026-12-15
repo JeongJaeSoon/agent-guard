@@ -4689,6 +4689,9 @@ mod tests {
         }
     }
 
+    // The name below is the one the CLI gives on macOS, the only platform with
+    // a core; GNU stat (Linux) takes another format and the CLI another name.
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_deny_path_caches_are_found_under_the_name_the_cli_gives_them() {
         let root = fresh_dir("dpc-root");
