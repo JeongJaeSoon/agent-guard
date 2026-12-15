@@ -3973,6 +3973,8 @@ run_expect 0 "host plugin lifecycle delegates safely" sh "$ROOT/tests/plugin-man
 run_expect 0 "set-repo-owner.sh keeps the CLI's legacy repository path" sh "$ROOT/tests/set-repo-owner.sh"
 run_expect 0 "grep/rg search patterns and new openssl outputs leave out no protected read" \
   sh "$ROOT/tests/search-operand-ground-truth.sh"
+run_expect 0 "a protected name matched only with quotes removed must fall inside one shell word; real reads stay blocked" \
+  sh "$ROOT/tests/dequoted-word-boundary.sh"
 run_expect 0 "runtime environment objects and jq interpolation leave out no protected read" \
   sh "$ROOT/tests/runtime-global-text.sh"
 run_expect 0 "CLAUDE_JOB_DIR lookups pass while ORCA_ lookups and secret dumps stay blocked" \
