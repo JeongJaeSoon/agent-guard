@@ -158,7 +158,6 @@ write_cases = [
     # start it.
     ("multiedit", ev({"file_path": "{{REPO}}/a.txt", "edits": [{"old_string": "a", "new_string": "b"}]}, "MultiEdit"), "untraced", {}),
     ("notebookedit", ev({"notebook_path": "{{REPO}}/a.ipynb", "new_source": "x"}, "NotebookEdit"), "untraced", {}),
-    ("pre-bash", ev({"command": "ls -la", "description": "List files"}, "Bash"), "untraced", {}),
     ("pre-grep", ev({"pattern": "TODO", "path": "{{REPO}}"}, "Grep"), "untraced", {}),
     # The helper client, installed where setup --install-gitleaks-helper puts
     # it (the case's helper field): a stand-in that records each call in a
@@ -606,6 +605,8 @@ for name, command, feat in [
 # has no clean scan stored.
 cases.append({"name": "bash-one-regex-file", "steps": [warm, bash_pre("ls -la", "defer bash-path-cache feat-"),
               bash_pre("ls -la", "defer bash-path-cache feat-")]})
+cases.append({"name": "pre-bash", "steps": [warm, {"args": ["hook-pre-tool"], "native": "defer bash-path-cache feat-",
+              "input": ev({"command": "ls -la", "description": "List files"}, "Bash")}]})
 cases.append({"name": "bash-other-text", "steps": [warm, glob_step, bash_pre("ls -la", "defer bash-scan-cache feat-"),
               bash_pre("ls -l", "defer bash-scan-cache feat-")]})
 # What the CLI blocks, or passes through a rule the core does not prove, is
