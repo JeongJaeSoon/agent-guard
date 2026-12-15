@@ -122,19 +122,20 @@ fi
 # Under ab the launcher offers a Bash call to the core, which defers it with
 # its reason and the features the ab timing record keeps; the CLI alone
 # answers.
-payload=$(printf '{"session_id":"pin","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status && ls '"'"'a b'"'"'"},"cwd":"%s/repo"}' "$work")
+payload=$(printf '{"session_id":"pin","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git -c x=y status && ls '"'"'a b'"'"'"},"cwd":"%s/repo"}' "$work")
 run unchanged off
 run unchanged ab
-if [ "$(cat "$work/status.off")" = 0 ] && [ "$(cat "$work/trace" 2>/dev/null)" = "defer bash-quote-git feat-j" ] \
+if [ "$(cat "$work/status.off")" = 0 ] && [ "$(cat "$work/trace" 2>/dev/null)" = "defer bash-quote-git feat-k" ] \
     && cmp -s "$work/status.off" "$work/status.ab" && cmp -s "$work/out.off" "$work/out.ab" && cmp -s "$work/err.off" "$work/err.ab"; then
   echo "ok - unchanged ab Bash: the core defers with the command's features and the CLI alone answers"
 else
   echo "not ok - unchanged ab Bash: the core defers with the command's features and the CLI alone answers (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
   fail=1
 fi
-# A command stage S1 proves still defers (bash-proven), and one whose deny
+# Commands stages S1-S2 prove still defer (bash-proven), and one whose deny
 # pattern matches only once its quotes are joined defers as the CLI blocks it.
-for bash_case in "0 bash-proven feat- ls -la && wc -l notes.txt" "2 bash-pattern feat-l print'e'nv"; do
+for bash_case in "0 bash-proven feat- ls -la && wc -l notes.txt" "0 bash-proven feat-j git status --short" \
+    "2 bash-pattern feat-l print'e'nv"; do
   set -- $bash_case
   bash_status=$1 bash_reason=$2 bash_features=$3
   shift 3
