@@ -132,4 +132,21 @@ else
   echo "not ok - unchanged ab Bash: the core defers with the command's features and the CLI alone answers (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
   fail=1
 fi
+# A command stage S1 proves still defers (bash-proven), and one whose deny
+# pattern matches only once its quotes are joined defers as the CLI blocks it.
+for bash_case in "0 bash-proven feat- ls -la && wc -l notes.txt" "2 bash-pattern feat-l print'e'nv"; do
+  set -- $bash_case
+  bash_status=$1 bash_reason=$2 bash_features=$3
+  shift 3
+  payload=$(jq -nc --arg c "$*" --arg d "$work/repo" '{session_id:"pin",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
+  run unchanged off
+  run unchanged ab
+  if [ "$(cat "$work/status.off")" = "$bash_status" ] && [ "$(cat "$work/trace" 2>/dev/null)" = "defer $bash_reason $bash_features" ] \
+      && cmp -s "$work/status.off" "$work/status.ab" && cmp -s "$work/out.off" "$work/out.ab" && cmp -s "$work/err.off" "$work/err.ab"; then
+    echo "ok - unchanged ab Bash $bash_reason: the core defers and the CLI alone answers (status $bash_status)"
+  else
+    echo "not ok - unchanged ab Bash $bash_reason: the core defers and the CLI alone answers (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
+    fail=1
+  fi
+done
 exit "$fail"

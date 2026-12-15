@@ -374,6 +374,12 @@ fn run(args: &[OsString]) -> Step<()> {
     if path_lookup(&env.path, "stat")? != Path::new("/usr/bin/stat") {
         return Err("stat-not-bsd");
     }
+    // Stage S1 answers no Bash call: it defers each one before this core
+    // reads or changes any state, as the launcher's shadow run assumes.
+    if let Call::Bash { text, workdir } = &call {
+        bash_patterns_clear(&env, &root, text, workdir)?;
+        return Err("bash-proven");
+    }
     let uid = unsafe { geteuid() };
     state_dir_ok(&env.state_dir, uid)?;
     audit_prune_idle(&env.state_dir, start)?;
@@ -428,6 +434,7 @@ fn run(args: &[OsString]) -> Step<()> {
                 scan_output_clean(&env, &root, &gitleaks, &version, &output.strings)?;
             }
         }
+        Call::Bash { .. } => return Err("bash-proven"),
     }
     commit(&env.state_dir, uid, start, hook)?;
     cleanup();
@@ -550,6 +557,9 @@ enum Call {
     // detect_output_secret_records reads of the tool's output, or None when
     // redact_tool_output finds no output to check.
     Post(Option<Backstop>, Option<Output>),
+    // A Bash command bash_call passed: the text check_bash_command reads (the
+    // command less its trailing newlines) and JV_WORKDIR, which it enters.
+    Bash { text: String, workdir: String },
 }
 
 #[derive(Debug, PartialEq)]
@@ -816,7 +826,7 @@ fn parse_call(input: &[u8]) -> Step<Call> {
         return Err("tool-input");
     }
     if tool == Some("Bash") {
-        return Err(bash_defer_reason(tool_input)?);
+        return bash_call(obj, tool_input);
     }
     Ok(match tool {
         Some("Read") => Call::Read(read_leaves(tool_input)?),
@@ -837,21 +847,49 @@ fn parse_call(input: &[u8]) -> Step<Call> {
     })
 }
 
-// Every Bash call defers. The code names the first feature, in this order, of
-// .tool_input.command that check_bash_command can block on without a deny
-// pattern matching the command as written; "bash-c" is a command with none
-// of them. A command of another type, or an empty one, is "bash-command".
+// Scope S of design review-bash-arch §1.5, stage S1: a Bash command is a call
+// when bash_text_proven passes its text and JV_WORKDIR is a directory name
+// `CDPATH= cd --` enters as written; run checks the rest and, until stage S3,
+// defers it as bash-proven. Every other command defers here with
+// bash_defer_reason's code, and one of another type, or an empty one, with
+// "bash-command".
+fn bash_call(obj: &serde_json::Map<String, Value>, tool_input: &Value) -> Step<Call> {
+    let command = match tool_input.get("command") {
+        Some(Value::String(command)) if !command.is_empty() => command,
+        _ => return Err("bash-command"),
+    };
+    let (features, words) = bash_read(command);
+    let _ = BASH_FEATURES.set(features.clone());
+    let reason = bash_defer_reason(command)?;
+    // JV_COMMAND, read with jq -r into a substitution: trailing newlines go.
+    let text = command.trim_end_matches('\n');
+    let probe = live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
+    if text.is_empty() || !bash_text_proven(text, &features, &words, probe) {
+        return Err(reason);
+    }
+    let workdir = match jq_first([
+        tool_input.get("workdir"),
+        tool_input.get("cwd"),
+        obj.get("cwd"),
+    ]) {
+        Some(Value::String(dir)) if logical_dir(dir) => dir.clone(),
+        _ => return Err(reason),
+    };
+    Ok(Call::Bash {
+        text: text.to_string(),
+        workdir,
+    })
+}
+
+// The code names the first feature, in this order, of a Bash command that
+// check_bash_command can block on without a deny pattern matching the
+// command as written; "bash-c" is a command with none of them.
 // A byte outside printable ASCII and newline is "bash-bytes-ctl" (another
 // control byte or DEL), else "bash-bytes-tab", else UTF-8 only:
 // "bash-bytes-utf8-c" or "-utf8-q" when the command would be bash-c or bash-q*
 // with each such character as one byte that no rule or word holds, and
 // "-utf8-x" otherwise.
-fn bash_defer_reason(tool_input: &Value) -> Step<&'static str> {
-    let command = match tool_input.get("command") {
-        Some(Value::String(command)) if !command.is_empty() => command,
-        _ => return Ok("bash-command"),
-    };
-    let _ = BASH_FEATURES.set(bash_features(command));
+fn bash_defer_reason(command: &str) -> Step<&'static str> {
     if command
         .bytes()
         .all(|b| b == b'\n' || (0x20..0x7f).contains(&b))
@@ -1129,7 +1167,14 @@ const GH_READ_ONLY: [(&str, &[&str]); 9] = [
 // A word named git or gh (or a path ending in one) is a use; read-only is
 // GIT_READ_ONLY or GH_READ_ONLY up to the next ; | & ( ) or newline.
 const FEATURE_CHARS: &[u8; 28] = b"abcdefghijklmnopqrstuvwxyz12";
+#[cfg(test)]
 fn bash_features(command: &str) -> String {
+    bash_read(command).0
+}
+
+// bash_features, and each word with its quotes and backslashes removed (None
+// between commands).
+fn bash_read(command: &str) -> (String, Vec<Option<String>>) {
     let mut on = [false; FEATURE_CHARS.len()];
     let mut mark = |feature: u8| {
         if let Some(at) = FEATURE_CHARS.iter().position(|f| *f == feature) {
@@ -1138,7 +1183,6 @@ fn bash_features(command: &str) -> String {
     };
     let chars: Vec<char> = command.chars().collect();
     let boundary = |c: Option<&char>| c.is_none_or(|c| " \n;|&>".contains(*c));
-    // Each word without its quotes and backslashes; None between commands.
     let mut words: Vec<Option<String>> = Vec::new();
     let mut word = String::new();
     let end = |word: &mut String, words: &mut Vec<Option<String>>| {
@@ -1247,23 +1291,11 @@ fn bash_features(command: &str) -> String {
     });
     let readings = [lower.as_bytes(), dequoted.as_bytes()];
     let found = |word: &[u8]| word.is_empty() || readings.iter().any(|text| holds(text, word));
-    for rule in DENY_READ_PATHS.split(|b| *b == b'\n') {
-        let rule = rule.trim_ascii().to_ascii_lowercase();
-        if rule.is_empty() || rule.starts_with(b"#") {
-            continue;
-        }
-        let longest = |part: &[u8]| {
-            let runs = part.split(|b| b"*?[]".contains(b));
-            runs.max_by_key(|run| run.len())
-                .unwrap_or_default()
-                .to_vec()
-        };
-        if found(&longest(&rule)) {
+    for (whole, last) in deny_literals() {
+        if found(&whole) {
             mark(b'p');
         }
-        if found(&longest(
-            rule.rsplit(|b| *b == b'/').next().unwrap_or_default(),
-        )) {
+        if found(&last) {
             mark(b'q');
         }
     }
@@ -1316,12 +1348,251 @@ fn bash_features(command: &str) -> String {
     if command.contains("\\x") || command.contains("\\X") {
         mark(b'2');
     }
-    FEATURE_CHARS
+    let features = FEATURE_CHARS
         .iter()
         .zip(on)
         .filter(|(_, on)| *on)
         .map(|(feature, _)| char::from(*feature))
+        .collect();
+    (features, words)
+}
+
+// Each deny-read rule's longest run without *, ? or [ ], and the same for its
+// last component, in lowercase: a text that matches the rule holds both.
+fn deny_literals() -> Vec<(Vec<u8>, Vec<u8>)> {
+    let longest = |part: &[u8]| {
+        let runs = part.split(|b| b"*?[]".contains(b));
+        runs.max_by_key(|run| run.len())
+            .unwrap_or_default()
+            .to_vec()
+    };
+    DENY_READ_PATHS
+        .split(|b| *b == b'\n')
+        .map(|rule| rule.trim_ascii().to_ascii_lowercase())
+        .filter(|rule| !rule.is_empty() && !rule.starts_with(b"#"))
+        .map(|rule| {
+            let last = rule.rsplit(|b| *b == b'/').next().unwrap_or_default();
+            (longest(&rule), longest(last))
+        })
         .collect()
+}
+
+// Stage S1's text proof: check_bash_command, given this text, can block or
+// print only through its deny patterns (bash_patterns_clear). Each of its
+// other checks needs something this refuses, in the command as written (raw),
+// or in lowercase in any of its readings: raw, its words with their quotes and
+// backslashes removed, and raw with every backslash-newline, quote and
+// backslash removed (stripped):
+// - the live probe, bash_personal_config_write, the container boundary: the
+//   probe or a BLOCKED_WORDS word;
+// - a word a shell reruns as code (bash_shell_code_texts,
+//   bash_shell_program_texts): code_word_in, with a quote, a backslash or <(;
+// - a secret variable written to a file, an unresolved read operand, the
+//   rewrites of literal substitutions and here-document bodies: $, backquote
+//   or << in raw;
+// - the deny-read paths, read as written or shell-expanded: a rule literal
+//   (deny_literals) in any reading or split across two words an exemption
+//   could bring together, a glob character, \x, or { with a comma or ..
+//   before its } in raw;
+// - the git gate and the message-value exemption: git or gh;
+// - the CLAUDE_JOB_DIR lookup exemption: its name.
+// The features each refused here are listed in BASH_S1_REFUSED; the rest
+// (a l m n v y z, and f outside <() are read as above.
+fn bash_text_proven(text: &str, features: &str, words: &[Option<String>], probe: &[u8]) -> bool {
+    if features.bytes().any(|f| BASH_S1_REFUSED.contains(&f)) {
+        return false;
+    }
+    let raw = text.as_bytes();
+    if raw
+        .iter()
+        .any(|b| matches!(b, b'$' | b'`' | b'*' | b'?' | b'[') || *b < 0x20 && *b != b'\n')
+        || holds(raw, b"<<")
+        || holds(raw, b"\\x")
+        || holds(raw, b"\\X")
+        || brace_list_in(raw)
+    {
+        return false;
+    }
+    let lower = raw.to_ascii_lowercase();
+    let words: Vec<Vec<u8>> = words
+        .iter()
+        .flatten()
+        .map(|word| word.to_ascii_lowercase().into_bytes())
+        .collect();
+    let joined = words.join(&b' ');
+    let stripped: Vec<u8> = String::from_utf8_lossy(&lower)
+        .replace("\\\n", "")
+        .bytes()
+        .filter(|b| !matches!(b, b'\'' | b'"' | b'\\'))
+        .collect();
+    let readings = [&lower[..], &joined[..], &stripped[..]];
+    let found = |word: &[u8]| word.is_empty() || readings.iter().any(|text| holds(text, word));
+    let probe = probe.to_ascii_lowercase();
+    if [&probe[..], b"git", b"gh", b"claude_job_dir"]
+        .iter()
+        .chain(BLOCKED_WORDS.iter())
+        .any(|word| found(word))
+    {
+        return false;
+    }
+    if (raw.iter().any(|b| matches!(b, b'\'' | b'"' | b'\\')) || holds(raw, b"<("))
+        && code_word_in(&readings)
+    {
+        return false;
+    }
+    deny_literals().iter().all(|(whole, last)| {
+        [whole, last].iter().all(|literal| {
+            !found(literal)
+                && (1..literal.len()).all(|k| {
+                    let (head, tail) = literal.split_at(k);
+                    let first = words.iter().position(|word| word.ends_with(head));
+                    first
+                        .is_none_or(|at| !words[at + 1..].iter().any(|word| word.starts_with(tail)))
+                })
+        })
+    })
+}
+
+// The features bash_text_proven refuses: every one but a f l m n v y z.
+const BASH_S1_REFUSED: &[u8] = b"bcdeghijkopqrstuwx12";
+
+// A {, later a comma or .., and later a }, quoted or not: every text brace
+// expansion, or the deny-path check's reading of it, can expand (nested
+// braces included).
+fn brace_list_in(text: &[u8]) -> bool {
+    let (mut open, mut list) = (None, false);
+    for (at, &b) in text.iter().enumerate() {
+        match (open, b) {
+            (None, b'{') => open = Some(at),
+            (Some(_), b',') => list = true,
+            (Some(start), b'.') if at > start + 1 && text[at - 1] == b'.' => list = true,
+            (Some(_), b'}') if list => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+// check_bash_command for a text bash_text_proven passed: its workdir, then
+// its deny patterns, which must not match. The CLI's grep -E -q -f reads the
+// text, the copy bash_join_quoted_words makes and, for a text with a newline
+// that may run jq or gh, the text on one line (bash_pattern_copies); this
+// reads all three always, a superset, with the same grep, environment and
+// patterns. An exemption the CLI takes after a match is never needed.
+fn bash_patterns_clear(env: &Env, root: &Path, text: &str, workdir: &str) -> Step<()> {
+    // `CDPATH= cd -- "$workdir" || die`, which needs search permission.
+    if !fs::metadata(workdir).is_ok_and(|m| m.is_dir()) || !executable(Path::new(workdir)) {
+        return Err("bash-workdir");
+    }
+    let file = fs::read(root.join("config/deny-bash-patterns.txt")).map_err(|_| "bash-patterns")?;
+    let mut patterns = Vec::new();
+    for line in file.split(|b| *b == b'\n') {
+        // grep -Ev '^[[:space:]]*(#|$)': ASCII alone reads alike in every locale.
+        let start = line
+            .iter()
+            .position(|b| !matches!(b, b' ' | b'\t' | b'\r' | 0x0b | 0x0c));
+        match start.map(|at| line[at]) {
+            None | Some(b'#') => continue,
+            Some(_) if !line.is_ascii() => return Err("bash-patterns"),
+            Some(_) => patterns.push(line),
+        }
+    }
+    // [ -s "$patterns" ]: an empty list skips the check.
+    if patterns.is_empty() {
+        return Ok(());
+    }
+    let mut lines = text.as_bytes().to_vec();
+    lines.push(b'\n');
+    let mut joined = bash_joined(env, text)?;
+    while joined.last() == Some(&b'\n') {
+        joined.pop();
+    }
+    lines.extend_from_slice(&joined);
+    lines.push(b'\n');
+    if text.contains('\n') {
+        lines.extend_from_slice(text.replace("\\\n", "").replace('\n', " ").as_bytes());
+        lines.push(b'\n');
+    }
+    let grep = path_lookup(&env.path, "grep")?;
+    let mut command = std::process::Command::new(grep);
+    command.args(["-E", "-q"]);
+    for pattern in patterns {
+        command.arg("-e").arg(OsStr::from_bytes(pattern));
+    }
+    command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let status = run_limited(
+        &mut command,
+        ["bash-grep-start", "bash-grep-timeout"],
+        |child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                // A grep that quits early closes the pipe; SIGPIPE is ignored.
+                std::thread::spawn(move || stdin.write_all(&lines));
+            }
+        },
+    )?;
+    match status.code() {
+        Some(1) => Ok(()),
+        Some(0) => Err("bash-pattern"),
+        _ => Err("bash-grep-status"),
+    }
+}
+
+// bash_join_quoted_words: its awk program, from the embedded bash-paths.sh,
+// run on the text as the CLI runs it (QJ_TEXT, LC_ALL=C, stdin /dev/null).
+fn bash_joined(env: &Env, text: &str) -> Step<Vec<u8>> {
+    const OPEN: &[u8] = b"\nbash_join_quoted_words() {\n  QJ_TEXT=$1 LC_ALL=C awk '";
+    const CLOSE: &[u8] = b"' </dev/null\n}\n";
+    let lib = CLI_LIB
+        .iter()
+        .find(|(name, _)| *name == "bash-paths.sh")
+        .map(|(_, bytes)| *bytes)
+        .ok_or("bash-join")?;
+    let at = unique_at(lib, OPEN).ok_or("bash-join")? + OPEN.len();
+    let end = at
+        + lib[at..]
+            .iter()
+            .position(|b| *b == b'\'')
+            .ok_or("bash-join")?;
+    if !lib[end..].starts_with(CLOSE) {
+        return Err("bash-join");
+    }
+    let awk = path_lookup(&env.path, "awk")?;
+    let mut command = std::process::Command::new(awk);
+    command
+        .arg(OsStr::from_bytes(&lib[at..end]))
+        .env("QJ_TEXT", text)
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let mut reader = None;
+    let status = run_limited(
+        &mut command,
+        ["bash-join-start", "bash-join-timeout"],
+        |child| {
+            if let Some(stdout) = child.stdout.take() {
+                reader = Some(std::thread::spawn(move || {
+                    let mut out = Vec::new();
+                    stdout
+                        .take(INPUT_LIMIT as u64 + 1)
+                        .read_to_end(&mut out)
+                        .map(|_| out)
+                }));
+            }
+        },
+    )?;
+    let out = reader
+        .ok_or("bash-join")?
+        .join()
+        .map_err(|_| "bash-join")?
+        .map_err(|_| "bash-join")?;
+    if status.code() != Some(0) || out.len() > INPUT_LIMIT {
+        return Err("bash-join");
+    }
+    Ok(out)
 }
 
 // '.tool_input.a // .tool_input.b // empty' read with jq -r: the first value
@@ -3571,7 +3842,7 @@ mod tests {
         let scanned = |text: &str| match call(text) {
             Ok(Call::Scan(bytes)) => Ok(bytes),
             Ok(Call::Read(_)) => Err("read"),
-            Ok(Call::Prompt(_) | Call::Post(..)) => Err("call"),
+            Ok(Call::Prompt(_) | Call::Post(..) | Call::Bash { .. }) => Err("call"),
             Err(reason) => Err(reason),
         };
         assert_eq!(
@@ -3836,6 +4107,213 @@ mod tests {
             parse_call(event.to_string().as_bytes()).err(),
             Some("bash-git")
         );
+    }
+
+    #[test]
+    fn a_bash_text_is_proven_only_without_what_the_other_checks_read() {
+        let probe = std::str::from_utf8(live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=").unwrap())
+            .unwrap();
+        let call = |tool_input: Value, cwd: Value| {
+            let event =
+                serde_json::json!({"tool_name": "Bash", "tool_input": tool_input, "cwd": cwd});
+            match parse_call(event.to_string().as_bytes()) {
+                Ok(Call::Bash { text, workdir }) => Ok((text, workdir)),
+                Ok(_) => Err("call"),
+                Err(reason) => Err(reason),
+            }
+        };
+        let of = |command: &str| call(serde_json::json!({"command": command}), "/r".into());
+        for command in [
+            "ls -la /r && wc -l a.txt; make test | tee out.log > b",
+            "cat a.txt 2>&1 >> b; echo done &",
+            "echo 'a b' \"c d\" e\\ f",
+            "echo \"it's\" 'say \"hi\"'",
+            "print'e'nv",
+            "jq -n '\nx'",
+            "ls \u{d55c}\u{ae00}.txt && echo '\u{2014}'",
+            "ls ~/x; wc -l < a.txt",
+            "(cd /r && ls) | sort",
+            "diff <(ls) b",
+            "bash build.sh; python3 -V",
+            "ls\nls",
+            "echo \\\nok",
+            "echo {a} b, c",
+            "echo a, b}",
+            "cat .e/nv",
+            "echo rsa id",
+        ] {
+            assert_eq!(
+                of(command),
+                Ok((command.to_string(), "/r".to_string())),
+                "{command:?}"
+            );
+        }
+        assert_eq!(of("ls\n\n"), Ok(("ls".to_string(), "/r".to_string())));
+        for command in [
+            // A feature of BASH_S1_REFUSED, and the same in raw where the
+            // features miss it.
+            "echo `id`",
+            "echo $HOME",
+            "echo '$HOME'",
+            "echo \\$HOME",
+            "echo \\`id\\`",
+            "cat <<E\nx\nE",
+            "echo '<<'",
+            "ls *.txt",
+            "ls 'a?'",
+            "ls \\[a]",
+            "printf '\\x41'",
+            "echo {a,b}",
+            "echo '{a,b}'",
+            "echo {a{b}c,d}",
+            "echo {1..3}",
+            "echo \"{a..b}\"",
+            "echo 'a",
+            "printf ok\t1",
+            "printf \u{e9}",
+            // The words the other checks read, in any reading.
+            "git status",
+            "ls github",
+            "g'i't log",
+            "gh pr view 1",
+            "echo high",
+            "printenv CLAUDE_JOB_DIR",
+            "Docker ps",
+            "ls .config/agent-guard",
+            "sh -c 'ls'",
+            "ls 'a' | xargs echo",
+            "diff <(ls) b.sh",
+            // The deny-read rules: a literal in a reading, or split across words.
+            "cat .env",
+            "cat a.txt # .env",
+            "cat .e'n'v",
+            "cat '.e\\\nnv'",
+            "cat .e\\\nnv",
+            "echo credentials",
+            "cat .e nv",
+            "cat cred x entials",
+            "cat .net rc",
+        ] {
+            assert!(of(command).is_err(), "{command:?}");
+        }
+        assert_eq!(of(&format!("echo {probe}")), Err("bash-word"));
+        // JV_WORKDIR: the first of .tool_input.workdir, .tool_input.cwd and
+        // .cwd, a directory name `cd` enters as written.
+        let ls = |input: Value, cwd: Value| call(input, cwd).map(|(_, workdir)| workdir);
+        assert_eq!(
+            ls(
+                serde_json::json!({"command": "ls", "workdir": "/w", "cwd": "/c"}),
+                "/r".into()
+            ),
+            Ok("/w".into())
+        );
+        assert_eq!(
+            ls(
+                serde_json::json!({"command": "ls", "workdir": null, "cwd": "/c"}),
+                "/r".into()
+            ),
+            Ok("/c".into())
+        );
+        for (input, cwd) in [
+            (serde_json::json!({"command": "ls"}), Value::Null),
+            (serde_json::json!({"command": "ls"}), "".into()),
+            (serde_json::json!({"command": "ls"}), "r".into()),
+            (serde_json::json!({"command": "ls"}), "/r/../s".into()),
+            (serde_json::json!({"command": "ls"}), "/r/\n".into()),
+            (serde_json::json!({"command": "ls"}), 3.into()),
+            (
+                serde_json::json!({"command": "ls", "workdir": ["/w"]}),
+                "/r".into(),
+            ),
+        ] {
+            assert_eq!(ls(input, cwd), Err("bash-c"));
+        }
+    }
+
+    #[test]
+    fn the_deny_patterns_are_read_as_the_cli_reads_them() {
+        let work = fresh_dir("bash-patterns");
+        let root = work.join("root");
+        fs::create_dir_all(root.join("config")).unwrap();
+        let shipped = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins/agent-guard/config/deny-bash-patterns.txt");
+        let env = Env {
+            home: String::new(),
+            path: b"/usr/bin:/bin".to_vec(),
+            state_dir: String::new(),
+            tmpdir: String::new(),
+            gitleaks_dir: String::new(),
+        };
+        let dir = work.to_str().unwrap();
+        let clear = |patterns: &[u8], text: &str| {
+            fs::write(root.join("config/deny-bash-patterns.txt"), patterns).unwrap();
+            bash_patterns_clear(&env, &root, text, dir)
+        };
+        let shipped = fs::read(shipped).unwrap();
+        for (text, expected) in [
+            ("ls -la", Ok(())),
+            ("printenv", Err("bash-pattern")),
+            // Only in bash_join_quoted_words's copy.
+            ("print'e'nv", Err("bash-pattern")),
+            // Only in the one-line copy of a text that may run jq.
+            ("jq -n '\nenv'", Err("bash-pattern")),
+            ("jq -n '\nx'", Ok(())),
+        ] {
+            assert_eq!(clear(&shipped, text), expected, "{text:?}");
+        }
+        assert_eq!(clear(b"# printenv\n \t# x\n\n", "printenv"), Ok(()));
+        assert_eq!(
+            clear(b"# \xe2\x80\x94\nprintenv\n", "printenv"),
+            Err("bash-pattern")
+        );
+        assert_eq!(
+            clear(b"printenv\n\xe2\x80\x94\n", "ls"),
+            Err("bash-patterns")
+        );
+        assert_eq!(clear(b"(\n", "ls"), Err("bash-grep-status"));
+        // The workdir `cd` enters: a directory with search permission.
+        let file = work.join("file");
+        fs::write(&file, "").unwrap();
+        let closed = work.join("closed");
+        fs::DirBuilder::new().mode(0o600).create(&closed).unwrap();
+        for workdir in [file, closed, work.join("missing")] {
+            assert_eq!(
+                bash_patterns_clear(&env, &root, "ls", workdir.to_str().unwrap()),
+                Err("bash-workdir")
+            );
+        }
+        fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[test]
+    fn the_join_program_is_the_one_sh_runs() {
+        let env = Env {
+            home: String::new(),
+            path: b"/usr/bin:/bin".to_vec(),
+            state_dir: String::new(),
+            tmpdir: String::new(),
+            gitleaks_dir: String::new(),
+        };
+        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/agent-guard/bin/lib");
+        for text in [
+            "ls",
+            "c'u'rl x",
+            "\"security\" dump-keychain",
+            "echo 'a b' x\\ y \"q\\\"r\"",
+            "a\\\nb 'c\nd'",
+            "echo 'open",
+        ] {
+            let sh = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(". \"$1/bash-paths.sh\" && bash_join_quoted_words \"$2\"")
+                .arg("sh")
+                .arg(&lib)
+                .arg(text)
+                .output()
+                .unwrap();
+            assert!(sh.status.success(), "{text:?}");
+            assert_eq!(bash_joined(&env, text), Ok(sh.stdout), "{text:?}");
+        }
     }
 
     #[test]
