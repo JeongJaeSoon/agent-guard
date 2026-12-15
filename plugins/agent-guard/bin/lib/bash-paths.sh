@@ -1068,22 +1068,57 @@ bash_matches_deny_path_mode() {
   return 1
 }
 
+# Print $1 with every quote and every backslash removed (the character after a
+# backslash is kept), wherever it stands: a quoted program may be shell code
+# that removes them too, and a program may join its arguments into code (the
+# e flag of sed), so this copy reads across words. With $2 set to words, a
+# blank outside quotes and substitutions, where the shell splits words,
+# becomes a line break instead, so the line-based deny-path match cannot join
+# the end of one word to the next (`"[t" "]"'?*'` is not the word `[t ]?*`).
+# The only caller of that mode reads lines of inert commands, where an
+# operator is always followed by a command name and so splits no match a
+# blank leaves. Quotes and substitutions are followed as shell_command_words
+# follows them; after an unclosed one nothing is split.
 shell_dequote_for_policy() {
-  printf '%s\n' "$1" | LC_ALL=C awk '
-    {
-      out = ""
-      for (i = 1; i <= length($0); i++) {
-        c = substr($0, i, 1)
+  printf '%s\n' "$1" | LC_ALL=C awk -v words="${2-}" '
+    { t = (NR == 1) ? $0 : t "\n" $0 }
+    function push(k) { st = st k }
+    function pop() { st = substr(st, 1, length(st) - 1) }
+    END {
+      n = length(t); out = ""; st = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(t, i, 1); nx = substr(t, i + 1, 1); top = substr(st, length(st))
         if (c == "\\") {
           i++
-          if (i <= length($0)) {
-            out = out substr($0, i, 1)
-          }
+          if (i <= n) out = out nx
+          # Inside single quotes the backslash is text and the quote closes.
+          if (top == "S" && nx == "\047") pop()
           continue
         }
-        if (c == "\"" || c == "\047") {
+        if (top == "S" || top == "A") {
+          if (c == "\047") pop(); else if (c != "\"") out = out c
           continue
         }
+        if (top == "Q" && c == "`") { pop(); out = out c; continue }
+        if (top == "D") {
+          if (c == "\"") { pop(); continue }
+          if (c == "$" && (nx == "(" || nx == "{")) { push(nx == "(" ? "P" : "B"); out = out c nx; i++; continue }
+          if (c == "`") push("Q")
+          if (c != "\047") out = out c
+          continue
+        }
+        if (top == "") {
+          if (words && (c == " " || c == "\t")) { out = out "\n"; continue }
+        } else if (top == "P" && c == ")" || top == "B" && c == "}") pop()
+        else if (top == "P" && c == "(") push("P")
+        if (c == "$" && nx == "$") { out = out c nx; i++; continue }
+        if (c == "$" && nx == "\047") { push("A"); out = out c; i++; continue }
+        if ((c == "$" || c == "<" || c == ">") && nx == "(" || c == "$" && nx == "{") {
+          push(nx == "(" ? "P" : "B"); out = out c nx; i++; continue
+        }
+        if (c == "\047") { push("S"); continue }
+        if (c == "\"") { push("D"); continue }
+        if (c == "`") push("Q")
         out = out c
       }
       print out
@@ -1092,7 +1127,8 @@ shell_dequote_for_policy() {
 }
 
 # shell_dequote_for_policy for the shell-expanded pass over the one-line
-# command $1, with one difference: a backslash-escaped [ becomes \001 when no
+# command $1 (words split the same way when $2 is words), with one
+# difference: a backslash-escaped [ becomes \001 when no
 # ] follows it in the same simple command. With no ] after it, no word that
 # command receives can hold a bracket expression opened there, whatever
 # removes the backslash, so the [ cannot stand for a letter of a protected
@@ -1104,7 +1140,7 @@ shell_dequote_for_policy() {
 # here-document, a backquote, a $( ${ <( or >( substitution, or an
 # unterminated quote.
 shell_dequote_escaped_globs_for_policy() {
-  printf '%s\n' "$1" | LC_ALL=C awk '
+  printf '%s\n' "$1" | LC_ALL=C awk -v words="${2-}" '
     NR > 1 { exit 1 }
     {
       out = ""; st = 0; cmd = 0; nc = 0; n = length($0)
@@ -1130,6 +1166,8 @@ shell_dequote_escaped_globs_for_policy() {
           if (c == "\047") { st = 1; continue }
           if (c == "\"") { st = 2; continue }
           if (index("|;&()", c)) cmd++
+          # Words split at blanks, as in shell_dequote_for_policy.
+          if (words && index(" \t", c)) { out = out "\n"; continue }
         } else if (st == 2) {
           if (c == "$" && (nx == "(" || nx == "{")) exit 1
           if (c == "\"") { st = 0; continue }
@@ -7361,6 +7399,28 @@ bash_matches_deny_path() {
   return 0
 }
 
+# The literal and shell-expanded passes of bash_deny_path_scan_text over the
+# copy of deny_cmd and neutral_cmd with quotes and escapes removed; return 0
+# on a match. With $1 set to words, each copy holds one shell word per line
+# (shell_dequote_for_policy); otherwise $dequoted is that copy of deny_cmd.
+bash_deny_path_dequoted_passes() {
+  [ -z "${1-}" ] || dequoted=$(shell_dequote_for_policy "$deny_cmd" "$1")
+  bash_matches_deny_path_mode "$dequoted" "literal" && return 0
+  dequoted_sx=
+  # Only a command with a backslash can hold an escaped glob character.
+  case "$neutral_cmd" in
+    *\\*) dequoted_sx=$(shell_dequote_escaped_globs_for_policy "$neutral_cmd" "${1-}") || dequoted_sx= ;;
+  esac
+  if [ -z "$dequoted_sx" ]; then
+    dequoted_sx=$dequoted
+    if [ "$neutral_cmd" != "$deny_cmd" ]; then
+      dequoted_sx=$(shell_dequote_for_policy "$neutral_cmd" "${1-}") || dequoted_sx=
+      [ -n "$dequoted_sx" ] || dequoted_sx=$dequoted
+    fi
+  fi
+  bash_matches_deny_path_mode "$dequoted_sx" "shell-expanded"
+}
+
 bash_deny_path_scan_text() {
   deny_cmd=$1
   gcb_memo=
@@ -7369,6 +7429,7 @@ bash_deny_path_scan_text() {
     *"\\
 "*) deny_cmd=$(shell_join_line_continuations "$deny_cmd") ;;
   esac
+  deny_line=$deny_cmd
   deny_pre_jq=
   # Every step in this branch leaves out text it reads as data.
   if ! bash_reads_as_written "$deny_cmd"; then
@@ -7441,20 +7502,17 @@ bash_deny_path_scan_text() {
   bash_matches_deny_path_mode "$neutral_cmd" "shell-expanded" && return 0
   dequoted=$(shell_dequote_for_policy "$deny_cmd")
   [ "$dequoted" = "$deny_cmd" ] && return 1
-  bash_matches_deny_path_mode "$dequoted" "literal" && return 0
-  dequoted_sx=
-  # Only a command with a backslash can hold an escaped glob character.
-  case "$neutral_cmd" in
-    *\\*) dequoted_sx=$(shell_dequote_escaped_globs_for_policy "$neutral_cmd") || dequoted_sx= ;;
-  esac
-  if [ -z "$dequoted_sx" ]; then
-    dequoted_sx=$dequoted
-    if [ "$neutral_cmd" != "$deny_cmd" ]; then
-      dequoted_sx=$(shell_dequote_for_policy "$neutral_cmd") || dequoted_sx=
-      [ -n "$dequoted_sx" ] || dequoted_sx=$dequoted
-    fi
+  if bash_deny_path_dequoted_passes; then
+    # The match may run across words. On a line of inert commands, which run
+    # none of their words as code (as for echo words, 94S-1712), only a match
+    # inside one shell word stands; any other program may join its arguments
+    # into code (the e flag of sed, eval), so its line keeps the match. Records
+    # that could not be read count as not inert.
+    dpd_records=$(git_command_records "$deny_line") && [ -n "$dpd_records" ] \
+      && literal_consumers_inert "$dpd_records" || return 0
+    bash_deny_path_dequoted_passes words && return 0
+    deny_path_report= deny_path_regex=
   fi
-  bash_matches_deny_path_mode "$dequoted_sx" "shell-expanded" && return 0
   case "$deny_cmd" in *"\$'"*) ;; *) return 1 ;; esac
   decoded=$(shell_decode_ansi_c_for_policy "$deny_cmd")
   bash_matches_deny_path_mode "$decoded" "literal" && return 0
