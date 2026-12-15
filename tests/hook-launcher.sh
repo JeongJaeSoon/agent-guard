@@ -1248,14 +1248,14 @@ chmod 755 "$NU/uname"
 PATH="$NU:$PATH"
 # The launcher skips the core for a PreToolUse call that cannot name Read,
 # Write or Edit, so the core must answer no other tool: parse_call takes only
-# those and Bash, and run defers every Bash call before it reads or changes
-# state. A change there fails here until the launcher's list follows it.
+# those and Bash, and run defers every Bash call once its caches are checked.
+# A change there fails here until the launcher's list follows it.
 parse_call=$(sed -n '/^fn parse_call(/,/^}/p' "$ROOT/native/hook-core/src/main.rs")
 core_run=$(sed -n '/^fn run(/,/^}/p' "$ROOT/native/hook-core/src/main.rs")
 case $parse_call in
   *'if !matches!(tool, Some("Read" | "Write" | "Edit" | "Bash")) {'*'return Err("tool");'*'if tool == Some("Bash") {'*'return bash_call(obj, tool_input);'*)
     case $core_run in
-      *'if let Call::Bash { text, workdir } = &call {'*'return Err("bash-proven");'*'state_dir_ok('*'Call::Bash { .. } => return Err("bash-proven"),'*)
+      *'if let Call::Bash { text, workdir } = &call {'*'bash_patterns_clear('*'state_dir_ok('*'Call::Bash { text, .. } => {'*'clean_cache_hit('*'return Err("bash-proven");'*'commit('*)
         ok "the core answers a PreToolUse call only for Read, Write and Edit, the launcher's list" ;;
       *) bad "the core answers a PreToolUse call only for Read, Write and Edit, the launcher's list" ;;
     esac

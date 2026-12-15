@@ -134,6 +134,10 @@ else
 fi
 # Commands stages S1-S2 prove still defer (bash-proven), and one whose deny
 # pattern matches only once its quotes are joined defers as the CLI blocks it.
+# A glob command has the CLI build both deny-path regex files, and the run
+# with off before each ab run stores the command's clean scan.
+payload=$(jq -nc --arg d "$work/repo" '{session_id:"pin",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"ls *.txt"},cwd:$d}')
+run unchanged off
 for bash_case in "0 bash-proven feat- ls -la && wc -l notes.txt" "0 bash-proven feat-j git status --short" \
     "2 bash-pattern feat-l print'e'nv"; do
   set -- $bash_case

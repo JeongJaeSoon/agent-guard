@@ -374,11 +374,8 @@ fn run(args: &[OsString]) -> Step<()> {
     if path_lookup(&env.path, "stat")? != Path::new("/usr/bin/stat") {
         return Err("stat-not-bsd");
     }
-    // Until stage S3 no Bash call is answered: each defers before this core
-    // reads or changes any state, as the launcher's shadow run assumes.
     if let Call::Bash { text, workdir } = &call {
         bash_patterns_clear(&env, &root, text, workdir)?;
-        return Err("bash-proven");
     }
     let uid = unsafe { geteuid() };
     state_dir_ok(&env.state_dir, uid)?;
@@ -386,7 +383,7 @@ fn run(args: &[OsString]) -> Step<()> {
     let key = make_rundir(&env.tmpdir, uid)?;
     rundir_reap_idle(&env.state_dir, &key, start)?;
     let gitleaks = resolve_gitleaks(&env)?;
-    let version = probe_cache_fresh(&env.state_dir, &gitleaks, start)?;
+    let (probe, version) = probe_cache_fresh(&env.state_dir, &gitleaks, start)?;
     match &call {
         Call::Read(leaves) => {
             for leaf in leaves {
@@ -434,7 +431,11 @@ fn run(args: &[OsString]) -> Step<()> {
                 scan_output_clean(&env, &root, &gitleaks, &version, &output.strings)?;
             }
         }
-        Call::Bash { .. } => return Err("bash-proven"),
+        Call::Bash { text, .. } => {
+            deny_path_caches_present(&env, &root)?;
+            clean_cache_hit(&env, &root, text, start, uid, &probe, &version)?;
+            return Err("bash-proven");
+        }
     }
     commit(&env.state_dir, uid, start, hook)?;
     cleanup();
@@ -1671,6 +1672,243 @@ fn bash_joined(env: &Env, text: &str) -> Step<Vec<u8>> {
         return Err("bash-join");
     }
     Ok(out)
+}
+
+// check_bash_command writes state on a command it passes only to fill two
+// caches: the deny-read-paths regex files and the clean-scan entry of the
+// command text. A Bash call is answered only when the CLI would find both and
+// write neither.
+
+// deny_path_cache_file: deny-path-regex-<mode>-<DENY_PATH_CACHE_ID>, which a
+// pass in that mode builds when it is missing or empty. Which modes the CLI's
+// passes use depends on the text, so both are required.
+fn deny_path_caches_present(env: &Env, root: &Path) -> Step<()> {
+    const R: &str = "bash-path-cache";
+    let mut id = CLI_VERSION.to_string();
+    for file in [
+        "config/deny-read-paths.txt",
+        "bin/agent-guard",
+        "bin/lib/bash-paths.sh",
+    ] {
+        // file_stat stamp -L: %d:%i:%z:%Fm.
+        let m = fs::metadata(root.join(file)).map_err(|_| R)?;
+        if m.mtime() < 0 {
+            return Err(R);
+        }
+        id.push_str(&format!(
+            ":{}:{}:{}:{}.{:09}",
+            m.dev(),
+            m.ino(),
+            m.size(),
+            m.mtime(),
+            m.mtime_nsec()
+        ));
+    }
+    // L${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .find(|v| !v.is_empty())
+        .unwrap_or_default();
+    id.push_str(":L");
+    id.push_str(locale.to_str().ok_or(R)?);
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b".:_+ -".contains(&b))
+    {
+        return Err(R);
+    }
+    for mode in ["literal", "shell-expanded"] {
+        let file = format!("{}/deny-path-regex-{mode}-{id}", env.state_dir);
+        match fs::symlink_metadata(file) {
+            Ok(m) if m.is_file() && m.len() > 0 => {}
+            _ => return Err(R),
+        }
+    }
+    Ok(())
+}
+
+// GITLEAKS_CLEAN_CACHE_EMPTY_SUM, the SHA-256 of /dev/null.
+const CLEAN_CACHE_EMPTY_SUM: &[u8] =
+    b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+// gitleaks_clean_cache_key and gitleaks_clean_cache_hit: the entry the CLI
+// would find for text, named by the same hash tool over the same key text.
+fn clean_cache_hit(
+    env: &Env,
+    root: &Path,
+    text: &str,
+    start: u64,
+    uid: u32,
+    probe: &str,
+    version: &str,
+) -> Step<()> {
+    const R: &str = "bash-scan-cache";
+    // gitleaks_clean_cache_hasher: never from PATH.
+    let hasher = ["/usr/bin/sha256sum", "/bin/sha256sum", "/usr/bin/shasum"]
+        .into_iter()
+        .map(Path::new)
+        .find(|p| {
+            fs::symlink_metadata(p).is_ok_and(|m| m.is_file())
+                && executable(p)
+                && p.parent()
+                    .is_some_and(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
+        })
+        .ok_or(R)?;
+    // GITLEAKS_CONFIG, the bundled config: hashed by path and named in the key.
+    let config = root.join("config/gitleaks.toml");
+    let config_path = config.to_str().ok_or(R)?;
+    if !fs::metadata(&config).is_ok_and(|m| m.is_file())
+        || !printable_ascii(config_path.as_bytes())
+        || config_path.contains('\\')
+        || std::env::var_os("GITLEAKS_CONFIG_TOML").is_some()
+    {
+        return Err(R);
+    }
+    let flags = format!(
+        "stdin {GITLEAKS_HOOK_INPUT_FLAG} {} --config CONFIG --exit-code 1",
+        GITLEAKS_SCAN_FLAGS.join(" ")
+    );
+    let config_field = format!("set:{config_path}");
+    // ${#field} counts characters, which is bytes only in ASCII.
+    let mut key = b"agent-guard gitleaks clean 1\n".to_vec();
+    for field in [CLI_VERSION, &flags, probe, version, &config_field, ":"] {
+        if !field.is_ascii() {
+            return Err(R);
+        }
+        key.extend_from_slice(format!("{}:{field}\n", field.len()).as_bytes());
+    }
+    key.extend_from_slice(text.as_bytes());
+    key.push(b'\n');
+    let mut command = std::process::Command::new(hasher);
+    if hasher.ends_with("shasum") {
+        command.args(["-a", "256"]);
+    }
+    for perl in [
+        "PERL5OPT",
+        "PERL5LIB",
+        "PERLLIB",
+        "PERL5DB",
+        "PERL5DB_THREADED",
+        "PERLIO",
+        "PERL_UNICODE",
+    ] {
+        command.env_remove(perl);
+    }
+    command
+        .args(["-", config_path, "/dev/null"])
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let mut reader = None;
+    let status = run_limited(
+        &mut command,
+        ["bash-hash-start", "bash-hash-timeout"],
+        |child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                std::thread::spawn(move || stdin.write_all(&key));
+            }
+            if let Some(stdout) = child.stdout.take() {
+                reader = Some(std::thread::spawn(move || {
+                    let mut out = Vec::new();
+                    stdout.take(4096).read_to_end(&mut out).map(|_| out)
+                }));
+            }
+        },
+    )?;
+    let out = reader.ok_or(R)?.join().map_err(|_| R)?.map_err(|_| R)?;
+    if status.code() != Some(0) {
+        return Err(R);
+    }
+    let [entry_sum, config_sum] = clean_cache_sums(&out).ok_or(R)?;
+    let dir = format!("{}/gitleaks-clean", env.state_dir);
+    let entry = format!("{dir}/{}", String::from_utf8_lossy(&entry_sum));
+    // file_stat entry -P of the tool, its directory, the cache directory and
+    // the entry (gitleaks_clean_cache_modes_ok with hit).
+    let stat = |p: &Path| fs::symlink_metadata(p).ok();
+    let (Some(tool), Some(tool_dir), Some(cache), Some(file)) = (
+        stat(hasher),
+        hasher.parent().and_then(stat),
+        stat(Path::new(&dir)),
+        stat(Path::new(&entry)),
+    ) else {
+        return Err(R);
+    };
+    let unwritable = |m: &fs::Metadata| m.mode() & 0o022 == 0;
+    if !(cache.is_dir()
+        && file.is_file()
+        && tool.uid() == 0
+        && unwritable(&tool)
+        && tool_dir.uid() == 0
+        && unwritable(&tool_dir)
+        && cache.uid() == uid
+        && cache.mode() & 0o7777 == 0o700
+        && file.uid() == uid
+        && file.nlink() == 1
+        && unwritable(&file)
+        && [&tool, &tool_dir, &cache, &file]
+            .iter()
+            .all(|m| m.ctime() >= 0))
+    {
+        return Err(R);
+    }
+    let mut head = Vec::new();
+    fs::File::open(&entry)
+        .and_then(|f| f.take(1024).read_to_end(&mut head))
+        .map_err(|_| R)?;
+    if clean_cache_entry_fresh(&head, &config_sum, start) {
+        Ok(())
+    } else {
+        Err(R)
+    }
+}
+
+// gitleaks_clean_cache_sums over the hash tool's output for the key, the
+// config and /dev/null: three distinct SHA-256 sums, the last that of nothing.
+fn clean_cache_sums(out: &[u8]) -> Option<[Vec<u8>; 2]> {
+    // A command substitution drops every trailing newline.
+    let end = out.iter().rposition(|b| *b != b'\n').map_or(0, |i| i + 1);
+    let lines: Vec<&[u8]> = out[..end].split(|b| *b == b'\n').collect();
+    if lines.len() != 3 {
+        return None;
+    }
+    let sums: Vec<&[u8]> = lines
+        .iter()
+        .map(|line| line.split(|b| *b == b' ').next().unwrap_or_default())
+        .collect();
+    let hex = |s: &[u8]| s.len() == 64 && s.iter().all(|b| b"0123456789abcdef".contains(b));
+    if !sums.iter().all(|s| hex(s))
+        || sums[0] == sums[1]
+        || sums[0] == sums[2]
+        || sums[1] == sums[2]
+        || sums[2] != CLEAN_CACHE_EMPTY_SUM
+    {
+        return None;
+    }
+    Some([sums[0].to_vec(), sums[1].to_vec()])
+}
+
+// Three read -r lines of an entry: format 1, the config's sum, and a time
+// state_cache_fresh accepts.
+fn clean_cache_entry_fresh(head: &[u8], config_sum: &[u8], start: u64) -> bool {
+    let mut lines = head.split(|b| *b == b'\n');
+    let (Some(format), Some(config), Some(time)) = (lines.next(), lines.next(), lines.next())
+    else {
+        return false;
+    };
+    if head.iter().filter(|b| **b == b'\n').count() < 3 || format != b"1" || config != config_sum {
+        return false;
+    }
+    if time.is_empty() || time[0] == b'0' || time.len() > 12 || !time.iter().all(u8::is_ascii_digit)
+    {
+        return false;
+    }
+    let time: u64 = match std::str::from_utf8(time).ok().and_then(|t| t.parse().ok()) {
+        Some(t) => t,
+        None => return false,
+    };
+    time <= start && start - time < STATE_CACHE_TTL_SECONDS
 }
 
 // '.tool_input.a // .tool_input.b // empty' read with jq -r: the first value
@@ -3232,8 +3470,9 @@ fn resolve_gitleaks(env: &Env) -> Step<String> {
     Ok(bin)
 }
 
-// gitleaks_probe_cache_lookup: defers unless the cached probe answers.
-fn probe_cache_fresh(state_dir: &str, bin: &str, start: u64) -> Step<String> {
+// gitleaks_probe_cache_lookup: defers unless the cached probe answers, and
+// gives its key (GITLEAKS_PROBE_CACHE_KEY) and version.
+fn probe_cache_fresh(state_dir: &str, bin: &str, start: u64) -> Step<(String, String)> {
     let mut real = bin.to_string();
     let mut hops = 0;
     while fs::symlink_metadata(&real)
@@ -3315,7 +3554,7 @@ fn probe_cache_fresh(state_dir: &str, bin: &str, start: u64) -> Step<String> {
         return Err("probe-stale");
     }
     // GITLEAKS_PROBE_VERSION: digits and dots, as version_at_least checked.
-    Ok(String::from_utf8_lossy(v).into_owned())
+    Ok((key, String::from_utf8_lossy(v).into_owned()))
 }
 
 // semver_at_least on plain dotted numbers; any other shape defers.
@@ -4448,6 +4687,126 @@ mod tests {
                 .unwrap();
             assert!(sh.status.success(), "{text:?}");
             assert_eq!(bash_joined(&env, text), Ok(sh.stdout), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_deny_path_caches_are_found_under_the_name_the_cli_gives_them() {
+        let root = fresh_dir("dpc-root");
+        let state = fresh_dir("dpc-state");
+        fs::create_dir_all(root.join("config")).unwrap();
+        fs::create_dir_all(root.join("bin/lib")).unwrap();
+        let files = [
+            "config/deny-read-paths.txt",
+            "bin/agent-guard",
+            "bin/lib/bash-paths.sh",
+        ];
+        for file in files {
+            fs::write(root.join(file), file).unwrap();
+        }
+        // deny_path_cache_file's name, from the CLI's own stat format and
+        // locale expansion.
+        let sh = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(
+                "s=$(stat -L -f %d:%i:%z:%Fm \"$1/$2\" \"$1/$3\" \"$1/$4\" | tr '\\n' :) && \
+                 printf %s \"$5:${s}L${LC_ALL:-${LC_CTYPE:-${LANG:-}}}\"",
+            )
+            .arg("sh")
+            .arg(&root)
+            .args(files)
+            .arg(CLI_VERSION)
+            .output()
+            .unwrap();
+        assert!(sh.status.success());
+        let id = String::from_utf8(sh.stdout).unwrap();
+        let env = Env {
+            home: String::new(),
+            path: Vec::new(),
+            state_dir: state.display().to_string(),
+            tmpdir: String::new(),
+            gitleaks_dir: String::new(),
+        };
+        let file = |mode: &str| state.join(format!("deny-path-regex-{mode}-{id}"));
+        let check = || deny_path_caches_present(&env, &root);
+        assert_eq!(check(), Err("bash-path-cache"));
+        fs::write(file("literal"), "x\n").unwrap();
+        // The literal file alone: a pass in the other mode would build its own.
+        assert_eq!(check(), Err("bash-path-cache"));
+        fs::write(file("shell-expanded"), "").unwrap();
+        assert_eq!(check(), Err("bash-path-cache"));
+        fs::remove_file(file("shell-expanded")).unwrap();
+        fs::create_dir(file("shell-expanded")).unwrap();
+        assert_eq!(check(), Err("bash-path-cache"));
+        fs::remove_dir(file("shell-expanded")).unwrap();
+        std::os::unix::fs::symlink(file("literal"), file("shell-expanded")).unwrap();
+        assert_eq!(check(), Err("bash-path-cache"));
+        fs::remove_file(file("shell-expanded")).unwrap();
+        fs::write(file("shell-expanded"), "x\n").unwrap();
+        assert_eq!(check(), Ok(()));
+        // Any edit to a stamped file names other files.
+        fs::write(root.join("bin/lib/bash-paths.sh"), "changed").unwrap();
+        assert_eq!(check(), Err("bash-path-cache"));
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_clean_cache_entry_is_read_as_the_cli_reads_it() {
+        let sum = |c: char| c.to_string().repeat(64);
+        let empty = std::str::from_utf8(CLEAN_CACHE_EMPTY_SUM).unwrap();
+        let out =
+            |a: &str, b: &str, c: &str| format!("{a}  -\n{b}  /c/gitleaks.toml\n{c}  /dev/null\n");
+        let (a, b) = (sum('a'), sum('b'));
+        assert_eq!(
+            clean_cache_sums(out(&a, &b, empty).as_bytes()),
+            Some([a.clone().into_bytes(), b.clone().into_bytes()])
+        );
+        let two = format!("{a}  -\n{empty}  /dev/null\n");
+        let escaped = format!("\\{a}  -\n{b}  x\n{empty}  /dev/null\n");
+        for bad in [
+            out(&a, &a, empty),
+            out(&a, &b, &sum('c')),
+            out(&a.to_uppercase(), &b, empty),
+            out(&a[1..], &b, empty),
+            two,
+            escaped,
+            format!("{}x\n", out(&a, &b, empty)),
+        ] {
+            assert_eq!(clean_cache_sums(bad.as_bytes()), None, "{bad:?}");
+        }
+        let start = 2_000_000_000;
+        let entry = |time: &str| format!("1\n{b}\n{time}\n");
+        assert!(clean_cache_entry_fresh(
+            entry("2000000000").as_bytes(),
+            b.as_bytes(),
+            start
+        ));
+        assert!(clean_cache_entry_fresh(
+            entry("1999999401").as_bytes(),
+            b.as_bytes(),
+            start
+        ));
+        assert!(clean_cache_entry_fresh(
+            format!("{}more\n", entry("1999999401")).as_bytes(),
+            b.as_bytes(),
+            start
+        ));
+        for bad in [
+            entry("1999999400"),
+            entry("2000000001"),
+            entry("01999999999"),
+            entry(""),
+            entry("19999999990000"),
+            format!("1\n{b}\n2000000000"),
+            format!("2\n{b}\n2000000000\n"),
+            format!("1\n{a}\n2000000000\n"),
+            format!("1 \n{b}\n2000000000\n"),
+        ] {
+            assert!(
+                !clean_cache_entry_fresh(bad.as_bytes(), b.as_bytes(), start),
+                "{bad:?}"
+            );
         }
     }
 

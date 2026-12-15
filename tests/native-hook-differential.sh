@@ -27,6 +27,14 @@ cmp "$out/native-hook-policy-pack-corpus.json" tests/fixtures/native-hook-policy
 # checksums such an install records.
 cp -R plugins/agent-guard "$out/plugin"
 cat tests/fixtures/native-hook-helper-pins.sha256 >>"$out/plugin/config/gitleaks-helper.sha256"
+# Until the launcher offers PreToolUse Bash to the core under on as it does
+# under ab, the copy does, so the corpus's Bash steps reach the core.
+sed -e 's/^    if \[ -n "\$nk" \] && \[ "\${AGENT_GUARD_NATIVE_HOOKS:-}" = ab \] \\$/    if [ -n "$nk" ] \\/' \
+  plugins/agent-guard/hooks/launch.sh >"$out/plugin/hooks/launch.sh"
+if [ "$(diff plugins/agent-guard/hooks/launch.sh "$out/plugin/hooks/launch.sh" | grep -c '^[<>]')" -ne 2 ]; then
+  echo '::error::the launcher no longer has the ab-only Bash offer this step widens'
+  exit 1
+fi
 "$devtools" cli-differential \
   --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
   --scanner "$scanner" --entry manifest --candidate-native \
@@ -37,6 +45,9 @@ cat tests/fixtures/native-hook-helper-pins.sha256 >>"$out/plugin/config/gitleaks
   --native-allow PostToolUse:MultiEdit --native-allow PostToolUse:NotebookEdit \
   --native-allow PostToolUse:mcp__notes__read --native-allow PostToolUse:mcp__notes__write \
   --corpus tests/fixtures/native-hook-differential.json --out "$out/native-hook-differential.json"
+# Generated Bash commands, the shell CLI the oracle: a command the core answers
+# must be one the CLI passes with status 0 and no output.
+python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" 4000 >"$out/native-bash-oracle.json"
 # The other half of the control below, in that corpus: the control's stand-in
 # on a clean call compares the same. The core leaves that call to the CLI
 # before it reads a clock, so each side ran the stand-in once at any runner
