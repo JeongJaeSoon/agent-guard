@@ -16,7 +16,7 @@ git archive "$baseline" plugins/agent-guard | tar -x -C "$case_dir/baseline"
 # Keep the original pre-native control, and separately qualify ordinary default
 # dispatch against the actual public v3.7.0 payload with its packaged core.
 mkdir "$case_dir/public"
-curl -fsSL https://github.com/JeongJaeSoon/agent-guard/releases/download/v3.7.0/agent-guard-3.7.0.tar.gz -o "$case_dir/public.tar.gz"
+curl -fsSL https://github.com/94soon/agent-guard/releases/download/v3.7.0/agent-guard-3.7.0.tar.gz -o "$case_dir/public.tar.gz"
 printf '%s  %s\n' d6ff2d398643f789d0259c782f7760504836f4495471dba613e3abc46dc2bf3d "$case_dir/public.tar.gz" | sha256sum -c - > "$out/public-checksum.txt"
 tar -xzf "$case_dir/public.tar.gz" -C "$case_dir/public"
 chmod -R a+rX "$case_dir/public"
