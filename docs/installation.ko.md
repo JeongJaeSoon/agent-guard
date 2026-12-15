@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: a50d2af1351e42e2b8304194deedf21fdae7ac5e -->
+<!-- translated-from: docs/installation.md; source-blob: 825e695b17d8ad5a6eda5553ef14b066dcd9ef5e -->
 
 <a id="installing-agent-guard"></a>
 

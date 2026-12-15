@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: e223e5a90adbb6d98a95559972141a85c8027377 -->
+<!-- translated-from: README.md; source-blob: 3936324b46ecde27a222ecb16adab15e055b0be6 -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
