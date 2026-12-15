@@ -8471,5 +8471,75 @@
     "tests": [
       "tests/bash-path-text-data.sh"
     ]
+  },
+  {
+    "id": "dequote-words-blank",
+    "rule": "shell_dequote_for_policy: in words mode a blank outside quotes and substitutions ends a line",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          if (words && (c == \" \" || c == \"\\t\")) { out = out \"\\n\"; continue }",
+    "new": "",
+    "tests": [
+      "tests/dequoted-word-boundary.sh"
+    ]
+  },
+  {
+    "id": "dequote-words-inert-lines-only",
+    "rule": "bash_deny_path_scan_text: only a line of inert commands is read one word per line",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      && literal_consumers_inert \"$dpd_records\" || return 0",
+    "new": "      || return 0",
+    "tests": [
+      "tests/dequoted-word-boundary.sh"
+    ]
+  },
+  {
+    "id": "dequote-words-double-quote",
+    "rule": "shell_dequote_for_policy: a blank inside double quotes does not split",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (c == \"\\\"\") { push(\"D\"); continue }",
+    "new": "        if (c == \"\\\"\") continue",
+    "tests": [
+      "tests/dequoted-word-boundary.sh"
+    ]
+  },
+  {
+    "id": "dequote-words-single-quote",
+    "rule": "shell_dequote_for_policy: a blank inside single quotes does not split",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (c == \"\\047\") { push(\"S\"); continue }",
+    "new": "        if (c == \"\\047\") continue",
+    "tests": [
+      "tests/dequoted-word-boundary.sh"
+    ]
+  },
+  {
+    "id": "dequote-words-escaped-blank",
+    "rule": "shell_dequote_for_policy: an escaped blank stays in its word",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          if (i <= n) out = out nx\n          # Inside single quotes",
+    "new": "          if (i <= n) out = out (nx == \" \" ? \"\\n\" : nx)\n          # Inside single quotes",
+    "tests": [
+      "tests/dequoted-word-boundary.sh"
+    ]
+  },
+  {
+    "id": "dequote-words-single-quote-backslash",
+    "rule": "shell_dequote_for_policy: a backslash inside single quotes does not escape the closing quote",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          if (top == \"S\" && nx == \"\\047\") pop()",
+    "new": "          if (0) pop()",
+    "tests": [
+      "tests/dequoted-word-boundary.sh"
+    ]
+  },
+  {
+    "id": "dequote-escaped-globs-words-blank",
+    "rule": "shell_dequote_escaped_globs_for_policy: in words mode a blank outside quotes ends a line",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          if (words && index(\" \\t\", c)) { out = out \"\\n\"; continue }",
+    "new": "",
+    "tests": [
+      "tests/dequoted-word-boundary.sh"
+    ]
   }
 ]

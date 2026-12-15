@@ -21,14 +21,14 @@ if command -v cargo || command -v rustc; then
   echo 'Rust compiler visible on runtime test PATH' >&2; exit 1
 fi
 uname -a > "$out/platform.txt"
-base="https://github.com/JeongJaeSoon/agent-guard/releases/download/v$version"
+base="https://github.com/94soon/agent-guard/releases/download/v$version"
 mkdir -p "$case_dir/download" "$case_dir/home"
 for asset in bootstrap.sh "agent-guard-$version.tar.gz" "agent-guard-$version.tar.gz.sha256" agent-guard.rb native-validation.json THIRD_PARTY_NOTICES.md; do
   curl -fsSL "$base/$asset" -o "$case_dir/download/$asset"
 done
 (cd "$case_dir/download" && shasum -a 256 -c "agent-guard-$version.tar.gz.sha256") > "$out/archive-checksum.txt"
 cp "$case_dir/download/native-validation.json" "$out/"
-published_sha=$(git ls-remote https://github.com/JeongJaeSoon/agent-guard.git "refs/tags/v$version" | awk 'NR == 1 {print $1}')
+published_sha=$(git ls-remote https://github.com/94soon/agent-guard.git "refs/tags/v$version" | awk 'NR == 1 {print $1}')
 [ "${#published_sha}" -eq 40 ]
 jq -e --arg sha "$published_sha" '.release_sha == $sha and (.targets|length) == 3' "$out/native-validation.json" >/dev/null
 printf '%s\n' "$published_sha" > "$out/published-tag-sha.txt"
@@ -63,7 +63,7 @@ AGENT_GUARD_LOG_MODE=on XDG_STATE_HOME="$case_dir/home/state" AGENT_GUARD_GITLEA
   "$AGENT_GUARD_BIN_DIR/agent-guard" setup --install-gitleaks-helper > "$out/gitleaks-helper.log" 2>&1
 grep -F 'installed the warm gitleaks helper at' "$out/gitleaks-helper.log"
 (cd "$case_dir/fresh-gitleaks/gitleaks-helper" && shasum -a 256 -c SHA256SUMS) >> "$out/gitleaks-helper.log"
-curl -fsSL "https://github.com/JeongJaeSoon/agent-guard/releases/download/v$previous/bootstrap.sh" -o "$case_dir/old-bootstrap.sh"
+curl -fsSL "https://github.com/94soon/agent-guard/releases/download/v$previous/bootstrap.sh" -o "$case_dir/old-bootstrap.sh"
 printf '%s  %s\n' "$previous_bootstrap_sha" "$case_dir/old-bootstrap.sh" | shasum -a 256 -c -
 export AGENT_GUARD_HOME="$case_dir/upgrade" AGENT_GUARD_BIN_DIR="$case_dir/upgrade-bin"
 AGENT_GUARD_VERSION="$previous" sh "$case_dir/old-bootstrap.sh" > "$out/old.log" 2>&1

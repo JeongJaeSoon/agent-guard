@@ -12,9 +12,9 @@ host accepts the replacement; run the live probes in
 [Verification](verification.md).
 
 To wire the hooks without installing a plugin, start from the manifests in
-[`examples/claude/settings.project.json`](https://github.com/JeongJaeSoon/agent-guard/blob/main/examples/claude/settings.project.json)
+[`examples/claude/settings.project.json`](https://github.com/94soon/agent-guard/blob/main/examples/claude/settings.project.json)
 and
-[`examples/codex/hooks.json`](https://github.com/JeongJaeSoon/agent-guard/blob/main/examples/codex/hooks.json),
+[`examples/codex/hooks.json`](https://github.com/94soon/agent-guard/blob/main/examples/codex/hooks.json),
 and point each hook command at `plugins/agent-guard/bin/agent-guard` in your
 checkout. They are rendered from the same source as the plugin manifests.
 
@@ -110,7 +110,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: JeongJaeSoon/agent-guard@v3
+      - uses: 94soon/agent-guard@v3
         with:
           paths: "."
           gitleaks-version: "8.30.1"

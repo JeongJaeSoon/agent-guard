@@ -21,10 +21,10 @@ install the plugin with the host's own commands. Replace `vX.Y.Z` with the
 release you reviewed:
 
 ```sh
-claude plugin marketplace add JeongJaeSoon/agent-guard@vX.Y.Z --scope user
+claude plugin marketplace add 94soon/agent-guard@vX.Y.Z --scope user
 claude plugin install agent-guard@agent-guard --scope user
 
-codex plugin marketplace add JeongJaeSoon/agent-guard@vX.Y.Z
+codex plugin marketplace add 94soon/agent-guard@vX.Y.Z
 codex plugin add agent-guard@agent-guard
 ```
 
@@ -123,7 +123,7 @@ variables is set. They compare the gitleaks file with the official build's
 SHA-256 that this version records, and start or install nothing. To
 use your own source build instead, set
 `AGENT_GUARD_GITLEAKS_HELPER` to the absolute path of its `agent-guard-scan`.
-The [warm gitleaks helper guide (English)](https://github.com/JeongJaeSoon/agent-guard/blob/main/docs/gitleaks-helper.md) covers
+The [warm gitleaks helper guide (English)](https://github.com/94soon/agent-guard/blob/main/docs/gitleaks-helper.md) covers
 equivalence, failure handling, memory and privacy.
 
 ## Runtime dependencies
@@ -222,7 +222,7 @@ applies to `status` only. `plugin update` exits 2 when user action is needed:
 for example, a marketplace pinned to another release must be removed and
 re-added with the host manager, and the command prints the exact steps.
 
-These commands use the remote `JeongJaeSoon/agent-guard@v<CLI version>` marketplace
+These commands use the remote `94soon/agent-guard@v<CLI version>` marketplace
 and call the host CLIs directly. They do not write plugin caches or host
 configuration files themselves, do not invoke `sudo`, and do not bypass host
 confirmation prompts. Restart each changed host before verifying its hooks.
@@ -268,7 +268,7 @@ managed policy. See [Operations](operations.md#managed-claude-code-rollout).
 Install the current release:
 
 ```sh
-curl -fsSL https://github.com/JeongJaeSoon/agent-guard/releases/latest/download/bootstrap.sh | sh
+curl -fsSL https://github.com/94soon/agent-guard/releases/latest/download/bootstrap.sh | sh
 ```
 
 The bootstrapper downloads a versioned release archive and its SHA-256 file,
@@ -294,7 +294,7 @@ Change the destinations below only when you want an isolated installation:
 ```sh
 printf 'Reviewed release version (X.Y.Z): '
 IFS= read -r guard_version
-curl -fsSL "https://github.com/JeongJaeSoon/agent-guard/releases/download/v${guard_version}/bootstrap.sh" | \
+curl -fsSL "https://github.com/94soon/agent-guard/releases/download/v${guard_version}/bootstrap.sh" | \
   AGENT_GUARD_VERSION="$guard_version" \
   AGENT_GUARD_HOME="$HOME/.agent-guard" \
   AGENT_GUARD_BIN_DIR="$HOME/.local/bin" sh
