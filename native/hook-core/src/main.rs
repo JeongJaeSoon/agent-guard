@@ -374,7 +374,7 @@ fn run(args: &[OsString]) -> Step<()> {
     if path_lookup(&env.path, "stat")? != Path::new("/usr/bin/stat") {
         return Err("stat-not-bsd");
     }
-    // Stage S1 answers no Bash call: it defers each one before this core
+    // Until stage S3 no Bash call is answered: each defers before this core
     // reads or changes any state, as the launcher's shadow run assumes.
     if let Call::Bash { text, workdir } = &call {
         bash_patterns_clear(&env, &root, text, workdir)?;
@@ -847,7 +847,7 @@ fn parse_call(input: &[u8]) -> Step<Call> {
     })
 }
 
-// Scope S of design review-bash-arch §1.5, stage S1: a Bash command is a call
+// Scope S of design review-bash-arch §1.5, stages S1-S2: a Bash command is a call
 // when bash_text_proven passes its text and JV_WORKDIR is a directory name
 // `CDPATH= cd --` enters as written; run checks the rest and, until stage S3,
 // defers it as bash-proven. Every other command defers here with
@@ -1377,7 +1377,7 @@ fn deny_literals() -> Vec<(Vec<u8>, Vec<u8>)> {
         .collect()
 }
 
-// Stage S1's text proof: check_bash_command, given this text, can block or
+// The text proof of stages S1 and S2: check_bash_command, given this text, can block or
 // print only through its deny patterns (bash_patterns_clear). Each of its
 // other checks needs something this refuses, in the command as written (raw),
 // or in lowercase in any of its readings: raw, its words with their quotes and
@@ -1394,12 +1394,13 @@ fn deny_literals() -> Vec<(Vec<u8>, Vec<u8>)> {
 //   (deny_literals) in any reading or split across two words an exemption
 //   could bring together, a glob character, \x, or { with a comma or ..
 //   before its } in raw;
-// - the git gate and the message-value exemption: git or gh;
+// - the git gate and the message-value exemption: git or gh, but in the
+//   read-only uses git_gh_read_only takes, with no code word anywhere;
 // - the CLAUDE_JOB_DIR lookup exemption: its name.
-// The features each refused here are listed in BASH_S1_REFUSED; the rest
-// (a l m n v y z, and f outside <() are read as above.
-fn bash_text_proven(text: &str, features: &str, words: &[Option<String>], probe: &[u8]) -> bool {
-    if features.bytes().any(|f| BASH_S1_REFUSED.contains(&f)) {
+// The features each refused here are listed in BASH_REFUSED; the rest
+// (a l m n v y z, f outside <(, and h j as above) are read as above.
+fn bash_text_proven(text: &str, features: &str, segments: &[Option<String>], probe: &[u8]) -> bool {
+    if features.bytes().any(|f| BASH_REFUSED.contains(&f)) {
         return false;
     }
     let raw = text.as_bytes();
@@ -1414,7 +1415,7 @@ fn bash_text_proven(text: &str, features: &str, words: &[Option<String>], probe:
         return false;
     }
     let lower = raw.to_ascii_lowercase();
-    let words: Vec<Vec<u8>> = words
+    let words: Vec<Vec<u8>> = segments
         .iter()
         .flatten()
         .map(|word| word.to_ascii_lowercase().into_bytes())
@@ -1428,16 +1429,18 @@ fn bash_text_proven(text: &str, features: &str, words: &[Option<String>], probe:
     let readings = [&lower[..], &joined[..], &stripped[..]];
     let found = |word: &[u8]| word.is_empty() || readings.iter().any(|text| holds(text, word));
     let probe = probe.to_ascii_lowercase();
-    if [&probe[..], b"git", b"gh", b"claude_job_dir"]
+    if [&probe[..], b"claude_job_dir"]
         .iter()
         .chain(BLOCKED_WORDS.iter())
         .any(|word| found(word))
     {
         return false;
     }
-    if (raw.iter().any(|b| matches!(b, b'\'' | b'"' | b'\\')) || holds(raw, b"<("))
-        && code_word_in(&readings)
-    {
+    let code = code_word_in(&readings);
+    if (raw.iter().any(|b| matches!(b, b'\'' | b'"' | b'\\')) || holds(raw, b"<(")) && code {
+        return false;
+    }
+    if (found(b"git") || found(b"gh")) && (code || !git_gh_read_only(&readings, segments)) {
         return false;
     }
     deny_literals().iter().all(|(whole, last)| {
@@ -1453,8 +1456,83 @@ fn bash_text_proven(text: &str, features: &str, words: &[Option<String>], probe:
     })
 }
 
-// The features bash_text_proven refuses: every one but a f l m n v y z.
-const BASH_S1_REFUSED: &[u8] = b"bcdeghijkopqrstuwx12";
+// The features bash_text_proven refuses: every one but a f h j l m n v y z.
+const BASH_REFUSED: &[u8] = b"bcdegikopqrstuwx12";
+
+// Stage S2: git and gh only as uses bash_read finds read-only (h, j), which
+// the git gate passes without a record and bash_strip_message_values leaves
+// as written. Every word that holds git or gh is either such a use, named by
+// its last path component, or a plain word of path and URL bytes that names
+// no git- command; each reading holds git and gh as often as the words do, so
+// no quote or escape makes one no word shows; and nothing can run git by
+// another name or with other words: no runner, wrapper or reserved word and
+// no assignment where a command starts (code words are refused before), and
+// no word a commit, a push or a message value needs.
+fn git_gh_read_only(readings: &[&[u8]; 3], segments: &[Option<String>]) -> bool {
+    let count = |text: &[u8], name: &[u8]| text.windows(name.len()).filter(|w| *w == name).count();
+    let words: Vec<Vec<u8>> = segments
+        .iter()
+        .flatten()
+        .map(|word| word.to_ascii_lowercase().into_bytes())
+        .collect();
+    for name in [&b"git"[..], b"gh"] {
+        let in_words: usize = words.iter().map(|word| count(word, name)).sum();
+        if readings.iter().any(|text| count(text, name) != in_words) {
+            return false;
+        }
+    }
+    let plain = |word: &[u8]| {
+        word.iter()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/:@+=,%-".contains(b))
+    };
+    for word in &words {
+        let base = word.rsplit(|b| *b == b'/').next().unwrap_or_default();
+        if base.starts_with(b"git-")
+            || [
+                &b"commit"[..],
+                b"push",
+                b"create",
+                b"comment",
+                b"edit",
+                b"review",
+            ]
+            .contains(&&word[..])
+            || (holds(word, b"git") || holds(word, b"gh"))
+                && !matches!(base, b"git" | b"gh")
+                && !plain(word)
+        {
+            return false;
+        }
+    }
+    let mut start = true;
+    for word in segments {
+        let Some(word) = word else {
+            start = true;
+            continue;
+        };
+        if std::mem::replace(&mut start, false) {
+            let lower = word.to_ascii_lowercase();
+            let base = lower.rsplit('/').next().unwrap_or_default();
+            let assignment = word.split_once('=').is_some_and(|(name, _)| {
+                name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            });
+            if assignment || GIT_GATE_RUNNERS.contains(&base) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// What git_gate_records reads as running the words after it, and the reserved
+// words that start a command of their own, as a command name.
+const GIT_GATE_RUNNERS: [&str; 40] = [
+    "sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "yash", "posh", "csh", "tcsh", "fish",
+    "eval", "source", ".", "exec", "coproc", "trap", "alias", "env", "command", "builtin", "sudo",
+    "doas", "su", "nice", "nohup", "time", "timeout", "xargs", "watch", "script", "parallel",
+    "flock", "if", "then", "do", "while", "until", "!",
+];
 
 // A {, later a comma or .., and later a }, quoted or not: every text brace
 // expansion, or the deny-path check's reading of it, can expand (nested
@@ -4172,11 +4250,6 @@ mod tests {
             "printf ok\t1",
             "printf \u{e9}",
             // The words the other checks read, in any reading.
-            "git status",
-            "ls github",
-            "g'i't log",
-            "gh pr view 1",
-            "echo high",
             "printenv CLAUDE_JOB_DIR",
             "Docker ps",
             "ls .config/agent-guard",
@@ -4227,6 +4300,68 @@ mod tests {
             ),
         ] {
             assert_eq!(ls(input, cwd), Err("bash-c"));
+        }
+    }
+
+    #[test]
+    fn git_and_gh_are_proven_only_in_read_only_uses() {
+        let of = |command: &str| {
+            let event = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/r"});
+            matches!(
+                parse_call(event.to_string().as_bytes()),
+                Ok(Call::Bash { .. })
+            )
+        };
+        for command in [
+            "git status",
+            "git -C /r log --oneline -5",
+            "git --no-pager diff --stat && git -P show HEAD",
+            "git --no-optional-locks status; git diff | head",
+            "cd /r && /usr/bin/git status\ngit log --format=%H -1",
+            "\"git\" status",
+            "gh pr view 12 --json title --comments",
+            "gh run list -L 3 && gh auth status",
+            "gh search issues foo",
+            "ls github.com/o/r && echo high",
+        ] {
+            assert!(of(command), "{command:?}");
+        }
+        for command in [
+            // A use that writes or that no list names.
+            "git commit -m x",
+            "git push",
+            "git add a.txt",
+            "git -c a=b status",
+            "git foo",
+            "which git",
+            "gh api repos/o/r",
+            "gh -R o/r pr view 1",
+            "gh pr comment 1 -b x",
+            "gh pr",
+            // A word a commit, a push or a message value needs.
+            "git log -- commit",
+            "git status; echo push",
+            // git or gh run by another name, or with other words.
+            "git-commit -m x",
+            "/usr/libexec/git-core/git-status",
+            "g'i't log",
+            "gi\\t status",
+            "'gi\\\nt' status",
+            "echo hi'g''h'",
+            "git status | xargs sh",
+            "git status | xargs echo",
+            "git log | sh",
+            "git log | bash -s",
+            "env git status",
+            "time git status",
+            "sudo git status",
+            "if git status; then ls; fi",
+            "GIT_DIR=x git status",
+            "ls; A=1 gh pr view 1",
+            "git status | python3 x.py",
+            "'git status' x",
+        ] {
+            assert!(!of(command), "{command:?}");
         }
     }
 
