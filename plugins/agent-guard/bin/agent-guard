@@ -68,7 +68,7 @@ else
 fi
 
 PROGRAM=agent-guard
-VERSION=3.21.1
+VERSION=3.21.2
 AG_LIB_FILES='data-lockfiles.sh data-doctor-settings.sh data-inert-commands.sh data-shell-names.sh bash-paths.sh shell-words.sh git-gate.sh setup.sh prompt.sh gitleaks.sh masking.sh'
 # The files of bin/lib that this script sources, in this order, and no other.
 # hooks/launch.sh and plugin_cache_root_usable read the line right after
@@ -78,8 +78,12 @@ AG_LIB_FILES='data-lockfiles.sh data-doctor-settings.sh data-inert-commands.sh d
 # function defined later costs more on every call.
 
 # Where releases are published and what the host plugin managers call them.
-AG_REPO=JeongJaeSoon/agent-guard
+AG_REPO=94soon/agent-guard
 AG_REPO_URL=https://github.com/$AG_REPO
+# The path the repository moved from. Marketplaces registered before the move
+# still name it, and GitHub redirects it here, so the plugin source checks
+# accept it in the same forms as AG_REPO. scripts/set-repo-owner.sh keeps it.
+AG_LEGACY_REPO=JeongJaeSoon/agent-guard
 AG_MARKETPLACE=agent-guard
 AG_PLUGIN_ID=agent-guard@$AG_MARKETPLACE
 
@@ -1177,7 +1181,10 @@ plugin_codex_trust() {
 # may use these definitions. $3 of the callers below is the Claude scope;
 # a row without one is user-scoped.
 PLUGIN_JQ_DEFS='
-  def is_repo_url: . == $url or . == $url + ".git";
+  def legacy_url: "https://github.com/" + $legacy_repo;
+  def is_legacy_source: . == $legacy_repo or . == legacy_url or . == legacy_url + ".git";
+  def is_repo: . == $repo or . == $legacy_repo;
+  def is_repo_url: . == $url or . == $url + ".git" or . == legacy_url or . == legacy_url + ".git";
   def marketplace: select(.name == $marketplace);
   def claude_row($scope):
     .[] | select((.id // .pluginId // "") == $id and (.scope // "user") == $scope);
@@ -1189,7 +1196,7 @@ plugin_jq() {
   plugin_jq_program=$2
   shift 2
   jq "$plugin_jq_flag" --arg marketplace "$AG_MARKETPLACE" --arg id "$AG_PLUGIN_ID" \
-    --arg repo "$AG_REPO" --arg url "$AG_REPO_URL" \
+    --arg repo "$AG_REPO" --arg url "$AG_REPO_URL" --arg legacy_repo "$AG_LEGACY_REPO" \
     "$PLUGIN_JQ_DEFS $plugin_jq_program" "$@"
 }
 
@@ -1199,7 +1206,7 @@ plugin_marketplace_source_is_agent_guard() {
   case "$plugin_host" in
     claude)
       plugin_jq -e '.[] | marketplace
-        | (((.source // "") == "github" and (.repo // "") == $repo) or
+        | (((.source // "") == "github" and (.repo // "" | is_repo)) or
            ((.source // "") == "git" and (.url // "" | is_repo_url)))' \
         "$plugin_json" >/dev/null 2>&1
       ;;
@@ -1207,7 +1214,7 @@ plugin_marketplace_source_is_agent_guard() {
       plugin_jq -e '.marketplaces[] | marketplace
         | (.marketplaceSource.source // "") as $source
         | ((.marketplaceSource.sourceType // "") == "git") and
-          ($source == $repo or ($source | is_repo_url))' \
+          (($source | is_repo) or ($source | is_repo_url))' \
         "$plugin_json" >/dev/null 2>&1
       ;;
   esac
@@ -1314,7 +1321,7 @@ claude_managed_settings_state() (
                      then .source else "other" end)}
          else {} end) +
         (if has("repo") then
-           {repo: (if .repo == $repo
+           {repo: (if .repo | is_repo
                    then "agent-guard" else "other" end)}
          else {} end) +
         (if has("url") then
@@ -1458,7 +1465,14 @@ plugin_require_release_pin() {
         && plugin_marketplace_matches=1
       ;;
     codex)
-      codex plugin marketplace add "$AG_REPO@v$VERSION" \
+      # The probe is a replay of the registration, so it names the same path.
+      plugin_probe_repo=$AG_REPO
+      if plugin_jq -e '.marketplaces[] | marketplace
+          | .marketplaceSource.source // "" | is_legacy_source' \
+          "$plugin_marketplaces" >/dev/null 2>&1; then
+        plugin_probe_repo=$AG_LEGACY_REPO
+      fi
+      codex plugin marketplace add "$plugin_probe_repo@v$VERSION" \
         && plugin_marketplace_matches=1
       ;;
   esac

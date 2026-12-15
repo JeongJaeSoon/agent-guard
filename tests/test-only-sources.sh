@@ -86,7 +86,7 @@ expect "deprecated: outside tests the installer still uses AGENT_GUARD_REPO, wit
 expect "and the warning does not repeat the repository" 'warning_value_free AGENT_GUARD_REPO'
 run AGENT_GUARD_VERSION=9.9.9 sh "$ROOT/bootstrap.sh"
 expect "control: without it the installer downloads from the project repository, without a warning" \
-  'grep -qF "https://github.com/JeongJaeSoon/agent-guard/releases/download/v9.9.9/" "$CASE/urls" \
+  'grep -qF "https://github.com/94soon/agent-guard/releases/download/v9.9.9/" "$CASE/urls" \
    && ! grep -qF "$FORK" "$CASE/urls" && ! warned AGENT_GUARD_REPO'
 expect "the installer header marks AGENT_GUARD_REPO as a test seam" \
   'grep -A1 "AGENT_GUARD_REPO" "$ROOT/bootstrap.sh" | head -2 | grep -qF AG_PLUGIN_TEST_MODE'

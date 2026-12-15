@@ -166,7 +166,7 @@ func SameUser(conn *net.UnixConn) error {
 var engineExcluded = map[string]bool{
 	"github.com/spf13/cobra":                                     true,
 	"github.com/zricethezav/gitleaks/v8":                         true,
-	"github.com/JeongJaeSoon/agent-guard/native/gitleaks-helper": true,
+	"github.com/94soon/agent-guard/native/gitleaks-helper": true,
 }
 
 // Engine describes what a Go build of gitleaks runs: its toolchain, its

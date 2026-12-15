@@ -1,3 +1,15 @@
+## v3.21.2 - 2026-12-15
+
+- fix(native): #859·#860·v3.21.1 CLI 변경을 검토한 hook core 핀 갱신 (#866)
+- chore(release): v3.21.1 (#865)
+- fix(redact): 코드 스팬 뒤 따옴표 캡처가 문서 문단을 통째로 가리던 오탐 수정 (#860)
+- fix(redact): 화살표 함수 매개변수 목록을 비밀 값으로 읽어 아래 식별자까지 가리던 오탐 수정 (#859)
+- ci: 릴리스 검증에서만 macOS를 돌리도록 native-platforms, 헬퍼 macOS, 야간 CI를 줄인다 (#863)
+- ci: 공유 러너 동시 사용에 상한을 두고 같은 검사의 중복 실행을 없앤다 (#862)
+- fix(bash): curl/wget 비밀 이름 deny 규칙을 명령 단위로 읽는다 (#861)
+- feat(launcher): under ab, offer PreToolUse Bash to the native core and record its reason on arm s (#858)
+- feat(native): PreToolUse Bash 넘김 이유 코드를 따옴표 부분집합 Q와 bytes 종류로 세분 (#857)
+
 ## v3.21.1 - 2026-12-15
 
 - fix(redact): 코드 스팬 뒤 따옴표 캡처가 문서 문단을 통째로 가리던 오탐 수정 (#860)

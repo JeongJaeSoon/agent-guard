@@ -15,7 +15,7 @@ mkdir -p "$case_dir/download" "$case_dir/http-bin" "$case_dir/home"
 version=$(sed -n 's/^VERSION=//p' "$ROOT/plugins/agent-guard/bin/agent-guard")
 sh "$ROOT/scripts/build-release-tarball.sh" "$version" "$case_dir/download/agent-guard-$version.tar.gz"
 (cd "$case_dir/download" && shasum -a 256 "agent-guard-$version.tar.gz" > "agent-guard-$version.tar.gz.sha256")
-curl -fsSL "https://github.com/JeongJaeSoon/agent-guard/releases/download/v$previous/bootstrap.sh" -o "$case_dir/old-bootstrap.sh"
+curl -fsSL "https://github.com/94soon/agent-guard/releases/download/v$previous/bootstrap.sh" -o "$case_dir/old-bootstrap.sh"
 printf '%s  %s\n' "$previous_bootstrap_sha" "$case_dir/old-bootstrap.sh" | shasum -a 256 -c -
 env HOME="$case_dir/home" AGENT_GUARD_VERSION="$previous" AGENT_GUARD_HOME="$case_dir/install" \
   AGENT_GUARD_BIN_DIR="$case_dir/public" sh "$case_dir/old-bootstrap.sh" > "$case_dir/old.log" 2>&1 \
