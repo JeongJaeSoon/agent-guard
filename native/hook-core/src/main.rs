@@ -1106,15 +1106,16 @@ const GH_READ_ONLY: [(&str, &[&str]); 9] = [
 ];
 
 // Design review-bash-arch S0: every feature of a Bash command that decides
-// whether scope S could answer it, one letter each in this order, for the
-// defer line ("defer bash-c feat-jn"), so the ab timing record measures the
-// share S would answer. No verdict reads them. Outside quotes unless said:
+// whether scope S could answer it, one character each in FEATURE_CHARS
+// order, for the defer line ("defer bash-c feat-jn"), so the ab timing record
+// measures the share S would answer. No verdict reads them. Outside quotes
+// unless said:
 //   a backslash outside single quotes    n newline, anywhere
 //   b backquote outside single quotes    o an unclosed quote
 //   c control byte but tab and newline,  p a deny-read rule's longest literal,
-//     or DEL, anywhere                     ignoring case and quotes
+//     or DEL, anywhere                     ignoring case, quotes and \newline
 //   d $ outside single quotes            q the same for its last component
-//   e << (here-document, here-string)    r { with a comma before its }
+//   e << (here-document, here-string)    r { with a comma or .. before its }
 //   f ( or )                             s $ or backquote in single quotes
 //   g *, ? or [                          t tab, anywhere
 //   h gh, every use read-only            u non-ASCII outside BASH_UTF8_OK
@@ -1122,12 +1123,19 @@ const GH_READ_ONLY: [(&str, &[&str]); 9] = [
 //   j git, every use read-only           w bash_ascii_reason's word or probe
 //   k git, a use not read-only           x code_word_in, with a quote or \
 //   l splice, m nest: bash_quoted_subset y ~
-//   z < not followed by <
+//   z < not followed by <                1 *, ? or [ quoted or after \
+//   2 \x or \X, anywhere (the deny-read check reads a \xHH escape as a
+//     character, and a quoted glob character as a wildcard)
 // A word named git or gh (or a path ending in one) is a use; read-only is
 // GIT_READ_ONLY or GH_READ_ONLY up to the next ; | & ( ) or newline.
+const FEATURE_CHARS: &[u8; 28] = b"abcdefghijklmnopqrstuvwxyz12";
 fn bash_features(command: &str) -> String {
-    let mut on = [false; 26];
-    let mut mark = |letter: u8| on[usize::from(letter - b'a')] = true;
+    let mut on = [false; FEATURE_CHARS.len()];
+    let mut mark = |feature: u8| {
+        if let Some(at) = FEATURE_CHARS.iter().position(|f| *f == feature) {
+            on[at] = true;
+        }
+    };
     let chars: Vec<char> = command.chars().collect();
     let boundary = |c: Option<&char>| c.is_none_or(|c| " \n;|&>".contains(*c));
     // Each word without its quotes and backslashes; None between commands.
@@ -1139,10 +1147,11 @@ fn bash_features(command: &str) -> String {
         }
     };
     let (mut quote, mut brace, mut escaped) = (None, false, false);
-    let mut at = 0;
+    let (mut at, mut dot) = (0, false);
     while let Some(&c) = chars.get(at) {
         let next = chars.get(at + 1);
         at += 1;
+        let after_dot = std::mem::replace(&mut dot, false);
         match c {
             '\t' => mark(b't'),
             '\n' => mark(b'n'),
@@ -1155,7 +1164,13 @@ fn bash_features(command: &str) -> String {
         }
         if escaped {
             escaped = false;
-            word.push(c);
+            if matches!(c, '*' | '?' | '[') {
+                mark(b'1');
+            }
+            // A backslash-newline joins the lines.
+            if c != '\n' {
+                word.push(c);
+            }
             continue;
         }
         match (quote, c) {
@@ -1170,6 +1185,7 @@ fn bash_features(command: &str) -> String {
             (Some(_), '\'' | '"') => mark(b'm'),
             (Some('"'), '$') => mark(b'd'),
             (Some('"'), '`') => mark(b'b'),
+            (Some(_), '*' | '?' | '[') => mark(b'1'),
             (Some('"') | None, '\\') => {
                 mark(b'a');
                 escaped = true;
@@ -1188,6 +1204,12 @@ fn bash_features(command: &str) -> String {
             (None, '*' | '?' | '[') => mark(b'g'),
             (None, '{') => brace = true,
             (None, ',') if brace => mark(b'r'),
+            (None, '.') => {
+                if brace && after_dot {
+                    mark(b'r');
+                }
+                dot = true;
+            }
             (None, '}') => brace = false,
             (None, '~') => mark(b'y'),
             (None, '<') => {
@@ -1291,9 +1313,14 @@ fn bash_features(command: &str) -> String {
             mark(if all { read_only } else { other });
         }
     }
-    (b'a'..=b'z')
-        .filter(|letter| on[usize::from(letter - b'a')])
-        .map(char::from)
+    if command.contains("\\x") || command.contains("\\X") {
+        mark(b'2');
+    }
+    FEATURE_CHARS
+        .iter()
+        .zip(on)
+        .filter(|(_, on)| *on)
+        .map(|(feature, _)| char::from(*feature))
         .collect()
 }
 
@@ -3730,8 +3757,15 @@ mod tests {
             ("(ls)", "f"),
             ("echo '(a)'", ""),
             ("ls *.txt a? [ab]", "g"),
-            ("grep -n 'a*b' a.txt", ""),
+            ("grep -n 'a*b' a.txt", "1"),
+            ("echo \"a?\" '[b]'", "1"),
+            ("ls \\*", "a1"),
+            ("printf '\\x2e' \\X", "a2"),
             ("echo {a,b}", "r"),
+            ("echo {a..c}", "r"),
+            ("echo a..b {x} .{.}", ""),
+            ("cat .e\\\nnv", "anpq"),
+            ("echo \".e\\\nnv\"", "anpq"),
             ("find /r -exec ls {} +", ""),
             ("echo '{a,b}'", ""),
             ("echo {a} ,", ""),
@@ -3783,15 +3817,16 @@ mod tests {
             assert_eq!(bash_features(command), features, "{command:?}");
         }
         assert_eq!(bash_features(&format!("echo {probe}")), "w");
-        let rest = "echo {a,b} '$' c'u'rl \"'\" \t \u{e9} \u{d55c} docker 'sh' .env ~ <z 'open";
+        let rest =
+            "echo {a,b} '$' '?' \\x c'u'rl \"'\" \t \u{e9} \u{d55c} docker 'sh' .env ~ <z 'open";
         let all = format!("echo \\a `x` \r $d <<E (f)\n*g; gh api x; git commit; {rest}");
-        assert_eq!(bash_features(&all), "abcdefgiklmnopqrstuvwxyz");
+        assert_eq!(bash_features(&all), "abcdefgiklmnopqrstuvwxyz12");
         let all = format!("echo \\a `x` \r $d <<E (f)\n*g; gh pr view; git log; {rest}");
-        assert_eq!(bash_features(&all), "abcdefghjlmnopqrstuvwxyz");
+        assert_eq!(bash_features(&all), "abcdefghjlmnopqrstuvwxyz12");
         // The longest defer line fits the 64 bytes the timing record keeps.
         let line = format!(
             "defer bash-quote-redirect-in feat-{}",
-            "abcdefghijklmnopqrstuvwxyz"
+            std::str::from_utf8(FEATURE_CHARS).unwrap()
         );
         assert!(line.len() <= 64 && reason_code_shape(&line), "{line}");
         // Recording the features leaves the reason as it was.
