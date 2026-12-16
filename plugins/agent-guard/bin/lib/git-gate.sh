@@ -2855,8 +2855,11 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                     ;;
                   1) break ;;
                 esac
+                # As in git_gate_fallback_emit, an empty group after it still
+                # scans the index of the hook's directory under the open policy.
                 printf 'G\n'
                 git_unresolved "git $(git_reason_word "$token") is an alias or external command that could not be expanded"
+                printf 'G\n'
                 matched=0
                 break
                 ;;
