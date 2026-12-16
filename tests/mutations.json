@@ -1542,8 +1542,8 @@
     "id": "exempt-line-key-stem",
     "rule": "exempt_line: the name holds a key_stem word",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      if (tolower(substr(name, 1, length(name) - length(v))) !~ key_stem) return 0\n",
-    "new": "",
+    "old": " \\\n          || tolower(substr(n, 1, length(n) - length(v))) !~ key_stem) return 0",
+    "new": ") return 0",
     "tests": [
       "tests/prompt-empty-path-placeholder.sh"
     ]
