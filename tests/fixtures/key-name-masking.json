@@ -100,6 +100,41 @@
    "masked": "  const [REDACTED] = [REDACTED]"
   },
   {
+   "label": "parameter of the arrow function before the field",
+   "pass": "      ((same) => ({ password: same, migratingPassword: same }))(",
+   "legacy": "      (([REDACTED]) => ({ password: [REDACTED], migratingPassword: [REDACTED] }))(",
+   "mask": "      ((other) => ({ password: same, migratingPassword: same }))(",
+   "masked": "      ((other) => ({ password: [REDACTED], migratingPassword: [REDACTED] }))("
+  },
+  {
+   "label": "arrow parameter and a literal in the body",
+   "pass": "const handler = (req, same) => ({ token: same });",
+   "legacy": "const handler = (req, [REDACTED]) => ({ token: [REDACTED] });",
+   "mask": "const handler = (req, same) => ({ token: \"%R%\" });",
+   "masked": "const handler = (req, same) => ({ token: \"[REDACTED]\" });"
+  },
+  {
+   "label": "member of a bare arrow parameter",
+   "pass": "const f = same => ({ password: same.value });",
+   "legacy": "const f = same => ({ password: [REDACTED] });",
+   "mask": "const f = same => ({ password: other.value });",
+   "masked": "const f = same => ({ password: [REDACTED] });"
+  },
+  {
+   "label": "declared variable",
+   "pass": "export const secret = generated;",
+   "legacy": "export const secret = [REDACTED];",
+   "mask": "secret = generated;",
+   "masked": "secret = [REDACTED];"
+  },
+  {
+   "label": "declared member chain",
+   "pass": "  let apiKey = opts.password;",
+   "legacy": "  let apiKey = [REDACTED];",
+   "mask": "  let apiKey = %R%;",
+   "masked": "  let apiKey = [REDACTED];"
+  },
+  {
    "label": "field at the start of a line",
    "pass": "  password: userPassword;",
    "legacy": "  password: [REDACTED];",
