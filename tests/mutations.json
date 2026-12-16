@@ -6697,8 +6697,8 @@
     "id": "redact-input-file-kept-when-unmasked",
     "rule": "redact_tool_output: with nothing to mask, the hook input file is let go instead of kept until exit",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "  [ \"$secrets_on\" -eq 1 ] || [ \"$pii_on\" -eq 1 ] || { hook_input_file_release; return 0; }\n",
-    "new": "  [ \"$secrets_on\" -eq 1 ] || [ \"$pii_on\" -eq 1 ] || return 0\n",
+    "old": "    || { hook_input_file_release; return 0; }\n",
+    "new": "    || return 0\n",
     "tests": [
       "tests/hook-extract-unit.sh"
     ]
@@ -6814,8 +6814,8 @@
   {
     "id": "policy-pack-open-startup",
     "rule": "policy packs: an open infrastructure failure before the packs ran stops the call while a pack is installed",
-    "old": "  if [ \"${HOOK_EVENT:-}\" = PreToolUse ] && [ \"$POLICY_PACK_CHECKED\" = 0 ] && policy_packs_present; then\n",
-    "new": "  if false; then\n",
+    "old": "      if [ \"$POLICY_PACK_CHECKED\" = 0 ] && policy_packs_present; then\n",
+    "new": "      if false; then\n",
     "tests": [
       "tests/policy-packs.sh"
     ]
@@ -6848,10 +6848,119 @@
     ]
   },
   {
+    "id": "policy-pack-mask-not-evaluated",
+    "rule": "policy packs: a mask rule that applies to PostToolUse is evaluated",
+    "old": " or .effect == \"audit\" or .effect == \"mask\")\n",
+    "new": " or .effect == \"audit\")\n",
+    "tests": [
+      "tests/policy-pack-mask.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-mask-post-unchecked",
+    "rule": "policy packs: PostToolUse reads the packs before it answers",
+    "old": "  [ -z \"$input\" ] || policy_pack_check \"$input\" PostToolUse\n",
+    "new": "",
+    "tests": [
+      "tests/policy-pack-mask.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-mask-redact-switch",
+    "rule": "policy packs: turning the built-in output masking off does not turn off a mask rule",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "  [ \"$secrets_on\" -eq 1 ] || [ \"$pii_on\" -eq 1 ] || [ -n \"${POLICY_PACK_MASK:-}\" ] \\\n",
+    "new": "  [ \"$secrets_on\" -eq 1 ] || [ \"$pii_on\" -eq 1 ] \\\n",
+    "tests": [
+      "tests/policy-pack-mask.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-mask-guard-off",
+    "rule": "policy packs: a mask rule leaves the fields Claude Code checks in a built-in tool's output",
+    "old": "      Read|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Skill|Monitor|REPL|Eval|Poll|Bash) ppm_guard=1 ;;\n",
+    "new": "      Read|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Skill|Monitor|REPL|Eval|Poll|Bash) ppm_guard=0 ;;\n",
+    "tests": [
+      "tests/policy-pack-mask.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-mask-empty-match",
+    "rule": "policy packs: an empty match masks nothing",
+    "old": "[$s | match($re; \"g\") | select(.length > 0) | [.offset, .offset + .length]]",
+    "new": "[$s | match($re; \"g\") | [.offset, .offset + .length]]",
+    "tests": [
+      "tests/policy-pack-mask.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-mask-count-enforces",
+    "rule": "policy packs: a mask rule in count mode only counts",
+    "old": "select($rules[$i].enforce) | $m[$i][]]",
+    "new": "$m[$i][]]",
+    "tests": [
+      "tests/policy-pack-mask.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-mask-no-whole-output",
+    "rule": "policy packs: more than 256 spans or 64 KiB of matched text masks every string",
+    "old": "| (.spans > 256 or .bytes > 65536) as $whole\n",
+    "new": "| false as $whole\n",
+    "tests": [
+      "tests/policy-pack-mask.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-mask-audit-text",
+    "rule": "policy packs: a mask audit record holds counts, never the rule's text",
+    "old": "   | $rules[$i].audit + {masked: $counts[$i],",
+    "new": "   | $rules[$i].audit + {re: $rules[$i].re, masked: $counts[$i],",
+    "tests": [
+      "tests/policy-pack-mask.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-mask-failure-passes",
+    "rule": "policy packs: an enforced mask rule whose program fails masks every string",
+    "old": "      *'\"enforce\":true'*) rewrite_out_conservatively; did_pack=1 ;;\n",
+    "new": "      *'\"enforce\":true'*) ;;\n",
+    "tests": [
+      "tests/policy-pack-mask.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-mask-open-passes",
+    "rule": "policy packs: under the open policy an output a mask rule covers is withheld when the hook cannot finish",
+    "old": "  if [ \"${HOOK_EVENT:-}\" = PostToolUse ] && [ -n \"${POLICY_PACK_MASK:-}\" ] && [ \"${POLICY_PACK_MASK_DONE:-0}\" = 0 ]; then\n",
+    "new": "  if false; then\n",
+    "tests": [
+      "tests/policy-pack-mask.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-refuse-post-passes",
+    "rule": "policy packs: a pack that cannot be used withholds the tool output",
+    "old": "  [ \"${HOOK_EVENT:-}\" != PostToolUse ] || withhold_post_tool_output pack\n",
+    "new": "",
+    "tests": [
+      "tests/policy-pack-mask.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-withhold-switch",
+    "rule": "policy packs: the built-in masking switch does not stop a pack refusal from withholding the output",
+    "old": "  [ \"${1:-}\" = pack ] || output_redact_enabled",
+    "new": "  output_redact_enabled",
+    "tests": [
+      "tests/policy-pack-mask.sh"
+    ]
+  },
+  {
     "id": "policy-pack-ask-not-evaluated",
     "rule": "policy packs: an enforced ask rule is evaluated",
-    "old": "     | select(.effect == \"deny\" or .effect == \"ask\" or .effect == \"warn\" or .effect == \"audit\")\n",
-    "new": "     | select(.effect == \"deny\" or .effect == \"warn\" or .effect == \"audit\")\n",
+    "old": "     | select(.effect == \"deny\" or .effect == \"ask\" or .effect == \"warn\" or .effect == \"audit\" or .effect == \"mask\")\n",
+    "new": "     | select(.effect == \"deny\" or .effect == \"warn\" or .effect == \"audit\" or .effect == \"mask\")\n",
     "tests": [
       "tests/policy-packs.sh"
     ]

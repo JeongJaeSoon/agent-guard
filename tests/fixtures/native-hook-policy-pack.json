@@ -109,7 +109,7 @@
       }
      }
     },
-    "native": "allow"
+    "native": "defer policy-pack-refused"
    },
    {
     "args": [
@@ -129,7 +129,7 @@
       "interrupted": false
      }
     },
-    "native": "allow"
+    "native": "defer policy-pack-refused"
    },
    {
     "args": [
@@ -148,7 +148,7 @@
       "filePath": "{{REPO}}/README.md"
      }
     },
-    "native": "allow"
+    "native": "defer policy-pack-refused"
    },
    {
     "args": [
@@ -177,7 +177,7 @@
       "filePath": "~/notes.txt"
      }
     },
-    "native": "defer policy-pack"
+    "native": "defer policy-pack-refused"
    }
   ]
  },
@@ -291,7 +291,7 @@
       }
      }
     },
-    "native": "allow"
+    "native": "defer policy-pack"
    },
    {
     "args": [
@@ -311,7 +311,7 @@
       "interrupted": false
      }
     },
-    "native": "allow"
+    "native": "defer policy-pack"
    },
    {
     "args": [
@@ -330,7 +330,7 @@
       "filePath": "{{REPO}}/README.md"
      }
     },
-    "native": "allow"
+    "native": "defer policy-pack"
    },
    {
     "args": [
@@ -655,7 +655,7 @@
       }
      }
     },
-    "native": "allow"
+    "native": "defer policy-pack"
    },
    {
     "args": [
@@ -675,7 +675,7 @@
       "interrupted": false
      }
     },
-    "native": "allow"
+    "native": "defer policy-pack"
    },
    {
     "args": [
@@ -694,7 +694,7 @@
       "filePath": "{{REPO}}/README.md"
      }
     },
-    "native": "allow"
+    "native": "defer policy-pack"
    },
    {
     "args": [
@@ -837,7 +837,7 @@
       }
      }
     },
-    "native": "allow"
+    "native": "defer policy-pack"
    },
    {
     "args": [
@@ -857,7 +857,7 @@
       "interrupted": false
      }
     },
-    "native": "allow"
+    "native": "defer policy-pack"
    },
    {
     "args": [
@@ -876,7 +876,7 @@
       "filePath": "{{REPO}}/README.md"
      }
     },
-    "native": "allow"
+    "native": "defer policy-pack"
    },
    {
     "args": [
@@ -1891,6 +1891,442 @@
     },
     "native": "allow",
     "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "customer CUST-123456 paid\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-mask",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-mask\",\"events\":[\"PostToolUse\"],\"when\":{\"tool_name\":\"^Bash$\"},\"effect\":\"mask\",\"match\":\"CUST-[0-9]{6}\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "customer CUST-123456 paid\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "rewrite-output"
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "nothing\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     },
+     "tool_response": {
+      "type": "text",
+      "file": {
+       "filePath": "{{REPO}}/src/lib.js",
+       "content": "customer CUST-123456 paid\n",
+       "numLines": 1,
+       "startLine": 1,
+       "totalLines": 1
+      }
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-mask-count-mode",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-mask\",\"events\":[\"PostToolUse\"],\"when\":{\"tool_name\":\"^Bash$\"},\"effect\":\"mask\",\"match\":\"CUST-[0-9]{6}\",\"mode\":\"count\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "customer CUST-123456 paid\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     },
+     "tool_response": {
+      "type": "text",
+      "file": {
+       "filePath": "{{REPO}}/src/lib.js",
+       "content": "customer CUST-123456 paid\n",
+       "numLines": 1,
+       "startLine": 1,
+       "totalLines": 1
+      }
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-mask-beside-secret",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-mask\",\"events\":[\"PostToolUse\"],\"when\":{\"tool_name\":\"^Bash$\"},\"effect\":\"mask\",\"match\":\"CUST-[0-9]{6}\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "token {{TOKEN}} customer CUST-123456 paid\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "rewrite-output"
+   }
+  ]
+ },
+ {
+  "name": "pack-mask-unknown-fact",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-mask\",\"events\":[\"PostToolUse\"],\"when\":{\"fact\":\"agent.type\",\"eq\":\"planner\"},\"effect\":\"mask\",\"match\":\"CUST-[0-9]{6}\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     },
+     "tool_response": {
+      "type": "text",
+      "file": {
+       "filePath": "{{REPO}}/src/lib.js",
+       "content": "customer CUST-123456 paid\n",
+       "numLines": 1,
+       "startLine": 1,
+       "totalLines": 1
+      }
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "rewrite-output"
+   }
+  ]
+ },
+ {
+  "name": "pack-mask-unknown-fact-skip",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-mask\",\"events\":[\"PostToolUse\"],\"when\":{\"fact\":\"agent.type\",\"eq\":\"planner\"},\"effect\":\"mask\",\"match\":\"CUST-[0-9]{6}\",\"on_unknown\":\"skip\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     },
+     "tool_response": {
+      "type": "text",
+      "file": {
+       "filePath": "{{REPO}}/src/lib.js",
+       "content": "customer CUST-123456 paid\n",
+       "numLines": 1,
+       "startLine": 1,
+       "totalLines": 1
+      }
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-mask-invalid",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-mask\",\"events\":[\"PostToolUse\"],\"when\":{\"tool_name\":\"^Bash$\"},\"effect\":\"mask\",\"match\":\"(\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack-refused",
+    "expect": "block"
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "customer CUST-123456 paid\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer policy-pack-refused",
+    "expect": "block"
    }
   ]
  },

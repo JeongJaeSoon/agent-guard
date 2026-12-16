@@ -486,7 +486,8 @@ root_ok() {
 
 # Policy packs (#744) are decided by the binary. With one installed, or a
 # policy directory that cannot be listed, a PreToolUse call that no binary can
-# check blocks even under the open policy. These two directories and this
+# check blocks even under the open policy, and so does a PostToolUse call,
+# whose output a mask rule may hide. These two directories and this
 # function are the binary's own, line for line (tests/policy-packs.sh
 # compares them), and run shell tests only.
 AG_POLICY_ORG_DIR_DARWIN='/Library/Application Support/agent-guard/policies'
@@ -558,7 +559,7 @@ if [ ! -x "$x" ]; then
     timing_log none 0
     exit 0
   fi
-  if [ "$mode" = open ] && [ "$sub" = hook-pre-tool ] && policy_packs_present; then
+  if [ "$mode" = open ] && { [ "$sub" = hook-pre-tool ] || [ "$sub" = hook-post-tool ]; } && policy_packs_present; then
     echo "agent-guard: $root_var env not set, selected root was incomplete, or no installed binary was found; blocking because a policy pack is installed; reinstall or update the agent-guard plugin, then restart the host" >&2
     exit 2
   fi
@@ -600,9 +601,10 @@ AGENT_GUARD_HOOK_HOST=$host
 export AGENT_GUARD_HOOK_HOST
 # A hook handed over with exec is not timed, so timing never changes how a
 # hook ends.
-# With a policy pack installed, an open PreToolUse call is watched too: a
-# binary that does not start or ends without an answer must not let it pass.
-if [ "$mode" = open ] && [ "$sub" = hook-pre-tool ] && policy_packs_present; then
+# With a policy pack installed, an open PreToolUse or PostToolUse call is
+# watched too: a binary that does not start or ends without an answer must not
+# let it pass.
+if [ "$mode" = open ] && { [ "$sub" = hook-pre-tool ] || [ "$sub" = hook-post-tool ]; } && policy_packs_present; then
   because='a policy pack is installed'
 else
   [ "$mode" = closed ] && [ "$text" -eq 1 ] || exec "$x" "$sub"
@@ -772,8 +774,8 @@ case "${AGENT_GUARD_NATIVE_HOOKS:-on}:$host:$sub" in
   # The core reads the policy packs as the binary does and leaves any call a
   # pack decides, or might, to the binary.
   on:claude:hook-pre-tool|ab:claude:hook-pre-tool) settings_file_present || native_run ;;
-  # A pack decides PreToolUse alone; after a tool it adds exceptions only for
-  # the file a file tool wrote, which the core leaves to the binary.
+  # After a tool the core reads the packs too and leaves a mask rule that
+  # applies, and the exceptions for a file a file tool wrote, to the binary.
   on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) settings_file_present || native_run ;;
   ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) settings_file_present || native_run ;;
 esac

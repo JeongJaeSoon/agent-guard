@@ -656,18 +656,18 @@ for name, script, native, post_native in [
      "defer personal-settings", None),
     ("pack-empty-directory", 'mkdir -p "$p"', "allow", None),
 ]:
-    # The CLI applies a pack to PreToolUse alone (and after a tool, to a file
-    # it scans directly, whose personal exceptions change the scan), so a
-    # prompt, a Read's output and a backstop that covers what changed are
-    # answered beside one; the settings file still leaves them to the CLI.
+    # The CLI applies a pack to PreToolUse and after a tool (its mask rules,
+    # and the personal exceptions of a file it scans directly), so a prompt
+    # alone is answered beside one the CLI refuses; the settings file still
+    # leaves them all to the CLI.
     prompt_native = native if native == "defer personal-settings" else "allow"
-    post_native = post_native or native
+    post_native = native if native != "allow" else (post_native or native)
     pack_cases.append({"name": name, "steps": [warm, packs_setup(script)] +
                        [{"args": ["hook-pre-tool"], "input": step, "native": native} for step in pack_steps] +
                        [{"args": ["hook-user-prompt"], "input": pr("plain"), "native": prompt_native},
-                        {"args": ["hook-post-tool"], "input": po(read_out("plain\n")), "native": prompt_native},
-                        {"args": ["hook-post-tool"], "input": bash(), "native": prompt_native},
-                        {"args": ["hook-post-tool"], "input": wrote("{{REPO}}/README.md"), "native": prompt_native},
+                        {"args": ["hook-post-tool"], "input": po(read_out("plain\n")), "native": native},
+                        {"args": ["hook-post-tool"], "input": bash(), "native": native},
+                        {"args": ["hook-post-tool"], "input": wrote("{{REPO}}/README.md"), "native": native},
                         setup("printf 'plain\\n' >\"$HOME/notes.txt\""),
                         {"args": ["hook-post-tool"], "input": wrote("~/notes.txt"), "native": post_native}]})
 # Packs the core reads as the CLI does: it goes on only where no rule applied
@@ -708,10 +708,19 @@ bash_warm = [glob_step, bash_pre("ls -la", "defer bash-scan-cache feat-")]
 def pre(step, native, expect=None):
     return {"args": ["hook-pre-tool"], "input": step, "native": native,
             "expect": expect or ("allow" if native == "allow" else None)}
+def post(step, native, expect=None):
+    return dict(pre(step, native, expect), args=["hook-post-tool"])
+def mask(tool, match="CUST-[0-9]{6}", **extra):
+    return dict({"id": "r-mask", "events": ["PostToolUse"], "when": {"tool_name": tool}, "effect": "mask",
+                 "match": match}, **extra)
+def bash_said(text):
+    return po({"stdout": text, "stderr": "", "interrupted": False}, "Bash", {"command": "make"})
 applied = "defer policy-pack-applied"
 refused = "defer policy-pack-refused"
 excepted = "defer policy-pack-exception"
 B, M = "block", "context+message"
+RW = "rewrite-output"
+cust = "customer CUST-123456 paid\n"
 pack_decisions = [
     # A pack whose rules apply to none of these calls: the core answers each
     # one, and a secret is still left to the CLI.
@@ -720,7 +729,24 @@ pack_decisions = [
       pre(wr("{{TOKEN}}"), "defer scan-finding", B), pre(wr("{{KEY_BLOCK}}"), "defer scan-finding", B),
       pre(wr("{{TOKEN}}", tool="Edit", key="new_string", extra={"old_string": "o"}), "defer scan-finding", B)]),
     ("pack-deny", {"p.json": pack([rule("deny", {"tool_name": "^Write$"}, message="no writes here")])}, {},
-     [pre(W, applied, B), pre(R, "allow"), pre(E, "allow")]),
+     [pre(W, applied, B), pre(R, "allow"), pre(E, "allow"), post(bash_said(cust), "allow")]),
+    # A mask rule that applies after a tool is the CLI's, whether or not it
+    # matches and in count mode too; one for another tool is not.
+    ("pack-mask", {"p.json": pack([mask("^Bash$")])}, {},
+     [pre(R, "allow"), post(bash_said(cust), applied, RW), post(bash_said("nothing\n"), applied, "allow"),
+      post(po(read_out(cust)), "allow")]),
+    ("pack-mask-count-mode", {"p.json": pack([mask("^Bash$", mode="count")])}, {},
+     [post(bash_said(cust), applied, "allow"), post(po(read_out(cust)), "allow")]),
+    ("pack-mask-beside-secret", {"p.json": pack([mask("^Bash$")])}, {},
+     [post(bash_said("token {{TOKEN}} " + cust), applied, RW)]),
+    ("pack-mask-unknown-fact", {"p.json": pack([mask(".", when={"fact": "agent.type", "eq": "planner"})])}, {},
+     [post(po(read_out(cust)), applied, RW)]),
+    ("pack-mask-unknown-fact-skip", {"p.json": pack([mask(".", when={"fact": "agent.type", "eq": "planner"},
+                                                          on_unknown="skip")])}, {},
+     [post(po(read_out(cust)), "allow")]),
+    # The CLI refuses a mask rule it cannot use before and after a tool.
+    ("pack-mask-invalid", {"p.json": pack([mask("^Bash$", match="(")])}, {},
+     [pre(R, refused, B), post(bash_said(cust), refused, B)]),
     ("pack-warn", {"p.json": pack([rule("warn", {"tool_name": "^Read$"}, message="reads are watched")])}, {},
      [pre(R, applied, M), pre(W, "allow")]),
     ("pack-audit", {"p.json": pack([rule("audit", {"tool_name": "^Edit$"})])}, {},

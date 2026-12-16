@@ -4145,7 +4145,8 @@ rewrite_out_conservatively() {
 # (AGENT_GUARD_OUTPUT_REDACT, on by default) and PII masking
 # (AGENT_GUARD_PII_HOOK_MODE=mask). Both transform the same tool_response and are
 # emitted as a single updatedToolOutput, so they compose instead of racing for
-# the one rewrite slot. PostToolUse cannot retract a completed tool result with
+# the one rewrite slot. Policy pack mask rules then apply to the result of
+# both (policy_pack_mask_out). PostToolUse cannot retract a completed tool result with
 # exit status alone, so mandatory masking has a dependency-independent,
 # shape-preserving fallback and emits one host-valid replacement.
 # $2 is the tool name the caller read from $1 with $JV_TOOL; there is no
@@ -4161,7 +4162,9 @@ redact_tool_output() {
   secrets_on=0; pii_on=0
   output_redact_enabled && secrets_on=1
   [ "$PII_HOOK_MODE" = mask ] && pii_on=1
-  [ "$secrets_on" -eq 1 ] || [ "$pii_on" -eq 1 ] || { hook_input_file_release; return 0; }
+  # A policy pack's mask rules run whatever these switches say.
+  [ "$secrets_on" -eq 1 ] || [ "$pii_on" -eq 1 ] || [ -n "${POLICY_PACK_MASK:-}" ] \
+    || { hook_input_file_release; return 0; }
   # The backstops let the input file go; the output reads below use it again.
   [ -n "$HOOK_INPUT_FILE" ] || hook_input_file_write
   redact_figma_tool=0
@@ -4358,7 +4361,13 @@ redact_tool_output_response() {
     fi
   fi
 
-  [ "$did_secret" -eq 1 ] || [ "$did_pii" -eq 1 ] || return 0
+  # Policy pack mask rules see only what every pass above left.
+  did_pack=0
+  if [ -n "${POLICY_PACK_MASK:-}" ] && [ "$conservative_done" -eq 0 ]; then
+    policy_pack_mask_out
+  fi
+
+  [ "$did_secret" -eq 1 ] || [ "$did_pii" -eq 1 ] || [ "$did_pack" -eq 1 ] || return 0
   audit_note masked
 
   if [ -n "$resp_full" ]; then
@@ -4388,8 +4397,10 @@ redact_tool_output_response() {
     info "$PROGRAM: masked secret-like values and PII in $tool output"
   elif [ "$did_pii" -eq 1 ]; then
     info "$PROGRAM: masked PII in $tool output"
-  else
+  elif [ "$did_secret" -eq 1 ]; then
     info "$PROGRAM: masked secret-like values in $tool output"
+  else
+    info "$PROGRAM: masked text that policy pack rules name in $tool output"
   fi
   REDACT_OUTPUT_EMITTED=1
   return 0

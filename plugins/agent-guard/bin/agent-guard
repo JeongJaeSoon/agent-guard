@@ -2788,9 +2788,17 @@ begin_infrastructure_failure() {
     withhold_post_tool_output
     exit 2
   fi
-  # Continuing before the packs ran would skip an installed one.
-  if [ "${HOOK_EVENT:-}" = PreToolUse ] && [ "$POLICY_PACK_CHECKED" = 0 ] && policy_packs_present; then
-    policy_pack_refuse 'the checks the hook needs could not start'
+  # Continuing before the packs ran would skip an installed one, and after a
+  # tool, before its mask rules ran, would pass the text they hide.
+  case ${HOOK_EVENT:-} in
+    PreToolUse|PostToolUse)
+      if [ "$POLICY_PACK_CHECKED" = 0 ] && policy_packs_present; then
+        policy_pack_refuse 'the checks the hook needs could not start'
+      fi
+      ;;
+  esac
+  if [ "${HOOK_EVENT:-}" = PostToolUse ] && [ -n "${POLICY_PACK_MASK:-}" ] && [ "${POLICY_PACK_MASK_DONE:-0}" = 0 ]; then
+    policy_pack_refuse 'the output could not be checked before the mask rules ran'
   fi
   bif_open='continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (the default for this check).'
   [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" != open ] \
@@ -8201,6 +8209,7 @@ extract_post_tool_response_awk() {
 # that could not run still follows its policy first.
 finish_post_tool_output() {
   REDACT_OUTPUT_EMITTED=1
+  POLICY_PACK_MASK_DONE=1
   [ -z "$POST_TOOL_BACKSTOP_FAILURE" ] \
     || handle_git_infrastructure_failure "${HOOK_INPUT:-}" "$POST_TOOL_BACKSTOP_FAILURE"
   exit 0
@@ -8386,13 +8395,15 @@ claude_post_tool_shape() {
 # it; image and PDF bytes pass as they do through the output rewriter. Every
 # caller runs in the hook's own shell, so the emitted flag is enough to keep
 # stdout to one object. Codex takes no replacement and is left as it was.
+# $1 = pack when a policy pack that may hide text could not be applied.
 withhold_post_tool_output() {
   [ "${HOOK_EVENT:-}" = PostToolUse ] || return 0
   [ "${AGENT_GUARD_HOOK_HOST:-claude}" != codex ] || return 0
   [ "${REDACT_OUTPUT_EMITTED:-0}" = 0 ] && [ "$INFRA_FAILURE_NOTICE_EMITTED" = 0 ] || return 0
   [ -n "${HOOK_INPUT:-}" ] || return 0
-  # The switches that turn the output rewrite off turn this off too.
-  output_redact_enabled || [ "${AGENT_GUARD_PII_HOOK_MODE:-off}" = mask ] || return 0
+  # The switches that turn the output rewrite off turn this off too; they
+  # do not turn off a pack.
+  [ "${1:-}" = pack ] || output_redact_enabled || [ "${AGENT_GUARD_PII_HOOK_MODE:-off}" = mask ] || return 0
   wpo_response=
   wpo_response=$(extract_post_tool_response_awk "$HOOK_INPUT") || wpo_response=
   case "$wpo_response" in
@@ -8980,6 +8991,10 @@ POLICY_PACK_ASK_MODE=
 POLICY_PACK_CHECKED=0
 POLICY_PACK_EXCEPTIONS=
 POLICY_PACK_FINAL=0
+# The PostToolUse mask rules that apply, a JSON array, and 1 in
+# POLICY_PACK_MASK_DONE once the output they cover has been answered.
+POLICY_PACK_MASK=
+POLICY_PACK_MASK_DONE=0
 
 # Succeeds when a pack may be installed: a *.json name in a policy directory,
 # or a policy path that exists but cannot be listed. Builtins only, so a hook
@@ -9010,11 +9025,13 @@ policy_packs_present() {
 }
 
 # A pack that is installed but cannot be used stops the call: dropping it
-# would silently drop the protection someone turned on.
+# would silently drop the protection someone turned on. After a tool, where
+# a pack may hide text, the output is withheld.
 policy_pack_refuse() {
   audit_note blocked
   audit_reason policy-pack
   info "$PROGRAM: policy packs could not be used: $1; blocking because a policy pack is installed"
+  [ "${HOOK_EVENT:-}" != PostToolUse ] || withhold_post_tool_output pack
   exit 2
 }
 
@@ -9200,7 +9217,9 @@ policy_pack_audit() {
 # Evaluates the installed packs for hook input $1 of event $2. A deny exits 2
 # with the rule's reason; a warning waits in POLICY_PACK_NOTICE for the hook's
 # single response; every rule that applied is audited. A rule in count mode is
-# only audited, so the call goes on as if it were not there.
+# only audited, so the call goes on as if it were not there. The mask rules
+# that apply wait in POLICY_PACK_MASK for the output rewrite, which audits
+# them by what they matched.
 policy_pack_check() {
   POLICY_PACK_CHECKED=1
   POLICY_PACK_EXCEPTIONS=
@@ -9300,9 +9319,11 @@ policy_pack_check() {
   pc_ask_json=
   pc_ask_mode=
   pc_exceptions=
+  pc_mask=
   while IFS= read -r pc_line || [ -n "$pc_line" ]; do
     case $pc_line in
       'E '*) policy_pack_refuse "${pc_line#E }" ;;
+      'R '*) pc_mask="$pc_mask${pc_mask:+,}${pc_line#R }" ;;
       'X '*) pc_exceptions="$pc_exceptions${pc_exceptions:+
 }${pc_line#X }" ;;
       'D '*) pc_deny=${pc_line#D } ;;
@@ -9328,6 +9349,7 @@ policy_pack_check() {
   POLICY_PACK_ASK=$pc_ask
   POLICY_PACK_ASK_JSON=$pc_ask_json
   POLICY_PACK_ASK_MODE=$pc_ask_mode
+  POLICY_PACK_MASK=${pc_mask:+[$pc_mask]}
   return 0
 }
 
@@ -9403,7 +9425,8 @@ policy_pack_emit_notice() {
 personal_exceptions_load() {
   POLICY_PACK_EXCEPTIONS=
   policy_packs_present || return 1
-  POLICY_PACK_EXCEPTIONS=$( { policy_pack_check "$1" "$2" && printf '%s' "$POLICY_PACK_EXCEPTIONS"; } 2>/dev/null )
+  # A refusal here must not answer the hook: only the exceptions are read.
+  POLICY_PACK_EXCEPTIONS=$(HOOK_EVENT=; { policy_pack_check "$1" "$2" && printf '%s' "$POLICY_PACK_EXCEPTIONS"; } 2>/dev/null )
   [ -n "$POLICY_PACK_EXCEPTIONS" ]
 }
 
@@ -9593,7 +9616,8 @@ personal_secret_covered() {
 # The pack engine, one jq program. Input: the pack files; $evs the hook input;
 # $files [layer, path] in reading order. Output lines, each a tag and a space:
 # E a pack that cannot be used, D the deny reason, W and J the warning as text
-# and JSON-escaped, A one audit record. Validation messages never quote pack
+# and JSON-escaped, A one audit record, R one mask rule that applies, X one
+# personal exception. Validation messages never quote pack
 # text. Facts are three-valued: true, false or null for unknown.
 POLICY_PACK_JQ='
 def pk_fail($m): error($m);
@@ -9709,7 +9733,7 @@ def pk_allow($layer):
 def pk_rule($kinds; $params; $layer):
   if type != "object" then pk_fail("a rule is not an object")
   elif .effect == "allow" then pk_allow($layer)
-  elif (keys - ["id", "description", "events", "when", "effect", "mode", "message", "on_unknown", "sinks", "ttl"]) != []
+  elif (keys - ["id", "description", "events", "when", "effect", "mode", "message", "on_unknown", "match", "sinks", "ttl"]) != []
   then pk_fail("a rule has an unknown key")
   elif (.id | pk_id | not) then pk_fail("a rule id is missing or not of the form [a-z0-9][a-z0-9._-]{0,63}")
   else .id as $id
@@ -9722,10 +9746,20 @@ def pk_rule($kinds; $params; $layer):
       then pk_fail("rule \($id): unknown effect")
       elif (.effect as $e | any("deny", "ask", "warn", "audit"; . == $e)) and any(.events[]; . != "PreToolUse")
       then pk_fail("rule \($id): deny, ask, warn and audit apply only to PreToolUse")
+      elif .effect == "mask" and any(.events[]; . != "PostToolUse")
+      then pk_fail("rule \($id): mask applies only to PostToolUse")
+      elif has("match") and .effect != "mask" then pk_fail("rule \($id): match belongs to mask")
+      elif .effect == "mask" and (has("match") | not) then pk_fail("rule \($id): a mask rule needs match")
+      elif .effect == "mask" and ((.match | pk_regex("rule \($id): match")), true)
+           and (.match as $r | "" | test($r))
+      then pk_fail("rule \($id): match must not match empty text")
       elif has("mode") and (.mode | pk_mode | not) then pk_fail("rule \($id): mode must be enforce or count")
       elif has("message") and (.message | pk_text(200) | not) then
         pk_fail("rule \($id): message must be text of up to 200 characters")
-      elif has("on_unknown") and (.on_unknown as $u | any("deny", "ask", "warn", "audit", "skip"; . == $u) | not)
+      elif .effect == "mask" and has("on_unknown") and (.on_unknown as $u | any("mask", "skip"; . == $u) | not)
+      then pk_fail("rule \($id): on_unknown of a mask rule must be mask or skip")
+      elif .effect != "mask" and has("on_unknown")
+           and (.on_unknown as $u | any("deny", "ask", "warn", "audit", "skip"; . == $u) | not)
       then pk_fail("rule \($id): on_unknown must be deny, ask, warn, audit or skip")
       elif (has("sinks") or has("ttl")) and .effect != "pass-by-ref" then
         pk_fail("rule \($id): sinks and ttl belong to pass-by-ref")
@@ -9843,13 +9877,15 @@ def pk_suffix: (if .message then ": " + .message else "" end)
          | .key |= ltrimstr("tool.kind="))) as $km
      | $p.rules[]
      | select(any(.events[]; . == $event))
-     | select(.effect == "deny" or .effect == "ask" or .effect == "warn" or .effect == "audit")
+     | select(.effect == "deny" or .effect == "ask" or .effect == "warn" or .effect == "audit" or .effect == "mask")
      | pk_eval(.when; $km; $params) as $r
      | (if $r == true then .effect elif $r == null then (.on_unknown // .effect) else "skip" end) as $applied
      | select($applied != "skip")
      | {layer: $l.layer, pack: $p.id, pack_version: $p.version, rule: .id, effect: $applied,
         mode: (if has("mode") then .mode else ($p.mode // "enforce") end),
-        unknown: ($r == null), message: (.message // null)}] as $hits
+        unknown: ($r == null), message: (.message // null), match: (.match // null)}] as $hits
+    | [$hits[] | select(.effect == "mask")] as $masks
+    | [$hits[] | select(.effect != "mask")] as $hits
     | [$hits[] | select(.mode == "enforce")] as $enforced
     | (if any($enforced[]; .effect == "deny") then "deny"
        elif any($enforced[]; .effect == "ask") then "ask"
@@ -9878,6 +9914,12 @@ def pk_suffix: (if .message then ": " + .message else "" end)
       ($hits[] | "A " + ({schema: 1, time: ($time | tonumber), run_id: $run_id, host: $host, event: $event,
                           tool: $tool, subagent: $sub, layer, pack, pack_version, rule, effect, mode,
                           unknown, decision: $decision} | tojson)),
+      # A mask rule that applies, with the audit record its count completes
+      # once the output is masked (POLICY_PACK_MASK_JQ).
+      ($masks[] | "R " + ({re: .match, enforce: (.mode == "enforce"),
+                           audit: {schema: 1, time: ($time | tonumber), run_id: $run_id, host: $host,
+                                   event: $event, tool: $tool, subagent: $sub, layer, pack, pack_version,
+                                   rule, effect, mode, unknown}} | tojson)),
       # The exceptions of this event; the check about to block decides on them.
       (($loaded | any(.[]; .layer == "organization" and .pack.personal_exceptions == "forbid")) as $forbid
        | $loaded[] | select(.layer == "personal") | .pack as $p
@@ -9888,6 +9930,123 @@ def pk_suffix: (if .message then ": " + .message else "" end)
                   forbidden: $forbid} | tojson))
   end
 '
+
+# Pack mask rules on a tool output the built-in passes already rewrote, so a
+# pack match can only add to what they hid: one that overlaps a secret only
+# in part would leave the rest visible if both were one longest-first
+# rewrite. Input: the output; $rules[0] the R records of POLICY_PACK_JQ;
+# $guard 1 where Claude Code checks the tool output shape: the fields that
+# claude_post_tool_shape requires unchanged stay as they are, since a
+# replacement the host rejects would pass the original and undo the built-in
+# masking with it; $tool the tool name. Each string value that the
+# shape-safe walk would rewrite becomes, span by span, [REDACTED] wherever an
+# enforced rule matches; a count rule only counts. More than 256 spans or
+# 64 KiB of matched text masks every string instead. Output lines: "C N"
+# with C 1 when the output changed and N the audit records that follow, one
+# per rule that matched, then the new output when it changed.
+POLICY_PACK_MASK_JQ='
+def pm_enum: length as $n
+  | ($n == 1 and (.[0] | IN("stoppedBy", "neverRan", "status")))
+    or ($n == 2 and .[0] == "gitDiff" and .[1] == "status")
+    or ($n == 3 and .[0] == "provenance" and (.[1] | type) == "number" and .[2] == "authority")
+    or ($n == 3 and .[0] == "gitOperation" and (.[1] | type) == "string" and (.[2] | IN("kind", "action")));
+def pm_checked($p): $guard == 1
+  and (($p | pm_enum)
+       or (($p[-1] | IN("type", "media_type", "mimeType", "mediaType", "encoding", "mode", "cell_type"))
+           and ((($tool == "REPL" or $tool == "Eval") and $p[0] == "result") | not)));
+def pm_merge: sort
+  | reduce .[] as $x ([]; if length > 0 and $x[0] <= .[-1][1]
+                          then .[-1][1] = ([.[-1][1], $x[1]] | max) else . + [$x] end);
+$rules[0] as $rules
+| . as $doc
+| reduce ((if type == "string" then [] else empty end), paths(type == "string")) as $p
+    ({doc: $doc, counts: [$rules[] | 0], spans: 0, bytes: 0};
+     ($doc | getpath($p)) as $s
+     | if ($s | protocol_discriminator($p[-1]) or host_enum_word($p)) or pm_checked($p) then .
+       else [$rules[] | .re as $re | [$s | match($re; "g") | select(.length > 0) | [.offset, .offset + .length]]] as $m
+         | ([range(0; $rules | length) as $i | select($rules[$i].enforce) | $m[$i][]] | pm_merge) as $spans
+         | .counts = [range(0; $rules | length) as $i | .counts[$i] + ($m[$i] | length)]
+         | .spans += ($spans | length)
+         | .bytes += ([$spans[] as $x | $s[$x[0]:$x[1]] | utf8bytelength] | add // 0)
+         | if $spans == [] then .
+           else .doc |= setpath($p; reduce ($spans | reverse[]) as $x ($s; .[0:$x[0]] + "[REDACTED]" + .[$x[1]:]))
+           end
+       end)
+| (.spans > 256 or .bytes > 65536) as $whole
+| .counts as $counts
+| (if $whole then $doc | shape_safe_walk(if type == "string" and length > 0 then "[REDACTED]" else . end)
+   else .doc end) as $new
+| ($new != $doc) as $changed
+| (if any(range(0; $rules | length); $rules[.].enforce and $counts[.] > 0) then "mask" else "none" end) as $decision
+| [range(0; $rules | length) as $i | select($counts[$i] > 0)
+   | $rules[$i].audit + {masked: $counts[$i], whole_output: $whole, decision: $decision}] as $records
+| "\(if $changed then 1 else 0 end) \($records | length)", ($records[] | tojson),
+  (if $changed then $new | tojson else empty end)
+'
+
+# Applies POLICY_PACK_MASK to the tool output in $out, after every built-in
+# pass, and audits each rule that matched by count alone. Sets out and
+# did_pack. A program that fails or runs past the timer leaves no output to
+# trust: an enforced rule then masks every string, and a count rule records
+# that it could not count.
+policy_pack_mask_out() {
+  did_pack=0
+  ppm_guard=0
+  if [ "${AGENT_GUARD_HOOK_HOST:-claude}" != codex ]; then
+    case ${tool:-} in
+      Read|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Skill|Monitor|REPL|Eval|Poll|Bash) ppm_guard=1 ;;
+    esac
+  fi
+  ppm_head=
+  ppm_records=
+  ppm_new=
+  ppm_in=
+  ppm_rules=
+  ppm_out=
+  if ppm_in=$(mktemp_file) && ppm_rules=$(mktemp_file) && ppm_out=$(mktemp_file) \
+      && { printf '%s' "$out" >"$ppm_in"; } 2>/dev/null \
+      && { printf '%s' "$POLICY_PACK_MASK" >"$ppm_rules"; } 2>/dev/null \
+      && policy_pack_jq "$ppm_out" -r --slurpfile rules "$ppm_rules" --argjson guard "$ppm_guard" \
+        --arg tool "${tool:-}" "$JQ_SHAPE_SAFE_WALK$POLICY_PACK_MASK_JQ" "$ppm_in"; then
+    {
+      IFS= read -r ppm_head || ppm_head=
+      case $ppm_head in
+        [01]\ [0-9]*)
+          ppm_n=${ppm_head#? }
+          while [ "$ppm_n" -gt 0 ] && IFS= read -r ppm_line; do
+            ppm_records="$ppm_records${ppm_records:+
+}$ppm_line"
+            ppm_n=$((ppm_n - 1))
+          done
+          [ "$ppm_n" -eq 0 ] || ppm_head=
+          case $ppm_head in 1\ *) ppm_new=$(cat) || ppm_head= ;; esac
+          ;;
+        *) ppm_head= ;;
+      esac
+    } <"$ppm_out"
+  fi
+  rm -f "$ppm_in" "$ppm_rules" "$ppm_out" 2>/dev/null
+  case $ppm_head in
+    0\ *) ;;
+    1\ *)
+      if [ -n "$ppm_new" ]; then
+        out=$ppm_new
+        did_pack=1
+      else
+        ppm_head=
+      fi
+      ;;
+  esac
+  if [ -z "$ppm_head" ]; then
+    ppm_records=$(printf '%s' "$POLICY_PACK_MASK" | jq -c '.[]
+      | .audit + {masked: null, whole_output: .enforce, decision: (if .enforce then "mask" else "none" end)}' 2>/dev/null) \
+      || ppm_records=
+    case $POLICY_PACK_MASK in
+      *'"enforce":true'*) rewrite_out_conservatively; did_pack=1 ;;
+    esac
+  fi
+  policy_pack_audit "$ppm_records"
+}
 
 # --- PostToolUse: scan the path this tool call actually wrote ----------------
 # The working-tree backstop is git-shaped. `git diff` and `git ls-files --others
@@ -10166,6 +10325,9 @@ hook_post_tool() {
       validate_hook_object PostToolUse "$input" || return 0
     fi
   fi
+  # Before anything that could continue under the open policy: a mask rule
+  # found here holds the output back until the rule has run.
+  [ -z "$input" ] || policy_pack_check "$input" PostToolUse
   if ! hook_dependencies_ready; then
     emit_degraded_hook_warning PostToolUse "$input"
     return 0
@@ -10269,6 +10431,7 @@ hook_post_tool() {
   # AGENT_GUARD_PII_HOOK_MODE=mask) using the selected host's output contract.
   POST_TOOL_BACKSTOP_DEFER=0
   redact_tool_output "$input" "$tool"
+  POLICY_PACK_MASK_DONE=1
   [ -z "$POST_TOOL_BACKSTOP_FAILURE" ] \
     || handle_git_infrastructure_failure "$input" "$POST_TOOL_BACKSTOP_FAILURE"
   if [ "$post_tool_disk_finding" -eq 1 ] \
