@@ -199,25 +199,28 @@ fn change(path: &str, entry: &Entry) -> Change {
     let warning = path
         .strip_prefix("t/agent-guard-warnings-")
         .filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+    // An audit event, and each policy pack audit record, without its time and
+    // the run it names.
+    let timeless = || -> Vec<u8> {
+        let lines: Vec<String> = String::from_utf8_lossy(bytes)
+            .lines()
+            .map(|line| match parse(line.as_bytes()) {
+                Ok(Value::Object(mut event)) => {
+                    for key in ["run_id", "time", "duration_seconds"] {
+                        event.remove(key);
+                    }
+                    Value::Object(event).to_string()
+                }
+                _ => line.to_owned(),
+            })
+            .collect();
+        lines.join("\n").into_bytes()
+    };
     let (label, name, bytes): (&'static str, String, Vec<u8>) =
         if path.starts_with("s/") && name.starts_with("event-") {
-            let events: Vec<String> = String::from_utf8_lossy(bytes)
-                .lines()
-                .map(|line| match parse(line.as_bytes()) {
-                    Ok(Value::Object(mut event)) => {
-                        for key in ["run_id", "time", "duration_seconds"] {
-                            event.remove(key);
-                        }
-                        Value::Object(event).to_string()
-                    }
-                    _ => line.to_owned(),
-                })
-                .collect();
-            (
-                "audit-event",
-                format!("{dir}/event"),
-                events.join("\n").into_bytes(),
-            )
+            ("audit-event", format!("{dir}/event"), timeless())
+        } else if path == "s/agent-guard/policy-audit.jsonl" {
+            ("policy-audit", path.to_owned(), timeless())
         } else if CACHES.iter().any(|cache| path.starts_with(cache)) {
             ("cache", stable_name(path), Vec::new())
         } else if let Some(rest) = warning {
@@ -1991,6 +1994,29 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn a_policy_audit_record_is_compared_without_its_time_and_run() {
+        let record = |id: &str, time: u32, decision: &str| {
+            format!(
+                r#"{{"schema":1,"time":{time},"run_id":"{id}","pack":"p","rule":"r","decision":"{decision}"}}"#
+            )
+        };
+        let log = |id: &str, time: u32, decision: &str| {
+            change(
+                "s/agent-guard/policy-audit.jsonl",
+                &(0o600, record(id, time, decision).into_bytes()),
+            )
+        };
+        let a = log("1795713608-FzTsrM", 1795713608, "audit");
+        assert_eq!(a, log("1795713609-2dTrm2", 1795713609, "audit"));
+        assert_ne!(a, log("1795713608-FzTsrM", 1795713608, "deny"));
+        assert_eq!(
+            (a.0, a.1.as_str()),
+            ("policy-audit", "s/agent-guard/policy-audit.jsonl")
+        );
+    }
+
     #[test]
     fn what_is_compared_depends_on_where_a_file_is() {
         let entry = |mode: u32, text: &str| (mode, text.as_bytes().to_vec());

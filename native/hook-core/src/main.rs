@@ -76,8 +76,8 @@ const CLI_LIB: &[(&str, &[u8])] = &[
     ),
 ];
 const GITLEAKS_MIN_VERSION: &str = "8.30.0";
-// policy_packs_present's directories (bin/agent-guard, and the launcher's
-// copy): an installed policy pack can deny a call this core does not evaluate.
+// policy_packs_present's and policy_pack_check's directories (bin/agent-guard,
+// and the launcher's copy of the first).
 const POLICY_ORG_DIRS: [&str; 2] = [
     "/Library/Application Support/agent-guard/policies",
     "/etc/agent-guard/policies",
@@ -172,6 +172,12 @@ extern "C" {
     fn kill(pid: c_int, sig: c_int) -> c_int;
     fn umask(mask: ModeT) -> ModeT;
     fn setrlimit(resource: c_int, rlim: *const Rlimit) -> c_int;
+}
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn acl_get_link_np(path: *const c_char, kind: c_int) -> *mut std::ffi::c_void;
+    fn acl_to_text(acl: *mut std::ffi::c_void, len: *mut isize) -> *mut c_char;
+    fn acl_free(object: *mut std::ffi::c_void) -> c_int;
 }
 const SIGKILL: c_int = 9;
 const RLIMIT_FSIZE: c_int = 1;
@@ -360,17 +366,20 @@ fn run(args: &[OsString]) -> Step<()> {
     };
 
     let root = plugin_root(&args[1])?;
-    // The CLI applies a policy pack to PreToolUse alone.
-    if hook.command == "hook-pre-tool" {
-        policy_packs_absent(&env.home)?;
-    }
     personal_settings_absent(&env.home)?;
+    // The CLI applies a policy pack to PreToolUse alone.
+    let packs = match hook.command {
+        "hook-pre-tool" => policy_pack_files(&env, &input)?,
+        _ => Vec::new(),
+    };
     let patterns = deny_patterns(&root)?;
     for tool in ["awk", "mktemp", "date", "id", "uname"] {
         path_lookup(&env.path, tool)?;
     }
     let jq = path_lookup(&env.path, "jq")?;
     jq_accepts(&jq, &input)?;
+    let scan = matches!(call, Call::Scan(_));
+    policy_packs_pass(&jq, hook.host, &input, &packs, start, scan)?;
     if path_lookup(&env.path, "stat")? != Path::new("/usr/bin/stat") {
         return Err("stat-not-bsd");
     }
@@ -2039,6 +2048,457 @@ fn no_policy_pack_in(dirs: &[String]) -> Step<()> {
                 }
             }
             Err(_) => return Err("policy-pack"),
+        }
+    }
+    Ok(())
+}
+
+// --- Policy packs: policy_pack_check (bin/agent-guard) ----------------------
+// The engine is the CLI's own jq program, read from the embedded CLI and run
+// on the files policy_pack_check would list, with the arguments it would
+// pass. The core goes on only when the program reports no rule that applied
+// and no pack that cannot be used: a deny, warning, audit or count record,
+// and every refusal, is the CLI's to give. Every check before the program
+// defers where the CLI could refuse.
+
+const POLICY_MAX_FILES: usize = 32;
+const POLICY_ORG_OWNER: u32 = 0;
+
+fn accessible(path: &Path, mode: c_int) -> bool {
+    let Ok(c) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    unsafe { access(c.as_ptr(), mode) == 0 }
+}
+
+// POLICY_PACK_JQ as sh assigns it: the text between its single quotes.
+fn policy_pack_program(bin: &[u8]) -> Step<&[u8]> {
+    const KEY: &[u8] = b"\nPOLICY_PACK_JQ='";
+    let mut found = bin
+        .windows(KEY.len())
+        .enumerate()
+        .filter(|(_, w)| *w == KEY)
+        .map(|(at, _)| at + KEY.len());
+    let (Some(start), None) = (found.next(), found.next()) else {
+        return Err("policy-pack-program");
+    };
+    let rest = &bin[start..];
+    let end = rest
+        .iter()
+        .position(|b| *b == b'\'')
+        .ok_or("policy-pack-program")?;
+    if rest.get(end + 1) != Some(&b'\n') {
+        return Err("policy-pack-program");
+    }
+    Ok(&rest[..end])
+}
+
+// mask_allow_acl on macOS: an access control list whose text, as `ls -le`
+// prints it from, holds "allow" anywhere, which covers every allow entry.
+#[cfg(target_os = "macos")]
+fn acl_lets_in(path: &Path) -> Step<bool> {
+    const ACL_TYPE_EXTENDED: c_int = 0x100;
+    const ENOENT: i32 = 2;
+    let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| "policy-pack")?;
+    let acl = unsafe { acl_get_link_np(c.as_ptr(), ACL_TYPE_EXTENDED) };
+    if acl.is_null() {
+        // ENOENT: no list on a node that exists.
+        return match std::io::Error::last_os_error().raw_os_error() {
+            Some(ENOENT) if fs::symlink_metadata(path).is_ok() => Ok(false),
+            _ => Err("policy-pack"),
+        };
+    }
+    let text = unsafe { acl_to_text(acl, std::ptr::null_mut()) };
+    let found = if text.is_null() {
+        Err("policy-pack")
+    } else {
+        let bytes = unsafe { std::ffi::CStr::from_ptr(text) }.to_bytes();
+        Ok(holds(bytes, b"allow"))
+    };
+    unsafe {
+        if !text.is_null() {
+            acl_free(text.cast());
+        }
+        acl_free(acl);
+    }
+    found
+}
+
+#[cfg(not(target_os = "macos"))]
+fn acl_lets_in(_: &Path) -> Step<bool> {
+    Err("platform")
+}
+
+// The owner and mode `ls -ldn` and `stat -P` read, once no access control
+// list lets others in.
+fn pack_node(path: &Path) -> Step<fs::Metadata> {
+    if acl_lets_in(path)? {
+        return Err("policy-pack");
+    }
+    fs::symlink_metadata(path).map_err(|_| "policy-pack")
+}
+
+fn shared(meta: &fs::Metadata) -> bool {
+    meta.mode() & 0o022 != 0
+}
+
+fn sticky(meta: &fs::Metadata) -> bool {
+    meta.mode() & 0o1000 != 0
+}
+
+// The *.json names policy_pack_check's glob lists in DIR, or None when DIR is
+// not there and the nearest directory above can be searched. A name the
+// glob could read otherwise in some locale defers.
+fn pack_names(dir: &str) -> Step<Option<Vec<String>>> {
+    match fs::symlink_metadata(dir) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            no_policy_pack_in(&[dir.to_string()])?;
+            return Ok(None);
+        }
+        Err(_) => return Err("policy-pack"),
+        Ok(_) => {}
+    }
+    let path = Path::new(dir);
+    if !fs::metadata(path).is_ok_and(|meta| meta.is_dir()) || !accessible(path, 4 | 1) {
+        return Err("policy-pack");
+    }
+    let mut names = Vec::new();
+    for entry in fs::read_dir(path).map_err(|_| "policy-pack")? {
+        let name = entry.map_err(|_| "policy-pack")?.file_name();
+        let name = name.as_bytes();
+        if name.starts_with(b".") || !name.ends_with(b".json") {
+            continue;
+        }
+        if !printable_ascii(name) {
+            return Err("policy-pack");
+        }
+        names.push(String::from_utf8_lossy(name).into_owned());
+    }
+    names.sort();
+    Ok(Some(names))
+}
+
+// ma_git_above: DIR or a directory above it holds a .git entry.
+fn git_above(dir: &Path) -> Step<bool> {
+    for up in dir.ancestors() {
+        match fs::symlink_metadata(up.join(".git")) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err("policy-pack"),
+        }
+    }
+    Ok(false)
+}
+
+// mask_allow_source's work tree of the hook workdir (JV_WORKDIR, else the
+// working directory): the physical top `git rev-parse --show-toplevel` names
+// there with the Git variables it drops unset, or None outside a work tree.
+fn pack_work_tree(env: &Env, input: &[u8]) -> Step<Option<PathBuf>> {
+    let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
+    let tool_input = &value["tool_input"];
+    let workdir = match jq_first([
+        tool_input.get("workdir"),
+        tool_input.get("cwd"),
+        value.get("cwd"),
+    ]) {
+        None => ".",
+        Some(Value::String(dir)) if dir.is_empty() => ".",
+        Some(Value::String(dir)) => dir.as_str(),
+        Some(_) => return Err("policy-pack-workdir"),
+    };
+    // `cd -- -` is the previous directory.
+    if workdir == "-" || workdir.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("policy-pack-workdir");
+    }
+    let here = std::env::current_dir().map_err(|_| "policy-pack-workdir")?;
+    let work = fs::canonicalize(here.join(workdir)).map_err(|_| "policy-pack-workdir")?;
+    if !fs::metadata(&work).is_ok_and(|meta| meta.is_dir()) || !accessible(&work, 1) {
+        return Err("policy-pack-workdir");
+    }
+    let git = path_lookup(&env.path, "git")?;
+    let mut command = std::process::Command::new(git);
+    command
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(&work)
+        .env("PWD", &work)
+        .env_remove("_")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    ] {
+        command.env_remove(name);
+    }
+    let mut reader = None;
+    let status = run_limited(&mut command, ["git-start", "git-timeout"], |child| {
+        if let Some(stdout) = child.stdout.take() {
+            reader = Some(std::thread::spawn(move || {
+                let mut out = Vec::new();
+                stdout.take(4097).read_to_end(&mut out).map(|_| out)
+            }));
+        }
+    })?;
+    let out = reader
+        .ok_or("git-output")?
+        .join()
+        .map_err(|_| "git-output")?
+        .map_err(|_| "git-output")?;
+    if out.len() > 4096 {
+        return Err("git-size");
+    }
+    let top = trim_newlines(&out);
+    if status.success() && !top.is_empty() {
+        let top = fs::canonicalize(OsStr::from_bytes(top)).map_err(|_| "policy-pack")?;
+        if !fs::metadata(&top).is_ok_and(|meta| meta.is_dir()) {
+            return Err("policy-pack");
+        }
+        return Ok(Some(top));
+    }
+    if git_above(&work)? {
+        return Err("policy-pack");
+    }
+    Ok(None)
+}
+
+// mask_allow_source FILE WORKDIR LABEL tree-only: the physical path of a
+// personal pack outside every work tree above it and outside the workdir's,
+// with the file and its directory owned by this user and writable by no one
+// else, and each directory above owned by this user or root and writable by
+// others only when sticky.
+fn personal_pack_source(file: &str, top: Option<&Path>) -> Step<String> {
+    let real = fs::canonicalize(file).map_err(|_| "policy-pack")?;
+    if !fs::symlink_metadata(&real).is_ok_and(|meta| meta.is_file()) {
+        return Err("policy-pack");
+    }
+    let dir = real.parent().ok_or("policy-pack")?;
+    if git_above(dir)? {
+        return Err("policy-pack");
+    }
+    if let Some(top) = top {
+        let top = top.as_os_str().as_bytes();
+        let mut inside = top.strip_suffix(b"/").unwrap_or(top).to_vec();
+        inside.push(b'/');
+        if real.as_os_str().as_bytes().starts_with(&inside) {
+            return Err("policy-pack");
+        }
+    }
+    let uid = unsafe { geteuid() };
+    for node in [real.as_path(), dir] {
+        let meta = pack_node(node)?;
+        if meta.uid() != uid || shared(&meta) {
+            return Err("policy-pack");
+        }
+    }
+    for up in dir.ancestors().skip(1) {
+        let meta = pack_node(up)?;
+        if (meta.uid() != uid && meta.uid() != 0) || (shared(&meta) && !sticky(&meta)) {
+            return Err("policy-pack");
+        }
+    }
+    real.into_os_string()
+        .into_string()
+        .map_err(|_| "policy-pack")
+}
+
+// policy_org_source's po_check: the file and its directory (strict) belong to
+// the organization owner and no one else can write them; a directory above
+// belongs to it or root, and only a sticky one may be writable by others.
+fn org_node_ok(path: &Path, strict: bool) -> Step<()> {
+    let meta = pack_node(path)?;
+    let ok = if strict {
+        meta.uid() == POLICY_ORG_OWNER && !shared(&meta)
+    } else {
+        (meta.uid() == POLICY_ORG_OWNER || meta.uid() == 0) && (!shared(&meta) || sticky(&meta))
+    };
+    ok.then_some(()).ok_or("policy-pack")
+}
+
+// policy_org_source FILE: the physical path of an organization pack, after
+// the checks of every directory on its physical path and on the path as
+// named, each link's target in turn.
+fn org_pack_source(file: &str) -> Step<String> {
+    let (named, name) = file.rsplit_once('/').ok_or("policy-pack")?;
+    let dir = fs::canonicalize(named).map_err(|_| "policy-pack")?;
+    if !fs::metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
+        return Err("policy-pack");
+    }
+    let real = dir.join(name);
+    if !fs::symlink_metadata(&real).is_ok_and(|meta| meta.is_file()) {
+        return Err("policy-pack");
+    }
+    for (depth, node) in real.ancestors().enumerate() {
+        org_node_ok(node, depth < 2)?;
+    }
+    let mut hops = 0;
+    let mut queue = std::collections::VecDeque::from([named.as_bytes().to_vec()]);
+    while let Some(mut node) = queue.pop_front() {
+        while !node.is_empty() {
+            let path = Path::new(OsStr::from_bytes(&node));
+            if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                hops += 1;
+                let link = fs::read_link(path).map_err(|_| "policy-pack")?;
+                let link = link.as_os_str().as_bytes();
+                if hops > 16 || link.is_empty() || link.iter().any(|b| *b < 0x20 || *b == 0x7f) {
+                    return Err("policy-pack");
+                }
+                if link.starts_with(b"/") {
+                    queue.push_back(link.to_vec());
+                } else {
+                    let up = &node[..node.iter().rposition(|b| *b == b'/').unwrap_or(0)];
+                    queue.push_back([up, b"/", link].concat());
+                }
+            } else {
+                org_node_ok(path, false)?;
+            }
+            // ${node%/*}; every node here is absolute.
+            match node.iter().rposition(|b| *b == b'/') {
+                Some(cut) => node.truncate(cut),
+                None => return Err("policy-pack"),
+            }
+        }
+    }
+    real.into_os_string()
+        .into_string()
+        .map_err(|_| "policy-pack")
+}
+
+// policy_pack_check's list: [layer, physical path] of each pack it would hand
+// jq, in its order; every pack it would refuse defers.
+fn policy_pack_files(env: &Env, input: &[u8]) -> Step<Vec<(&'static str, String)>> {
+    if !env.home.is_empty() && !env.home.starts_with('/') {
+        return Err("policy-pack");
+    }
+    let personal = (!env.home.is_empty()).then(|| format!("{}/{POLICY_PERSONAL_DIR}", env.home));
+    let dirs = POLICY_ORG_DIRS
+        .iter()
+        .map(|dir| ("organization", dir.to_string()))
+        .chain(personal.map(|dir| ("personal", dir)));
+    let mut files = Vec::new();
+    let mut tree = None;
+    for (layer, dir) in dirs {
+        let Some(names) = pack_names(&dir)? else {
+            continue;
+        };
+        if names.len() > POLICY_MAX_FILES {
+            return Err("policy-pack");
+        }
+        for name in names {
+            let file = format!("{dir}/{name}");
+            let source = if layer == "organization" {
+                org_pack_source(&file)?
+            } else {
+                // resolve_path's realpath, which every personal pack goes through.
+                path_lookup(&env.path, "realpath")?;
+                if tree.is_none() {
+                    tree = Some(pack_work_tree(env, input)?);
+                }
+                personal_pack_source(&file, tree.as_ref().and_then(Option::as_deref))?
+            };
+            if !accessible(Path::new(&source), 4)
+                || !source
+                    .bytes()
+                    .all(|b| (0x20..0x7f).contains(&b) && b != b'"' && b != b'\\')
+            {
+                return Err("policy-pack");
+            }
+            files.push((layer, source));
+        }
+    }
+    Ok(files)
+}
+
+// The CLI's jq call over FILES for this PreToolUse input. Ok when it ends 0
+// and prints only the personal exceptions of the event, which change nothing
+// until a check finds something, except a secret one, which changes how a
+// Write or Edit is scanned.
+fn policy_packs_pass(
+    jq: &Path,
+    host: &str,
+    input: &[u8],
+    files: &[(&str, String)],
+    start: u64,
+    scan: bool,
+) -> Step<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let program = policy_pack_program(CLI_BIN)?;
+    let list = Value::Array(
+        files
+            .iter()
+            .map(|(layer, path)| Value::from(vec![*layer, path.as_str()]))
+            .collect(),
+    );
+    // Claude Code names itself in AI_AGENT from 2.1.120 on.
+    let agent_known = host == "claude"
+        && std::env::var_os("AI_AGENT").is_some_and(|v| v.as_bytes().starts_with(b"claude-code_"));
+    let mut command = std::process::Command::new(jq);
+    command
+        .args([
+            "-nr",
+            "--slurpfile",
+            "evs",
+            "/dev/stdin",
+            "--argjson",
+            "files",
+        ])
+        .arg(list.to_string())
+        .args(["--arg", "event", "PreToolUse", "--arg", "host", host])
+        .args(["--arg", "os", "Darwin", "--arg", "agent_known"])
+        .arg(if agent_known { "1" } else { "0" })
+        .args(["--arg", "run_id", "", "--arg", "time"])
+        .arg(start.to_string())
+        .arg(OsStr::from_bytes(program))
+        .args(files.iter().map(|(_, path)| path))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let mut feeder = None;
+    let mut reader = None;
+    let input = input.to_vec();
+    let status = run_limited(
+        &mut command,
+        ["policy-pack-jq", "policy-pack-timeout"],
+        |child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                feeder = Some(std::thread::spawn(move || stdin.write_all(&input).is_ok()));
+            }
+            if let Some(stdout) = child.stdout.take() {
+                reader = Some(std::thread::spawn(move || {
+                    let mut out = Vec::new();
+                    stdout
+                        .take(OUTPUT_LIMIT as u64 + 1)
+                        .read_to_end(&mut out)
+                        .map(|_| out)
+                }));
+            }
+        },
+    )?;
+    let fed = feeder.is_some_and(|f| f.join().unwrap_or(false));
+    let out = reader
+        .ok_or("policy-pack-jq")?
+        .join()
+        .map_err(|_| "policy-pack-jq")?
+        .map_err(|_| "policy-pack-jq")?;
+    if !fed || !status.success() || out.len() > OUTPUT_LIMIT {
+        return Err("policy-pack-jq");
+    }
+    for line in out.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+        match line.strip_prefix(b"X ") {
+            Some(exception) => {
+                let exception: Value =
+                    serde_json::from_slice(exception).map_err(|_| "policy-pack-jq")?;
+                if scan && exception["check"] == "secret" {
+                    return Err("policy-pack-exception");
+                }
+            }
+            None if line.starts_with(b"E ") => return Err("policy-pack-refused"),
+            None => return Err("policy-pack-applied"),
         }
     }
     Ok(())
@@ -3960,6 +4420,283 @@ mod tests {
         // A HOME the CLI would read from its working directory.
         assert_eq!(policy_packs_absent("relative"), Err("policy-pack"));
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_pack_program_is_the_one_sh_assigns() {
+        let work = fresh_dir("pack-program");
+        let text = String::from_utf8_lossy(CLI_BIN);
+        let start = text.find("\nPOLICY_PACK_JQ='").unwrap() + 1;
+        let end = start + text[start..].find("\n'\n").unwrap() + 3;
+        let body = format!("{}printf '%s' \"$POLICY_PACK_JQ\"", &text[start..end]);
+        let assigned = cli_functions(&work, &["policy_pack_label"], &body, &[], b"");
+        assert_eq!(policy_pack_program(CLI_BIN), Ok(assigned.as_slice()));
+        assert!(policy_pack_program(b"POLICY_PACK_JQ='x'\n").is_err());
+        // The arguments policy_packs_pass gives it, as the CLI passes them.
+        assert!(text.contains(
+            "  policy_pack_jq \"$pc_out\" -nr --slurpfile evs \"$pc_tmp\" --argjson files \"[$pc_files]\" \\
+    --arg event \"$pc_hook\" --arg host \"${AGENT_GUARD_HOOK_HOST:-claude}\" --arg os \"$pc_os\" --arg agent_known \"$pc_agent_known\" \\
+    --arg run_id \"${AG_AUDIT_ID:-}\" --arg time \"${AG_AUDIT_START:-0}\" \\
+    \"$POLICY_PACK_JQ\" \"$@\"
+"
+        ));
+        fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[test]
+    fn only_packs_that_apply_no_rule_and_can_be_used_pass() {
+        let jq = path_lookup(std::env::var("PATH").unwrap().as_bytes(), "jq").unwrap();
+        let dir = fresh_dir("pack-verdict");
+        let write = br#"{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/notes.txt","content":"plain"}}"#;
+        let read = br#"{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/w/notes.txt"}}"#;
+        let verdict = |layer: &'static str, pack: &str, input: &[u8], scan: bool| {
+            let path = dir.join("p.json");
+            fs::write(&path, pack).unwrap();
+            policy_packs_pass(
+                &jq,
+                "claude",
+                input,
+                &[(layer, path.display().to_string())],
+                1,
+                scan,
+            )
+        };
+        let rule = |effect: &str, mode: &str| {
+            format!(
+                r#"{{"id":"p","version":1{mode},"rules":[{{"id":"r","events":["PreToolUse"],"when":{{"tool_name":"^Write$"}},"effect":"{effect}"}}]}}"#
+            )
+        };
+        for effect in ["deny", "warn", "audit"] {
+            for mode in ["", r#","mode":"count""#] {
+                let pack = rule(effect, mode);
+                assert_eq!(
+                    verdict("personal", &pack, write, true),
+                    Err("policy-pack-applied")
+                );
+                assert_eq!(
+                    verdict("organization", &pack, write, true),
+                    Err("policy-pack-applied")
+                );
+                assert_eq!(verdict("personal", &pack, read, false), Ok(()));
+            }
+        }
+        assert_eq!(
+            policy_packs_pass(&jq, "claude", write, &[], 1, true),
+            Ok(())
+        );
+        let allow = |check: &str, scope: &str| {
+            format!(
+                r#"{{"id":"p","version":1,"rules":[{{"id":"a","events":["PreToolUse"],"effect":"allow","check":"{check}","scope":{{{scope}}}}}]}}"#
+            )
+        };
+        let secret = |rule: &str| {
+            allow(
+                "secret",
+                &format!(
+                    r#""repository":{{"remote":"github.com/o/r"}},"path":"src/*.txt","finding":{{"rule":"{rule}","value":"v"}}"#
+                ),
+            )
+        };
+        let reads = allow(
+            "read",
+            r#""repository":{"root":"/w/repo"},"path":".env","deny_rule":".env""#,
+        );
+        // A secret exception changes how a Write or Edit is scanned.
+        for rule in ["generic-api-key", "agent-guard-reference-id-concatenation"] {
+            assert_eq!(
+                verdict("personal", &secret(rule), write, true),
+                Err("policy-pack-exception")
+            );
+            assert_eq!(verdict("personal", &secret(rule), read, false), Ok(()));
+        }
+        assert_eq!(verdict("personal", &reads, read, false), Ok(()));
+        assert_eq!(verdict("personal", &reads, write, true), Ok(()));
+        // Packs the CLI refuses: a provider rule allowed, an allow rule in an
+        // organization pack, no JSON object, and JSON it cannot parse.
+        assert_eq!(
+            verdict("personal", &secret("github-pat"), read, false),
+            Err("policy-pack-refused")
+        );
+        assert_eq!(
+            verdict("organization", &reads, read, false),
+            Err("policy-pack-refused")
+        );
+        assert_eq!(
+            verdict("personal", "", read, false),
+            Err("policy-pack-refused")
+        );
+        assert_eq!(verdict("personal", "{", read, false), Err("policy-pack-jq"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // The test's own policy directories exist only where an organization
+    // pack is installed; the CLI would read it as well.
+    fn org_packs_absent() -> bool {
+        POLICY_ORG_DIRS
+            .iter()
+            .all(|dir| fs::symlink_metadata(dir).is_err())
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_personal_pack_is_taken_where_mask_allow_source_takes_it() {
+        if !org_packs_absent() {
+            return;
+        }
+        let base = fs::canonicalize(fresh_dir("pack-personal")).unwrap();
+        let home = base.join("home");
+        let policies = home.join(POLICY_PERSONAL_DIR);
+        let repo = base.join("repo");
+        fs::create_dir_all(&policies).unwrap();
+        fs::create_dir_all(repo.join("sub")).unwrap();
+        git_setup(&repo, &["init", "-q"]);
+        let pack = policies.join("x.json");
+        fs::write(&pack, "{}").unwrap();
+        let env = Env {
+            home: home.display().to_string(),
+            path: std::env::var("PATH").unwrap().into_bytes(),
+            state_dir: String::new(),
+            tmpdir: String::new(),
+            gitleaks_dir: String::new(),
+        };
+        let shell = |work: &Path| {
+            cli_functions(
+                &base,
+                &["resolve_path", "mask_allow_source"],
+                "if out=$(mask_allow_source \"$1\" \"$2\" 'personal pack x.json' tree-only); then printf '%s' \"$out\"; else printf no; fi",
+                &[pack.as_os_str(), work.as_os_str()],
+                b"",
+            )
+        };
+        let core = |work: &Path| {
+            let input = format!(r#"{{"tool_input":{{}},"cwd":"{}"}}"#, work.display());
+            policy_pack_files(&env, input.as_bytes())
+                .map(|files| files.into_iter().map(|(_, path)| path).collect::<Vec<_>>())
+        };
+        let agree = |work: &Path, what: &str| {
+            let shell = String::from_utf8(shell(work)).unwrap();
+            match core(work) {
+                Ok(files) => assert_eq!(files, [shell], "{what}"),
+                Err(reason) => {
+                    assert_eq!((shell.as_str(), reason), ("no", "policy-pack"), "{what}")
+                }
+            }
+        };
+        for (file, dir, what) in [
+            (0o600, 0o700, "private"),
+            (0o644, 0o755, "readable by others"),
+            (0o620, 0o700, "a file the group can write"),
+            (0o600, 0o770, "a directory the group can write"),
+        ] {
+            fs::set_permissions(&pack, fs::Permissions::from_mode(file)).unwrap();
+            fs::set_permissions(&policies, fs::Permissions::from_mode(dir)).unwrap();
+            agree(&base, what);
+            agree(&repo.join("sub"), what);
+        }
+        assert_eq!(core(&base), Err("policy-pack"));
+        fs::set_permissions(&policies, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&pack, fs::Permissions::from_mode(0o620)).unwrap();
+        assert_eq!(core(&base), Err("policy-pack"));
+        fs::set_permissions(&pack, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(core(&base), Ok(vec![pack.display().to_string()]));
+        // A link to a pack elsewhere is read where it leads.
+        let elsewhere = base.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::rename(&pack, elsewhere.join("y.json")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("y.json"), &pack).unwrap();
+        agree(&base, "a link");
+        assert_eq!(
+            core(&base),
+            Ok(vec![elsewhere.join("y.json").display().to_string()])
+        );
+        // Inside a work tree, or in the working directory's.
+        fs::remove_file(&pack).unwrap();
+        let inside = repo.join("y.json");
+        fs::rename(elsewhere.join("y.json"), &inside).unwrap();
+        std::os::unix::fs::symlink(&inside, &pack).unwrap();
+        agree(&base, "a pack in a work tree");
+        agree(&repo.join("sub"), "a pack in the workdir's work tree");
+        assert_eq!(core(&base), Err("policy-pack"));
+        fs::remove_file(&pack).unwrap();
+        // A glob skips a dot name, and a name past .json.
+        fs::write(policies.join(".x.json"), "").unwrap();
+        fs::write(policies.join("x.json.bak"), "").unwrap();
+        assert_eq!(core(&base), Ok(vec![]));
+        // A workdir the CLI cannot enter.
+        assert_eq!(
+            {
+                fs::write(policies.join("x.json"), "{}").unwrap();
+                fs::set_permissions(policies.join("x.json"), fs::Permissions::from_mode(0o600))
+                    .unwrap();
+                core(&base.join("missing"))
+            },
+            Err("policy-pack-workdir")
+        );
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_organization_pack_is_taken_where_policy_org_source_takes_it() {
+        let work = fresh_dir("pack-org");
+        let mine = work.join("x.json");
+        fs::write(&mine, "{}").unwrap();
+        let shell = |file: &Path| {
+            cli_functions(
+                &work,
+                &["policy_pack_label", "mask_allow_acl", "file_stat", "policy_org_source"],
+                "AG_POLICY_ORG_OWNER=0\nif out=$(policy_org_source \"$1\"); then printf '%s' \"$out\"; else printf no; fi",
+                &[file.as_os_str()],
+                b"",
+            )
+        };
+        // Root's files through a relative link (/etc), on the sealed system
+        // volume, and the user's own.
+        for file in [
+            Path::new("/etc/hosts"),
+            Path::new("/private/etc/hosts"),
+            Path::new("/usr/bin/true"),
+            mine.as_path(),
+        ] {
+            let shell = String::from_utf8(shell(file)).unwrap();
+            let core = org_pack_source(file.to_str().unwrap()).unwrap_or_else(|_| "no".into());
+            assert_eq!(core, shell, "{}", file.display());
+        }
+        assert_eq!(
+            org_pack_source("/etc/hosts").as_deref(),
+            Ok("/private/etc/hosts")
+        );
+        assert_eq!(org_pack_source(mine.to_str().unwrap()), Err("policy-pack"));
+        fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_access_control_list_is_read_as_ls_shows_it() {
+        let work = fresh_dir("pack-acl");
+        let file = work.join("x");
+        fs::write(&file, "").unwrap();
+        assert_eq!(acl_lets_in(&file), Ok(false));
+        let chmod = |entry: &str| {
+            let status = std::process::Command::new("/bin/chmod")
+                .args(["+a", entry])
+                .arg(&file)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        chmod("everyone deny delete");
+        assert_eq!(acl_lets_in(&file), Ok(false));
+        chmod("everyone allow write");
+        assert_eq!(acl_lets_in(&file), Ok(true));
+        assert_eq!(acl_lets_in(&work.join("missing")), Err("policy-pack"));
+        let status = std::process::Command::new("/bin/chmod")
+            .arg("-N")
+            .arg(&file)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        fs::remove_dir_all(&work).unwrap();
     }
 
     #[test]

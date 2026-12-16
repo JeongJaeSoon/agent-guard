@@ -18,10 +18,13 @@ cd "$ROOT"
 # The corpora are generated; a stale fixture fails here.
 python3 -I native/hook-core/corpus.py tests/fixtures/cli-differential.json \
   "$out/native-hook-corpus.json" plugins/agent-guard/config/deny-read-paths.txt \
-  "$out/native-hook-control-corpus.json" "$out/native-hook-policy-pack-corpus.json"
+  "$out/native-hook-control-corpus.json" "$out/native-hook-policy-pack-corpus.json" \
+  "$out/native-hook-policy-pack-org-corpus.json" "$out/native-hook-org-pack.json"
 cmp "$out/native-hook-corpus.json" tests/fixtures/native-hook-differential.json
 cmp "$out/native-hook-control-corpus.json" tests/fixtures/native-hook-helper-control.json
 cmp "$out/native-hook-policy-pack-corpus.json" tests/fixtures/native-hook-policy-pack.json
+cmp "$out/native-hook-policy-pack-org-corpus.json" tests/fixtures/native-hook-policy-pack-org.json
+cmp "$out/native-hook-org-pack.json" tests/fixtures/native-hook-org-pack.json
 # A case installs a helper stand-in as setup --install-gitleaks-helper installs
 # the warm helper, so both sides run a copy of the plugin that also pins the
 # checksums such an install records.
@@ -96,24 +99,62 @@ grep -qF 'the native core traced another line than a step marks native' "$out/na
   and .native_slow == {"steps": 0, "cases": []}' \
   "$out/native-hook-native-line-control.json"
 # Policy packs: through a copy of the plugin whose launcher offers the
-# core every call, the core itself must leave each call to the CLI
-# while a pack may be installed, and a prompt beside a settings file
-# (the launcher's own checks are the other defense).
+# core every call, the core must answer beside a pack only where the CLI
+# would apply no rule and refuse no pack, leave every other call to the
+# CLI, and leave a call beside a settings file to it (the launcher's own
+# check is the other defense).
 cp -R plugins/agent-guard "$out/pack-plugin"
-sed -e 's/^  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;$/  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) native_run ;;/' \
+sed -e 's/^  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) settings_file_present || native_run ;;$/  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) native_run ;;/' \
   -e 's/^  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) settings_file_present || native_run ;;$/  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) native_run ;;/' \
   -e 's/^  ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) settings_file_present || native_run ;;$/  ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) native_run ;;/' \
   plugins/agent-guard/hooks/launch.sh >"$out/pack-plugin/hooks/launch.sh"
 if [ "$(grep -c ') native_run ;;$' plugins/agent-guard/hooks/launch.sh)" -ne 0 ] ||
   [ "$(grep -c ') native_run ;;$' "$out/pack-plugin/hooks/launch.sh")" -ne 3 ]; then
-  echo '::error::the launcher no longer has the pack and settings checks this step removes'
+  echo '::error::the launcher no longer has the settings checks this step removes'
   exit 1
 fi
-"$devtools" cli-differential \
-  --baseline plugins/agent-guard/bin/agent-guard --candidate "$out/pack-plugin/bin/agent-guard" \
-  --scanner "$scanner" --entry manifest --candidate-native \
-  --native-allow Read --native-allow Write --native-allow Edit --native-allow UserPromptSubmit \
-  --native-allow PostToolUse:Read --native-allow PostToolUse:Bash --native-allow PostToolUse:Write \
-  --corpus tests/fixtures/native-hook-policy-pack.json --out "$out/native-hook-policy-pack.json"
+# pack_differential CORPUS REPORT: the comparison, then what the CLI answered
+# at each step the corpus marks with "expect", on both sides.
+pack_differential() {
+  "$devtools" cli-differential \
+    --baseline plugins/agent-guard/bin/agent-guard --candidate "$out/pack-plugin/bin/agent-guard" \
+    --scanner "$scanner" --entry manifest --candidate-native \
+    --native-allow Read --native-allow Write --native-allow Edit --native-allow Bash --native-allow UserPromptSubmit \
+    --native-allow PostToolUse:Read --native-allow PostToolUse:Bash --native-allow PostToolUse:Write \
+    --corpus "$1" --out "$2"
+  "$jq" -e --slurpfile corpus "$1" '
+    (.cases | map({key: .name, value: .steps}) | from_entries) as $report
+    | [$corpus[0][] | .name as $name | .steps | to_entries[] | select(.value.expect != null)
+       | {name: $name, step: .key, expect: .value.expect, got: $report[$name][.key].decision}
+       | select(.got != [.expect, .expect])]
+    | if . == [] then true else (.[] | tostring | stderr | false) end' "$2" >/dev/null
+}
+pack_differential tests/fixtures/native-hook-policy-pack.json "$out/native-hook-policy-pack.json"
+# An audit or count record is the CLI's to write: the comparison holds it,
+# and the CLI wrote one.
+"$jq" -e '[.cases[] | select(.name == "pack-audit" or .name == "pack-count-mode" or .name == "pack-rule-count-mode")
+  | .steps[2].state.changes.baseline["policy-audit"]] | . == [1, 1, 1]' \
+  "$out/native-hook-policy-pack.json" >/dev/null
+# Organization packs live at a fixed root-owned path, so this corpus runs
+# only where sudo needs no password (CI); the directory must not exist
+# before, and is removed after.
+org_parent='/Library/Application Support/agent-guard'
+if [ "$(uname -s)" = Darwin ] && sudo -n true 2>/dev/null; then
+  if [ -e "$org_parent" ] || [ -L "$org_parent" ]; then
+    echo "::error::$org_parent exists; the organization pack cases need it absent"
+    exit 1
+  fi
+  trap 'sudo rm -rf "$org_parent"' EXIT
+  sudo mkdir -p "$org_parent/policies"
+  sudo install -m 644 tests/fixtures/native-hook-org-pack.json "$org_parent/policies/org-base.json"
+  pack_differential tests/fixtures/native-hook-policy-pack-org.json "$out/native-hook-policy-pack-org.json"
+  sudo rm -rf "$org_parent"
+  trap - EXIT
+elif [ -n "${GITHUB_ACTIONS:-}" ]; then
+  echo '::error::the organization pack cases need sudo without a password'
+  exit 1
+else
+  echo 'native-hook-differential: organization pack cases skipped (sudo needs a password)' >&2
+fi
 sh tests/native-hook-pin.sh "$ROOT/plugins/agent-guard"
 sh tests/native-hook-prune.sh "$ROOT/plugins/agent-guard"

@@ -5,20 +5,24 @@ compares AGENT_GUARD_NATIVE_HOOKS=on with the shell CLI through the launcher:
         tests/fixtures/native-hook-differential.json \
         plugins/agent-guard/config/deny-read-paths.txt \
         tests/fixtures/native-hook-helper-control.json \
-        tests/fixtures/native-hook-policy-pack.json
+        tests/fixtures/native-hook-policy-pack.json \
+        tests/fixtures/native-hook-policy-pack-org.json \
+        tests/fixtures/native-hook-org-pack.json
 
 The fourth file is the control: a helper stand-in that records its calls in a
 file the helper allowlist does not name, so the differential must report the
 second call a deferred scan makes there. The fifth holds the policy pack
 cases and the personal settings file, for a launcher without its own checks
-of them: the core must leave every call to the CLI while a pack may be
-installed or a settings file exists.
+of them: the core answers beside a pack only where no rule applied and the
+CLI would refuse no pack, and leaves every call to the CLI while a settings
+file exists. The sixth holds the cases run over the organization pack in
+the seventh.
 
 Every case starts with a clean Read, so the state a warm session has exists
 and the step after it is one the native core can answer.
 """
-import json, sys, copy
-src, out, deny, control, packs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+import json, sys, copy, hashlib
+src, out, deny, control, packs, org, org_pack = sys.argv[1:8]
 corpus = json.load(open(src))
 def ev(tool_input, tool='Read'):
     return {"hook_event_name": "PreToolUse", "session_id": "parity", "cwd": "{{REPO}}",
@@ -635,26 +639,29 @@ def packs_setup(script):
 pack_steps = [wr("plain"), ev({"file_path": "{{REPO}}/src/lib.js"}),
               wr("new text", tool="Edit", key="new_string", extra={"old_string": "old"})]
 pack_cases = []
-for name, script, native in [
-    ("pack-json", 'mkdir -p "$p" && : >"$p/x.json"', "defer policy-pack"),
-    ("pack-dangling-link", 'mkdir -p "$p" && ln -s missing.json "$p/x.json"', "defer policy-pack"),
-    # The CLI's glob skips a dot name; the core leaves it to the CLI anyway.
-    ("pack-dot-name", 'mkdir -p "$p" && : >"$p/.x.json"', "defer policy-pack"),
-    ("pack-directory-is-a-file", 'mkdir -p "$(dirname "$p")" && : >"$p"', "defer policy-pack"),
-    ("pack-directory-dangling-link", 'mkdir -p "$(dirname "$p")" && ln -s missing "$p"', "defer policy-pack"),
-    ("pack-readme-only", 'mkdir -p "$p" && : >"$p/README.md"', "allow"),
+for name, script, native, post_native in [
+    # An empty file is no JSON object: the CLI refuses every PreToolUse call.
+    ("pack-json", 'mkdir -p "$p" && : >"$p/x.json"', "defer policy-pack-refused", "defer policy-pack"),
+    ("pack-dangling-link", 'mkdir -p "$p" && ln -s missing.json "$p/x.json"', "defer policy-pack", None),
+    # The CLI's glob skips a dot name; after a tool the core still leaves it
+    # to the CLI.
+    ("pack-dot-name", 'mkdir -p "$p" && : >"$p/.x.json"', "allow", "defer policy-pack"),
+    ("pack-directory-is-a-file", 'mkdir -p "$(dirname "$p")" && : >"$p"', "defer policy-pack", None),
+    ("pack-directory-dangling-link", 'mkdir -p "$(dirname "$p")" && ln -s missing "$p"', "defer policy-pack", None),
+    ("pack-readme-only", 'mkdir -p "$p" && : >"$p/README.md"', "allow", None),
     # The personal settings file beside the policy directory, which the core
     # does not read either.
-    ("settings-file", 'mkdir -p "$(dirname "$p")" && : >"$(dirname "$p")/settings"', "defer personal-settings"),
+    ("settings-file", 'mkdir -p "$(dirname "$p")" && : >"$(dirname "$p")/settings"', "defer personal-settings", None),
     ("settings-dangling-link", 'mkdir -p "$(dirname "$p")" && ln -s missing "$(dirname "$p")/settings"',
-     "defer personal-settings"),
-    ("pack-empty-directory", 'mkdir -p "$p"', "allow"),
+     "defer personal-settings", None),
+    ("pack-empty-directory", 'mkdir -p "$p"', "allow", None),
 ]:
     # The CLI applies a pack to PreToolUse alone (and after a tool, to a file
     # it scans directly, whose personal exceptions change the scan), so a
     # prompt, a Read's output and a backstop that covers what changed are
     # answered beside one; the settings file still leaves them to the CLI.
     prompt_native = native if native == "defer personal-settings" else "allow"
+    post_native = post_native or native
     pack_cases.append({"name": name, "steps": [warm, packs_setup(script)] +
                        [{"args": ["hook-pre-tool"], "input": step, "native": native} for step in pack_steps] +
                        [{"args": ["hook-user-prompt"], "input": pr("plain"), "native": prompt_native},
@@ -662,6 +669,141 @@ for name, script, native in [
                         {"args": ["hook-post-tool"], "input": bash(), "native": prompt_native},
                         {"args": ["hook-post-tool"], "input": wrote("{{REPO}}/README.md"), "native": prompt_native},
                         setup("printf 'plain\\n' >\"$HOME/notes.txt\""),
-                        {"args": ["hook-post-tool"], "input": wrote("~/notes.txt"), "native": native}]})
+                        {"args": ["hook-post-tool"], "input": wrote("~/notes.txt"), "native": post_native}]})
+# Packs the core reads as the CLI does: it goes on only where no rule applied
+# and no pack is refused, and leaves every other call to the CLI. Each case
+# names its packs, its repository files and its PreToolUse steps with the
+# line the core must trace; native-hook-differential.sh also checks what
+# the CLI answered. Secret values come from the harness placeholders, and a
+# reference id from a digest, so no value is written here.
+def pack_text(pack):
+    text = json.dumps(pack, separators=(",", ":"))
+    assert "'" not in text
+    return text
+def packs_written(packs):
+    return packs_setup('mkdir -p "$p"' + "".join(
+        " && printf '%%s\\n' '%s' >\"$p/%s\"" % (pack_text(pack), name) for name, pack in packs.items()))
+def pack(rules, **extra):
+    return dict({"id": "p", "version": 1, "rules": rules}, **extra)
+def rule(effect, when, **extra):
+    return dict({"id": "r-" + effect, "events": ["PreToolUse"], "when": when, "effect": effect}, **extra)
+def allow_secret(finding_rule, value, path="notes.txt"):
+    return {"id": "a-secret", "events": ["PreToolUse"], "effect": "allow", "check": "secret",
+            "scope": {"repository": {"root": "{{REPO}}"}, "path": path,
+                      "finding": {"rule": finding_rule, "value": value}}}
+def allow_read(deny_rule, path):
+    return {"id": "a-read", "events": ["PreToolUse"], "effect": "allow", "check": "read",
+            "scope": {"repository": {"root": "{{REPO}}"}, "path": path, "deny_rule": deny_rule}}
+q = '"'
+reference = hashlib.sha256(b"agent-guard native pack reference").hexdigest()[:32]
+reference = "-".join((reference[:8], reference[8:12], reference[12:16], reference[16:20], reference[20:]))
+generic_text = "api_key = " + q + "{{HEX}}" + q + "\n"
+reference_text = "const tokenId = " + q + reference + q + "+suffix;\n"
+R = ev({"file_path": "{{REPO}}/src/lib.js"})
+W = wr("plain")
+E = wr("new text", tool="Edit", key="new_string", extra={"old_string": "old"})
+bash_warm = [glob_step, bash_pre("ls -la", "defer bash-scan-cache feat-")]
+# "expect" is what the CLI answers (the report's decision for both sides):
+# allow, block, or a warning (context+message).
+def pre(step, native, expect=None):
+    return {"args": ["hook-pre-tool"], "input": step, "native": native,
+            "expect": expect or ("allow" if native == "allow" else None)}
+applied = "defer policy-pack-applied"
+refused = "defer policy-pack-refused"
+excepted = "defer policy-pack-exception"
+B, M = "block", "context+message"
+pack_decisions = [
+    # A pack whose rules apply to none of these calls: the core answers each
+    # one, and a secret is still left to the CLI.
+    ("pack-no-rule-applies", {"p.json": pack([rule("deny", {"tool_name": "^WebFetch$"})])}, {},
+     [pre(R, "allow"), pre(W, "allow"), pre(E, "allow")] + bash_warm + [bash_pre("ls -la", "allow"),
+      pre(wr("{{TOKEN}}"), "defer scan-finding", B), pre(wr("{{KEY_BLOCK}}"), "defer scan-finding", B),
+      pre(wr("{{TOKEN}}", tool="Edit", key="new_string", extra={"old_string": "o"}), "defer scan-finding", B)]),
+    ("pack-deny", {"p.json": pack([rule("deny", {"tool_name": "^Write$"}, message="no writes here")])}, {},
+     [pre(W, applied, B), pre(R, "allow"), pre(E, "allow")]),
+    ("pack-warn", {"p.json": pack([rule("warn", {"tool_name": "^Read$"}, message="reads are watched")])}, {},
+     [pre(R, applied, M), pre(W, "allow")]),
+    ("pack-audit", {"p.json": pack([rule("audit", {"tool_name": "^Edit$"})])}, {},
+     [pre(E, applied, "allow"), pre(R, "allow")]),
+    ("pack-count-mode", {"p.json": pack([rule("deny", {"tool_name": "^Write$"})], mode="count")}, {},
+     [pre(W, applied, "allow"), pre(R, "allow")]),
+    ("pack-rule-count-mode", {"p.json": pack([rule("warn", {"tool_name": "^Read$"}, mode="count")])}, {},
+     [pre(R, applied, "allow"), pre(W, "allow")]),
+    ("pack-tool-input-matches", {"p.json": pack([rule("deny", {"tool_input_matches": "secret-plan"})])}, {},
+     [pre(wr("plain", path="{{REPO}}/secret-plan.txt"), applied, B), pre(W, "allow")]),
+    ("pack-unknown-fact", {"p.json": pack([rule("warn", {"fact": "agent.type", "eq": "planner"}, on_unknown="skip")])},
+     {}, [pre(R, "allow")]),
+    ("pack-unknown-fact-warns", {"p.json": pack([rule("warn", {"fact": "agent.type", "eq": "planner"})])},
+     {}, [pre(R, applied, M)]),
+    # Personal exceptions: the CLI lets a finding through only by the exact
+    # value, which the core leaves to it, as it does a deny-read match.
+    ("pack-allow-read-entry", {"p.json": pack([allow_read("*.envrc", "app.envrc")])}, {"app.envrc": "MODE=dev\n"},
+     [pre(ev({"file_path": "{{REPO}}/app.envrc"}), "defer read-deny", "allow"), pre(R, "allow"), pre(W, "allow")]),
+    ("pack-allow-read-other-entry", {"p.json": pack([allow_read("*.envrc", "app.envrc")])}, {".env": "MODE=dev\n"},
+     [pre(ev({"file_path": "{{REPO}}/.env"}), "defer read-deny", B)]),
+    ("pack-allow-generic-api-key", {"p.json": pack([allow_secret("generic-api-key", "{{HEX}}")])}, {},
+     [pre(wr(generic_text), excepted, "allow"), pre(R, "allow")]),
+    ("pack-allow-reference-id", {"p.json": pack([allow_secret("agent-guard-reference-id-concatenation", reference)])},
+     {}, [pre(wr(reference_text), excepted, "allow"), pre(E, excepted, "allow")]),
+    ("pack-allow-not-exact", {"p.json": pack([allow_secret("generic-api-key", "{{HEX}}0")])}, {},
+     [pre(wr(generic_text), excepted, B), pre(R, "allow")]),
+    ("pack-allow-other-path", {"p.json": pack([allow_secret("generic-api-key", "{{HEX}}", path="docs/*.md")])}, {},
+     [pre(wr(generic_text), excepted, B)]),
+    ("pack-allow-secret-real-token", {"p.json": pack([allow_secret("generic-api-key", "{{HEX}}")])}, {},
+     [pre(wr("{{TOKEN}}"), excepted, B), pre(wr("{{KEY_BLOCK}}"), excepted, B)]),
+    ("pack-no-exception-generic-api-key", {"p.json": pack([rule("deny", {"tool_name": "^WebFetch$"})])}, {},
+     [pre(wr(generic_text), "defer scan-finding", B), pre(wr(reference_text), "defer scan-finding", B)]),
+    # Packs the CLI refuses: every PreToolUse call stops.
+    ("pack-allow-provider-rule", {"p.json": pack([allow_secret("github-pat", "{{HEX}}")])}, {},
+     [pre(R, refused, B), pre(W, refused, B)]),
+    ("pack-malformed-json", {"q.json": "{"}, {}, [pre(R, "defer policy-pack-jq", B), pre(W, "defer policy-pack-jq", B)]),
+    ("pack-invalid-rule", {"p.json": {"id": "p", "version": 1, "rules": [{"id": "r", "effect": "deny"}]}}, {},
+     [pre(R, refused, B)]),
+    ("pack-shared-id", {"a.json": pack([rule("deny", {"tool_name": "^WebFetch$"})]),
+                        "b.json": pack([rule("deny", {"tool_name": "^WebFetch$"})])}, {},
+     [pre(R, refused, B)]),
+    ("pack-two-personal", {"a.json": pack([rule("deny", {"tool_name": "^WebFetch$"})]),
+                           "b.json": dict(pack([rule("warn", {"tool_name": "^Edit$"})]), id="q")}, {},
+     [pre(R, "allow"), pre(E, applied, M)]),
+]
+for name, packs_installed, files, steps in pack_decisions:
+    setup_step = packs_written({n: p for n, p in packs_installed.items() if not isinstance(p, str)})
+    raw = {n: p for n, p in packs_installed.items() if isinstance(p, str)}
+    if raw:
+        setup_step["args"][-1] += "".join(" && printf '%%s\\n' '%s' >\"$p/%s\"" % (t, n) for n, t in raw.items())
+    case = {"name": name, "steps": [warm, setup_step] + steps}
+    if files:
+        case["files"] = files
+    pack_cases.append(case)
+# A personal pack the CLI refuses: inside a repository.
+pack_cases.append({"name": "pack-inside-repository", "steps": [warm, packs_setup(
+    'mkdir -p "$(dirname "$p")" "$PWD/policies" && printf \'%s\\n\' \'' + pack_text(pack([rule("deny", {"tool_name": "^WebFetch$"})]))
+    + '\' >"$PWD/policies/p.json" && ln -s "$PWD/policies" "$p"'), pre(R, "defer policy-pack", B)]})
 json.dump(pack_cases, open(packs, "w"), indent=1, ensure_ascii=True)
 open(packs, "a").write("\n")
+# Organization packs: native-hook-differential.sh installs ORG_PACK, owned by
+# root, for this corpus alone, where the sudo it needs works without a
+# password; each case adds personal packs over it.
+org_rule = rule("deny", {"tool_input_matches": "org-restricted"}, message="restricted by the organization")
+org_cases = [
+    ("org-alone", {}, {}, [pre(R, "allow"), pre(W, "allow"), pre(E, "allow"),
+                           pre(wr("plain", path="{{REPO}}/org-restricted.txt"), applied, B),
+                           pre(wr("{{TOKEN}}"), "defer scan-finding", B)]),
+    ("org-and-personal-warn", {"p.json": pack([rule("warn", {"tool_name": "^Read$"})])}, {},
+     [pre(R, applied, M), pre(W, "allow"), pre(wr("plain", path="{{REPO}}/org-restricted.txt"), applied, B)]),
+    ("org-forbids-personal-exceptions", {"p.json": pack([allow_read("*.envrc", "app.envrc")])},
+     {"app.envrc": "MODE=dev\n"}, [pre(ev({"file_path": "{{REPO}}/app.envrc"}), "defer read-deny", B),
+                                   pre(R, "allow")]),
+    ("org-personal-shared-id", {"p.json": dict(pack([rule("deny", {"tool_name": "^WebFetch$"})]), id="org-base")}, {},
+     [pre(R, "allow")]),
+]
+org_out = []
+for name, packs_installed, files, steps in org_cases:
+    case = {"name": name, "steps": [warm, packs_written(packs_installed)] + steps}
+    if files:
+        case["files"] = files
+    org_out.append(case)
+json.dump(org_out, open(org, "w"), indent=1, ensure_ascii=True)
+open(org, "a").write("\n")
+open(org_pack, "w").write(pack_text({"id": "org-base", "version": 1, "personal_exceptions": "forbid",
+                                     "rules": [org_rule]}) + "\n")
