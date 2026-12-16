@@ -57,7 +57,7 @@ printf 'ok - dispatch runs never share a cancellable group (%s workflows)\n' "$c
 # release verification hold at most these many runners at a time.
 job_block() { awk -v job="  $2:" '$0 == job { on = 1; next } on && /^  [a-z][a-z0-9-]*:$/ { exit } on' "$ROOT/.github/workflows/$1"; }
 job_block mutation-check.yml mutation-check | grep -Fxq '      max-parallel: 6' || fail 'mutation groups run six at a time'
-job_block ci.yml test-shard-macos | grep -Fxq '      max-parallel: 2' || fail 'macOS legs run two at a time'
+job_block ci.yml test-shard-macos | grep -Fxq '      max-parallel: 4' || fail 'macOS legs run four at a time'
 job_block ci.yml test-shard | grep -Fxq '        os: [ubuntu-latest]' || fail 'the uncapped shard job is Linux only'
 # Native platform artifacts runs its macOS jobs one after another: the hook
 # core waits for the platform and installation matrices, and still runs when

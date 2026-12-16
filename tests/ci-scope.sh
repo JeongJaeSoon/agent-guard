@@ -92,7 +92,7 @@ grep -Fq 'macos: ${{ steps.scope.outputs.macos }}' "$ROOT/.github/workflows/ci.y
 macos_job=$(awk '/^  test-shard-macos:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$ROOT/.github/workflows/ci.yml")
 printf '%s\n' "$macos_job" | grep -Fxq '    name: ${{ matrix.suite }} (${{ matrix.os }})' \
   && printf '%s\n' "$macos_job" | grep -Fxq '        include: ${{ fromJSON(needs.secret-guard.outputs.macos) }}' \
-  && printf '%s\n' "$macos_job" | grep -Fxq '      max-parallel: 2' \
+  && printf '%s\n' "$macos_job" | grep -Fxq '      max-parallel: 4' \
   && printf '%s\n' "$macos_job" | grep -Fq "needs.secret-guard.outputs.macos != '[]'" \
   || { printf 'not ok - the macOS legs are one capped job named by suite and OS\n'; exit 1; }
 linux_job=$(awk '/^  test-shard:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$ROOT/.github/workflows/ci.yml")

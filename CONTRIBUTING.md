@@ -372,10 +372,11 @@ matrix can be verified before merging a CI change. A release PR's own run
 reports every required name but skips the suites: release verification
 dispatches the full run at the same SHA, with the same Linux names.
 
-The account's runners are shared with other repositories (40 jobs and 5
-macOS runners at a time), so this repository keeps to about half: the macOS
-legs are a job of their own that runs two at a time, the rule mutation groups
-run six at a time, and Native platform artifacts runs its macOS jobs one
+The repository lives in its own organization (Free plan: 5 macOS runners at
+a time), no longer shared with other repositories, so it caps itself below
+the account limit: the macOS legs are a job of their own that runs four at a
+time (one runner stays free for release verification), the rule mutation
+groups run six at a time, and Native platform artifacts runs its macOS jobs one
 after another. The Experimental native redactor workflow runs on pull
 requests and manual runs only; its macOS developer tools job runs on release
 PRs.

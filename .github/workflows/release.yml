@@ -368,9 +368,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_HEAD_SHA: ${{ steps.source.outputs.source_sha }}
-        # The capped matrices (six mutation groups, two macOS legs at a time)
-        # took up to 105 minutes in the measured runs; 150 leaves room for a
-        # queue on the shared runners.
+        # The capped matrices (six mutation groups, four macOS legs at a time)
+        # took up to 105 minutes in the runs measured with two macOS legs at
+        # a time; 150 leaves room for a queue on the runners.
         run: |
           sh .github/scripts/release-checks.sh "$RELEASE_HEAD_SHA" 9000
           sh .github/scripts/release-performance.sh "$RELEASE_HEAD_SHA" 3000
