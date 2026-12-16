@@ -609,7 +609,7 @@ BIN="$CASE/plugin-root/bin/agent-guard" hook claude "$READ_TOOL"
 check 'organization: a directory the user owns is refused when root must own it' \
   '[ "$status" -eq 2 ] && err_has "organization pack org.json or its directory is not owned by root"'
 
-# --- The hook launcher hands a call to the native core only with no pack ------------
+# --- The hook launcher hands a call to the native core without a settings file ------
 # A stand-in core that answers every call with an allow, as a pinned core may.
 LAUNCHER="$ROOT/plugins/agent-guard/hooks/launch.sh"
 LP="$CASE/plugin-launch"
@@ -640,8 +640,13 @@ if (cd "$LP/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guar
   launch "$LAUNCHER"
   check 'launcher, no pack: the native core answers the call' \
     '[ "$status" -eq 0 ] && [ -s "$CASE/core.log" ] && [ ! -e "$HOME/.config/agent-guard/settings" ]'
-  # A pack decides PreToolUse alone: beside one a prompt still goes to the core.
+  # The core reads the packs itself and leaves a call they decide to the
+  # binary (tests/native-hook-differential.sh compares the two), so the
+  # launcher offers it a PreToolUse call beside a pack, and a prompt too.
   pack noread.json '{"id":"noread","version":1,"rules":[{"id":"no-read","events":["PreToolUse"],"when":{"tool_name":"^Read$"},"effect":"deny"}]}'
+  launch "$LAUNCHER"
+  check 'launcher, a pack installed: the native core is offered a PreToolUse call' \
+    '[ "$status" -eq 0 ] && [ -s "$CASE/core.log" ] && [ ! -e "$HOME/.config/agent-guard/settings" ]'
   rm -f "$CASE/core.log"
   (cd "$W" && printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"plain"}' \
     | env CORE_LOG="$CASE/core.log" AGENT_GUARD_NATIVE_HOOKS=on AGENT_GUARD_GITLEAKS_BIN= PATH="$CASE/uname-bin:$PATH" \
@@ -656,11 +661,12 @@ if (cd "$LP/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guar
     '[ "$status" -eq 0 ] && [ ! -e "$CASE/core.log" ] && [ -f "$HOME/.config/agent-guard/settings" ]'
   pack noread.json '{"id":"noread","version":1,"rules":[{"id":"no-read","events":["PreToolUse"],"when":{"tool_name":"^Read$"},"effect":"deny"}]}'
   launch "$LAUNCHER" keep
-  check 'launcher, a pack installed: the binary answers and the pack deny applies' \
+  check 'launcher, a pack and a personal settings file: the binary answers and the pack deny applies' \
     '[ "$status" -eq 2 ] && [ ! -e "$CASE/core.log" ] && err_has "policy pack noread rule no-read (personal layer)"'
-  sed 's/policy_packs_present || settings_file_present || native_run/native_run/' "$LAUNCHER" >"$CASE/launch-nocheck.sh"
+  sed 's/^  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) settings_file_present || native_run ;;$/  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) native_run ;;/' \
+    "$LAUNCHER" >"$CASE/launch-nocheck.sh"
   launch "$CASE/launch-nocheck.sh" keep
-  check 'control: a launcher without the pack check lets the core answer past the pack' \
+  check 'control: a launcher without the settings check lets the core answer past the file' \
     '! cmp -s "$LAUNCHER" "$CASE/launch-nocheck.sh" && [ "$status" -eq 0 ] && [ -s "$CASE/core.log" ]'
   clear_packs
 else
