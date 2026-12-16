@@ -158,7 +158,6 @@ write_cases = [
     # start it.
     ("multiedit", ev({"file_path": "{{REPO}}/a.txt", "edits": [{"old_string": "a", "new_string": "b"}]}, "MultiEdit"), "untraced", {}),
     ("notebookedit", ev({"notebook_path": "{{REPO}}/a.ipynb", "new_source": "x"}, "NotebookEdit"), "untraced", {}),
-    ("pre-bash", ev({"command": "ls -la", "description": "List files"}, "Bash"), "untraced", {}),
     ("pre-grep", ev({"pattern": "TODO", "path": "{{REPO}}"}, "Grep"), "untraced", {}),
     # The helper client, installed where setup --install-gitleaks-helper puts
     # it (the case's helper field): a stand-in that records each call in a
@@ -579,6 +578,48 @@ for name, index, native in (("warm-prompt-clean", -1, "allow"), ("warm-prompt-lo
 for name in ("warm-pre-write-clean", "warm-pre-edit-clean", "warm-pre-write-protected-path",
              "warm-unicode-pre-write-clean"):
     named[name]["steps"][-1]["native"] = "allow"
+# PreToolUse Bash, through a launcher that offers it to the core (see
+# tests/native-hook-differential.sh). The core answers a command it proves the
+# CLI passes silently, and only once the CLI would fill no cache: a glob
+# command builds the deny-path regex file of the second mode, and the first
+# run of a command stores its clean scan.
+def bash_pre(command, native):
+    return {"args": ["hook-pre-tool"], "input": ev({"command": command}, "Bash"), "native": native}
+glob_step = bash_pre("ls *.md", "defer bash-glob feat-g")
+for name, command, feat in [
+    ("bash-ls", "ls -la", "feat-"),
+    ("bash-wc", "wc -l README.md src/lib.js", "feat-"),
+    ("bash-git-status", "git status --short", "feat-j"),
+    ("bash-git-log", "git log --oneline -3", "feat-j"),
+    ("bash-git-diff", "git diff --stat HEAD", "feat-j"),
+    ("bash-grep", "grep -n plain README.md", "feat-"),
+    ("bash-pipe", "cat README.md | head -1", "feat-"),
+    ("bash-quoted", "ls 'src'", "feat-"),
+    ("bash-cd", "cd src && ls", "feat-"),
+    ("bash-hangul", "echo 한글 테스트", "feat-v"),
+    ("bash-two-lines", "ls\npwd", "feat-n"),
+]:
+    cases.append({"name": name, "steps": [warm, glob_step, bash_pre(command, "defer bash-scan-cache " + feat),
+                                          bash_pre(command, "allow")]})
+# Without a glob command only the literal regex file exists; another text
+# has no clean scan stored.
+cases.append({"name": "bash-one-regex-file", "steps": [warm, bash_pre("ls -la", "defer bash-path-cache feat-"),
+              bash_pre("ls -la", "defer bash-path-cache feat-")]})
+cases.append({"name": "pre-bash", "steps": [warm, {"args": ["hook-pre-tool"], "native": "defer bash-path-cache feat-",
+              "input": ev({"command": "ls -la", "description": "List files"}, "Bash")}]})
+cases.append({"name": "bash-other-text", "steps": [warm, glob_step, bash_pre("ls -la", "defer bash-scan-cache feat-"),
+              bash_pre("ls -l", "defer bash-scan-cache feat-")]})
+# What the CLI blocks, or passes through a rule the core does not prove, is
+# left to it every time.
+for name, command, native in [
+    ("bash-deny-path", "cat .env", "defer bash-c feat-pq"),
+    ("bash-key-path", "cat id_rsa", "defer bash-c feat-pq"),
+    ("bash-deny-pattern", "printenv", "defer bash-pattern feat-"),
+    ("bash-deny-pattern-joined", "print'e'nv", "defer bash-pattern feat-l"),
+    ("bash-git-commit", "git commit -m x", "defer bash-git feat-k"),
+    ("bash-variable", "echo $HOME", "defer bash-dollar feat-d"),
+]:
+    cases.append({"name": name, "steps": [warm, glob_step, bash_pre(command, native), bash_pre(command, native)]})
 print("rules", len(rules))
 json.dump(cases, open(out, "w"), indent=1, ensure_ascii=True)
 open(out, "a").write("\n")

@@ -2,8 +2,8 @@
 # native-hook-differential.sh DEVTOOLS SCANNER JQ OUT: with a built native hook
 # core in plugins/agent-guard/libexec, a hook call through the launcher with
 # AGENT_GUARD_NATIVE_HOOKS=on ends as the CLI alone ends it, over the generated
-# corpora, and the core answers only a Read, Write, Edit, prompt or tool
-# output the CLI allows.
+# corpora, and the core answers only a Read, Write, Edit, Bash command, prompt
+# or tool output the CLI allows.
 # DEVTOOLS is agent-guard-devtools, SCANNER the pinned gitleaks and JQ the
 # reference jq, all absolute; results go to the existing directory OUT.
 # native-redaction.yml, native-platforms.yml and release-candidate.yml run it.
@@ -27,16 +27,27 @@ cmp "$out/native-hook-policy-pack-corpus.json" tests/fixtures/native-hook-policy
 # checksums such an install records.
 cp -R plugins/agent-guard "$out/plugin"
 cat tests/fixtures/native-hook-helper-pins.sha256 >>"$out/plugin/config/gitleaks-helper.sha256"
+# Until the launcher offers PreToolUse Bash to the core under on as it does
+# under ab, the copy does, so the corpus's Bash steps reach the core.
+sed -e 's/^    if \[ -n "\$nk" \] && \[ "\${AGENT_GUARD_NATIVE_HOOKS:-}" = ab \] \\$/    if [ -n "$nk" ] \\/' \
+  plugins/agent-guard/hooks/launch.sh >"$out/plugin/hooks/launch.sh"
+if [ "$(diff plugins/agent-guard/hooks/launch.sh "$out/plugin/hooks/launch.sh" | grep -c '^[<>]')" -ne 2 ]; then
+  echo '::error::the launcher no longer has the ab-only Bash offer this step widens'
+  exit 1
+fi
 "$devtools" cli-differential \
   --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
   --scanner "$scanner" --entry manifest --candidate-native \
-  --native-allow Read --native-allow Write --native-allow Edit --native-allow UserPromptSubmit \
+  --native-allow Read --native-allow Write --native-allow Edit --native-allow Bash --native-allow UserPromptSubmit \
   --native-allow PostToolUse:Read --native-allow PostToolUse:Grep --native-allow PostToolUse:Glob \
   --native-allow PostToolUse:WebFetch --native-allow PostToolUse:Agent \
   --native-allow PostToolUse:Bash --native-allow PostToolUse:Write --native-allow PostToolUse:Edit \
   --native-allow PostToolUse:MultiEdit --native-allow PostToolUse:NotebookEdit \
   --native-allow PostToolUse:mcp__notes__read --native-allow PostToolUse:mcp__notes__write \
   --corpus tests/fixtures/native-hook-differential.json --out "$out/native-hook-differential.json"
+# Generated Bash commands, the shell CLI the oracle: a command the core answers
+# must be one the CLI passes with status 0 and no output.
+python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" 4000 >"$out/native-bash-oracle.json"
 # The other half of the control below, in that corpus: the control's stand-in
 # on a clean call compares the same. The core leaves that call to the CLI
 # before it reads a clock, so each side ran the stand-in once at any runner

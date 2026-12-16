@@ -5746,41 +5746,6 @@
   ]
  },
  {
-  "name": "pre-bash",
-  "steps": [
-   {
-    "args": [
-     "hook-pre-tool"
-    ],
-    "input": {
-     "hook_event_name": "PreToolUse",
-     "session_id": "parity",
-     "cwd": "{{REPO}}",
-     "tool_name": "Read",
-     "tool_input": {
-      "file_path": "{{REPO}}/README.md"
-     }
-    }
-   },
-   {
-    "args": [
-     "hook-pre-tool"
-    ],
-    "input": {
-     "hook_event_name": "PreToolUse",
-     "session_id": "parity",
-     "cwd": "{{REPO}}",
-     "tool_name": "Bash",
-     "tool_input": {
-      "command": "ls -la",
-      "description": "List files"
-     }
-    },
-    "native": "untraced"
-   }
-  ]
- },
- {
   "name": "pre-grep",
   "steps": [
    {
@@ -29059,5 +29024,1241 @@
    "leak.txt": "token = {{TOKEN}}\n"
   },
   "helper": "listed"
+ },
+ {
+  "name": "bash-ls",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -la"
+     }
+    },
+    "native": "defer bash-scan-cache feat-"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -la"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "bash-wc",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "wc -l README.md src/lib.js"
+     }
+    },
+    "native": "defer bash-scan-cache feat-"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "wc -l README.md src/lib.js"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "bash-git-status",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "git status --short"
+     }
+    },
+    "native": "defer bash-scan-cache feat-j"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "git status --short"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "bash-git-log",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "git log --oneline -3"
+     }
+    },
+    "native": "defer bash-scan-cache feat-j"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "git log --oneline -3"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "bash-git-diff",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "git diff --stat HEAD"
+     }
+    },
+    "native": "defer bash-scan-cache feat-j"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "git diff --stat HEAD"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "bash-grep",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "grep -n plain README.md"
+     }
+    },
+    "native": "defer bash-scan-cache feat-"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "grep -n plain README.md"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "bash-pipe",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "cat README.md | head -1"
+     }
+    },
+    "native": "defer bash-scan-cache feat-"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "cat README.md | head -1"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "bash-quoted",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls 'src'"
+     }
+    },
+    "native": "defer bash-scan-cache feat-"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls 'src'"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "bash-cd",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "cd src && ls"
+     }
+    },
+    "native": "defer bash-scan-cache feat-"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "cd src && ls"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "bash-hangul",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "echo \ud55c\uae00 \ud14c\uc2a4\ud2b8"
+     }
+    },
+    "native": "defer bash-scan-cache feat-v"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "echo \ud55c\uae00 \ud14c\uc2a4\ud2b8"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "bash-two-lines",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls\npwd"
+     }
+    },
+    "native": "defer bash-scan-cache feat-n"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls\npwd"
+     }
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "bash-one-regex-file",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -la"
+     }
+    },
+    "native": "defer bash-path-cache feat-"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -la"
+     }
+    },
+    "native": "defer bash-path-cache feat-"
+   }
+  ]
+ },
+ {
+  "name": "pre-bash",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "native": "defer bash-path-cache feat-",
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -la",
+      "description": "List files"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "bash-other-text",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -la"
+     }
+    },
+    "native": "defer bash-scan-cache feat-"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -l"
+     }
+    },
+    "native": "defer bash-scan-cache feat-"
+   }
+  ]
+ },
+ {
+  "name": "bash-deny-path",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "cat .env"
+     }
+    },
+    "native": "defer bash-c feat-pq"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "cat .env"
+     }
+    },
+    "native": "defer bash-c feat-pq"
+   }
+  ]
+ },
+ {
+  "name": "bash-key-path",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "cat id_rsa"
+     }
+    },
+    "native": "defer bash-c feat-pq"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "cat id_rsa"
+     }
+    },
+    "native": "defer bash-c feat-pq"
+   }
+  ]
+ },
+ {
+  "name": "bash-deny-pattern",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "printenv"
+     }
+    },
+    "native": "defer bash-pattern feat-"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "printenv"
+     }
+    },
+    "native": "defer bash-pattern feat-"
+   }
+  ]
+ },
+ {
+  "name": "bash-deny-pattern-joined",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "print'e'nv"
+     }
+    },
+    "native": "defer bash-pattern feat-l"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "print'e'nv"
+     }
+    },
+    "native": "defer bash-pattern feat-l"
+   }
+  ]
+ },
+ {
+  "name": "bash-git-commit",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "git commit -m x"
+     }
+    },
+    "native": "defer bash-git feat-k"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "git commit -m x"
+     }
+    },
+    "native": "defer bash-git feat-k"
+   }
+  ]
+ },
+ {
+  "name": "bash-variable",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "echo $HOME"
+     }
+    },
+    "native": "defer bash-dollar feat-d"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "echo $HOME"
+     }
+    },
+    "native": "defer bash-dollar feat-d"
+   }
+  ]
  }
 ]

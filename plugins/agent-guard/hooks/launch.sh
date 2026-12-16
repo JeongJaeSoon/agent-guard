@@ -59,11 +59,9 @@
 # it, - when no arm was picked) and the core's answer from the first 64 bytes
 # of its trace: the first line that is not helper (allow, or defer and a
 # reason code), after "helper " when helper lines came before it (the
-# gitleaks helper ran), keeping only a-z, 0-9, space and -. On arm s a
-# PreToolUse Bash call has the core run once more after the end sample (see
-# timing_shadow), so its record carries the reason too. The reason is - when
-# the core did not run, wrote nothing, or AGENT_GUARD_NATIVE_TRACE was
-# already set.
+# gitleaks helper ran), keeping only a-z, 0-9, space and -. The reason is -
+# when the core did not run (arm s), wrote nothing, or
+# AGENT_GUARD_NATIVE_TRACE was already set.
 # Nothing else from the payload, and nothing from the command line or the
 # plugin root, is written.
 # Records go to one file per UTC day, hook-timing-YYYY-MM-DD.log, whose first
@@ -101,7 +99,6 @@ timing_log() {
 }
 timing_write() {
   t1=$(now_ms)
-  [ "$narm" != s ] || [ -z "$nti" ] || timing_shadow
   tp=$1
   ts=$2
   tt=
@@ -323,21 +320,6 @@ timing_reason() {
   tl=${tq%%"
 "*}
   printf %s "$tk${tk:+${tl:+ }}$tl" | tr -cd 'a-z0-9 -'
-}
-# timing_shadow (the writer, arm s): runs the core on the unread copy of the
-# input that native_run left open on fd 4, with the trace file, after the end
-# sample, so the record carries the core's reason while the call's duration,
-# answer and exit do not wait for it. The call is a Bash one the core never
-# answers, which it defers before it reads or changes any state; its output
-# and status are dropped, and it is killed at the launcher's 3-second deadline.
-timing_shadow() {
-  AGENT_GUARD_NATIVE_TRACE=$ntf "$nb" "$nr" "$host" "$sub" <&4 4<&- 6<&- 7<&- &
-  tx=$!
-  (sleep 3 && kill -KILL "$tx") 4<&- 6<&- 7<&- &
-  ty=$!
-  wait "$tx"
-  kill "$ty"
-  rm -f "$ntf"
 }
 # timing_ready FILE (inside the state directory, under the lock): creates
 # FILE as a private file and sets tz to its size. It is created with an
@@ -649,8 +631,8 @@ exec 3<&0
 # AGENT_GUARD_NATIVE_HOOKS=ab is on, except that a timed call (see
 # AGENT_GUARD_HOOK_TIMING) whose start millisecond is odd skips the core once
 # its input is saved, as a deferral would, so each record compares the two
-# paths on the same kind of call. Under ab a PreToolUse Bash call, which the
-# core always defers, is offered to it too. A timed call that runs the core passes it a
+# paths on the same kind of call. Under ab a PreToolUse Bash call is offered
+# to it too. A timed call that runs the core passes it a
 # private trace file (mktemp, removed once the core ends) as
 # AGENT_GUARD_NATIVE_TRACE, unless that is already set, for the record's
 # reason.
@@ -710,24 +692,20 @@ native_run() {
     timing_log native 2
     exit 2
   fi
-  # The core answers a PreToolUse call only for Read, Write and Edit
-  # (parse_call in native/hook-core/src/main.rs) and leaves every other tool,
-  # Bash included, to the binary. A JSON parser reads one of those names only
-  # from "Read", "Write" or "Edit" as written or from a string with a \u00
-  # escape, so input without any of them skips the core. A grep that fails or
-  # is missing leaves the call to the core. Under ab such a call is still
-  # offered, for the record's reason (nq), when it holds "tool_name":"Bash" as
-  # the host's compact JSON writes it: the core defers it before it reads or
-  # changes any state.
+  # The core answers a PreToolUse call only for Read, Write, Edit and Bash
+  # (parse_call in native/hook-core/src/main.rs) and leaves every other tool
+  # to the binary. A JSON parser reads one of the first three names only from
+  # "Read", "Write" or "Edit" as written or from a string with a \u00 escape,
+  # so input without any of them skips the core. A grep that fails or is
+  # missing leaves the call to the core. Under ab such a call is still offered
+  # when it holds "tool_name":"Bash" as the host's compact JSON writes it.
   nk=
-  nq=
   if [ "$sub" = hook-pre-tool ]; then
     LC_ALL=C grep -F -q -e '"Read"' -e '"Write"' -e '"Edit"' -e '\u00' "$nd/input" 2>/dev/null
     [ "$?" -ne 1 ] || nk=1
     if [ -n "$nk" ] && [ "${AGENT_GUARD_NATIVE_HOOKS:-}" = ab ] \
         && LC_ALL=C grep -F -q -e '"tool_name":"Bash"' "$nd/input" 2>/dev/null; then
       nk=
-      nq=1
     fi
   fi
   # A third reader, for the timing writer alone: every command this shell
@@ -748,7 +726,7 @@ native_run() {
   if [ "$narm" = - ]; then
     narm=n
     case "$t0" in *[13579]) narm=s ;; esac
-    if [ "$narm" = s ] && [ -z "$nq" ]; then
+    if [ "$narm" = s ]; then
       exec 4<&- 3<&5 5<&-
       return 0
     fi
@@ -761,11 +739,6 @@ native_run() {
         rm -f "$ntf" 2>/dev/null
         ntf=
       fi
-    fi
-    # Arm s leaves fd 4, an unread copy, for timing_shadow in the writer.
-    if [ "$narm" = s ]; then
-      if [ -n "$nti" ]; then exec 3<&5 5<&-; else exec 4<&- 3<&5 5<&-; fi
-      return 0
     fi
   fi
   if [ -n "$nti" ]; then
