@@ -207,6 +207,7 @@ run_expect 0 "workflow_dispatch runs never share a cancellable concurrency group
 run_expect 0 "CI records completed suite timings and warns on job time budget" sh "$ROOT/tests/ci-timing.sh"
 run_expect 0 "every suite runs in exactly one partition and the suites moved to balance the macOS jobs stay where they were measured" sh "$ROOT/tests/partition-membership.sh"
 run_expect 0 "core function contracts" sh "$ROOT/tests/unit-core.sh"
+run_expect 0 "no awk or jq program reaches Linux's limit on one argument" sh "$ROOT/tests/argv-program-size.sh"
 run_expect 0 "rule mutation list and its workflow paths are valid" sh "$ROOT/tests/mutation-check.sh" --lint
 run_expect 0 "mutation workflow groups cover every mutation exactly once" sh "$ROOT/tests/mutation-groups.sh"
 run_expect 0 "only a failing row catches a mutant, and a caught test stops at that row" sh "$ROOT/tests/mutation-verdicts.sh"

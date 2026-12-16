@@ -30,7 +30,6 @@ def program():
     def first(prefix):
         return next(line.strip() for line in lines if line.strip().startswith(prefix))
 
-    unquote = lambda text: text.replace("'\\''", "'")
     colon = first("colon_assignment = ")
     if colon.count("|" + WS + ")[") != 1:
         raise SystemExit("not ok - colon_assignment no longer opens with one whitespace character")
@@ -39,11 +38,11 @@ def program():
     end = next(i for i, line in enumerate(lines) if line.startswith("    function scan_line("))
     return "\n".join([
         "BEGIN {",
-        *(unquote(first(p)) for p in ("core = ", "qualifier = ", "key_stem = ", "key = ")),
+        *(first(p) for p in ("core = ", "qualifier = ", "key_stem = ", "key = ")),
         'equals_assignment = "="',
-        unquote(colon), unquote(reference),
+        colon, reference,
         "}",
-        unquote("\n".join(lines[start:end])),
+        "\n".join(lines[start:end]),
         # find_assignment as it was before #585, with the [ \t\r]+ pattern.
         "function find_reference(low, before) {",
         "  ref_start = 0; ref_length = -1",

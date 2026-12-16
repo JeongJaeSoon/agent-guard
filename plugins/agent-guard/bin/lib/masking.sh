@@ -47,9 +47,13 @@ frame_plaintext_leaf() {
 # secret records for exec's byte-preserving plaintext pass. Probe modes exit on
 # the first non-sanitized assignment key. Framed input modes append ordinary
 # byte spans in bulk; control bytes retain the same escape/boundary decoder.
+#
+# The program reaches awk as a here-document on descriptor 3, not as an
+# argument: Linux refuses any single argument over 128 KiB (MAX_ARG_STRLEN),
+# and this program is close to that (tests/argv-program-size.sh).
 secretish_env_values() {
   record_mode=${1:-json}
-  LC_ALL=C awk -v record_mode="$record_mode" '
+  LC_ALL=C awk -v record_mode="$record_mode" -f /dev/fd/3 3<<'AG_SECRETISH_AWK'
     BEGIN {
       # AGENT_GUARD_KEY_NAME_REDACT. Only an unset, empty or exact `off` value
       # keeps the default. Any other value, a typo included, selects the
@@ -84,20 +88,20 @@ secretish_env_values() {
       # completely — a curl or pip progress meter, a spinner, or classic-Mac
       # line endings all put one there, and `<meter>\rAPI_KEY=<secret>` leaked
       # in full and did not block at the prompt guard.
-      equals_assignment = "(^[+]?|[ \t\r,:{;([])[\"'\''`]?" key "[\"'\''`]?[ \t]*="
+      equals_assignment = "(^[+]?|[ \t\r,:{;([])[\"'`]?" key "[\"'`]?[ \t]*="
       # A colon is ambiguous in prose. Accept it at the start of a YAML field,
       # after a JSON/map/argument delimiter, or after plain whitespace (log lines
       # such as `10:00:00 password: hunter2`); the loop below rejects the
       # whitespace form only when the preceding token is a known status word,
       # which marks a prose chain like `error: password: authentication is
       # disabled`.
-      colon_assignment = "(^[+]?[ \t\r]*|[,{([][ \t\r]*|[ \t\r])[\"'\''`]?" key "[\"'\''`]?[ \t]*:"
+      colon_assignment = "(^[+]?[ \t\r]*|[,{([][ \t\r]*|[ \t\r])[\"'`]?" key "[\"'`]?[ \t]*:"
       # In the copy scan_line reads, the quoted key of a JSON member whose
       # quotes were escaped inside a JSON string follows the colon and the
       # quote that open that string (`"text":"\"token\": ...`, #628).
       # find_quote_colon looks for it apart, so that a line without one
       # reads exactly as before.
-      quote_colon_assignment = ":[\"'\''`][\"'\''`]" key "[\"'\''`][ \t]*:"
+      quote_colon_assignment = ":[\"'`][\"'`]" key "[\"'`][ \t]*:"
       # A colon key at the very start of a JSON string value follows the
       # colon and the quote that open that string
       # (`"text":"password: <secret>"`), the place an `=` key is read from
@@ -360,7 +364,7 @@ secretish_env_values() {
     # judgement uses the core; an emitted literal keeps the full token.
     function prose_core(value, v) {
       v = tolower(edge_trim(value))
-      sub(/[`'\''",]+$/, "", v)
+      sub(/[`'",]+$/, "", v)
       sub(/(가|이|은|는|을|를|의|도|에|에서|로|으로|와|과|만)$/, "", v)
       return v
     }
@@ -413,8 +417,8 @@ secretish_env_values() {
     }
     # A word without the quotes, brackets and punctuation on its edges.
     function word_core(w) {
-      sub(/^[]`'\''"()[{}<>,.;:!?]+/, "", w)
-      sub(/[]`'\''"()[{}<>,.;:!?]+$/, "", w)
+      sub(/^[]`'"()[{}<>,.;:!?]+/, "", w)
+      sub(/[]`'"()[{}<>,.;:!?]+$/, "", w)
       return w
     }
     # What prose puts around a word, for the checks that let a word read as
@@ -423,9 +427,9 @@ secretish_env_values() {
     # of the word, so a password with a symbol at its edge, or wrapped in
     # two brackets, is not a word of letters.
     function edge_core(w) {
-      sub(/^[[(`'\''"{<]/, "", w)
-      if (!sub(/[]`'\''")}>][.,;:]$/, "", w) && !sub(/[.,;:][]`'\''")}>]$/, "", w))
-        sub(/[]`'\''")}>.,;:]$/, "", w)
+      sub(/^[[(`'"{<]/, "", w)
+      if (!sub(/[]`'")}>][.,;:]$/, "", w) && !sub(/[.,;:][]`'")}>]$/, "", w))
+        sub(/[]`'")}>.,;:]$/, "", w)
       return w
     }
     # A word that could itself be a value: its core is credential shaped or
@@ -498,10 +502,10 @@ secretish_env_values() {
         # quote or bracket around it, then sentence marks or a Korean
         # particle. It holds no value.
         k = words[i]
-        sub(/^[(`'\''"{<]/, "", k)
+        sub(/^[(`'"{<]/, "", k)
         if (substr(k, 1, 10) == "[REDACTED]") {
           k = substr(k, 11)
-          sub(/^[])`'\''"}>]/, "", k)
+          sub(/^[])`'"}>]/, "", k)
           sub(/^[.,;:!?]+/, "", k)
           if (k == "" || k ~ ("^(" hangul ")+$")) continue
         }
@@ -509,13 +513,13 @@ secretish_env_values() {
         # below): the scan reads that key when it reaches it, with its own
         # exemption.
         k = words[i]
-        sub(/^[[(`'\''"{<]/, "", k)
-        sub(/[]`'\''")}>]$/, "", k)
+        sub(/^[[(`'"{<]/, "", k)
+        sub(/[]`'")}>]$/, "", k)
         if (tolower(k) ~ empty_key) continue
         # A secret key with its own delimiter, where the scan reads one, is an
         # assignment of its own: the scan reaches it and judges its value by
         # that key, as emit_value_words leaves it.
-        if (tolower(words[i]) ~ ("^[,:;{([]?[\"'\''`]?" key "[\"'\''`]?[=:]")) continue
+        if (tolower(words[i]) ~ ("^[,:;{([]?[\"'`]?" key "[\"'`]?[=:]")) continue
         w = edge_core(words[i])
         if (w == "") return -1
         count++
@@ -523,7 +527,7 @@ secretish_env_values() {
           # A word set off by a quote or a bracket (`(value)`, `"value",`)
           # can be a value quoted in the prose, so of those only a Korean
           # word, or a short word as in the residual above, reads as prose.
-          if (words[i] ~ /[][(){}<>`'\''"]/ && w !~ hangul && length(w) > 6)
+          if (words[i] ~ /[][(){}<>`'"]/ && w !~ hangul && length(w) > 6)
             return -1
           continue
         }
@@ -559,7 +563,7 @@ secretish_env_values() {
       n = split(text, words, /[ \t\r\n]+/)
       owned = 0
       for (i = 1; i <= n; i++) {
-        if (tolower(words[i]) ~ ("^[[(`'\''\"{<]*" key "[\"'\''`]?[=:]")) {
+        if (tolower(words[i]) ~ ("^[[(`'\"{<]*" key "[\"'`]?[=:]")) {
           owned = (tolower(words[i]) ~ /[=:]$/)
           continue
         }
@@ -638,8 +642,8 @@ secretish_env_values() {
       # note) comes off first: the old reading would not open a value there.
       # A second closer is not prose.
       glued = tail
-      sub(/^[]`'\''")}>]/, "", glued)
-      if (glued ~ /^[]`'\''")}>]/) return 1
+      sub(/^[]`'")}>]/, "", glued)
+      if (glued ~ /^[]`'")}>]/) return 1
       if (glued ~ /^[^ \t\r]/ && main_value(assignment, glued)) return 1
       return !prose_tail(glued) || !prose_tail(leaf_tail)
     }
@@ -685,15 +689,15 @@ secretish_env_values() {
     function closed_key_quote(source, start, assignment, raw, quote, \
                               after, span, q, n, before, rest) {
       if (record_mode == "probe_raw") return 0
-      if (assignment ~ /["'\''`][ \t]*[:=]$/) return 0
+      if (assignment ~ /["'`][ \t]*[:=]$/) return 0
       # source is a tail of key_scan_source, so this is all of the line
       # before the value, not only the text after the last assignment.
       before = substr(key_scan_source, 1, \
                       length(key_scan_source) - length(source) + start - 1)
       # An apostrophe inside an English word is not a quote; the same length
       # keeps the positions. A quote glued to Korean text still counts.
-      if (quote == "'\''")
-        gsub(/[A-Za-z0-9]'\''[A-Za-z0-9]/, "a_a", before)
+      if (quote == "'")
+        gsub(/[A-Za-z0-9]'[A-Za-z0-9]/, "a_a", before)
       if (!match(before, quote "[^" quote "]*$")) return 0
       span = substr(before, RSTART + 1)
       if (RSTART > 1 && substr(before, RSTART - 1, 1) !~ /[ \t([{*>]/) return 0
@@ -814,7 +818,7 @@ secretish_env_values() {
     # sentence (`password: <word> is the default`) reads as prose.
     function prose_sentence(assignment, leading, raw, \
                             n, words, i, w, count, marker, found) {
-      if (main_reading || assignment !~ /:$/ || assignment ~ /["'\''`]/) return 0
+      if (main_reading || assignment !~ /:$/ || assignment ~ /["'`]/) return 0
       if (substr(assignment, 1, 1) ~ /[,{([]/) return 0
       if (substr(leading, 1, 1) != " ") return 0
       n = split(raw, words, /[ \t\r]+/)
@@ -922,7 +926,7 @@ secretish_env_values() {
       n = v
       if (!sub(/^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*[=:][ \t]*/, "", v) \
           || tolower(substr(n, 1, length(n) - length(v))) !~ key_stem) return 0
-      if (v ~ /^("[^"]*"|'\''[^'\'']*'\'')$/) v = substr(v, 2, length(v) - 2)
+      if (v ~ /^("[^"]*"|'[^']*')$/) v = substr(v, 2, length(v) - 2)
       return key_file_path(v) || fill_in_placeholder(v) || obvious_word_placeholder(v)
     }
     function key_file_path(value, n, parts, i) {
@@ -1039,7 +1043,7 @@ secretish_env_values() {
     # literal handed to echo or printf, or an unlisted word, keeps masking.
     function command_substitution_reference(value, inner, n, words, i, w, \
                                             value_option) {
-      if (value !~ /^\$\([^()"'\''`$|;&<>\\]*\)$/) return 0
+      if (value !~ /^\$\([^()"'`$|;&<>\\]*\)$/) return 0
       inner = substr(value, 3, length(value) - 3)
       n = split(inner, words, /[ \t]+/)
       i = 1
@@ -1099,7 +1103,7 @@ secretish_env_values() {
     # field and a lowercase DNS-style name that is not credential shaped, so
     # a random or digit-mixed value under the same key still masks.
     function secret_object_name(assignment, value) {
-      if (assignment !~ /(^|[^A-Za-z0-9_.-])["'\''`]?existingSecret(Name|([A-Z][A-Za-z]*)?(Key|Ref))?["'\''`]?[ \t]*:$/) return 0
+      if (assignment !~ /(^|[^A-Za-z0-9_.-])["'`]?existingSecret(Name|([A-Z][A-Za-z]*)?(Key|Ref))?["'`]?[ \t]*:$/) return 0
       if (length(value) > 253 || value !~ /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/) return 0
       return !credential_shaped(value)
     }
@@ -1256,7 +1260,7 @@ secretish_env_values() {
       # values stay masked; `${...}` is caught by the brace.
       if (index(value, "(") > 1 || index(value, "[") > 1 \
           || index(value, "{") > 1 || index(value, "\"") \
-          || index(value, "'\''") || index(value, "`"))
+          || index(value, "'") || index(value, "`"))
         return 1
       # A trailing `:` (a def/lambda suite ending the line) blocked the outer
       # closer strip, so `DEFAULT_PASSWORD):` still carries its closers here.
@@ -1309,7 +1313,7 @@ secretish_env_values() {
     # masked.
     function version_reference(assignment, value) {
       if (value !~ /^v:[0-9]+$/ || length(value) > 11) return 0
-      return tolower(assignment) ~ /token["'\''`]?[ \t]*[:=]$/
+      return tolower(assignment) ~ /token["'`]?[ \t]*[:=]$/
     }
     # A pagination cursor key (`nextPageToken`, `next_page_token`) carries an
     # opaque value the client has to send back verbatim, so masking it broke
@@ -1318,7 +1322,7 @@ secretish_env_values() {
     # a key boundary: `PAGE_TOKEN=` and `FB_PAGE_TOKEN` name a real page
     # access token, and `homepage_token` or `next_page_token_id` are other keys.
     function page_cursor(assignment) {
-      return assignment ~ /(^|[^A-Za-z0-9_.-])["'\''`]?((next|prev|previous)(PageToken|_page_token)|pageToken|page_token)["'\''`]?[ \t]*:$/
+      return assignment ~ /(^|[^A-Za-z0-9_.-])["'`]?((next|prev|previous)(PageToken|_page_token)|pageToken|page_token)["'`]?[ \t]*:$/
     }
     # A run of ASCII letters and digits that reads as a token, not a word:
     # twenty or more characters with a digit among them (a hex or base64
@@ -1464,7 +1468,7 @@ secretish_env_values() {
     # masking. Each following word is judged on its own, like a route segment,
     # so a credential-shaped word masks the whole value.
     function prose_reference(assignment, value, raw, v, n, words, i) {
-      if (assignment !~ /:$/ || assignment ~ /["'\'']/) return 0
+      if (assignment !~ /:$/ || assignment ~ /["']/) return 0
       if (!(value in prose_lead_word)) return 0
       v = raw
       sub(/[ \t\r]+$/, "", v)
@@ -1482,7 +1486,7 @@ secretish_env_values() {
     # value under other keys, the env form, or any other shape still masks.
     function snapshot_handle(assignment, value) {
       if (value !~ /^d[0-9]+:[A-Za-z0-9+\/_-]+=*$/) return 0
-      return assignment ~ /(^|[^A-Za-z0-9_.-])["'\''`]?(snapshotToken|snapshot_token)["'\''`]?[ \t]*:$/
+      return assignment ~ /(^|[^A-Za-z0-9_.-])["'`]?(snapshotToken|snapshot_token)["'`]?[ \t]*:$/
     }
     # Value-side gate for the status-label colon path (#156). A status label on
     # its own cannot separate `error: password: authentication is disabled`
@@ -1602,7 +1606,7 @@ secretish_env_values() {
     # at least one is a word of the field name. Anything else, a random run
     # above all, is 0.
     # head without the key and delimiter it ends with: the cut that
-    # sub(/["'\''`]?[A-Za-z0-9_.$-]+["'\''`]?[ \t]*[:=]$/, "", head) makes,
+    # sub(/["'`]?[A-Za-z0-9_.$-]+["'`]?[ \t]*[:=]$/, "", head) makes,
     # walked back from the end. That pattern is anchored only at its end, so
     # sub() tries it from every position of a run of name characters, which
     # is quadratic in the length of the run.
@@ -1612,11 +1616,11 @@ secretish_env_values() {
       if (c != ":" && c != "=") return head
       p--
       while (p > 0 && ((c = substr(head, p, 1)) == " " || c == "\t")) p--
-      if (p > 0 && index("\"'\''`", substr(head, p, 1))) p--
+      if (p > 0 && index("\"'`", substr(head, p, 1))) p--
       q = p
       while (p > 0 && substr(head, p, 1) ~ /^[A-Za-z0-9_.$-]$/) p--
       if (p == q) return head
-      if (p > 0 && index("\"'\''`", substr(head, p, 1))) p--
+      if (p > 0 && index("\"'`", substr(head, p, 1))) p--
       return substr(head, 1, p)
     }
     # Length of the line locator head starts with, or 0. It is the cut of
@@ -1683,7 +1687,7 @@ secretish_env_values() {
       if (value !~ /^\$?[A-Za-z_]+(\.[A-Za-z_]+)*(<[A-Za-z_.]+>)?$/) return 0
       key = assignment
       sub(/[ \t]*[:=]$/, "", key)
-      gsub(/["'\''`]/, "", key)
+      gsub(/["'`]/, "", key)
       sub(/^.*[^A-Za-z0-9_-]/, "", key)
       if (term == "," || term == ";") {
         if (substr(tail, 2) !~ /^[ \t\r]*$/) return 0
@@ -1744,7 +1748,7 @@ secretish_env_values() {
       leading = substr(raw, 1, RLENGTH)
       sub(/^[ \t]+/, "", raw)
       quote = substr(raw, 1, 1)
-      if (quote == "\"" || quote == "'\''" || quote == "`") {
+      if (quote == "\"" || quote == "'" || quote == "`") {
         span_refused = 0
         if (leading == "" && !main_reading \
             && closed_key_quote(source, start, assignment, raw, quote))
@@ -1829,7 +1833,7 @@ secretish_env_values() {
         }
       } else {
         if (arrow_parameters(raw)) {
-          if (substr(raw, arrow_end + 1) ~ /^[ \t]*["'\''`]/)
+          if (substr(raw, arrow_end + 1) ~ /^[ \t]*["'`]/)
             return emit_value(source, start + length(leading) + arrow_end, \
                               assignment, require_credential)
           return 0
@@ -1855,7 +1859,7 @@ secretish_env_values() {
             && substr(raw, 1, RLENGTH) ~ /[ \t]/) {
           refused_span = substr(raw, RLENGTH + 1)
           ch = substr(raw, RLENGTH + 1, 1)
-          if (ch == "" || ch == "'\''" || index(" \t\r,;\"`)]}", ch)) {
+          if (ch == "" || ch == "'" || index(" \t\r,;\"`)]}", ch)) {
             extent = substr(raw, 1, RLENGTH)
             # Closers and quotes may follow a placeholder (`<your key>)`),
             # but text after them is a value glued to it
@@ -1865,7 +1869,7 @@ secretish_env_values() {
             sub(/[ \t\r,;].*$/, "", rest)
             gsub(/[)}"`]/, "", rest)
             gsub(/\]/, "", rest)
-            gsub(/'\''/, "", rest)
+            gsub(/'/, "", rest)
             if (rest == "" && angle_placeholder_words(tolower(extent))) return 0
             # Any other spaced span is a placeholder too, unless a word in
             # it or after it on the line is a value word; then the first
@@ -1913,7 +1917,7 @@ secretish_env_values() {
           # emit_mapping suppresses that record only when an already-emitted
           # secret literal covers its exact value span (#180).
           if (strip_quote == 0 \
-              && (ch == "\"" || ch == "'\''" || ch == "`")) {
+              && (ch == "\"" || ch == "'" || ch == "`")) {
             strip_quote = 1
             end--
             continue
@@ -2106,7 +2110,7 @@ secretish_env_values() {
       copy = line
       # A locator is short; the cap keeps locator_length off a long line.
       n = locator_length(substr(copy, 1, 1024))
-      if (n > 0 && substr(copy, n + 1, 1) ~ /^[A-Za-z_"'\''`]$/) copy = substr(copy, n + 1)
+      if (n > 0 && substr(copy, n + 1, 1) ~ /^[A-Za-z_"'`]$/) copy = substr(copy, n + 1)
       # Note where each unescaped quote lands in the copy, so that a quote
       # the line had all along still reads as the end of its string.
       split("", copy_escaped)
@@ -2234,7 +2238,7 @@ secretish_env_values() {
         # unquoted key after a colon while keeping the quoted JSON form.
         if (!chose_colon && first == ":") {
           key_opener = substr(rest, start + 1, 1)
-          if (key_opener != "\"" && key_opener != "'\''" && key_opener != "`")
+          if (key_opener != "\"" && key_opener != "'" && key_opener != "`")
             skip = 1
         }
         if (chose_colon && start > 1) {
@@ -2423,7 +2427,7 @@ secretish_env_values() {
       # partial record conservatively if a producer ever ends without one.
       if (length(leaf) > 0) scan_leaf(leaf)
     }
-  '
+AG_SECRETISH_AWK
 }
 
 # Set output_bytes to the byte length of $1. Returns 1 when wc yields no

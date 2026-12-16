@@ -263,7 +263,7 @@
     "id": "arrow-parameters-quoted-body",
     "rule": "arrow_parameters: a quoted body after the arrow is read as the value",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          if (substr(raw, arrow_end + 1) ~ /^[ \\t]*[\"'\\''`]/)\n",
+    "old": "          if (substr(raw, arrow_end + 1) ~ /^[ \\t]*[\"'`]/)\n",
     "new": "          if (0)\n",
     "tests": [
       "tests/source-text-redaction.sh"
@@ -8208,8 +8208,8 @@
     "id": "handback-span-tail-own-key",
     "rule": "span_words: a later secret key with its own delimiter is an assignment the scan judges by itself",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\"[\\\"'\\''`]?[=:]\")) continue",
-    "new": "\"[\\\"'\\''`]?[=:]\")) {}",
+    "old": "\"[\\\"'`]?[=:]\")) continue",
+    "new": "\"[\\\"'`]?[=:]\")) {}",
     "tests": [
       "tests/handback-values.sh"
     ]
