@@ -369,10 +369,12 @@ fn run(args: &[OsString]) -> Step<()> {
 
     let root = plugin_root(&args[1])?;
     personal_settings_absent(&env.home)?;
-    // The CLI applies a policy pack to PreToolUse alone.
-    let packs = match hook.command {
-        "hook-pre-tool" => policy_pack_files(&env, &input)?,
-        _ => Vec::new(),
+    // The CLI applies a policy pack to PreToolUse, and after a tool its mask
+    // rules and the packs it could refuse.
+    let (packs, event) = match hook.command {
+        "hook-pre-tool" => (policy_pack_files(&env, &input)?, "PreToolUse"),
+        "hook-post-tool" => (policy_pack_files(&env, &input)?, "PostToolUse"),
+        _ => (Vec::new(), ""),
     };
     let patterns = deny_patterns(&root)?;
     for tool in ["awk", "mktemp", "date", "id", "uname"] {
@@ -381,7 +383,7 @@ fn run(args: &[OsString]) -> Step<()> {
     let jq = path_lookup(&env.path, "jq")?;
     jq_accepts(&jq, &input)?;
     let scan = matches!(call, Call::Scan(_));
-    policy_packs_pass(&jq, hook.host, &input, &packs, start, scan)?;
+    policy_packs_pass(&jq, hook.host, event, &input, &packs, start, scan)?;
     if path_lookup(&env.path, "stat")? != Path::new("/usr/bin/stat") {
         return Err("stat-not-bsd");
     }
@@ -2060,8 +2062,8 @@ fn no_policy_pack_in(dirs: &[String]) -> Step<()> {
 // on the files policy_pack_check would list, with the arguments it would
 // pass. The core goes on only when the program reports no rule that applied
 // and no pack that cannot be used: a deny, ask, warning, audit or count record,
-// and every refusal, is the CLI's to give. Every check before the program
-// defers where the CLI could refuse.
+// a mask rule after a tool, and every refusal, is the CLI's to give. Every
+// check before the program defers where the CLI could refuse.
 
 const POLICY_MAX_FILES: usize = 32;
 const POLICY_ORG_OWNER: u32 = 0;
@@ -2421,6 +2423,7 @@ fn policy_pack_files(env: &Env, input: &[u8]) -> Step<Vec<(&'static str, String)
 fn policy_packs_pass(
     jq: &Path,
     host: &str,
+    event: &str,
     input: &[u8],
     files: &[(&str, String)],
     start: u64,
@@ -2450,7 +2453,7 @@ fn policy_packs_pass(
             "files",
         ])
         .arg(list.to_string())
-        .args(["--arg", "event", "PreToolUse", "--arg", "host", host])
+        .args(["--arg", "event", event, "--arg", "host", host])
         .args(["--arg", "os", "Darwin", "--arg", "agent_known"])
         .arg(if agent_known { "1" } else { "0" })
         .args(["--arg", "run_id", "", "--arg", "time"])
@@ -4390,9 +4393,10 @@ mod tests {
         assert_eq!(bodies, [POLICY_PACKS_PRESENT_REVIEWED]);
         assert!(POLICY_PACKS_PRESENT_REVIEWED
             .contains(&format!("{}{{HOME:+\"$HOME/{POLICY_PERSONAL_DIR}\"}}", '$')));
-        // Packs decide PreToolUse through one call. The other only reads the
-        // personal exceptions for PostToolUse and doctor, which the core never
-        // answers.
+        // Packs decide PreToolUse through one call and PostToolUse through
+        // another, which policy_packs_pass runs with that event. The third
+        // only reads the personal exceptions for a file PostToolUse scans and
+        // doctor, which the core never answers.
         let calls: Vec<&str> = lines()
             .filter(|line| line.contains("policy_pack_check \""))
             .map(str::trim)
@@ -4401,7 +4405,8 @@ mod tests {
             calls,
             [
                 "policy_pack_check \"$input\" PreToolUse",
-                "POLICY_PACK_EXCEPTIONS=$( { policy_pack_check \"$1\" \"$2\" && printf '%s' \"$POLICY_PACK_EXCEPTIONS\"; } 2>/dev/null )",
+                "POLICY_PACK_EXCEPTIONS=$(HOOK_EVENT=; { policy_pack_check \"$1\" \"$2\" && printf '%s' \"$POLICY_PACK_EXCEPTIONS\"; } 2>/dev/null )",
+                "[ -z \"$input\" ] || policy_pack_check \"$input\" PostToolUse",
             ]
         );
     }
@@ -4481,9 +4486,15 @@ mod tests {
         let verdict = |layer: &'static str, pack: &str, input: &[u8], scan: bool| {
             let path = dir.join("p.json");
             fs::write(&path, pack).unwrap();
+            let event = if input.starts_with(br#"{"hook_event_name":"PostToolUse""#) {
+                "PostToolUse"
+            } else {
+                "PreToolUse"
+            };
             policy_packs_pass(
                 &jq,
                 "claude",
+                event,
                 input,
                 &[(layer, path.display().to_string())],
                 1,
@@ -4510,8 +4521,44 @@ mod tests {
             }
         }
         assert_eq!(
-            policy_packs_pass(&jq, "claude", write, &[], 1, true),
+            policy_packs_pass(&jq, "claude", "PreToolUse", write, &[], 1, true),
             Ok(())
+        );
+        // After a tool, a mask rule that applies is the CLI's to run, in
+        // either mode; one for another tool, or a PreToolUse rule, is not.
+        let bash_out = br#"{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"CUST-123456"}}"#;
+        let mask = |tool: &str, mode: &str| {
+            format!(
+                r#"{{"id":"p","version":1{mode},"rules":[{{"id":"m","events":["PostToolUse"],"when":{{"tool_name":"{tool}"}},"effect":"mask","match":"CUST-[0-9]{{6}}"}}]}}"#
+            )
+        };
+        for mode in ["", r#","mode":"count""#] {
+            assert_eq!(
+                verdict("personal", &mask("^Bash$", mode), bash_out, true),
+                Err("policy-pack-applied")
+            );
+            assert_eq!(
+                verdict("organization", &mask("^Bash$", mode), bash_out, true),
+                Err("policy-pack-applied")
+            );
+            assert_eq!(
+                verdict("personal", &mask("^Read$", mode), bash_out, true),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            verdict("personal", &rule("deny", ""), bash_out, true),
+            Ok(())
+        );
+        // A mask rule the CLI refuses stops a PreToolUse call and the output.
+        let bad_mask = mask("^Bash$", "").replace("CUST-[0-9]{6}", "(");
+        assert_eq!(
+            verdict("personal", &bad_mask, bash_out, true),
+            Err("policy-pack-refused")
+        );
+        assert_eq!(
+            verdict("personal", &bad_mask, read, false),
+            Err("policy-pack-refused")
         );
         let allow = |check: &str, scope: &str| {
             format!(

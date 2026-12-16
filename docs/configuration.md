@@ -671,10 +671,11 @@ call that has a container `exec`.
 
 Policy packs are opt-in rules kept as data: a tool call can be refused, put
 to the user, warned about or recorded depending on what it is and who makes
-it. With no pack
+it, and matched text can be hidden from a tool's output. With no pack
 installed nothing changes and the engine does not run. This release
-implements the input side (`PreToolUse`); output effects come later and are
-listed below as reserved.
+implements the input side (`PreToolUse`) and the `mask` effect on the output
+side (`PostToolUse`); the other output effects come later and are listed
+below as reserved.
 
 ### Where packs are read from
 
@@ -761,7 +762,8 @@ A directory may hold at most 32 packs; more stops the call.
   `effect`, and may have `message` (up to 200 characters, no control
   characters), `on_unknown`, `mode` and `description`. `events` lists
   `PreToolUse` or `PostToolUse`; a `deny`, `ask`, `warn` or `audit` rule
-  lists only `PreToolUse`.
+  lists only `PreToolUse`, and a `mask` rule lists only `PostToolUse` and
+  has `match`; see [Masking output](#masking-output).
 - `params` holds values a pack shares between rules, such as an
   organization's own ids, so the rest of the pack can be shared as it is.
 
@@ -780,7 +782,7 @@ Facts:
 
 | Fact | Value |
 | --- | --- |
-| `event` | `PreToolUse` |
+| `event` | `PreToolUse` or `PostToolUse` |
 | `tool.name` | the tool name the host sends |
 | `tool.input` | the tool input as compact JSON text |
 | `tool.input.<a>.<b>` | a value inside the tool input, by object keys; a key that is not there reads as `null` |
@@ -797,8 +799,9 @@ A condition is true, false or unknown. `all` is false when any part is false,
 otherwise unknown when any part is unknown; `any` is true when any part is
 true, otherwise unknown when any part is unknown; `not` leaves unknown as it
 is. A rule whose `when` is unknown applies its `on_unknown` (`deny`, `ask`,
-`warn`, `audit` or `skip`); without one it applies its own effect, so a fact that
-cannot be read leads to the stricter outcome.
+`warn`, `audit` or `skip`; `mask` or `skip` for a `mask` rule); without one it
+applies its own effect, so a fact that cannot be read leads to the stricter
+outcome.
 
 ### Effects
 
@@ -808,7 +811,8 @@ cannot be read leads to the stricter outcome.
 | `ask` | `PreToolUse` | Claude Code shows its permission prompt with `agent-guard: policy pack <pack> rule <rule> (<layer> layer) asks for confirmation` and the rule's message; the user decides. Where no one can be asked, the call is refused; see [Asking](#asking) |
 | `warn` | `PreToolUse` | The call goes on; the warning reaches the model in `additionalContext` and, on Claude Code, the user as `systemMessage`, in the hook's one response |
 | `audit` | `PreToolUse` | The call goes on and is recorded |
-| `mask`, `show`, `pass-by-ref` | reserved | Accepted and skipped: default masking applies. `sinks` and `ttl` are accepted on `pass-by-ref` only |
+| `mask` | `PostToolUse` | The tool's output reaches the model with each text `match` finds replaced by `[REDACTED]`; the call is not blocked. See [Masking output](#masking-output) |
+| `show`, `pass-by-ref` | reserved | Accepted and skipped: default masking applies. `sinks` and `ttl` are accepted on `pass-by-ref` only |
 | `allow` | `PreToolUse`, `PostToolUse` | Personal packs only: lets one finding through a read or secret check; see [Personal exceptions](#personal-exceptions) |
 
 Rules from both layers are evaluated together and the strictest effect of an
@@ -828,8 +832,10 @@ installed. The core lists the packs as the binary does, with the same
 ownership checks, and runs the binary's own pack program (read from the
 `bin/agent-guard` it was built from) with `jq` on them. It answers only when
 that program applies no rule and refuses no pack, and when no personal
-exception for a secret finding is installed for a `Write` or `Edit`. A
-`deny`, `ask`, `warn`, `audit` or count-mode match, a pack that cannot be used, a
+exception for a secret finding is installed for a `Write` or `Edit`. It
+checks a Claude `PostToolUse` call the same way, so a `mask` rule that
+applies leaves the output to the binary. A
+`deny`, `ask`, `warn`, `audit`, `mask` or count-mode match, a pack that cannot be used, a
 pack or directory it cannot check as the binary would, and a program that
 fails or runs past 1 second all leave the call to the binary, which then
 decides it, prints its message and writes its audit records as it does
@@ -881,6 +887,58 @@ person: a `PermissionRequest` hook or a mod the user installed can answer the
 prompt. An interactive session with no one at the keyboard waits at the
 prompt. Use `deny` for what must never run. The hook cannot see the answer,
 so the audit record holds the rule's decision, not the user's.
+
+### Masking output
+
+A `mask` rule hides an organization's own identifiers, such as customer
+numbers, that the built-in scans do not know, from what a tool hands back to
+the model:
+
+```json
+{
+  "id": "customer-ids",
+  "events": ["PostToolUse"],
+  "when": { "tool_name": "^(Bash|mcp__crm__.*)$" },
+  "effect": "mask",
+  "match": "CUST-[0-9]{6}"
+}
+```
+
+- `match` is a jq (Oniguruma) regular expression of up to 512 characters that
+  must not match empty text. It is checked when the pack is read: one that
+  does not compile, or a `mask` rule without it, makes the pack invalid.
+- `when` chooses the calls as for any rule. The output is not a fact; `match`
+  is applied to every string in it.
+- The built-in masking (secrets, then personal data) runs first, and `match`
+  runs on its result as a second, separate pass, so a pack can only add to
+  what the built-in masking hid. Each matched span becomes `[REDACTED]`;
+  spans of several rules that overlap become one.
+- On Claude Code the replacement keeps the output's shape: the fields Claude
+  Code checks against the tool's output schema (such as `type`, `mode` and
+  `encoding` of `Read`, `Grep` and the other built-in tools, and the file
+  path it compares with the input) are left as they are, since a replacement
+  the host rejects would show the original output. MCP outputs have no such
+  check and are masked throughout. On Codex the output is withheld as by the
+  built-in masking, and the masked copy reaches the model in
+  `additionalContext`.
+- More than 256 spans, or more than 64 KiB of matched text, in one output
+  masks every string in it instead.
+- An output that the mask rules could not check is never passed on: when
+  the rules could not run or run past 5 seconds, an enforced rule masks
+  every string, and when the hook stops before the rules ran, the output is
+  withheld as for [a pack that cannot be used](#a-pack-that-cannot-be-used),
+  whatever `AGENT_GUARD_INFRA_FAILURE_MODE` says.
+- `AGENT_GUARD_OUTPUT_REDACT=off` turns off the built-in masking only; a
+  `mask` rule still applies.
+- In [count mode](#count-mode) the rule changes nothing and its audit record
+  says how many spans it would have masked.
+
+Masking reduces what the model sees; it does not block the tool, and the
+tool's own effects (a file it wrote, a request it sent) are not undone. On
+Claude Code the output of a failed tool call (`PostToolUseFailure`) cannot be
+replaced, so a `mask` rule does not apply to it and the failure output
+reaches the model unchanged ([Output masking
+coverage](integrations.md#output-masking-coverage)).
 
 ### Count mode
 
@@ -946,10 +1004,14 @@ refused until the problem is fixed if:
 - jq is missing, the hook input is empty or not one JSON object, or
   evaluating the packs takes more than 5 seconds (a regular expression that
   backtracks without end);
-- a `PreToolUse` call reaches no check of the packs: the hook launcher finds
-  no installed binary, the binary does not start or ends without an answer,
-  it cannot load its own files, or it cannot create its private temporary
-  directory.
+- a `PreToolUse` or `PostToolUse` call reaches no check of the packs: the
+  hook launcher finds no installed binary, the binary does not start or ends
+  without an answer, it cannot load its own files, or it cannot create its
+  private temporary directory.
+
+A refused `PostToolUse` call withholds the tool's output: on Claude Code
+every string in it is replaced with `[REDACTED]`, and on Codex the output is
+blocked.
 
 The reason names the layer, the file and the problem, never pack text:
 
@@ -986,7 +1048,18 @@ decided for the call (`deny`, `ask`, `warn`, `audit`, or `none` when only
 counted rules applied; an `ask` that no one could answer is still recorded as
 `ask`, and the hook's own record shows the block); and `unknown` says whether the rule's condition could not be
 read. A tool name outside `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-` is recorded as
-`other`. No tool input or value is recorded. With
+`other`. No tool input or value is recorded.
+
+A `mask` rule is recorded only when its `match` found text in the output,
+with the number of spans it found and never the text:
+
+```json
+{"schema":1,"time":1796000000,"run_id":"1796000000-Ab3dE6","host":"claude","event":"PostToolUse","tool":"Bash","subagent":false,"layer":"organization","pack":"crm","pack_version":1,"rule":"customer-ids","effect":"mask","mode":"enforce","unknown":false,"masked":2,"whole_output":false,"decision":"mask"}
+```
+
+`masked` is that number, or `null` when the rules could not run; `whole_output`
+is `true` when the limits above made every string masked; `decision` is
+`mask` when an enforced rule masked text, otherwise `none`. With
 `AGENT_GUARD_LOG_MODE=off` nothing is written; deny and warn still apply.
 `agent-guard logs export` does not include these records.
 

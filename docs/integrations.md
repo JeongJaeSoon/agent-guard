@@ -186,7 +186,9 @@ policy described in [Configuration](configuration.md).
 
 Output masking rewrites a tool result before the model reads it. It runs only
 on the routes below, only when the host dispatches the hook and accepts the
-replacement, and `AGENT_GUARD_OUTPUT_REDACT=off` turns it off. A route listed
+replacement, and `AGENT_GUARD_OUTPUT_REDACT=off` turns it off. Policy pack
+`mask` rules ([Masking output](configuration.md#masking-output)) run on the
+same routes, after the built-in masking, and that setting leaves them on. A route listed
 as covered is a candidate: prove it on your install with the live probes in
 [Verification](verification.md).
 
@@ -195,7 +197,7 @@ as covered is a candidate: prove it on your install with the live probes in
 | Claude | Successful `PostToolUse` of `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Bash`, `PowerShell`, `apply_patch`, `Read`, `NotebookRead`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `Agent`, `Task`, `Skill`, `Monitor`, `LSP`, `ListMcpResourcesTool`, `ReadMcpResourceTool` | Covered | The matcher is anchored to these exact names. |
 | Claude | `mcp__*` tools | Covered | MCP results skip the built-in output schema check. |
 | Claude | Code Mode results: `REPL` when a script ends or throws, `Poll` when its output is delivered | Covered | `Eval`, the other name Claude Code 2.1.330 accepts for the REPL tool, is matched and masked the same way; no recorded session has sent it yet. The calls a script makes are covered under their own names above. These two routes carry what the script hands back to the model, including the failed call the host appends to a thrown error. Shapes and replacement acceptance were captured on 2.1.330. The script itself still receives a failed call's output, and the part of a successful output past about 30,000 characters, unmasked (host limits). Probe: [Verification](verification.md#claude-code-code-mode). |
-| Claude | Failed tool calls (`PostToolUseFailure`) | Detected, not masked (host limit) | Same matcher as `PostToolUse`. The host lets this event add context only, so the failure output reaches the model unchanged. On a finding, the hook names the category, never the value, and tells the model not to repeat or use it and to tell the user it may need rotating. `logs export` records `hook-post-tool-failure` with outcome `warned`. Host-side fix request: [anthropics/claude-code#97278](https://github.com/anthropics/claude-code/issues/97278). |
+| Claude | Failed tool calls (`PostToolUseFailure`) | Detected, not masked (host limit) | Same matcher as `PostToolUse`. The host lets this event add context only, so the failure output reaches the model unchanged, policy pack `mask` rules included. On a finding, the hook names the category, never the value, and tells the model not to repeat or use it and to tell the user it may need rotating. `logs export` records `hook-post-tool-failure` with outcome `warned`. Host-side fix request: [anthropics/claude-code#97278](https://github.com/anthropics/claude-code/issues/97278). |
 | Claude | Any other tool name | Not covered | The hook never starts. |
 | Claude | A `!` shell escape you type yourself | Not covered | Outside the tool-hook boundary; use `agent-guard exec` / `agx`. |
 | Claude | Image or PDF blocks | Text parts only | Binary bytes are restored unchanged; if that restore fails the payload is emptied rather than leaked. |

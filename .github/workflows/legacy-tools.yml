@@ -7,6 +7,7 @@ on:
       - 'tests/unit-nul-redaction.sh'
       - 'tests/printenv-argument-contract.sh'
       - 'tests/policy-packs.sh'
+      - 'tests/policy-pack-mask.sh'
       - 'tests/unit-audit-retention.sh'
       - 'tests/post-tool-serialization-recovery.sh'
       - 'tests/redaction-wrapped-values.sh'
@@ -25,6 +26,7 @@ on:
       - 'tests/unit-nul-redaction.sh'
       - 'tests/printenv-argument-contract.sh'
       - 'tests/policy-packs.sh'
+      - 'tests/policy-pack-mask.sh'
       - 'tests/unit-audit-retention.sh'
       - 'tests/post-tool-serialization-recovery.sh'
       - 'tests/redaction-wrapped-values.sh'
@@ -101,6 +103,8 @@ jobs:
           sh tests/printenv-argument-contract.sh
           # The policy pack engine is one jq program; prove it on jq 1.6.
           sh tests/policy-packs.sh
+          # Mask spans are jq match offsets on the same strings.
+          sh tests/policy-pack-mask.sh
           AGENT_GUARD_TEST_AWK=/usr/bin/mawk sh tests/unit-audit-retention.sh
           sh tests/post-tool-serialization-recovery.sh
           # The detector calls `awk` from PATH; pin it to mawk for this contract.

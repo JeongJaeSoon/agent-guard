@@ -827,7 +827,7 @@ cp -R "$ROOT/plugins/agent-guard" "$LB"
 cp "$LAUNCHER" "$LB/hooks/launch.sh"
 printf '#!/nonexistent/agent-guard-sh\nVERSION=0.0.0\n' >"$LB/bin/agent-guard"
 chmod 755 "$LB/bin/agent-guard"
-sed 's/^if \[ "\$mode" = open \] && \[ "\$sub" = hook-pre-tool \] && policy_packs_present; then$/if false; then/' \
+sed 's/^if \[ "\$mode" = open \] && { \[ "\$sub" = hook-pre-tool \] || \[ "\$sub" = hook-post-tool \]; } && policy_packs_present; then$/if false; then/' \
   "$LAUNCHER" >"$LB/hooks/launch-nowatch.sh"
 # broken N HOST [LAUNCHER]: a binary that looks installed but cannot start.
 broken() {

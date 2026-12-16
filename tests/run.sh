@@ -8973,6 +8973,10 @@ run_expect 0 "agent-facing commands take a looser setting only from the personal
   "$REAL_SH" "$ROOT/tests/personal-settings.sh"
 run_expect 0 "personal file checks read each node with one ls and give the earlier verdicts" \
   "$REAL_SH" "$ROOT/tests/mask-allow-source.sh"
+# About 60 hook runs. Partition 4, not 1 with tests/policy-packs.sh: partition
+# 1 is the heaviest macOS job (see CONTRIBUTING.md#test-partitions).
+run_expect 0 "policy pack mask rules hide matched output text after the built-in masking on both hosts, keep checked fields, mask everything past the limits, and never pass an output they could not check" \
+  "$REAL_SH" "$ROOT/tests/policy-pack-mask.sh"
 run_expect 0 "completed scanner probes retain their status after parent scheduling delay" \
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-completion.sh"
 run_expect 0 "unreaped completed scanner probes retain their exit status" \
