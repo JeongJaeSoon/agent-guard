@@ -903,18 +903,35 @@ secretish_env_values() {
     # exempt_tail for the text after a key-file path or a fill-in placeholder,
     # with the bare fence lines that close a markdown code block left out:
     # such a value is usually quoted in one, and a bare fence holds no value.
+    # An exempt_line below is left out too: scan_line judges it on its own.
     function path_tail(assignment, tail, saved, n, lines, i, kept, found) {
       saved = leaf_tail
       kept = ""
       n = split(leaf_tail, lines, "\n")
       for (i = 1; i <= n; i++)
         # Only a bare fence: a word after it can be a value.
-        if (lines[i] !~ /^[ \t]*```[ \t\r]*$/)
+        if (lines[i] !~ /^[ \t]*```[ \t\r]*$/ && !exempt_line(lines[i]))
           kept = kept (kept == "" ? "" : "\n") lines[i]
       leaf_tail = kept
       found = exempt_tail(assignment, tail)
       leaf_tail = saved
       return found
+    }
+    # A whole line that gives a key whose name holds a key_stem word a
+    # key-file path or a placeholder (`DB_PASSWORD=/run/secrets/db_password`),
+    # the value in at most one pair of quotes: the next line of an env
+    # example, not a value of the line above (#668). A name without a
+    # key_stem word may itself be a value, so its line stays in the tail.
+    # sub, not match, so RSTART stays as the callers of emit_value left it.
+    function exempt_line(line, v, name) {
+      v = line
+      sub(/[ \t\r]+$/, "", v)
+      name = v
+      if (!sub(/^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*[=:][ \t]*/, "", v))
+        return 0
+      if (tolower(substr(name, 1, length(name) - length(v))) !~ key_stem) return 0
+      if (v ~ /^"[^"]*"$/ || v ~ /^'\''[^'\'']*'\''$/) v = substr(v, 2, length(v) - 2)
+      return key_file_path(v) || fill_in_placeholder(v) || obvious_word_placeholder(v)
     }
     function key_file_path(value, n, parts, i) {
       if (value !~ /^(~|\.\.?)?\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/) return 0
