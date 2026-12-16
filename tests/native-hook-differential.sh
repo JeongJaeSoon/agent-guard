@@ -113,15 +113,22 @@ if [ "$(grep -c ') native_run ;;$' plugins/agent-guard/hooks/launch.sh)" -ne 0 ]
   echo '::error::the launcher no longer has the settings checks this step removes'
   exit 1
 fi
-# pack_differential CORPUS REPORT: the comparison, then what the CLI answered
-# at each step the corpus marks with "expect", on both sides.
+# pack_differential CORPUS REPORT TOOL...: the comparison, in which the core
+# must answer a call of each TOOL, then what the CLI answered at each step
+# the corpus marks with "expect", on both sides.
 pack_differential() {
+  pd_corpus=$1
+  pd_report=$2
+  shift 2
+  for pd_tool do
+    set -- "$@" --native-allow "$pd_tool"
+    shift
+  done
   "$devtools" cli-differential \
     --baseline plugins/agent-guard/bin/agent-guard --candidate "$out/pack-plugin/bin/agent-guard" \
-    --scanner "$scanner" --entry manifest --candidate-native \
-    --native-allow Read --native-allow Write --native-allow Edit --native-allow Bash --native-allow UserPromptSubmit \
-    --native-allow PostToolUse:Read --native-allow PostToolUse:Bash --native-allow PostToolUse:Write \
-    --corpus "$1" --out "$2"
+    --scanner "$scanner" --entry manifest --candidate-native "$@" \
+    --corpus "$pd_corpus" --out "$pd_report"
+  set -- "$pd_corpus" "$pd_report"
   "$jq" -e --slurpfile corpus "$1" '
     (.cases | map({key: .name, value: .steps}) | from_entries) as $report
     | [$corpus[0][] | .name as $name | .steps | to_entries[] | select(.value.expect != null)
@@ -129,7 +136,8 @@ pack_differential() {
        | select(.got != [.expect, .expect])]
     | if . == [] then true else (.[] | tostring | stderr | false) end' "$2" >/dev/null
 }
-pack_differential tests/fixtures/native-hook-policy-pack.json "$out/native-hook-policy-pack.json"
+pack_differential tests/fixtures/native-hook-policy-pack.json "$out/native-hook-policy-pack.json" \
+  Read Write Edit Bash UserPromptSubmit PostToolUse:Read PostToolUse:Bash PostToolUse:Write
 # An audit or count record is the CLI's to write: the comparison holds it,
 # and the CLI wrote one.
 "$jq" -e '[.cases[] | select(.name == "pack-audit" or .name == "pack-count-mode" or .name == "pack-rule-count-mode")
@@ -147,7 +155,8 @@ if [ "$(uname -s)" = Darwin ] && sudo -n true 2>/dev/null; then
   trap 'sudo rm -rf "$org_parent"' EXIT
   sudo mkdir -p "$org_parent/policies"
   sudo install -m 644 tests/fixtures/native-hook-org-pack.json "$org_parent/policies/org-base.json"
-  pack_differential tests/fixtures/native-hook-policy-pack-org.json "$out/native-hook-policy-pack-org.json"
+  pack_differential tests/fixtures/native-hook-policy-pack-org.json "$out/native-hook-policy-pack-org.json" \
+    Read Write Edit Bash
   sudo rm -rf "$org_parent"
   trap - EXIT
 elif [ -n "${GITHUB_ACTIONS:-}" ]; then

@@ -85,6 +85,51 @@
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -la"
+     }
+    },
+    "native": "defer bash-scan-cache feat-"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -la"
+     }
+    },
+    "native": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
      "tool_name": "Write",
      "tool_input": {
       "file_path": "{{REPO}}/org-restricted.txt",

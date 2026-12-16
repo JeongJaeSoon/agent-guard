@@ -786,7 +786,7 @@ open(packs, "a").write("\n")
 # password; each case adds personal packs over it.
 org_rule = rule("deny", {"tool_input_matches": "org-restricted"}, message="restricted by the organization")
 org_cases = [
-    ("org-alone", {}, {}, [pre(R, "allow"), pre(W, "allow"), pre(E, "allow"),
+    ("org-alone", {}, {}, [pre(R, "allow"), pre(W, "allow"), pre(E, "allow")] + bash_warm + [bash_pre("ls -la", "allow"),
                            pre(wr("plain", path="{{REPO}}/org-restricted.txt"), applied, B),
                            pre(wr("{{TOKEN}}"), "defer scan-finding", B)]),
     ("org-and-personal-warn", {"p.json": pack([rule("warn", {"tool_name": "^Read$"})])}, {},

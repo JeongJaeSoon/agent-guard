@@ -4531,6 +4531,7 @@ mod tests {
 
     // The test's own policy directories exist only where an organization
     // pack is installed; the CLI would read it as well.
+    #[cfg(target_os = "macos")]
     fn org_packs_absent() -> bool {
         POLICY_ORG_DIRS
             .iter()
