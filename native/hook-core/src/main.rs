@@ -6492,6 +6492,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
     // (a scan that could not run) from one that fits.
     #[test]
     fn a_git_output_past_its_cap_defers() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let here = std::env::current_dir().unwrap();
         let at = RepoDir {
             dir: &here,
@@ -6716,6 +6717,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
 
     #[test]
     fn the_probe_program_is_the_one_sh_passes() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         // An awk that saves the arguments, the program file and LC_ALL sh
         // gives it.
         let dir = fresh_dir("probe-program");
@@ -7096,6 +7098,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
 
     #[test]
     fn the_probe_finds_what_the_shell_probe_finds() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = fresh_dir("probe");
         // Words gitleaks has no rule for, split so no file holds an assignment.
         let value = ["sword", "fish-sword", "fish"].concat();
@@ -7319,7 +7322,8 @@ echo x86_64
         fs::remove_dir_all(&bin).unwrap();
     }
 
-    // RUNDIR is the process's: one test at a time sets it.
+    // RUNDIR and CHILD are the process's: one test at a time sets them, and
+    // every test that starts a child through run_limited holds this.
     static RUNDIR_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
