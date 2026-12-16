@@ -222,6 +222,48 @@
     "command": "python3 -c \"p='docs/decisions/x.md'; s=open(p).read(); s=s.replace('old', 'keys (.p8) stay out'); open(p,'w').write(s)\""
   },
   {
+    "id": "py-html-text-regex",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a downloaded page turned into text: the regexes of a script that opens no file are no globs",
+    "command": "cat doc.html | python3 -c \"import sys,re,html; t=re.sub(r'<script.*?</script>|<style.*?</style>','',sys.stdin.read(),flags=re.S); t=re.sub(r'<[^>]*>','',t); print(html.unescape(t))\" | head -200"
+  },
+  {
+    "id": "py-glob-module-literal",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a script that imports glob keeps the glob in its literal",
+    "command": "python3 -c \"import glob; print(glob.glob('keys/AuthKey.p?'))\""
+  },
+  {
+    "id": "py-regex-literal-text",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a regex literal of a script that opens no file and reads no input",
+    "command": "python3 -c \"import re,html; print(html.unescape(re.sub(r'<script.*?>', '', '<p>x</p>')))\""
+  },
+  {
+    "id": "py-stdin-open-regex-pick",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a script that opens the input names its regex picks keeps the regex",
+    "command": "ls | python3 -c \"import re,sys; [print(open(n.strip()).read()) for n in sys.stdin if re.match(r'AuthKey.p?', n)]\""
+  },
+  {
+    "id": "py-glob-literal-text-to-head",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a printed glob-shaped literal that only a text filter reads",
+    "command": "python3 -c \"print('AuthKey.p?')\" | head -1"
+  },
+  {
+    "id": "py-glob-literal-to-shell",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "the same literal printed to a shell is a glob there",
+    "command": "python3 -c \"print('cat AuthKey.p?')\" | sh"
+  },
+  {
     "id": "py-open-carved-suffix",
     "expected_status": 2,
     "classification": "must-still-block",

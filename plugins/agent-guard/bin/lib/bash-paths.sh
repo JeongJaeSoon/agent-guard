@@ -6384,10 +6384,125 @@ program_text_residual() {
     }'
 }
 
+# Print program text $2 of kind $1 (jq, awk, py or js) with its string
+# literals read as text, when the whole program $4 can neither open a file,
+# list a directory nor run a command (sealed below). Its output reaches only
+# plain text filters (sink_ok in search_operand_spans), so such a literal is
+# only text the program compares or prints:
+# - a glob character in it is no glob, since no shell and no glob call reads
+#   it (`re.sub(r'<script.*?>', '', t)`), and becomes `_`;
+# - a literal whose whole text names a file under the env template or
+#   source-module exemption becomes `_`. The name is judged as
+#   bash_strip_allowed_tokens judges a plain operand, from the event workdir
+#   and from $3, the one static directory the command may change to (a
+#   symlink to a protected file stays).
+# A program that could open a file keeps every literal: it could open a name
+# cut out of one. So does text whose quoting this scan cannot follow.
+program_text_literals() (
+  set -f
+  case "$1" in jq|awk|py|js) ;; *) exit 1 ;; esac
+  pel_walk='
+    # jq reads a file only through import and include; for awk, python and
+    # node these are the words of program_text_residual, without the ones
+    # that read standard input (nothing after the program opens what it
+    # prints) and with the html module, which opens nothing.
+    function sealed(t,   u) {
+      if (kind == "jq") return t !~ /import|include/
+      if (kind == "awk") return t !~ /getline|system|ARGV|ARGC|SYMTAB|FUNCTAB|ENVIRON|FILENAME|close|[|]|@|`/
+      if (kind == "js") return t !~ /require|import|binding|module|eval|Function|global|child|process\.[a-z]*[A-Z(]/
+      u = t
+      gsub(/import[ \t]+(sys|re|json|string|math|itertools|collections|functools|textwrap|unicodedata|html)([ \t]*,[ \t]*(sys|re|json|string|math|itertools|collections|functools|textwrap|unicodedata|html))*/, "", u)
+      return u !~ /import|exec|eval|compile|__|getattr|globals|locals|vars|modules|breakpoint|open/
+    }
+    # q is the open quote; a literal of path bytes alone is a name. A jq
+    # "\( )" interpolation is copied through when it holds no quote and no
+    # comment, so the literal around it is no name.
+    function walk(t,   out, n, i, c, q, body, d) {
+      out = ""; n = length(t); q = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(t, i, 1)
+        if (q != "") {
+          if (c == "\\" && kind == "jq" && substr(t, i + 1, 1) == "(") {
+            body = body "\\("; d = 1
+            for (i += 2; i <= n && d > 0; i++) {
+              c = substr(t, i, 1)
+              if (c == "\"" || c == "#") exit 1
+              d += (c == "(") - (c == ")")
+              body = body c
+            }
+            if (d > 0) exit 1
+            i--
+            continue
+          }
+          if (c == "\\") { body = body c substr(t, i + 1, 1); i++; continue }
+          if (c != q) { body = body c; continue }
+          if (body ~ /^[A-Za-z0-9_.\/-]+$/) {
+            if (put == "") print "N " body
+            else if (body in keep) body = "_"
+          } else if (body ~ /[*?[]/) {
+            if (put == "") print "G"
+            else gsub(/[*?[]/, "_", body)
+          }
+          out = out q body q; q = ""
+          continue
+        }
+        if (c == "\"" || c == "\047" && (kind == "py" || kind == "js")) {
+          if (kind == "py" && substr(t, i, 3) == c c c) exit 1
+          if (kind == "py" && substr(t, (i > 2 ? i - 2 : 1), (i > 2 ? 2 : i - 1)) ~ /[fFtT]$|[fFtT][rR]$/) exit 1
+          q = c; body = ""
+          continue
+        }
+        # A comment, an awk or js regex and a js template may hold a quote.
+        if (c == "#" && kind != "js" || c == "/" && (kind == "awk" || kind == "js") || c == "`" && kind == "js") exit 1
+        out = out c
+      }
+      if (q != "") exit 1
+      return out
+    }
+    BEGIN {
+      if (!sealed(ENVIRON["PT_ORIG"])) exit 1
+      put = ENVIRON["PEL_PUT"]
+      m = split(ENVIRON["PEL_KEEP"], names, "\n")
+      for (k = 1; k <= m; k++) keep[names[k]] = 1
+      t = walk(ENVIRON["PT_TEXT"])
+      if (put != "") printf "%s", t
+    }'
+  pel_found=$(PT_TEXT=$2 PT_ORIG=${4-} PEL_PUT= PEL_KEEP= LC_ALL=C awk -v kind="$1" "$pel_walk") || exit 1
+  pel_rebase=${3-}
+  pel_glob= pel_keep=
+  pel_ifs=$IFS
+  IFS='
+'
+  for pel_name in $pel_found; do
+    IFS=$pel_ifs
+    case "$pel_name" in
+      G) pel_glob=1; continue ;;
+      *) pel_name=${pel_name#N } ;;
+    esac
+    # The name check first: it costs no read of the deny list.
+    candidate_has_default_env_exception "$pel_name" || continue
+    pel_path=$(normalize_path "$pel_name")
+    bash_env_exception_path_is_safe "$pel_path" || continue
+    case "$pel_path" in
+      /*) ;;
+      *)
+        [ -z "$pel_rebase" ] \
+          || bash_env_exception_path_is_safe "$(normalize_path "$pel_rebase/$pel_path")" || continue
+        ;;
+    esac
+    pel_keep="$pel_keep$pel_name
+"
+  done
+  IFS=$pel_ifs
+  [ -n "$pel_glob$pel_keep" ] || exit 1
+  PT_TEXT=$2 PT_ORIG=${4-} PEL_PUT=1 PEL_KEEP=$pel_keep LC_ALL=C awk -v kind="$1" "$pel_walk"
+)
+
 # The second reading of a command that is about to be blocked: print $1 with
 # the program text of known tools (search_operand_spans, program mode)
-# reduced to what can still name a file (program_text_residual), and each
-# grep or rg pattern there replaced with `_`. Every other byte stays, so the
+# reduced to what can still name a file (program_text_residual,
+# program_text_literals), and each grep or rg pattern there replaced
+# with `_`. Every other byte stays, so the
 # scan that follows reads each file operand, option value, redirection and
 # string literal as written. A program word that itself names an existing
 # path is left alone, and so is everything when the directory the command
@@ -6447,7 +6562,8 @@ bash_strip_program_text() (
         done
         case "$pt_value" in /*) [ ! -e "$pt_value" ] && [ ! -L "$pt_value" ] || pt_exists=1 ;; esac
         [ "$pt_exists" -eq 0 ] || continue
-        pt_new=$(program_text_residual "$pt_kind" "$pt_value" "$pt_suffixes") || continue
+        pt_new=$(program_text_residual "$pt_kind" "$pt_value" "$pt_suffixes") || pt_new=$pt_value
+        pt_lit=$(program_text_literals "$pt_kind" "$pt_new" "$pt_rebase" "$pt_value") && pt_new=$pt_lit
         [ "$pt_new" != "$pt_value" ] || continue
         ;;
     esac

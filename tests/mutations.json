@@ -8224,6 +8224,56 @@
     ]
   },
   {
+    "id": "program-literal-symlink-unchecked",
+    "rule": "program_text_exempt_literals: an example-named literal that resolves to a protected file stays",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    bash_env_exception_path_is_safe \"$pel_path\" || continue\n",
+    "new": "",
+    "tests": [
+      "tests/env-example-files.sh"
+    ]
+  },
+  {
+    "id": "program-literal-rebase-unchecked",
+    "rule": "program_text_exempt_literals: a relative literal must also be safe from the directory the command changes to",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          || bash_env_exception_path_is_safe \"$(normalize_path \"$pel_rebase/$pel_path\")\" || continue\n",
+    "new": "          || :\n",
+    "tests": [
+      "tests/env-example-files.sh"
+    ]
+  },
+  {
+    "id": "program-literal-py-unsealed",
+    "rule": "program_text_literals: a python script that imports another module keeps its literals",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      return u !~ /import|exec|eval|compile|__|getattr|globals|locals|vars|modules|breakpoint|open/\n",
+    "new": "      return 1\n",
+    "tests": [
+      "tests/path-operands-only.sh"
+    ]
+  },
+  {
+    "id": "program-literal-py-open",
+    "rule": "program_text_literals: a python script that can open a file keeps its literals",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "|breakpoint|open/\n",
+    "new": "|breakpoint/\n",
+    "tests": [
+      "tests/path-operands-only.sh"
+    ]
+  },
+  {
+    "id": "program-literal-comment-ignored",
+    "rule": "program_text_exempt_literals: a program with a comment keeps every literal",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (c == \"#\" && kind != \"js\" || c == \"/\"",
+    "new": "if (c == \"/\"",
+    "tests": [
+      "tests/env-example-files.sh"
+    ]
+  },
+  {
     "id": "cwd-inert-argument-past-separator",
     "rule": "cwd_inert_argument: a separator starts a new command, whose expanded name may change directory",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
