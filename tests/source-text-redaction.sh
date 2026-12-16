@@ -250,14 +250,14 @@ keeps 'password = secrets.token_hex()'
 keeps 'PASSWORD=$(openssl rand -hex 16)'
 keeps 'const password = `${prefix}${suffix}`;'
 keeps '  token: `${auth.scheme}${auth.value}`,'
-keeps 'PASSWORD="${PREFIX}${SUFFIX}"'
+keeps 'DB_CREDENTIAL="${PREFIX}${SUFFIX}"'
 marker=$(printf '%s_%s_%s_%s' AGENT GUARD TEST SECRET)
 hides "const password = randomBytes(16).toString(\"$marker\");" "$marker"
 hides "password = secrets.token_hex(\"$marker\")" "$marker"
 hides "      ((same) => ({ password: \"$secret\", migratingPassword: same }))(" "$secret"
 hides "      ((same) => ({ password: $secret }))(" "$secret"
 hides "const password = \`\${prefix}$secret\${suffix}\`;" "$secret"
-hides "PASSWORD=\"\${PREFIX}$secret\"" "$secret"
+hides "DB_CREDENTIAL=\"\${PREFIX}$secret\"" "$secret"
 
 # The Read tool's result goes through the same detector.
 for source in "$arrow_source" "$runtime_source"; do
