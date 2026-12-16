@@ -5896,7 +5896,8 @@ al_session=0
 # line and leaves the marker unstaged in a tracked file; clean stages a benign
 # line. EXPECTED is 0, 2 (blocked on the finding), N (blocked for disabling
 # hooks), or U0/U2: blocked under the closed policy because the alias cannot be
-# resolved, allowed with a notice under the open one, and the digit is the
+# resolved; the open one still scans the index of the hook's directory a, so
+# the digit is the open status (2 on the finding, 0 with a notice) and the
 # ground truth.
 alias_case() {
   al_host=$1
@@ -5955,8 +5956,9 @@ alias_case() {
       if [ "$al_status" -ne 2 ] || ! grep -q 'could not' "$ERR"; then
         not_ok "$al_name (expected an unresolved-alias block under the closed policy, got $al_status)"
         sed 's/^/  stderr: /' "$ERR"
-      elif [ "$al_open_status" -ne 0 ] || ! grep -q 'could not' "$ERR.open"; then
-        not_ok "$al_name (expected the open policy to allow it with a notice, got $al_open_status)"
+      elif [ "$al_open_status" -ne "${al_expected#U}" ] || ! grep -q 'could not' "$ERR.open" \
+        || { [ "$al_open_status" -eq 2 ] && ! grep -q 'contain secret-like values' "$ERR.open"; }; then
+        not_ok "$al_name (expected the open policy to give ${al_expected#U} after scanning the index, got $al_open_status)"
         sed 's/^/  stderr: /' "$ERR.open"
       elif [ "$al_leaks" -ne "${al_expected#U}" ]; then
         not_ok "$al_name (ground truth disagrees: the command leaks=$al_leaks)"
@@ -6015,6 +6017,7 @@ alias_case codex clean N 'git nv -m x'
 # A shell alias, an autocorrected typo, and an alias the same line may change
 # or define in the environment cannot be resolved before the command runs.
 alias_case claude secret U2 'git sc'
+alias_case claude clean U0 'git sc'
 alias_case codex secret U2 'git -c help.autocorrect=immediate comit -m x'
 alias_case codex secret U2 'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.k GIT_CONFIG_VALUE_0=commit; git k -m x'
 alias_case claude secret U2 'set -a; : "${GIT_CONFIG_COUNT:=1}" "${GIT_CONFIG_KEY_0:=alias.k}" "${GIT_CONFIG_VALUE_0:=commit}"; git k -m x'
