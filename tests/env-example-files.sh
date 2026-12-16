@@ -136,6 +136,43 @@ shell 2 "an example-named symlink to a real env file through glob magic" \
 shell 2 "a real env file after an example file under glob magic" \
   "git grep -n NAME -- ':(glob).env.example' .env"
 shell 2 "top magic resolves from the repository top" "git grep -n NAME -- ':(top).env.example'"
+# A string literal of a jq, awk, python or node program whose whole text is an
+# example name is judged as the plain name is, as in a filter over the files
+# of a pull request, when the program can open no file and run no command. A
+# literal that names a real env file or an example-named symlink to one, from
+# the event workdir or from the directory the command changes to, still
+# blocks, and so does every literal of a program whose quoting the scan cannot
+# follow (a comment) or that could open a name cut out of the literal.
+shell 0 "a gh api jq filter that selects an example file" \
+  "gh api repos/o/r/pulls/1/files --jq '.[] | select(.filename==\".env.example\") | .patch'"
+shell 0 "a paginated jq filter over two example files with an interpolation" \
+  "gh api repos/o/r/pulls/1/files --paginate --jq '.[] | select(.filename == \".env.example\" or .filename == \"infra/test-ops.env.example\") | \"\\(.filename)\\n\\(.patch)\"'"
+shell 0 "a gh pr view jq filter that selects an example file" \
+  "gh pr view 1 --json files --jq '.files[] | select(.path==\"infra/test-ops.env.example\")'"
+shell 0 "a jq filter over a saved file list" \
+  "jq -r '.[] | select(.filename==\"infra/app.env.sample\") | .patch' files.json"
+shell 0 "a python filter over a diff that names an example file" \
+  "gh pr diff 1 | python3 -c 'import sys; print([l for l in sys.stdin if \".env.example\" in l])'"
+shell 0 "an awk comparison with an example name" "git diff --name-only | awk '\$1==\"infra/svc.env.template\"'"
+shell 0 "a node program that compares a name with an example name" \
+  "git diff --name-only | node -e 'let s=\"\"; process.stdin.on(\"data\", d => s += d).on(\"end\", () => console.log(s.includes(\".env.example\")))'"
+shell 2 "a node program that can open a file named in an example literal" \
+  "node -e 'console.log(require(\"fs\").readFileSync(\".env.example\".slice(0, 4), \"utf8\"))'"
+shell 2 "a python program that can open a name cut out of an example literal" \
+  "python3 -c 'print(open(\".env.example\"[:4]).read())'"
+shell 2 "a jq filter that imports a module keeps its literals" \
+  "jq -n 'import \"lib\" as l; \".env.example\"'"
+shell 2 "a jq filter that selects a real env file" \
+  "gh api repos/o/r/pulls/1/files --jq '.[] | select(.filename==\".env\") | .patch'"
+shell 2 "a jq filter with an example name and a real env file name" \
+  "gh api repos/o/r/pulls/1/files --jq '.[] | select(.filename==\".env.example\" or .filename==\".env.local\")'"
+shell 2 "a jq literal that names an example-named symlink to a real env file" "jq -n '\"infra/link.env.example\"'"
+shell 2 "a jq literal that names such a symlink from the directory the command changes to" \
+  "cd ./infra && jq -n '\"link.env.example\"'"
+shell 2 "a jq literal of a file under a directory with a key name" "jq -n '\"certs.key/notes.txt\"'"
+shell 2 "a jq literal of an example name beside a comment" "jq -n '\".env.example\" # note'"
+shell 2 "a python literal of an example name beside a comment" \
+  "gh pr diff 1 | python3 -c 'import sys; print(\".env.example\" in sys.stdin.read())  # note'"
 # A plain variable given to echo or printf cannot move the directory a
 # relative example name resolves from, or link a file there; a substitution,
 # a `${...}` form, or an expansion that may be a command or run as code can.

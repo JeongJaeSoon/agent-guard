@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Policy packs (#744), Phase 1: the PreToolUse engine with deny, warn and audit,
+# Policy packs (#744): the PreToolUse engine with deny, ask, warn and audit,
 # count mode, tool classifiers, and the organization and personal layers, on
 # Claude (with and without the JSON block reply) and Codex. The organization
 # layer is read from a fixed root-owned path, so its cases run a copy of the
@@ -17,7 +17,7 @@ trap 'chmod -R u+rwx "$CASE" 2>/dev/null; rm -rf "$CASE"' 0
 # this script with SIGPIPE; exiting runs the cleanup, so no directory left
 # unsearchable outlives it.
 trap 'exit 1' HUP INT TERM PIPE
-unset AI_AGENT AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_LOG_MODE AGENT_GUARD_SCAN_CACHE \
+unset AI_AGENT CLAUDE_CODE_ENTRYPOINT AGENT_GUARD_INFRA_FAILURE_MODE AGENT_GUARD_LOG_MODE AGENT_GUARD_SCAN_CACHE \
   AGENT_GUARD_SESSION_ID XDG_CONFIG_HOME XDG_STATE_HOME AGENT_GUARD_GITLEAKS_HELPER
 export HOME="$CASE/home"
 export AGENT_GUARD_GITLEAKS_BIN="$MOCK_GITLEAKS"
@@ -271,8 +271,13 @@ invalid 'a missing param list' '{"id":"a","version":1,"rules":[{"id":"r","events
 invalid 'two rules with one id' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"x"},"effect":"deny"},{"id":"r","events":["PreToolUse"],"when":{"tool_name":"y"},"effect":"warn"}]}' 'two rules share an id'
 invalid 'a control character in a message' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"x"},"effect":"deny","message":"a\u0007b"}]}' 'rule r: message must be text of up to 200 characters'
 invalid 'an unknown event' '{"id":"a","version":1,"rules":[{"id":"r","events":["Stop"],"when":{"tool_name":"x"},"effect":"deny"}]}' 'rule r: events must list PreToolUse or PostToolUse'
-invalid 'deny on PostToolUse' '{"id":"a","version":1,"rules":[{"id":"r","events":["PostToolUse"],"when":{"tool_name":"x"},"effect":"deny"}]}' 'rule r: deny, warn and audit apply only to PreToolUse'
-invalid 'warn on both events' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse","PostToolUse"],"when":{"tool_name":"x"},"effect":"warn"}]}' 'rule r: deny, warn and audit apply only to PreToolUse'
+invalid 'deny on PostToolUse' '{"id":"a","version":1,"rules":[{"id":"r","events":["PostToolUse"],"when":{"tool_name":"x"},"effect":"deny"}]}' 'rule r: deny, ask, warn and audit apply only to PreToolUse'
+invalid 'warn on both events' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse","PostToolUse"],"when":{"tool_name":"x"},"effect":"warn"}]}' 'rule r: deny, ask, warn and audit apply only to PreToolUse'
+invalid 'ask on PostToolUse' '{"id":"a","version":1,"rules":[{"id":"r","events":["PostToolUse"],"when":{"tool_name":"x"},"effect":"ask"}]}' 'rule r: deny, ask, warn and audit apply only to PreToolUse'
+invalid 'ask written in capitals' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"x"},"effect":"ASK"}]}' 'rule r: unknown effect'
+invalid 'ask with sinks' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"x"},"effect":"ask","sinks":["s"]}]}' 'rule r: sinks and ttl belong to pass-by-ref'
+invalid 'ask without when' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse"],"effect":"ask"}]}' 'rule r: when is missing'
+invalid 'an unknown on_unknown' '{"id":"a","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"x"},"effect":"deny","on_unknown":"prompt"}]}' 'rule r: on_unknown must be deny, ask, warn, audit or skip'
 invalid 'a classifier testing tool.kind' '{"id":"a","version":1,"classifiers":{"tool.kind=k":[{"fact":"tool.kind","eq":"k"}]},"rules":[{"id":"r","events":["PreToolUse"],"when":{"fact":"tool.kind","eq":"k"},"effect":"deny"}]}' 'a classifier cannot test tool.kind'
 clear_packs
 pack one.json '{"id":"same","version":1,"rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"x"},"effect":"deny"}]}'
@@ -458,6 +463,115 @@ check 'control: with nothing blocking, the earlier notice is the one response an
   '[ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && ! out_has "warns: shell call" && err_has "warns: shell call"'
 clear_packs
 
+# --- Ask: a permission prompt only where a person sees it -----------------------------
+# Claude Code shows a hook's ask in an interactive terminal session
+# (CLAUDE_CODE_ENTRYPOINT=cli) in every permission mode below; everywhere
+# else the call is refused with the reason no one can be asked.
+ASKPACK='{"id":"askp","version":1,"rules":[
+  {"id":"ask-publish","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"ask","message":"publishing outside the machine"},
+  {"id":"ask-tools","events":["PreToolUse"],"when":{"tool_name":"^(Bash|Read)$"},"effect":"ask","message":"a look first"}]}'
+ASK_TEXT='agent-guard: policy pack askp rule ask-publish (personal layer) asks for confirmation: publishing outside the machine'
+asking() { call "$1" "$2" "{\"permission_mode\":\"${3-default}\"${4:+,$4}}"; }
+ASK_PUBLISH=$(asking mcp__example__publish '{"doc":"draft"}')
+CLI=CLAUDE_CODE_ENTRYPOINT=cli
+is_ask() {
+  [ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && [ ! -s "$CASE/err" ] \
+    && jq -e --arg r "$1" '. == {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}' "$CASE/out" >/dev/null
+}
+# blocked_ask WHY: refused, with the ask text and WHY, and no ask on stdout.
+blocked_ask() {
+  [ "$status" -eq 2 ] && err_has "$ASK_TEXT; blocked because no one can be asked: $1" && ! out_has '"ask"'
+}
+pack ask.json "$ASKPACK"
+for mode in default plan acceptEdits auto dontAsk bypassPermissions; do
+  hook claude "$(asking mcp__example__publish '{"doc":"draft"}' "$mode")" "$AI" "$CLI"
+  check "claude, interactive, $mode: the call gets one permissionDecision ask with the rule's text" 'is_ask "$ASK_TEXT"'
+done
+hook claude "$(asking mcp__example__publish '{"doc":"draft"}' default '"agent_id":"sub-1"')" "$AI" "$CLI"
+check 'claude, interactive: a subagent call asks the same way' 'is_ask "$ASK_TEXT"'
+hook codex "$ASK_PUBLISH" "$AI" "$CLI"
+check 'codex: an ask is refused, since Codex would continue the call' \
+  'blocked_ask "codex cannot show a permission prompt" && [ ! -s "$CASE/out" ]'
+hook claude "$ASK_PUBLISH" "$CLI"
+check 'claude without AI_AGENT: an ask is refused' 'blocked_ask "the Claude Code version is unknown or older than 2.1.214"'
+hook claude "$ASK_PUBLISH" AI_AGENT=claude-code_2-1-213_test "$CLI"
+check 'claude before 2.1.214: an ask is refused' 'blocked_ask "the Claude Code version is unknown or older than 2.1.214"'
+for entry in '' sdk-cli sdk-ts claude-vscode CLI; do
+  hook claude "$ASK_PUBLISH" "$AI" ${entry:+CLAUDE_CODE_ENTRYPOINT=$entry}
+  check "claude, entry point '$entry': an ask is refused as a JSON deny" \
+    'blocked_ask "this is not an interactive Claude Code terminal session" && jq -e ".hookSpecificOutput.permissionDecision == \"deny\"" "$CASE/out" >/dev/null'
+done
+for mode in none yolo 'dont ask' Default; do
+  case $mode in none) input=$(call mcp__example__publish '{"doc":"draft"}'); want=unknown ;;
+    'dont ask') input=$(asking mcp__example__publish '{"doc":"draft"}' "$mode"); want=unknown ;;
+    *) input=$(asking mcp__example__publish '{"doc":"draft"}' "$mode"); want=$mode ;;
+  esac
+  hook claude "$input" "$AI" "$CLI"
+  check "claude, interactive, permission mode '$mode': an ask is refused" \
+    'blocked_ask "permission mode $want is not known to show a prompt"'
+done
+hook claude "$(asking Bash '{"command":"echo hi"}')" "$AI" "$CLI" \
+  AGENT_GUARD_INFRA_FAILURE_MODE=open AGENT_GUARD_GITLEAKS_BIN="$CASE/no-such-gitleaks"
+check 'claude, interactive: an ask after the open scanner notice answered the call is refused' \
+  '[ "$status" -eq 2 ] && out_has "AGENT_GUARD_INFRA_FAILURE_MODE=open" && ! out_has "\"ask\"" && err_has "rule ask-tools (personal layer) asks for confirmation: a look first; blocked because no one can be asked: a notice already answered this call"'
+# An ask waits for every existing check: their block stands, with its own reason.
+for host in claude codex; do
+  hook "$host" "$(asking Bash "{\"command\":\"echo AGENT_GUARD_TEST_SECRET\"}")" "$AI" "$CLI"
+  check "$host: an existing secret block wins over an ask" \
+    '[ "$status" -eq 2 ] && err_has "secret" && ! err_has "asks for confirmation" && ! out_has "\"ask\""'
+  hook "$host" "$(asking Read "{\"file_path\":\"$W/.env\"}")" "$AI" "$CLI"
+  check "$host: an existing protected-path block wins over an ask" \
+    '[ "$status" -eq 2 ] && ! err_has "asks for confirmation" && ! out_has "\"ask\""'
+done
+hook claude "$(asking Bash '{"command":"echo hi"}')" "$AI" "$CLI"
+check 'control: the same Bash call without a secret asks' \
+  'is_ask "agent-guard: policy pack askp rule ask-tools (personal layer) asks for confirmation: a look first"'
+# The strictest enforced effect wins: deny, ask, warn, audit.
+pack more.json '{"id":"more","version":1,"rules":[
+  {"id":"publish-warn","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"warn","message":"noted"},
+  {"id":"publish-audit","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"audit"}]}'
+rm -f "$AUDIT"
+hook claude "$ASK_PUBLISH" "$AI" "$CLI"
+check 'ask beside warn and audit: the call asks, with no warning' 'is_ask "$ASK_TEXT"'
+check 'ask beside warn and audit: every rule is recorded with the decision ask' \
+  'records "map([.pack, .rule, .effect, .decision]) == [[\"askp\",\"ask-publish\",\"ask\",\"ask\"],[\"more\",\"publish-warn\",\"warn\",\"ask\"],[\"more\",\"publish-audit\",\"audit\",\"ask\"]]"'
+hook claude "$ASK_PUBLISH" "$AI"
+check 'ask beside warn, no one to ask: the call is refused and the warning is not shown' \
+  'blocked_ask "this is not an interactive Claude Code terminal session" && ! err_has "warns: noted"'
+pack more.json '{"id":"more","version":1,"rules":[{"id":"publish-deny","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"deny","message":"never"}]}'
+for host in claude codex; do
+  hook "$host" "$ASK_PUBLISH" "$AI" "$CLI"
+  check "$host: a deny beside an ask wins" \
+    '[ "$status" -eq 2 ] && err_has "blocked by policy pack more rule publish-deny (personal layer): never" && ! err_has "asks for confirmation" && ! out_has "\"ask\""'
+done
+pack more.json '{"id":"more","version":1,"mode":"count","rules":[{"id":"publish-deny","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"deny"}]}'
+hook claude "$ASK_PUBLISH" "$AI" "$CLI"
+check 'a counted deny beside an ask leaves the ask' 'is_ask "$ASK_TEXT"'
+rm -f "$PERSONAL/more.json"
+pack ask.json "$(printf '%s' "$ASKPACK" | jq -c '.mode = "count"')"
+pack more.json '{"id":"more","version":1,"rules":[{"id":"publish-warn","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"warn","message":"noted"}]}'
+rm -f "$AUDIT"
+for host in claude codex; do
+  hook "$host" "$ASK_PUBLISH" "$AI" "$CLI"
+  check "$host: a counted ask beside an enforced warning warns" \
+    '[ "$status" -eq 0 ] && [ "$(out_lines)" = 1 ] && out_has "rule publish-warn (personal layer) warns: noted" && ! out_has "\"ask\""'
+done
+rm -f "$PERSONAL/more.json" "$AUDIT"
+hook codex "$ASK_PUBLISH"
+check 'count: a counted ask lets the call pass, even on Codex, and is recorded' \
+  '[ "$status" -eq 0 ] && quiet && records "length == 1 and .[0].effect == \"ask\" and .[0].mode == \"count\" and .[0].decision == \"none\""'
+# on_unknown ask: Codex cannot tell a subagent, so the rule asks there, which
+# Codex refuses; Claude with AI_AGENT knows the main session, so it does not apply.
+pack ask.json '{"id":"askp","version":1,"rules":[{"id":"ask-publish","events":["PreToolUse"],
+  "when":{"all":[{"tool_name":"^mcp__example__publish$"},{"fact":"agent.is_subagent","eq":true}]},
+  "effect":"deny","on_unknown":"ask","message":"publishing outside the machine"}]}'
+hook codex "$ASK_PUBLISH"
+check 'codex: on_unknown ask on an unknown fact is refused' \
+  '[ "$status" -eq 2 ] && err_has "asks for confirmation: publishing outside the machine (a fact the rule tests could not be read); blocked because no one can be asked: codex cannot show a permission prompt"'
+hook claude "$ASK_PUBLISH" "$AI" "$CLI"
+check 'claude with AI_AGENT: the known main session does not apply the rule' '[ "$status" -eq 0 ] && quiet'
+clear_packs
+
 # --- Organization layer, on a copy with its constants rewritten -----------------------
 mkdir -p "$ORG"
 chmod 755 "$CASE/org" "$ORG"
@@ -498,6 +612,13 @@ pack mine.json '{"id":"mine","version":1,"rules":[{"id":"mine-audit","events":["
 BIN=$BIN hook codex "$PUBLISH_SUB"
 check 'an organization deny is not lifted by a personal pack' \
   '[ "$status" -eq 2 ] && err_has "policy pack org-base rule org-deny-sub (organization layer)"'
+pack mine.json '{"id":"mine","version":1,"rules":[{"id":"mine-ask","events":["PreToolUse"],"when":{"tool_name":"^mcp__example__publish$"},"effect":"ask"}]}'
+BIN=$BIN hook claude "$(asking mcp__example__publish '{"doc":"draft"}' default '"agent_id":"sub-1"')" "$AI" "$CLI"
+check 'an organization deny is not turned into a prompt by a personal ask' \
+  '[ "$status" -eq 2 ] && err_has "policy pack org-base rule org-deny-sub (organization layer)" && ! out_has "\"ask\""'
+BIN=$BIN hook claude "$ASK_PUBLISH" "$AI" "$CLI"
+check 'control: in the main session the personal ask wins over the organization warning' \
+  'is_ask "agent-guard: policy pack mine rule mine-ask (personal layer) asks for confirmation"'
 rm -f "$PERSONAL/mine.json"
 # Organization count mode: a personal pack can neither lift nor change it, and
 # a personal count rule never weakens an organization deny.

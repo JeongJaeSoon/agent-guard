@@ -2059,7 +2059,7 @@ fn no_policy_pack_in(dirs: &[String]) -> Step<()> {
 // The engine is the CLI's own jq program, read from the embedded CLI and run
 // on the files policy_pack_check would list, with the arguments it would
 // pass. The core goes on only when the program reports no rule that applied
-// and no pack that cannot be used: a deny, warning, audit or count record,
+// and no pack that cannot be used: a deny, ask, warning, audit or count record,
 // and every refusal, is the CLI's to give. Every check before the program
 // defers where the CLI could refuse.
 
@@ -4495,7 +4495,7 @@ mod tests {
                 r#"{{"id":"p","version":1{mode},"rules":[{{"id":"r","events":["PreToolUse"],"when":{{"tool_name":"^Write$"}},"effect":"{effect}"}}]}}"#
             )
         };
-        for effect in ["deny", "warn", "audit"] {
+        for effect in ["deny", "ask", "warn", "audit"] {
             for mode in ["", r#","mode":"count""#] {
                 let pack = rule(effect, mode);
                 assert_eq!(

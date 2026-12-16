@@ -3285,14 +3285,15 @@ search_operand_spans() {
     function pline(kind, j) { return "P " kind " " ws[pw[j]] " " we[pw[j]] " " wv[pw[j]] "\n" }
     # The kind of the perl program word after pw[j], its -e option. "pls"
     # when the command is perl -pe or perl -ne and its other options are
-    # only -l, -0 and -C: perl then loops over its input, and the program
-    # alone decides what else runs (perl_script_without_regex). perl reads
+    # only -l, -0, -C and -i without a suffix: perl then loops over its input
+    # (the file operands it edits in place are read as written), and the
+    # program alone decides what else runs (perl_script_without_regex). perl reads
     # options after the program as well (-i, a second -e), so none may follow.
     function perl_kind(j,   k, v, loop) {
       loop = 0
       for (k = 2; k <= j; k++) {
         v = wv[pw[k]]
-        if (v !~ (k < j ? "^-([lnp]|0[0-7]*|C[0-9IOEioASDLa]*)$" : "^-(0[0-7]*)?[lnp]*e$")) return "pl"
+        if (v !~ (k < j ? "^-([lnp]|[lnp]*i|0[0-7]*|C[0-9IOEioASDLa]*)$" : "^-(0[0-7]*)?[lnp]*e$")) return "pl"
         if (v !~ /^-C/ && v ~ /[np]/) loop = 1
       }
       for (k = j + 2; k <= pn; k++) if (substr(wv[pw[k]], 1, 1) == "-") return "pl"
@@ -3374,7 +3375,9 @@ search_operand_spans() {
         for (j = 2; j <= pn; j++) {
           v = wv[pw[j]]
           if (v ~ /^-[lnpaw0-9]*[eE]$/) return j < pn ? pline(perl_kind(j), j + 1) : ""
-          if (v !~ /^-(l|n|p|a|w|0[0-7]*|C[0-9IOEioASDLa]*)$/) return ""
+          # -i edits the file operands in place; a letter after it would be
+          # its backup suffix, so it ends a cluster here.
+          if (v !~ /^-(l|n|p|a|w|[lnp]*i|0[0-7]*|C[0-9IOEioASDLa]*)$/) return ""
         }
         return ""
       }
@@ -3464,6 +3467,25 @@ search_operand_spans() {
       if (wv[a] != "git" || a + 1 > b || wv[a + 1] != "ls-files") return 0
       for (k = a; k <= b; k++) if (bad(k) && !quiet(k)) return 0
       return 1
+    }
+    # `curl` that feeds a pipe one https page: its words are literal, hold no
+    # `@` (a file it would read or upload), and are only these options, none
+    # of which writes a file, reads a config file or sends data.
+    function curl_prints(a, b,   k, v, url) {
+      if (wv[a] != "curl" || !segpipe[wseg[a]]) return 0
+      url = 0
+      for (k = a + 1; k <= b; k++) {
+        v = wv[k]
+        if (bad(k) || index(v, "@")) return 0
+        if (v ~ /^-[sSLf]+$/ || v == "--compressed") continue
+        if (v == "--max-time" || v == "-A" || v == "-H") {
+          if (++k > b || bad(k) || index(wv[k], "@")) return 0
+          continue
+        }
+        if (!url && v ~ /^https:\/\/[^ ]+$/) { url = 1; continue }
+        return 0
+      }
+      return url
     }
     # `git diff` whose every word is literal and whose options are on this
     # list: none names an output file, an order file or a program to run.
@@ -3893,8 +3915,8 @@ search_operand_spans() {
         # A gh query writes no file and rebinds no name, whether it feeds a
         # pipe or is sequenced with `;`, `&&` or `||` (`gh run watch N &&
         # gh run view N --log | sed ...`), so it cannot change what the next
-        # command name runs.
-        if (mode == "program" && a == h && gh_query(h, e, 0)) continue
+        # command name runs. Neither does a curl_prints download.
+        if (mode == "program" && a == h && (gh_query(h, e, 0) || curl_prints(h, e))) continue
         # So do `git ls-files` and `git diff` that feed a pipe: they print
         # names or changed lines and write nothing.
         if (a == h && segpipe[wseg[k]] && (git_lists_files(h, e) || git_diff_prints(h, e))) continue
@@ -4248,10 +4270,12 @@ awk_program_without_regex() {
   }'
 }
 
-# Print $1, the program of perl -pe or perl -ne, without its regexes when it
-# is made only of s/regex/replacement/flags statements separated by `;`. Such
-# a program opens no file and runs no command, so its regex text names no
-# path; the replacement stays as written. Return 1, and the caller keeps
+# Print $1, the program of perl -pe or perl -ne, without its regexes and
+# replacements when it is made only of s/regex/replacement/flags statements
+# separated by `;`. Such a program opens no file and runs no command, so its
+# text names no path it opens: a replacement only reaches lines printed to
+# plain text filters (sink_ok in search_operand_spans) or written to the file
+# operands of -i, which are read as written. Return 1, and the caller keeps
 # every byte, for anything else:
 # - a statement that is not a substitution, a comment, a second line;
 # - a delimiter other than the fixed characters below: a bracketing pair
@@ -4292,8 +4316,7 @@ perl_script_without_regex() {
         if (c == "$" && x !~ /[1-9]/ || c == "@" || c == "\\" && x == "c") exit 1
         # perl reads \1 in a replacement as $1.
         if ((c == "$" || c == "\\" && x ~ /[1-9]/) && index("[{:-0123456789", substr(t, i + 2, 1))) exit 1
-        if (c == "\\") { out = out c x; i++; continue }
-        out = out c
+        if (c == "\\") i++
       }
       if (i > n) exit 1
       out = out d
@@ -6384,10 +6407,127 @@ program_text_residual() {
     }'
 }
 
+# Print program text $2 of kind $1 (jq, awk, py or js) with its string
+# literals read as text, when the whole program $4 can neither open a file,
+# list a directory nor run a command (sealed below). Its output reaches only
+# plain text filters (sink_ok in search_operand_spans), so such a literal is
+# only text the program compares or prints:
+# - a glob character in it is no glob, since no shell and no glob call reads
+#   it (`re.sub(r'<script.*?>', '', t)`), and becomes `_`;
+# - a literal whose whole text names a file under the env template or
+#   source-module exemption becomes `_`. The name is judged as
+#   bash_strip_allowed_tokens judges a plain operand, from the event workdir
+#   and from $3, the one static directory the command may change to (a
+#   symlink to a protected file stays).
+# A program that could open a file keeps every literal: it could open a name
+# cut out of one. So does text whose quoting this scan cannot follow.
+program_text_literals() (
+  set -f
+  case "$1" in jq|awk|py|js) ;; *) exit 1 ;; esac
+  pel_walk='
+    # jq reads a file only through import and include; for awk, python and
+    # node these are the words of program_text_residual, without the ones
+    # that read standard input (nothing after the program opens what it
+    # prints) and with the html module, which opens nothing. An import is
+    # dropped only when the statement ends after the listed modules, so
+    # `import re, polars` or `import re as x` keeps its import word.
+    function sealed(t,   u) {
+      if (kind == "jq") return t !~ /import|include/
+      if (kind == "awk") return t !~ /getline|system|ARGV|ARGC|SYMTAB|FUNCTAB|ENVIRON|FILENAME|close|[|]|@|`/
+      if (kind == "js") return t !~ /require|import|binding|module|eval|Function|global|child|process\.[a-z]*[A-Z(]/
+      u = t ";"
+      gsub(/import[ \t]+(sys|re|json|string|math|itertools|collections|functools|textwrap|unicodedata|html)([ \t]*,[ \t]*(sys|re|json|string|math|itertools|collections|functools|textwrap|unicodedata|html))*[ \t]*[;\n]/, ";", u)
+      return u !~ /import|exec|eval|compile|__|getattr|globals|locals|vars|modules|breakpoint|open/
+    }
+    # q is the open quote; a literal of path bytes alone is a name. A jq
+    # "\( )" interpolation is copied through when it holds no quote and no
+    # comment, so the literal around it is no name.
+    function walk(t,   out, n, i, c, q, body, d) {
+      out = ""; n = length(t); q = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(t, i, 1)
+        if (q != "") {
+          if (c == "\\" && kind == "jq" && substr(t, i + 1, 1) == "(") {
+            body = body "\\("; d = 1
+            for (i += 2; i <= n && d > 0; i++) {
+              c = substr(t, i, 1)
+              if (c == "\"" || c == "#") exit 1
+              d += (c == "(") - (c == ")")
+              body = body c
+            }
+            if (d > 0) exit 1
+            i--
+            continue
+          }
+          if (c == "\\") { body = body c substr(t, i + 1, 1); i++; continue }
+          if (c != q) { body = body c; continue }
+          if (body ~ /^[A-Za-z0-9_.\/-]+$/) {
+            if (put == "") print "N " body
+            else if (body in keep) body = "_"
+          } else if (body ~ /[*?[]/) {
+            if (put == "") print "G"
+            else gsub(/[*?[]/, "_", body)
+          }
+          out = out q body q; q = ""
+          continue
+        }
+        if (c == "\"" || c == "\047" && (kind == "py" || kind == "js")) {
+          if (kind == "py" && substr(t, i, 3) == c c c) exit 1
+          if (kind == "py" && substr(t, (i > 2 ? i - 2 : 1), (i > 2 ? 2 : i - 1)) ~ /[fFtT]$|[fFtT][rR]$/) exit 1
+          q = c; body = ""
+          continue
+        }
+        # A comment, an awk or js regex and a js template may hold a quote.
+        if (c == "#" && kind != "js" || c == "/" && (kind == "awk" || kind == "js") || c == "`" && kind == "js") exit 1
+        out = out c
+      }
+      if (q != "") exit 1
+      return out
+    }
+    BEGIN {
+      if (!sealed(ENVIRON["PT_ORIG"])) exit 1
+      put = ENVIRON["PEL_PUT"]
+      m = split(ENVIRON["PEL_KEEP"], names, "\n")
+      for (k = 1; k <= m; k++) keep[names[k]] = 1
+      t = walk(ENVIRON["PT_TEXT"])
+      if (put != "") printf "%s", t
+    }'
+  pel_found=$(PT_TEXT=$2 PT_ORIG=${4-} PEL_PUT= PEL_KEEP= LC_ALL=C awk -v kind="$1" "$pel_walk") || exit 1
+  pel_rebase=${3-}
+  pel_glob= pel_keep=
+  pel_ifs=$IFS
+  IFS='
+'
+  for pel_name in $pel_found; do
+    IFS=$pel_ifs
+    case "$pel_name" in
+      G) pel_glob=1; continue ;;
+      *) pel_name=${pel_name#N } ;;
+    esac
+    # The name check first: it costs no read of the deny list.
+    candidate_has_default_env_exception "$pel_name" || continue
+    pel_path=$(normalize_path "$pel_name")
+    bash_env_exception_path_is_safe "$pel_path" || continue
+    case "$pel_path" in
+      /*) ;;
+      *)
+        [ -z "$pel_rebase" ] \
+          || bash_env_exception_path_is_safe "$(normalize_path "$pel_rebase/$pel_path")" || continue
+        ;;
+    esac
+    pel_keep="$pel_keep$pel_name
+"
+  done
+  IFS=$pel_ifs
+  [ -n "$pel_glob$pel_keep" ] || exit 1
+  PT_TEXT=$2 PT_ORIG=${4-} PEL_PUT=1 PEL_KEEP=$pel_keep LC_ALL=C awk -v kind="$1" "$pel_walk"
+)
+
 # The second reading of a command that is about to be blocked: print $1 with
 # the program text of known tools (search_operand_spans, program mode)
-# reduced to what can still name a file (program_text_residual), and each
-# grep or rg pattern there replaced with `_`. Every other byte stays, so the
+# reduced to what can still name a file (program_text_residual,
+# program_text_literals), and each grep or rg pattern there replaced
+# with `_`. Every other byte stays, so the
 # scan that follows reads each file operand, option value, redirection and
 # string literal as written. A program word that itself names an existing
 # path is left alone, and so is everything when the directory the command
@@ -6447,7 +6587,8 @@ bash_strip_program_text() (
         done
         case "$pt_value" in /*) [ ! -e "$pt_value" ] && [ ! -L "$pt_value" ] || pt_exists=1 ;; esac
         [ "$pt_exists" -eq 0 ] || continue
-        pt_new=$(program_text_residual "$pt_kind" "$pt_value" "$pt_suffixes") || continue
+        pt_new=$(program_text_residual "$pt_kind" "$pt_value" "$pt_suffixes") || pt_new=$pt_value
+        pt_lit=$(program_text_literals "$pt_kind" "$pt_new" "$pt_rebase" "$pt_value") && pt_new=$pt_lit
         [ "$pt_new" != "$pt_value" ] || continue
         ;;
     esac

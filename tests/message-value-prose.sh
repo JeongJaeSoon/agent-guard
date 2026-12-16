@@ -424,6 +424,7 @@ done
 check 2 'orca bot item comment 133 --text "deny rules such as secrets.json, *.pem, .ssh/config stay"'
 check 2 "orca bot item comment 133 --text 'names secrets.json and *.pem' ; ps -axo command | grep -c 'agent-guard/3.11.[345]'"
 check 2 "orca bot item add --title 'document .env names' --description 'covers state.env' --done-means 'secrets.json listed'"
+check 2 "orca bot item add --title 'agent-guard 오탐: 메시지 글 안의 *.p8 문자열' --done-means 'PR 머지'"
 check 2 "orca bot reply --text 'the .env rule fired'"
 check 2 'orca bot item comment 1 --text-file .env'
 check 2 "orca bot item comment 1 --text 'see attachment' --file .env"

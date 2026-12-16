@@ -456,9 +456,9 @@
   },
   {
     "id": "jq-select-literal-dot-regex",
-    "expected_status": 2,
-    "classification": "known-limitation",
-    "description": "a dot that the filter itself spells after ( still reads as a dot command, so its regex text stays a glob",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a regex literal in a jq filter without import or include is text, even after a dot the filter spells after (",
     "command": "jq -r '.[] | select(. | test(\"id[_a-z]*\"))' data.json"
   },
   {
