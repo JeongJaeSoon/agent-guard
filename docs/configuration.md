@@ -669,8 +669,9 @@ call that has a container `exec`.
 
 ## Policy packs
 
-Policy packs are opt-in rules kept as data: a tool call can be refused, warned
-about or recorded depending on what it is and who makes it. With no pack
+Policy packs are opt-in rules kept as data: a tool call can be refused, put
+to the user, warned about or recorded depending on what it is and who makes
+it. With no pack
 installed nothing changes and the engine does not run. This release
 implements the input side (`PreToolUse`); output effects come later and are
 listed below as reserved.
@@ -759,8 +760,8 @@ A directory may hold at most 32 packs; more stops the call.
   [Personal exceptions](#personal-exceptions)) has `id`, `events`, `when` and
   `effect`, and may have `message` (up to 200 characters, no control
   characters), `on_unknown`, `mode` and `description`. `events` lists
-  `PreToolUse` or `PostToolUse`; a `deny`, `warn` or `audit` rule lists only
-  `PreToolUse`.
+  `PreToolUse` or `PostToolUse`; a `deny`, `ask`, `warn` or `audit` rule
+  lists only `PreToolUse`.
 - `params` holds values a pack shares between rules, such as an
   organization's own ids, so the rest of the pack can be shared as it is.
 
@@ -795,8 +796,8 @@ Any other fact name makes the pack invalid, so a typo does not read as unknown.
 A condition is true, false or unknown. `all` is false when any part is false,
 otherwise unknown when any part is unknown; `any` is true when any part is
 true, otherwise unknown when any part is unknown; `not` leaves unknown as it
-is. A rule whose `when` is unknown applies its `on_unknown` (`deny`, `warn`,
-`audit` or `skip`); without one it applies its own effect, so a fact that
+is. A rule whose `when` is unknown applies its `on_unknown` (`deny`, `ask`,
+`warn`, `audit` or `skip`); without one it applies its own effect, so a fact that
 cannot be read leads to the stricter outcome.
 
 ### Effects
@@ -804,18 +805,20 @@ cannot be read leads to the stricter outcome.
 | Effect | Event | What happens |
 | --- | --- | --- |
 | `deny` | `PreToolUse` | The call is refused (exit status 2) with `agent-guard: blocked by policy pack <pack> rule <rule> (<layer> layer)` and the rule's message |
+| `ask` | `PreToolUse` | Claude Code shows its permission prompt with `agent-guard: policy pack <pack> rule <rule> (<layer> layer) asks for confirmation` and the rule's message; the user decides. Where no one can be asked, the call is refused; see [Asking](#asking) |
 | `warn` | `PreToolUse` | The call goes on; the warning reaches the model in `additionalContext` and, on Claude Code, the user as `systemMessage`, in the hook's one response |
 | `audit` | `PreToolUse` | The call goes on and is recorded |
 | `mask`, `show`, `pass-by-ref` | reserved | Accepted and skipped: default masking applies. `sinks` and `ttl` are accepted on `pass-by-ref` only |
 | `allow` | `PreToolUse`, `PostToolUse` | Personal packs only: lets one finding through a read or secret check; see [Personal exceptions](#personal-exceptions) |
 
 Rules from both layers are evaluated together and the strictest effect of an
-enforced rule wins: `deny`, then `warn`, then `audit`. A personal pack can add to the
-organization's rules but cannot lift an organization `deny`. The packs are
-evaluated before the existing checks (secret scans, protected paths, deny
-patterns): a pack `deny` refuses the call at once, and after a `warn` or
-`audit` the existing checks run as before. Their block wins over a pack
-warning, which is then not shown. When the hook already answered the call
+enforced rule wins: `deny`, then `ask`, then `warn`, then `audit`. A personal
+pack can add to the organization's rules but cannot lift an organization
+`deny` or turn it into `ask`. The packs are evaluated before the existing
+checks (secret scans, protected paths, deny patterns): a pack `deny` refuses
+the call at once, and after an `ask`, `warn` or `audit` the existing checks
+run as before. Their block wins over a pack ask or warning, which is then not
+shown, so an `ask` never turns a block into a prompt. When the hook already answered the call
 with an infrastructure notice under the open policy, the warning goes to the
 hook's standard error only.
 
@@ -826,7 +829,7 @@ ownership checks, and runs the binary's own pack program (read from the
 `bin/agent-guard` it was built from) with `jq` on them. It answers only when
 that program applies no rule and refuses no pack, and when no personal
 exception for a secret finding is installed for a `Write` or `Edit`. A
-`deny`, `warn`, `audit` or count-mode match, a pack that cannot be used, a
+`deny`, `ask`, `warn`, `audit` or count-mode match, a pack that cannot be used, a
 pack or directory it cannot check as the binary would, and a program that
 fails or runs past 1 second all leave the call to the binary, which then
 decides it, prints its message and writes its audit records as it does
@@ -838,6 +841,46 @@ in the plugin's `PreToolUse` matcher (file, search, shell, web, delegation and
 tools. A rule about any other tool name never applies. A subagent's tool calls
 and the delegation call (`Agent`, or `Task` on older hosts) go through the
 same rules.
+
+### Asking
+
+An `ask` rule is for a call that is usually fine but that a person should
+see first, such as publishing outside the machine:
+
+```json
+{
+  "id": "ask-publish",
+  "events": ["PreToolUse"],
+  "when": { "tool_name": "^mcp__example__publish$" },
+  "effect": "ask",
+  "message": "publishing outside the machine"
+}
+```
+
+The hook answers with `permissionDecision` `ask` only after every other check
+passed, and only where it can tell that Claude Code will show the prompt.
+Otherwise the call is refused with the ask text and the reason, for example
+`...; blocked because no one can be asked: this is not an interactive Claude
+Code terminal session`. The call is refused:
+
+- on Codex, which continues a call whose hook answers `ask`;
+- on Claude Code without `AI_AGENT`, or older than 2.1.214, whose reply
+  format the hook cannot rely on;
+- when `CLAUDE_CODE_ENTRYPOINT` is not `cli`: `claude -p` (`sdk-cli`), Agent
+  SDK applications, IDE extensions and desktop apps, where the hook cannot
+  tell whether a person sees the prompt;
+- when the input's `permission_mode` is missing or not one of `default`,
+  `plan`, `acceptEdits`, `auto`, `dontAsk` and `bypassPermissions`; in Claude
+  Code 2.1.337 each of these showed the prompt, `bypassPermissions` and an
+  allow rule for the tool included;
+- when the hook already answered the call with an infrastructure notice under
+  the open policy.
+
+An `ask` hands the call to the host's approval path, not necessarily to a
+person: a `PermissionRequest` hook or a mod the user installed can answer the
+prompt. An interactive session with no one at the keyboard waits at the
+prompt. Use `deny` for what must never run. The hook cannot see the answer,
+so the audit record holds the rule's decision, not the user's.
 
 ### Count mode
 
@@ -939,8 +982,9 @@ A file that cannot be moved stops taking records at 2 MiB.
 
 `effect` is what the rule applied, or for a counted rule what it would have
 applied; `mode` is `enforce` or `count`; `decision` is what the enforced rules
-decided for the call (`deny`, `warn`, `audit`, or `none` when only counted
-rules applied); and `unknown` says whether the rule's condition could not be
+decided for the call (`deny`, `ask`, `warn`, `audit`, or `none` when only
+counted rules applied; an `ask` that no one could answer is still recorded as
+`ask`, and the hook's own record shows the block); and `unknown` says whether the rule's condition could not be
 read. A tool name outside `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-` is recorded as
 `other`. No tool input or value is recorded. With
 `AGENT_GUARD_LOG_MODE=off` nothing is written; deny and warn still apply.

@@ -6810,9 +6810,81 @@
   },
   {
     "id": "policy-pack-postuse-active-effect",
-    "rule": "policy packs: deny, warn and audit rules apply only to PreToolUse and are refused elsewhere",
-    "old": "      elif (.effect as $e | any(\"deny\", \"warn\", \"audit\"; . == $e)) and any(.events[]; . != \"PreToolUse\")\n",
+    "rule": "policy packs: deny, ask, warn and audit rules apply only to PreToolUse and are refused elsewhere",
+    "old": "      elif (.effect as $e | any(\"deny\", \"ask\", \"warn\", \"audit\"; . == $e)) and any(.events[]; . != \"PreToolUse\")\n",
     "new": "      elif false\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-ask-not-evaluated",
+    "rule": "policy packs: an enforced ask rule is evaluated",
+    "old": "     | select(.effect == \"deny\" or .effect == \"ask\" or .effect == \"warn\" or .effect == \"audit\")\n",
+    "new": "     | select(.effect == \"deny\" or .effect == \"warn\" or .effect == \"audit\")\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-ask-loses-to-warn",
+    "rule": "policy packs: an ask wins over a warning",
+    "old": "       elif any($enforced[]; .effect == \"ask\") then \"ask\"\n",
+    "new": "",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-ask-answered-early",
+    "rule": "policy packs: an ask waits until every existing check has passed",
+    "old": "  POLICY_PACK_ASK_MODE=$pc_ask_mode\n",
+    "new": "  POLICY_PACK_ASK_MODE=$pc_ask_mode\n  [ -z \"$pc_ask\" ] || { policy_pack_emit_notice; exit 0; }\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-ask-after-notice",
+    "rule": "policy packs: an ask after a notice answered the call is refused",
+    "old": "  if [ \"$INFRA_FAILURE_NOTICE_EMITTED\" != 0 ]; then\n    printf 'a notice already answered this call'\n",
+    "new": "  if false; then\n    printf 'a notice already answered this call'\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-ask-codex",
+    "rule": "policy packs: an ask on a host other than Claude Code is refused for that reason",
+    "old": "  elif [ \"${AGENT_GUARD_HOOK_HOST:-claude}\" != claude ]; then\n    printf '%s cannot show a permission prompt'",
+    "new": "  elif false; then\n    printf '%s cannot show a permission prompt'",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-ask-version",
+    "rule": "policy packs: an ask on a Claude Code of unknown version is refused",
+    "old": "  elif ! claude_block_json_supported; then\n    printf 'the Claude Code version",
+    "new": "  elif false; then\n    printf 'the Claude Code version",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-ask-entrypoint",
+    "rule": "policy packs: an ask outside an interactive Claude Code terminal session is refused",
+    "old": "  elif [ \"${CLAUDE_CODE_ENTRYPOINT:-}\" != cli ]; then\n",
+    "new": "  elif false; then\n",
+    "tests": [
+      "tests/policy-packs.sh"
+    ]
+  },
+  {
+    "id": "policy-pack-ask-any-mode",
+    "rule": "policy packs: an ask in a permission mode not seen to show a prompt is refused",
+    "old": "      default|plan|acceptEdits|auto|dontAsk|bypassPermissions) return 1 ;;\n",
+    "new": "      *) return 1 ;;\n",
     "tests": [
       "tests/policy-packs.sh"
     ]

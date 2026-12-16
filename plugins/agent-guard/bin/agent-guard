@@ -8970,6 +8970,11 @@ AG_POLICY_AUDIT_MAX_BYTES=1048576
 # it; a check that blocks first answers alone.
 POLICY_PACK_NOTICE=
 POLICY_PACK_WARN=
+# An ask the packs gave: its text, JSON-escaped text, and the host's
+# permission mode, until the hook's single response.
+POLICY_PACK_ASK=
+POLICY_PACK_ASK_JSON=
+POLICY_PACK_ASK_MODE=
 # 1 once this call's packs were evaluated (or none is installed); 1 in
 # POLICY_PACK_FINAL once every other PreToolUse check has passed.
 POLICY_PACK_CHECKED=0
@@ -9291,6 +9296,9 @@ policy_pack_check() {
   pc_deny=
   pc_audit=
   pc_warn=
+  pc_ask=
+  pc_ask_json=
+  pc_ask_mode=
   pc_exceptions=
   while IFS= read -r pc_line || [ -n "$pc_line" ]; do
     case $pc_line in
@@ -9300,6 +9308,9 @@ policy_pack_check() {
       'D '*) pc_deny=${pc_line#D } ;;
       'W '*) pc_warn=${pc_line#W } ;;
       'J '*) POLICY_PACK_NOTICE=${pc_line#J } ;;
+      'Q '*) pc_ask=${pc_line#Q } ;;
+      'K '*) pc_ask_json=${pc_line#K } ;;
+      'M '*) pc_ask_mode=${pc_line#M } ;;
       'A '*) pc_audit="$pc_audit${pc_audit:+
 }${pc_line#A }" ;;
     esac
@@ -9314,12 +9325,50 @@ policy_pack_check() {
     exit 2
   fi
   POLICY_PACK_WARN=$pc_warn
+  POLICY_PACK_ASK=$pc_ask
+  POLICY_PACK_ASK_JSON=$pc_ask_json
+  POLICY_PACK_ASK_MODE=$pc_ask_mode
   return 0
 }
 
-# Publishes a pack warning that no infrastructure notice carried. The hook's
-# only JSON response, so it runs last and only when no check blocked.
+# Prints why no person can answer a permission prompt for this call, or
+# returns 1 when Claude Code will show one: an interactive terminal session
+# (Claude Code sets CLAUDE_CODE_ENTRYPOINT=cli there and sdk-cli under -p)
+# of a version that reads the JSON reply, in a permission mode seen to show
+# a hook's ask. Codex continues the call on an ask.
+policy_pack_ask_unanswerable() {
+  if [ "$INFRA_FAILURE_NOTICE_EMITTED" != 0 ]; then
+    printf 'a notice already answered this call'
+  elif [ "${AGENT_GUARD_HOOK_HOST:-claude}" != claude ]; then
+    printf '%s cannot show a permission prompt' "${AGENT_GUARD_HOOK_HOST:-claude}"
+  elif ! claude_block_json_supported; then
+    printf 'the Claude Code version is unknown or older than 2.1.214'
+  elif [ "${CLAUDE_CODE_ENTRYPOINT:-}" != cli ]; then
+    printf 'this is not an interactive Claude Code terminal session'
+  else
+    case $POLICY_PACK_ASK_MODE in
+      default|plan|acceptEdits|auto|dontAsk|bypassPermissions) return 1 ;;
+    esac
+    printf 'permission mode %s is not known to show a prompt' "$POLICY_PACK_ASK_MODE"
+  fi
+}
+
+# Publishes a pack ask, or a pack warning that no infrastructure notice
+# carried. The hook's only JSON response, so it runs last and only when no
+# check blocked. An ask no one can answer blocks.
 policy_pack_emit_notice() {
+  if [ -n "$POLICY_PACK_ASK" ]; then
+    if pe_why=$(policy_pack_ask_unanswerable); then
+      audit_note blocked
+      audit_reason policy-pack
+      info "$POLICY_PACK_ASK; blocked because no one can be asked: $pe_why"
+      exit 2
+    fi
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' \
+      "$POLICY_PACK_ASK_JSON"
+    POLICY_PACK_ASK=
+    return 0
+  fi
   [ -n "$POLICY_PACK_NOTICE" ] || return 0
   # An infrastructure notice that went out earlier was the one response.
   if [ "$INFRA_FAILURE_NOTICE_EMITTED" != 0 ]; then
@@ -9669,15 +9718,15 @@ def pk_rule($kinds; $params; $layer):
       elif (.events | type) != "array" or (.events | length) < 1
            or any(.events[]; (. == "PreToolUse" or . == "PostToolUse") | not)
       then pk_fail("rule \($id): events must list PreToolUse or PostToolUse")
-      elif (.effect as $e | any("deny", "warn", "audit", "mask", "show", "pass-by-ref"; . == $e) | not)
+      elif (.effect as $e | any("deny", "ask", "warn", "audit", "mask", "show", "pass-by-ref"; . == $e) | not)
       then pk_fail("rule \($id): unknown effect")
-      elif (.effect as $e | any("deny", "warn", "audit"; . == $e)) and any(.events[]; . != "PreToolUse")
-      then pk_fail("rule \($id): deny, warn and audit apply only to PreToolUse")
+      elif (.effect as $e | any("deny", "ask", "warn", "audit"; . == $e)) and any(.events[]; . != "PreToolUse")
+      then pk_fail("rule \($id): deny, ask, warn and audit apply only to PreToolUse")
       elif has("mode") and (.mode | pk_mode | not) then pk_fail("rule \($id): mode must be enforce or count")
       elif has("message") and (.message | pk_text(200) | not) then
         pk_fail("rule \($id): message must be text of up to 200 characters")
-      elif has("on_unknown") and (.on_unknown as $u | any("deny", "warn", "audit", "skip"; . == $u) | not)
-      then pk_fail("rule \($id): on_unknown must be deny, warn, audit or skip")
+      elif has("on_unknown") and (.on_unknown as $u | any("deny", "ask", "warn", "audit", "skip"; . == $u) | not)
+      then pk_fail("rule \($id): on_unknown must be deny, ask, warn, audit or skip")
       elif (has("sinks") or has("ttl")) and .effect != "pass-by-ref" then
         pk_fail("rule \($id): sinks and ttl belong to pass-by-ref")
       elif has("sinks") and ((.sinks | type) != "array" or (.sinks | length) > 32 or any(.sinks[]; pk_id | not))
@@ -9794,7 +9843,7 @@ def pk_suffix: (if .message then ": " + .message else "" end)
          | .key |= ltrimstr("tool.kind="))) as $km
      | $p.rules[]
      | select(any(.events[]; . == $event))
-     | select(.effect == "deny" or .effect == "warn" or .effect == "audit")
+     | select(.effect == "deny" or .effect == "ask" or .effect == "warn" or .effect == "audit")
      | pk_eval(.when; $km; $params) as $r
      | (if $r == true then .effect elif $r == null then (.on_unknown // .effect) else "skip" end) as $applied
      | select($applied != "skip")
@@ -9803,6 +9852,7 @@ def pk_suffix: (if .message then ": " + .message else "" end)
         unknown: ($r == null), message: (.message // null)}] as $hits
     | [$hits[] | select(.mode == "enforce")] as $enforced
     | (if any($enforced[]; .effect == "deny") then "deny"
+       elif any($enforced[]; .effect == "ask") then "ask"
        elif any($enforced[]; .effect == "warn") then "warn"
        elif $enforced != [] then "audit" else "none" end) as $decision
     | ($evs[0].tool_name | if type == "string" and test("\\A[A-Za-z0-9_.:-]{1,128}\\z") then . else "other" end) as $tool
@@ -9810,6 +9860,15 @@ def pk_suffix: (if .message then ": " + .message else "" end)
     | (if $decision == "deny" then
          [$enforced[] | select(.effect == "deny")][0]
          | "D agent-guard: blocked by policy pack \(.pack) rule \(.rule) (\(.layer) layer)" + pk_suffix
+       else empty end),
+      # The host decides on an ask only after every other check passed, and
+      # only where the hook can tell a person will see the prompt.
+      (if $decision == "ask" then
+         ([$enforced[] | select(.effect == "ask")
+           | "agent-guard: policy pack \(.pack) rule \(.rule) (\(.layer) layer) asks for confirmation" + pk_suffix]
+          | join(" ")) as $q
+         | "Q " + $q, "K " + ($q | tojson | .[1:-1]),
+           "M " + ($evs[0].permission_mode | if type == "string" and test("\\A[A-Za-z]{1,32}\\z") then . else "unknown" end)
        else empty end),
       (if $decision == "warn" then
          ([$enforced[] | select(.effect == "warn")
