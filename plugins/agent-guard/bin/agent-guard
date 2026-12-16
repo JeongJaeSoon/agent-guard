@@ -508,7 +508,7 @@ personal_settings_read() {
       OUTPUT_REDACT:on|OUTPUT_REDACT:off|KNOWN_VALUE_REDACT:on|KNOWN_VALUE_REDACT:off) ;;
       TRACKED_FILE_EXCEPTION:on|TRACKED_FILE_EXCEPTION:off|COMMAND_WRAPPING:on|COMMAND_WRAPPING:off) ;;
       DENY_READ_MODE:block|DENY_READ_MODE:mask|PII_HOOK_MODE:off|PII_HOOK_MODE:block|PII_HOOK_MODE:mask) ;;
-      WRITE_SECRET_MODE:block|WRITE_SECRET_MODE:rewrite) ;;
+      WRITE_SECRET_MODE:block|WRITE_SECRET_MODE:rewrite|WRITE_SECRET_MODE:suggest) ;;
       PII_PROVIDER:regex|PII_PROVIDER:http|PII_PROVIDER:pleno|PII_REDACT_URL:?*|PII_SKIP:*) ;;
       GITLEAKS_HELPER:off|GITLEAKS_HELPER:/?*) ;;
       DENY_READ_PATHS:/?*|DENY_BASH_PATTERNS:/?*|GITLEAKS_CONFIG:/?*|GITLEAKS_BIN:/?*) ;;
@@ -7227,10 +7227,13 @@ WRITE_REWRITE_NAME=
 WRITE_REWRITE_PLACEHOLDER=AGENT_GUARD_REDACTED
 
 write_rewrite_wanted() {
-  [ "${AGENT_GUARD_WRITE_SECRET_MODE:-block}" = rewrite ] || return 1
   case $1 in Write|Edit|MultiEdit|NotebookEdit) ;; *) return 1 ;; esac
-  # Claude Code only, of a version known to read a hook's JSON reply.
-  claude_block_json_supported
+  case ${AGENT_GUARD_WRITE_SECRET_MODE:-block} in
+    suggest) return 0 ;;
+    # Claude Code only, of a version known to read a hook's JSON reply.
+    rewrite) claude_block_json_supported ;;
+    *) return 1 ;;
+  esac
 }
 
 # Sets WRITE_REWRITE_* for call $1 of tool $2 writing file $3, or returns 1
@@ -7329,6 +7332,7 @@ proposed_write_rewrite() {
 # already sent leaves no room for it, and the write blocks as before.
 write_rewrite_emit() {
   [ -n "$WRITE_REWRITE_INPUT" ] || return 1
+  [ "${AGENT_GUARD_WRITE_SECRET_MODE:-}" != suggest ] || write_rewrite_suggest
   wre_why=
   if [ -n "$POLICY_PACK_ASK" ]; then
     wre_why='a policy pack asks about this call'
@@ -7355,6 +7359,25 @@ write_rewrite_emit() {
     return 0
   fi
   info "$PROGRAM: proposed $WRITE_REWRITE_TOOL contains secret-like values; not rewritten: ${wre_why:-the response could not be built}"
+  exit 2
+}
+
+# AGENT_GUARD_WRITE_SECRET_MODE=suggest blocks as before and shows the
+# rewritten fields, scanned clean, for the model to send again. A block wins
+# over every other hook's answer; a changed input does not.
+write_rewrite_suggest() {
+  wrs_fields=$(printf '%s' "$WRITE_REWRITE_INPUT" | jq -r --arg tool "$WRITE_REWRITE_TOOL" '
+    if $tool == "Write" then "content: \(.content | tojson)"
+    elif $tool == "Edit" then "new_string: \(.new_string | tojson)"
+    elif $tool == "NotebookEdit" then "new_source: \(.new_source | tojson)"
+    else [.edits | to_entries[] | "edits[\(.key)].new_string: \(.value.new_string | tojson)"] | join("\n")
+    end') || wrs_fields=
+  if [ -n "$wrs_fields" ] && masked_view_fits "$wrs_fields"; then
+    info "$PROGRAM: proposed $WRITE_REWRITE_TOOL contains secret-like values and was not run. To write it without them, send the same call again with these fields as JSON strings, where $WRITE_REWRITE_COUNT found value(s) are $WRITE_REWRITE_PLACEHOLDER, and every other field unchanged. Do not write the real value another way; read it from the environment at run time or ask the user."
+    printf '%s\n' "$wrs_fields" >&2
+  else
+    info "$PROGRAM: proposed $WRITE_REWRITE_TOOL contains secret-like values; no suggestion: the rewritten text is too large to show"
+  fi
   exit 2
 }
 

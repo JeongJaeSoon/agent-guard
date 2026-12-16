@@ -233,5 +233,49 @@ rw "$WRITE"
 check 'a pack deny still wins' '[ "$status" -eq 2 ] && ! out_has updatedInput && err_has "no writes"'
 rm -f "$PERSONAL/p.json"
 
+# --- suggest: block, and show the rewritten fields for the model to resend -----------
+sg() { pre "$1" "$2" AI_AGENT="$AGENT" AGENT_GUARD_WRITE_SECRET_MODE=suggest; }
+# The JSON string after "$1: " on a line of the block reason.
+suggested() { sed -n "s/^$1: //p" "$CASE/err" | head -n 1; }
+no_marker() { ! grep -Fq -- "$S" "$CASE/out" && ! grep -Fq -- "$S" "$CASE/err"; }
+sg claude "$WRITE"
+check 'suggest: the Write blocks with the deny JSON, the rewritten content and no changed input' \
+  'blocked "proposed Write contains secret-like values and was not run" && denied \
+   && [ "$(suggested content)" = "$(printf "%s" "$(expected "$WRITE_IN")" | jq -c .content)" ] && no_marker'
+check 'suggest: the deny reason carries the suggestion' \
+  'jq -e ".hookSpecificOutput.permissionDecisionReason | contains(\"content: \")" "$CASE/out" >/dev/null'
+RESENT=$(printf '%s' "$WRITE_IN" | jq -c --argjson c "$(suggested content)" '.content = $c')
+pre claude "$(event Write "$RESENT")" AI_AGENT="$AGENT" AGENT_GUARD_WRITE_SECRET_MODE=suggest
+check 'suggest: the call sent again with the suggested content passes with no answer' '[ "$status" -eq 0 ] && quiet'
+rm -rf "$CASE/gt" && mkdir -p "$CASE/gt" && printf '%s' "$RESENT" | jq -r .content >"$CASE/gt/written"
+check 'suggest: that content holds no secret (ground-truth scan)' \
+  '! grep -Fq -- "$S" "$CASE/gt/written" && "$GUARD_BIN" scan-path "$CASE/gt" >/dev/null 2>&1'
+sg claude "$(event MultiEdit "$MULTI_IN")"
+check 'suggest: MultiEdit shows every new_string by its index' \
+  'blocked "was not run" && [ "$(suggested "edits\\[0\\].new_string")" = "\"a = 2\"" ] \
+   && [ "$(suggested "edits\\[1\\].new_string")" = "\"key = \\\"AGENT_GUARD_REDACTED\\\"\"" ] && no_marker'
+sg codex "$WRITE"
+check 'suggest: Codex gets the same suggestion on stderr' \
+  'blocked "was not run" && quiet && [ -n "$(suggested content)" ] && no_marker'
+rm -f "$HOME/.config/agent-guard/settings"
+(
+  cd "$W" || exit 99
+  printf '%s' "$WRITE" | env AGENT_GUARD_HOOK_HOST=claude AI_AGENT="$AGENT" \
+    AGENT_GUARD_WARNING_DIR="$CASE/warn-env-sg" AGENT_GUARD_WRITE_SECRET_MODE=suggest \
+    "$GUARD_BIN" hook-pre-tool
+) >"$CASE/out" 2>"$CASE/err"
+status=$?
+check 'suggest from the environment is taken: it protects no less than block' 'blocked "was not run"'
+sg claude "$(event Edit "$KEPT_IN")"
+check 'suggest: a value that old_string holds blocks with no suggestion' \
+  'blocked "not rewritten: a found value is in the text the edit replaces" && no_marker'
+BIG_IN=$(jq -nc --arg f "$W/big.js" --arg s "$S" '{file_path:$f, content:(("// " + ("x" * 7000) + "\n") + "k = \"" + $s + "\"\n")}')
+sg claude "$(event Write "$BIG_IN")"
+check 'suggest: a rewritten text past the reason limit blocks with no suggestion' \
+  'blocked "no suggestion: the rewritten text is too large to show" && [ -z "$(suggested content)" ]'
+pre claude "$(event Write "$PII_IN")" AI_AGENT="$AGENT" AGENT_GUARD_WRITE_SECRET_MODE=suggest AGENT_GUARD_PII_HOOK_MODE=block
+check 'suggest: the PII check runs first and its block carries no suggestion' \
+  'blocked "blocked PII in proposed Write content" && ! err_has "was not run"'
+
 printf '1..%s\n' "$((pass + fail))"
 [ "$fail" -eq 0 ]

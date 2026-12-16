@@ -8836,8 +8836,8 @@
   {
     "id": "write-rewrite-mode-ignored",
     "rule": "write_rewrite_wanted: only AGENT_GUARD_WRITE_SECRET_MODE=rewrite rewrites a write",
-    "old": "  [ \"${AGENT_GUARD_WRITE_SECRET_MODE:-block}\" = rewrite ] || return 1\n  case $1 in Write|Edit|MultiEdit|NotebookEdit) ;; *) return 1 ;; esac",
-    "new": "  case $1 in Write|Edit|MultiEdit|NotebookEdit) ;; *) return 1 ;; esac",
+    "old": "  case ${AGENT_GUARD_WRITE_SECRET_MODE:-block} in\n    suggest) return 0 ;;",
+    "new": "  case rewrite in\n    suggest) return 0 ;;",
     "tests": [
       "tests/write-secret-rewrite.sh"
     ]
@@ -8845,8 +8845,8 @@
   {
     "id": "write-rewrite-any-host",
     "rule": "write_rewrite_wanted: Codex and an unknown or old Claude Code keep the block",
-    "old": "  # Claude Code only, of a version known to read a hook's JSON reply.\n  claude_block_json_supported\n}",
-    "new": "  # Claude Code only, of a version known to read a hook's JSON reply.\n  true\n}",
+    "old": "    rewrite) claude_block_json_supported ;;",
+    "new": "    rewrite) return 0 ;;",
     "tests": [
       "tests/write-secret-rewrite.sh"
     ]
@@ -8929,6 +8929,24 @@
     "file": "plugins/agent-guard/bin/lib/masking.sh",
     "old": "  elif [ \"$env_records\" = findings ]; then",
     "new": "  elif false; then",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-changes-input",
+    "rule": "write_rewrite_emit: suggest mode blocks and never sends a changed input",
+    "old": "  [ \"${AGENT_GUARD_WRITE_SECRET_MODE:-}\" != suggest ] || write_rewrite_suggest\n",
+    "new": "",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-any-size",
+    "rule": "write_rewrite_suggest: a suggestion past the masked-view limit is not shown",
+    "old": "  if [ -n \"$wrs_fields\" ] && masked_view_fits \"$wrs_fields\"; then",
+    "new": "  if [ -n \"$wrs_fields\" ]; then",
     "tests": [
       "tests/write-secret-rewrite.sh"
     ]

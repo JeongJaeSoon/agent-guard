@@ -15,7 +15,7 @@ PROMPT_GUARD_MODE mode block block,warn,off,mask
 OUTPUT_REDACT mode mask mask,off
 DENY_READ_MODE mode block block,mask
 PII_HOOK_MODE mode off off,block,mask
-WRITE_SECRET_MODE mode block block,rewrite
+WRITE_SECRET_MODE mode block block,rewrite,suggest
 LOG_MODE mode on on,off
 SESSION_ROLE enum unset review
 COMMAND_WRAPPING enum on on,off,OFF,0,false,FALSE,no,NO
