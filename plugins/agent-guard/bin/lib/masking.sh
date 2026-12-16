@@ -909,12 +909,21 @@ secretish_env_values() {
       n = split(leaf_tail, lines, "\n")
       for (i = 1; i <= n; i++)
         # Only a bare fence: a word after it can be a value.
-        if (lines[i] !~ /^[ \t]*```[ \t\r]*$/)
+        if (lines[i] !~ /^[ \t]*```[ \t\r]*$/ && !exempt_line(lines[i]))
           kept = kept (kept == "" ? "" : "\n") lines[i]
       leaf_tail = kept
       found = exempt_tail(assignment, tail)
       leaf_tail = saved
       return found
+    }
+    # scan_line judges such a line on its own, not as a value above (#668).
+    function exempt_line(v, n) {
+      sub(/[ \t\r]+$/, "", v)
+      n = v
+      if (!sub(/^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*[=:][ \t]*/, "", v) \
+          || tolower(substr(n, 1, length(n) - length(v))) !~ key_stem) return 0
+      if (v ~ /^("[^"]*"|'\''[^'\'']*'\'')$/) v = substr(v, 2, length(v) - 2)
+      return key_file_path(v) || fill_in_placeholder(v) || obvious_word_placeholder(v)
     }
     function key_file_path(value, n, parts, i) {
       if (value !~ /^(~|\.\.?)?\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/) return 0

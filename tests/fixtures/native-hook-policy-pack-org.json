@@ -238,6 +238,85 @@
   ]
  },
  {
+  "name": "org-and-personal-ask",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-ask\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^Write$\"},\"effect\":\"ask\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "block"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/org-restricted.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "block"
+   }
+  ]
+ },
+ {
   "name": "org-forbids-personal-exceptions",
   "steps": [
    {
