@@ -264,6 +264,83 @@
     "command": "python3 -c \"print('cat AuthKey.p?')\" | sh"
   },
   {
+    "id": "curl-py-html-text",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a page curl prints to the pipe, turned into text by a script that opens no file",
+    "command": "curl -sL https://example.com/doc | python3 -c \"import sys,re,html; t=re.sub(r'<script.*?</script>|<style.*?</style>','',sys.stdin.read(),flags=re.S); t=re.sub(r'<[^>]*>','',t); print(html.unescape(t))\" | head -200"
+  },
+  {
+    "id": "curl-data-file-py",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "curl that sends a file keeps the program after it read as written",
+    "command": "curl -s -d @notes.txt https://example.com/doc | python3 -c \"import sys,re; print(re.sub(r'<script.*?>','',sys.stdin.read()))\""
+  },
+  {
+    "id": "curl-config-py",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "curl that reads a config file keeps the program after it read as written",
+    "command": "curl -s -K curl.cfg https://example.com/doc | python3 -c \"import sys,re; print(re.sub(r'<script.*?>','',sys.stdin.read()))\""
+  },
+  {
+    "id": "curl-output-py",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "curl that writes a file keeps the program after it read as written",
+    "command": "curl -s -o page.html https://example.com/doc | python3 -c \"import sys,re; print(re.sub(r'<script.*?>','',sys.stdin.read()))\""
+  },
+  {
+    "id": "curl-upload-py",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "curl that uploads a file keeps the program after it read as written",
+    "command": "curl -s -T notes.txt https://example.com/doc | python3 -c \"import sys,re; print(re.sub(r'<script.*?>','',sys.stdin.read()))\""
+  },
+  {
+    "id": "curl-header-file-py",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "curl that reads its headers from a file keeps the program after it read as written",
+    "command": "curl -s -H @hdrs.txt https://example.com/doc | python3 -c \"import sys,re; print(re.sub(r'<script.*?>','',sys.stdin.read()))\""
+  },
+  {
+    "id": "perl-replacement-key-name",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a key file name in the replacement of a pure substitution",
+    "command": "perl -pe 's/old/AuthKey.p8/' notes.txt"
+  },
+  {
+    "id": "perl-replacement-e-flag",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "the e flag runs the replacement as code",
+    "command": "perl -pe 's/old/AuthKey.p8/e' notes.txt"
+  },
+  {
+    "id": "perl-replacement-to-shell",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "the substituted lines piped into a shell",
+    "command": "perl -pe 's/old/cat AuthKey.p8/' notes.txt | sh"
+  },
+  {
+    "id": "perl-in-place-replacement-key-name",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a key file name in the replacement of a pure in-place substitution",
+    "command": "perl -pi -e 's/old/AuthKey.p8/' notes.txt"
+  },
+  {
+    "id": "perl-in-place-key-target",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "the file perl -i edits is read as a path",
+    "command": "perl -pi -e 's/old/new/' server.key"
+  },
+  {
     "id": "py-open-carved-suffix",
     "expected_status": 2,
     "classification": "must-still-block",
@@ -545,8 +622,8 @@
     "both_hosts": true,
     "expected_status": 2,
     "classification": "must-still-block",
-    "description": "perl -pi rewrites its operand, so the program keeps every byte",
-    "command": "perl -pi -e 's/\\e\\[[0-9;]*m//g' out.log"
+    "description": "perl -i with a backup suffix is an option outside the list, so the program keeps every byte",
+    "command": "perl -pi.bak -e 's/\\e\\[[0-9;]*m//g' out.log"
   },
   {
     "id": "perl-substitution-delimiter",
@@ -626,13 +703,6 @@
     "classification": "must-still-block",
     "description": "an option after the program word",
     "command": "perl -pe 's/\\e\\[[0-9;]*m//g' -i out.log"
-  },
-  {
-    "id": "perl-substitution-replacement-name",
-    "expected_status": 2,
-    "classification": "must-still-block",
-    "description": "a protected name in the replacement stays in the scan",
-    "command": "perl -pe 's/\\e\\[[0-9;]*m/server.key/' out.log"
   },
   {
     "id": "perl-substitution-to-xargs",

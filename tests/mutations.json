@@ -1024,8 +1024,8 @@
     "id": "perl-sub-other-option",
     "rule": "perl_kind: no option but -l, -0 and -C beside -p, -n and -e",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "\"^-([lnp]|0[0-7]*|C[0-9IOEioASDLa]*)$\"",
-    "new": "\"^-([lnpw]|0[0-7]*|C[0-9IOEioASDLa]*)$\"",
+    "old": "\"^-([lnp]|[lnp]*i|0[0-7]*|C[0-9IOEioASDLa]*)$\"",
+    "new": "\"^-([lnpw]|[lnp]*i|0[0-7]*|C[0-9IOEioASDLa]*)$\"",
     "tests": [
       "tests/search-operand-ground-truth.sh"
     ]
@@ -2853,8 +2853,8 @@
     "id": "bash-gh-query-sequenced-not-inert",
     "rule": "program text after a gh query (#502): a query sequenced with ; or && is inert too",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "if (mode == \"program\" && a == h && gh_query(h, e, 0)) continue",
-    "new": "if (mode == \"program\" && a == h && segpipe[wseg[k]] && gh_query(h, e, 0)) continue",
+    "old": "if (mode == \"program\" && a == h && (gh_query(h, e, 0) || curl_prints(h, e))) continue",
+    "new": "if (mode == \"program\" && a == h && segpipe[wseg[k]] && (gh_query(h, e, 0) || curl_prints(h, e))) continue",
     "tests": [
       "tests/bash-path-text-data.sh"
     ]
@@ -8259,6 +8259,26 @@
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
     "old": "|breakpoint|open/\n",
     "new": "|breakpoint/\n",
+    "tests": [
+      "tests/path-operands-only.sh"
+    ]
+  },
+  {
+    "id": "curl-prints-value-at-file",
+    "rule": "curl_prints: an option value that starts a file name with @ keeps the program text read as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "          if (++k > b || bad(k) || index(wv[k], \"@\")) return 0\n",
+    "new": "          if (++k > b || bad(k)) return 0\n",
+    "tests": [
+      "tests/path-operands-only.sh"
+    ]
+  },
+  {
+    "id": "curl-prints-any-option",
+    "rule": "curl_prints: an option outside the list (an output, config or upload file) keeps the program text read as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (!url && v ~ /^https:\\/\\/[^ ]+$/) { url = 1; continue }\n        return 0\n",
+    "new": "        if (!url && v ~ /^https:\\/\\/[^ ]+$/) { url = 1; continue }\n",
     "tests": [
       "tests/path-operands-only.sh"
     ]

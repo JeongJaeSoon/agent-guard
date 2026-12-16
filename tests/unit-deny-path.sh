@@ -313,7 +313,8 @@ for where in regex string continuation; do
   if [ "$status" -ne 0 ]; then ok "awk program refused: a newline in a $where"; else bad "awk program refused: a newline in a $where"; fi
 done
 # The program of perl -pe or -ne. '!' marks one that must be refused: only s
-# statements with a fixed delimiter, no code and no interpolation qualify.
+# statements with a fixed delimiter, no code and no interpolation qualify, and
+# they keep neither their regex nor their replacement.
 while IFS=$tab read -r script expected; do
   status=0
   actual=$(perl_script_without_regex "$script" 2>"$CASE/err") || status=$?
@@ -329,19 +330,19 @@ while IFS=$tab read -r script expected; do
     bad "perl program regex removed: $script (got $status $actual)"
   fi
 done <<'CASES'
-s/a/b/	s//b/
-s/\e\[[0-9;?]*[ -\/]*[@-~]//g; s/\e\][^\a]*\a//g; s/\r/\n/g	s///g;s///g;s//\n/g
- s/a/b/ ; s/c/d/gi ;	s//b/;s//d/gi;
-s|a/b|c|g	s||c|g
-s#a#b#	s##b#
-s,a$,b,	s,,b,
-s/(a$|b$)c$/d/	s//d/
-s/(a)(b)/$2$1/	s//$2$1/
-s/(a)/\1 $1./msx	s//\1 $1./msx
-s/(a)(b)/\2\1/	s//\2\1/
-s/a/server.key/	s//server.key/
-s/a\/b/c\/d/	s//c\/d/
-s/a/b\$x/	s//b\$x/
+s/a/b/	s///
+s/\e\[[0-9;?]*[ -\/]*[@-~]//g; s/\e\][^\a]*\a//g; s/\r/\n/g	s///g;s///g;s///g
+ s/a/b/ ; s/c/d/gi ;	s///;s///gi;
+s|a/b|c|g	s|||g
+s#a#b#	s###
+s,a$,b,	s,,,
+s/(a$|b$)c$/d/	s///
+s/(a)(b)/$2$1/	s///
+s/(a)/\1 $1./msx	s///msx
+s/(a)(b)/\2\1/	s///
+s/a/server.key/	s///
+s/a\/b/c\/d/	s///
+s/a/b\$x/	s///
 s/a/b/e	!
 s/a/b/ee	!
 s/a/b/ge	!

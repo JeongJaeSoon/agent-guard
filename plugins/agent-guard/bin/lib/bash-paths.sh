@@ -3285,14 +3285,15 @@ search_operand_spans() {
     function pline(kind, j) { return "P " kind " " ws[pw[j]] " " we[pw[j]] " " wv[pw[j]] "\n" }
     # The kind of the perl program word after pw[j], its -e option. "pls"
     # when the command is perl -pe or perl -ne and its other options are
-    # only -l, -0 and -C: perl then loops over its input, and the program
-    # alone decides what else runs (perl_script_without_regex). perl reads
+    # only -l, -0, -C and -i without a suffix: perl then loops over its input
+    # (the file operands it edits in place are read as written), and the
+    # program alone decides what else runs (perl_script_without_regex). perl reads
     # options after the program as well (-i, a second -e), so none may follow.
     function perl_kind(j,   k, v, loop) {
       loop = 0
       for (k = 2; k <= j; k++) {
         v = wv[pw[k]]
-        if (v !~ (k < j ? "^-([lnp]|0[0-7]*|C[0-9IOEioASDLa]*)$" : "^-(0[0-7]*)?[lnp]*e$")) return "pl"
+        if (v !~ (k < j ? "^-([lnp]|[lnp]*i|0[0-7]*|C[0-9IOEioASDLa]*)$" : "^-(0[0-7]*)?[lnp]*e$")) return "pl"
         if (v !~ /^-C/ && v ~ /[np]/) loop = 1
       }
       for (k = j + 2; k <= pn; k++) if (substr(wv[pw[k]], 1, 1) == "-") return "pl"
@@ -3374,7 +3375,9 @@ search_operand_spans() {
         for (j = 2; j <= pn; j++) {
           v = wv[pw[j]]
           if (v ~ /^-[lnpaw0-9]*[eE]$/) return j < pn ? pline(perl_kind(j), j + 1) : ""
-          if (v !~ /^-(l|n|p|a|w|0[0-7]*|C[0-9IOEioASDLa]*)$/) return ""
+          # -i edits the file operands in place; a letter after it would be
+          # its backup suffix, so it ends a cluster here.
+          if (v !~ /^-(l|n|p|a|w|[lnp]*i|0[0-7]*|C[0-9IOEioASDLa]*)$/) return ""
         }
         return ""
       }
@@ -3464,6 +3467,25 @@ search_operand_spans() {
       if (wv[a] != "git" || a + 1 > b || wv[a + 1] != "ls-files") return 0
       for (k = a; k <= b; k++) if (bad(k) && !quiet(k)) return 0
       return 1
+    }
+    # `curl` that feeds a pipe one https page: its words are literal, hold no
+    # `@` (a file it would read or upload), and are only these options, none
+    # of which writes a file, reads a config file or sends data.
+    function curl_prints(a, b,   k, v, url) {
+      if (wv[a] != "curl" || !segpipe[wseg[a]]) return 0
+      url = 0
+      for (k = a + 1; k <= b; k++) {
+        v = wv[k]
+        if (bad(k) || index(v, "@")) return 0
+        if (v ~ /^-[sSLf]+$/ || v == "--compressed") continue
+        if (v == "--max-time" || v == "-A" || v == "-H") {
+          if (++k > b || bad(k) || index(wv[k], "@")) return 0
+          continue
+        }
+        if (!url && v ~ /^https:\/\/[^ ]+$/) { url = 1; continue }
+        return 0
+      }
+      return url
     }
     # `git diff` whose every word is literal and whose options are on this
     # list: none names an output file, an order file or a program to run.
@@ -3893,8 +3915,8 @@ search_operand_spans() {
         # A gh query writes no file and rebinds no name, whether it feeds a
         # pipe or is sequenced with `;`, `&&` or `||` (`gh run watch N &&
         # gh run view N --log | sed ...`), so it cannot change what the next
-        # command name runs.
-        if (mode == "program" && a == h && gh_query(h, e, 0)) continue
+        # command name runs. Neither does a curl_prints download.
+        if (mode == "program" && a == h && (gh_query(h, e, 0) || curl_prints(h, e))) continue
         # So do `git ls-files` and `git diff` that feed a pipe: they print
         # names or changed lines and write nothing.
         if (a == h && segpipe[wseg[k]] && (git_lists_files(h, e) || git_diff_prints(h, e))) continue
@@ -4248,10 +4270,12 @@ awk_program_without_regex() {
   }'
 }
 
-# Print $1, the program of perl -pe or perl -ne, without its regexes when it
-# is made only of s/regex/replacement/flags statements separated by `;`. Such
-# a program opens no file and runs no command, so its regex text names no
-# path; the replacement stays as written. Return 1, and the caller keeps
+# Print $1, the program of perl -pe or perl -ne, without its regexes and
+# replacements when it is made only of s/regex/replacement/flags statements
+# separated by `;`. Such a program opens no file and runs no command, so its
+# text names no path it opens: a replacement only reaches lines printed to
+# plain text filters (sink_ok in search_operand_spans) or written to the file
+# operands of -i, which are read as written. Return 1, and the caller keeps
 # every byte, for anything else:
 # - a statement that is not a substitution, a comment, a second line;
 # - a delimiter other than the fixed characters below: a bracketing pair
@@ -4292,8 +4316,7 @@ perl_script_without_regex() {
         if (c == "$" && x !~ /[1-9]/ || c == "@" || c == "\\" && x == "c") exit 1
         # perl reads \1 in a replacement as $1.
         if ((c == "$" || c == "\\" && x ~ /[1-9]/) && index("[{:-0123456789", substr(t, i + 2, 1))) exit 1
-        if (c == "\\") { out = out c x; i++; continue }
-        out = out c
+        if (c == "\\") i++
       }
       if (i > n) exit 1
       out = out d

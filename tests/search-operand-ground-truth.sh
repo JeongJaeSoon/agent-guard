@@ -547,6 +547,7 @@ allow perl -0777 -pe 's/\e\[[0-9;]*[a-zA-Z]//g' notes.txt
 allow perl -C -lpe 's#\e\[[0-9;]*m##g' notes.txt 2>/dev/null | head -5
 allow ls -a . | perl -pe 's/^\.e[m-o]v.*$/x/'
 allow perl -pe 's/\.env$/x/' list.txt
+allow perl -pe 's/^/.env /' notes.txt
 read perl -pe 's/\e\[[0-9;]*m//g' .env
 read ls -a . | perl -pe 's/^(\.e[m-o]v)\n/open(F, $1); <F>/e'
 read ls -a . | perl -ne 's/^(?!\.e[m-o]v$).*\n//; for my $f (split) { open(F, $f) and print <F> }'
@@ -560,7 +561,7 @@ read perl -pe 's/^notes$/@{[ `cat .e[m-o]v` ]}/' list.txt
 read perl -pe 's/^notes@{[ print `cat .e[m-o]v` ]}//' list.txt
 read perl -pe 's/^notes(?{ print `cat .e[m-o]v` })//' list.txt
 read perl -pe 's/^(notes)$/$1[print `cat .e[m-o]v`]/' list.txt
-held perl -pi -e 's/\e\[[0-9;]*m//g' notes.txt
+allow perl -pi -e 's/\e\[[0-9;]*m//g' notes.txt
 held perl -pe 's/\e\[[0-9;]*m//g' -i notes.txt
 held perl -w -pe 's/\e\[[0-9;]*m//g' notes.txt
 held perl -pE 's/\e\[[0-9;]*m//g' notes.txt
