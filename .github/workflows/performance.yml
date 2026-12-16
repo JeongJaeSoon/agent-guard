@@ -362,11 +362,13 @@ jobs:
           sparse-checkout: .github/scripts
       - name: Download measurement evidence
         # A missing artifact must not suppress the issue; the body says so.
+        # By name into its own directory: a lone pattern match lands straight
+        # in path, where the body scripts find no verdict.
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: '*packaged*'
-          path: ${{ runner.temp }}/evidence
+          name: packaged-performance
+          path: ${{ runner.temp }}/evidence/packaged-performance
       - name: Download the shell instruction count
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
