@@ -8832,5 +8832,105 @@
     "tests": [
       "tests/dequoted-word-boundary.sh"
     ]
+  },
+  {
+    "id": "write-rewrite-mode-ignored",
+    "rule": "write_rewrite_wanted: only AGENT_GUARD_WRITE_SECRET_MODE=rewrite rewrites a write",
+    "old": "  [ \"${AGENT_GUARD_WRITE_SECRET_MODE:-block}\" = rewrite ] || return 1\n  case $1 in Write|Edit|MultiEdit|NotebookEdit) ;; *) return 1 ;; esac",
+    "new": "  case $1 in Write|Edit|MultiEdit|NotebookEdit) ;; *) return 1 ;; esac",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-rewrite-any-host",
+    "rule": "write_rewrite_wanted: Codex and an unknown or old Claude Code keep the block",
+    "old": "  # Claude Code only, of a version known to read a hook's JSON reply.\n  claude_block_json_supported\n}",
+    "new": "  # Claude Code only, of a version known to read a hook's JSON reply.\n  true\n}",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-rewrite-env-loosens",
+    "rule": "settings_rank: rewrite is looser than block, so an environment value cannot turn it on",
+    "old": "    WRITE_SECRET_MODE:set:rewrite) sr_rank=0 ;;\n",
+    "new": "",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-rewrite-kept-value",
+    "rule": "proposed_write_rewrite: a value an edit's old_string holds is never replaced",
+    "old": "    if [$s[] as $l | .kept[] | contains($l)] | any\n",
+    "new": "    if false\n",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-rewrite-glued-value",
+    "rule": "proposed_write_rewrite: a found value glued to more word characters is a partial detection",
+    "old": "          | ($p[. - 1][-1:] | glued) or ($p[.][:1] | glued)] | any",
+    "new": "          | false] | any",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-rewrite-held-value",
+    "rule": "proposed_write_rewrite: a value the file on disk holds is never replaced",
+    "old": "      0) pwr_why='the file already holds a found value'; return 1 ;;",
+    "new": "      0) ;;",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-rewrite-relative-path",
+    "rule": "proposed_write_rewrite: a path that is not absolute cannot be checked on disk",
+    "old": "    *) pwr_why='the file path is not absolute'; return 1 ;;",
+    "new": "    *) ;;",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-rewrite-no-rescan",
+    "rule": "proposed_write_rewrite: a finding left after the rewrite blocks",
+    "old": "    1) pwr_why='secret-like values remain after the rewrite'; return 1 ;;",
+    "new": "    1) ;;",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-rewrite-beside-ask",
+    "rule": "write_rewrite_emit: a pack ask leaves no room for the rewrite, so the write blocks",
+    "old": "  if [ -n \"$POLICY_PACK_ASK\" ]; then\n    wre_why='a policy pack asks about this call'",
+    "new": "  if false; then\n    wre_why='a policy pack asks about this call'",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-rewrite-uncounted",
+    "rule": "write_rewrite_emit: the audit record holds how many values were replaced",
+    "old": "    audit_count \"$WRITE_REWRITE_COUNT\"\n",
+    "new": "",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-rewrite-findings-only",
+    "rule": "detect_output_secret_records: a write rewrite replaces only the scanner's findings",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "  elif [ \"$env_records\" = findings ]; then",
+    "new": "  elif false; then",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
   }
 ]

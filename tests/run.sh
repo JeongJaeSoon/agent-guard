@@ -6086,6 +6086,9 @@ run_expect 0 "logging off writes no state unless AGENT_GUARD_SCAN_CACHE=on, whic
 # macOS partition. tests/partition-membership.sh keeps it here.
 run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
   sh "$ROOT/tests/deny-path-regex-cache.sh"
+# About 40 hook runs with the stub scanner, in the lightest macOS partition.
+run_expect 0 "AGENT_GUARD_WRITE_SECRET_MODE=rewrite sends a Claude file write back with found values replaced, and blocks whatever it cannot rewrite exactly" \
+  sh "$ROOT/tests/write-secret-rewrite.sh"
 fi # end of shard 8
 
 # Linux only (it skips elsewhere): about 9 minutes, so it has a runner of its
