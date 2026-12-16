@@ -233,17 +233,45 @@ hides "BOT_TOKEN=($letters)" "$letters"
 hides "$arrow_source
   apiToken: \"$secret\"," "$secret"
 
+# A value the code computes at run time holds no literal: a call, a command
+# substitution, a template literal made only of interpolations, and a name
+# that an arrow parameter or a declaration on the same line binds. A literal
+# under the same names, inside the call or between the interpolations, is
+# still a value.
+runtime_source='    [
+      "the migrating role'"'"'s own password",
+      ((same) => ({ password: same, migratingPassword: same }))(
+        randomBytes(12).toString("base64url"),
+      ),
+    ],'
+keeps "$runtime_source"
+keeps 'const password = randomBytes(16).toString("hex");'
+keeps 'password = secrets.token_hex()'
+keeps 'PASSWORD=$(openssl rand -hex 16)'
+keeps 'const password = `${prefix}${suffix}`;'
+keeps '  token: `${auth.scheme}${auth.value}`,'
+keeps 'DB_CREDENTIAL="${PREFIX}${SUFFIX}"'
+marker=$(printf '%s_%s_%s_%s' AGENT GUARD TEST SECRET)
+hides "const password = randomBytes(16).toString(\"$marker\");" "$marker"
+hides "password = secrets.token_hex(\"$marker\")" "$marker"
+hides "      ((same) => ({ password: \"$secret\", migratingPassword: same }))(" "$secret"
+hides "      ((same) => ({ password: $secret }))(" "$secret"
+hides "const password = \`\${prefix}$secret\${suffix}\`;" "$secret"
+hides "DB_CREDENTIAL=\"\${PREFIX}$secret\"" "$secret"
+
 # The Read tool's result goes through the same detector.
-n=$((n + 1))
-jq -nc --arg c "$arrow_source" \
-  '{tool_name:"Read",tool_input:{file_path:"/src/a.ts"},tool_response:{type:"text",file:{filePath:"/src/a.ts",content:$c,numLines:4,startLine:1,totalLines:4}}}' \
-  | AGENT_GUARD_HOOK_HOST=claude "$BIN" hook-post-tool >"$CASE/out" 2>"$CASE/err"
-if [ $? -eq 0 ] && [ ! -s "$CASE/out" ]; then
-  ok "source text $n kept on claude Read"
-else
-  bad "source text $n rewritten on claude Read"
-  sed 's/^/  out: /' "$CASE/out"
-fi
+for source in "$arrow_source" "$runtime_source"; do
+  n=$((n + 1))
+  jq -nc --arg c "$source" \
+    '{tool_name:"Read",tool_input:{file_path:"/src/a.ts"},tool_response:{type:"text",file:{filePath:"/src/a.ts",content:$c,numLines:4,startLine:1,totalLines:4}}}' \
+    | AGENT_GUARD_HOOK_HOST=claude "$BIN" hook-post-tool >"$CASE/out" 2>"$CASE/err"
+  if [ $? -eq 0 ] && [ ! -s "$CASE/out" ]; then
+    ok "source text $n kept on claude Read"
+  else
+    bad "source text $n rewritten on claude Read"
+    sed 's/^/  out: /' "$CASE/out"
+  fi
+done
 
 printf '# pass=%s fail=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

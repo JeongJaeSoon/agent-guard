@@ -230,6 +230,15 @@ return status 0 with no response. See [Output masking coverage](integrations.md#
   to its key name under a `self.` or `this.` key with nothing after it
   (`self.password = password`). In the other direction, an identifier with a
   word outside the list stays masked as before (`password: legacyPassword,`).
+  A digit-free identifier or member chain also stays readable when the line
+  shows that the code binds it: a `const`, `let` or `var` declaration that a
+  `;` ends (`const password = generated;`), or the last arrow function before
+  the field takes its first name as a parameter
+  (`((same) => ({ password: same }))(`). Without either, as in a YAML flow
+  mapping (`{ password: same }`) or an env line, the bare word stays masked.
+  A quoted value made only of `${name}` interpolations
+  (`` `${prefix}${suffix}` ``) holds no literal and stays readable whatever
+  this setting is.
   gitleaks findings are masked regardless.
   `AGENT_GUARD_KEY_NAME_REDACT=on` turns this exemption off, so the left-hand
   column is masked again as it was before; any value other than unset, empty
