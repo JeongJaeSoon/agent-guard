@@ -277,5 +277,37 @@ pre claude "$(event Write "$PII_IN")" AI_AGENT="$AGENT" AGENT_GUARD_WRITE_SECRET
 check 'suggest: the PII check runs first and its block carries no suggestion' \
   'blocked "blocked PII in proposed Write content" && ! err_has "was not run"'
 
+# --- The placeholder itself ----------------------------------------------------
+# A file the rewrite wrote is read back and quoted in prompts: the assignment
+# heuristic must leave exactly AGENT_GUARD_REDACTED alone and still catch a
+# value that only contains it next to a real-looking token.
+# heuristic LINE sets ph_prompt (the prompt guard status), ph_post (masked or
+# kept by PostToolUse) and ph_exec (masked or kept by agent-guard exec).
+heuristic() {
+  (cd "$W" && printf '%s' "$1" | jq -Rsc '{hook_event_name:"UserPromptSubmit", session_id:"ph", prompt:.}' \
+    | env AGENT_GUARD_HOOK_HOST=claude "$GUARD_BIN" hook-user-prompt) >/dev/null 2>&1
+  ph_prompt=$?
+  (cd "$W" && printf '%s' "$1" | jq -Rsc '{hook_event_name:"PostToolUse", session_id:"ph", tool_name:"Read", tool_input:{file_path:"x"}, tool_response:.}' \
+    | env AGENT_GUARD_HOOK_HOST=claude "$GUARD_BIN" hook-post-tool) >"$CASE/out" 2>"$CASE/err"
+  ph_post=kept
+  [ -s "$CASE/out" ] && ph_post=masked
+  ph_exec=kept
+  [ "$(printf '%s' "$1" | "$GUARD_BIN" exec -- cat 2>/dev/null)" = "$1" ] || ph_exec=masked
+}
+P=AGENT_GUARD_REDACTED
+for ph_line in "api_key = \"$P\"" "password: $P" "export SECRET_KEY=$P" "const key = \"$P\";"; do
+  heuristic "$ph_line"
+  check "the placeholder is left alone: $ph_line" \
+    '[ "$ph_prompt" -eq 0 ] && [ "$ph_post" = kept ] && [ "$ph_exec" = kept ]'
+done
+PH_TOKEN=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+ph_n=0
+for ph_value in "${P}_$PH_TOKEN" "${PH_TOKEN}_$P" "$P$PH_TOKEN" "$PH_TOKEN$P" "$PH_TOKEN"; do
+  ph_n=$((ph_n + 1))
+  heuristic "api_key = \"$ph_value\""
+  check "a value that only contains the placeholder is still caught ($ph_n of 5; 5 is the bare token)" \
+    '[ "$ph_prompt" -eq 2 ] && [ "$ph_post" = masked ] && [ "$ph_exec" = masked ]'
+done
+
 printf '1..%s\n' "$((pass + fail))"
 [ "$fail" -eq 0 ]

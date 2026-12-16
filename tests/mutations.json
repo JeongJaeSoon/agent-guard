@@ -8287,8 +8287,8 @@
     "id": "handback-value-word-placeholder",
     "rule": "obvious_word_placeholder: the bare word value names a value in prose",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "v ~ /^(redacted|value)$/",
-    "new": "v ~ /^redacted$/",
+    "old": "v ~ /^(redacted|value|agent_guard_redacted)$/",
+    "new": "v ~ /^(redacted|agent_guard_redacted)$/",
     "tests": [
       "tests/handback-values.sh"
     ]
@@ -8947,6 +8947,26 @@
     "rule": "write_rewrite_suggest: a suggestion past the masked-view limit is not shown",
     "old": "  if [ -n \"$wrs_fields\" ] && masked_view_fits \"$wrs_fields\"; then",
     "new": "  if [ -n \"$wrs_fields\" ]; then",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-placeholder-flagged",
+    "rule": "obvious_word_placeholder: the assignment heuristic leaves the rewrite placeholder alone",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "          || v ~ /^(redacted|value|agent_guard_redacted)$/ \\",
+    "new": "          || v ~ /^(redacted|value)$/ \\",
+    "tests": [
+      "tests/write-secret-rewrite.sh"
+    ]
+  },
+  {
+    "id": "write-placeholder-contains",
+    "rule": "obvious_word_placeholder: only the exact placeholder is left alone, not a value that contains it",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "          || v ~ /^(redacted|value|agent_guard_redacted)$/ \\",
+    "new": "          || v ~ /^(redacted|value)$/ || v ~ /agent_guard_redacted/ \\",
     "tests": [
       "tests/write-secret-rewrite.sh"
     ]

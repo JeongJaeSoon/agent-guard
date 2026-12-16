@@ -300,6 +300,10 @@ decision, so your permission rules and prompts apply to the changed call as
 to any other. You see `agent-guard: replaced N secret-like value(s) in the
 write to <file name> with AGENT_GUARD_REDACTED; the file does not contain the
 real value.`, and the model is told not to write the real value another way.
+The placeholder is no gitleaks finding, and the assignment heuristic reads
+exactly `AGENT_GUARD_REDACTED` as a placeholder, so output masking and the
+prompt guard leave a rewritten line such as `api_key = "AGENT_GUARD_REDACTED"`
+alone; a value that only contains the word is still read as a value.
 The audit record has the outcome `rewrite` and the number of values, never a
 value ([PRIVACY.md](../PRIVACY.md)). The policy pack and PII checks run on
 the original call first, and a pack warning is added to the same reply.
@@ -333,9 +337,6 @@ Limits:
   Claude Code can deny a call whose input a hook changed; its documentation
   lists `Edit`, `Write` and `NotebookEdit`, not `MultiEdit`, as tools a
   plugin hook can change without that denial.
-- `AGENT_GUARD_REDACTED` is no gitleaks finding, but the assignment heuristic
-  reads `api_key = "AGENT_GUARD_REDACTED"` as a value: output masking shows it
-  as `[REDACTED]`, and a prompt that quotes such a line is blocked.
 - Only values the scan finds are replaced. An encoded copy or a kind of secret
   the rules do not know in the same text is written, where the block would
   have stopped the whole call.
