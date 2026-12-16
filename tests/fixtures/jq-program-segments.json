@@ -423,27 +423,27 @@
     "command": "for f in a; do jq -r '.key' \"$f.json\"; done"
   },
   {
-    "id": "werft-metafile-loop",
+    "id": "metafile-loop-report",
     "both_hosts": true,
     "expected_status": 0,
     "classification": "must-pass",
     "description": "report case: a jq over build metafiles named by a literal loop list, with an echo of the loop variable",
-    "command": "cd /tmp/cbt-out && for n in index schemas forms; do echo \"== $n\"; jq -r '.outputs[] | .inputs | to_entries | sort_by(-.value.bytesInOutput) | .[:25][] | \"\\(.value.bytesInOutput)\\t\\(.key)\"' $n.meta.json | sed 's#.*/werft-ai/##; s#\\.\\./\\.\\./##'; done"
+    "command": "cd /tmp/out && for n in index schemas forms; do echo \"== $n\"; jq -r '.outputs[] | .inputs | to_entries | sort_by(-.value.bytesInOutput) | .[:25][] | \"\\(.value.bytesInOutput)\\t\\(.key)\"' $n.meta.json | sed 's#.*/app/##; s#\\.\\./\\.\\./##'; done"
   },
   {
-    "id": "werft-loop-key-suffix",
+    "id": "metafile-loop-key-suffix",
     "both_hosts": true,
     "expected_status": 2,
     "classification": "must-block",
     "description": "the same loop whose operand names a key file",
-    "command": "cd /tmp/cbt-out && for n in index schemas forms; do echo \"== $n\"; jq -r '.outputs[] | .inputs | to_entries | .[:25][] | \"\\(.key)\"' $n.key | sed 's#.*/werft-ai/##'; done"
+    "command": "cd /tmp/out && for n in index schemas forms; do echo \"== $n\"; jq -r '.outputs[] | .inputs | to_entries | .[:25][] | \"\\(.key)\"' $n.key | sed 's#.*/app/##'; done"
   },
   {
-    "id": "werft-loop-key-list",
+    "id": "metafile-loop-key-list",
     "expected_status": 2,
     "classification": "must-block",
     "description": "the same loop whose literal list names a key file",
-    "command": "cd /tmp/cbt-out && for n in index id.key; do echo \"== $n\"; jq -r 'to_entries[] | \"\\(.key)\"' \"$n\"; done"
+    "command": "cd /tmp/out && for n in index id.key; do echo \"== $n\"; jq -r 'to_entries[] | \"\\(.key)\"' \"$n\"; done"
   },
   {
     "id": "for-var-prefixed",
