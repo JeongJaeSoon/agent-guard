@@ -4361,23 +4361,25 @@ perl_script_without_regex() {
 # instead, and only when the records of the copy are those of the command
 # with that one change, so the copy splits words and commands where the
 # command does. A rewrite of the copy comes back with its newlines restored.
-bash_neutralize_jq_field_names() (
+# Callers read it through $(), so it runs in a subshell already: it forks
+# nothing of its own, and the status of a rewrite that died reaches them.
+bash_neutralize_jq_field_names() {
   nf_cmd=$1
   # The same names bash_neutralize_jq_field_names_text looks for first.
   case "$nf_cmd" in
     *jq*|*sed*|*gh*' -q'*|*gh*' -t'*|*gh*--template*) ;;
-    *) printf '%s' "$nf_cmd"; exit 0 ;;
+    *) printf '%s' "$nf_cmd"; return 0 ;;
   esac
   case "$nf_cmd" in
     *'
 '*) ;;
-    *) bash_neutralize_jq_field_names_text "$nf_cmd"; exit 0 ;;
+    *) bash_neutralize_jq_field_names_text "$nf_cmd"; return ;;
   esac
   nf_view=$(single_quote_newline_view "$nf_cmd" && printf x) || { producer_signal_mark "$?"; nf_view=; }
   nf_view=${nf_view%x}
   if [ -z "$nf_view" ] || [ "$nf_view" = "$nf_cmd" ]; then
     bash_neutralize_jq_field_names_text "$nf_cmd"
-    exit 0
+    return
   fi
   # printf writes a line even for empty records: no line means it died.
   nf_want=$(git_command_records "$nf_cmd" | LC_ALL=C awk '{ print } END { if (!NR) exit 200 }') \
@@ -4390,17 +4392,17 @@ bash_neutralize_jq_field_names() (
     && [ "$nf_got" = "$nf_want" ] || {
       producer_signal_mark "$?"
       bash_neutralize_jq_field_names_text "$nf_cmd"
-      exit 0
+      return
     }
   nf_out=$(bash_neutralize_jq_field_names_text "$nf_view" && printf x) || producer_signal_mark "$?"
   nf_out=${nf_out%x}
   if [ -z "$nf_out" ] || [ "$nf_out" = "$nf_view" ]; then
     printf '%s' "$nf_cmd"
-    exit 0
+    return 0
   fi
   NF_OUT=$nf_out LC_ALL=C awk 'BEGIN { s = ENVIRON["NF_OUT"]; gsub("\034", "\n", s); printf "%s", s }' \
     || { producer_signal_mark "$?"; printf '%s' "$nf_cmd"; }
-)
+}
 
 # Print $1 with each newline inside single quotes written as \034. It fails,
 # printing nothing, on text that already holds \034, a here-document, a
