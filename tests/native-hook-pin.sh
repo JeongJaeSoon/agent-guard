@@ -7,8 +7,8 @@
 # off gives. A UNAME_ variable, which changes what uname answers the CLI,
 # defers too (or, naming another machine, keeps the launcher from starting
 # the core), as do a relative PWD and a setting the core does not know; the
-# shell integration's marker does not. Under ab a Bash call reaches the core,
-# whose defer line names its features. macOS arm64 only.
+# shell integration's marker does not. A Bash call reaches the core, whose
+# defer line names its features. macOS arm64 only.
 set -u
 src=${1:?plugin root with libexec/agent-guard-hook required}
 [ -x "$src/libexec/agent-guard-hook" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
@@ -119,23 +119,22 @@ else
   echo "not ok - unchanged AGENT_GUARD_SHELL_INIT_VERSION: the core answers as the CLI alone does (trace: $(cat "$work/trace" 2>/dev/null))" >&2
   fail=1
 fi
-# Under ab the launcher offers a Bash call to the core, which defers it with
-# its reason and the features the ab timing record keeps; the CLI alone
-# answers.
+# The launcher offers a Bash call to the core, which defers it with its reason
+# and the features the ab timing record keeps; the CLI alone answers.
 payload=$(printf '{"session_id":"pin","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git -c x=y status && ls '"'"'a b'"'"'"},"cwd":"%s/repo"}' "$work")
 run unchanged off
-run unchanged ab
+run unchanged on
 if [ "$(cat "$work/status.off")" = 0 ] && [ "$(cat "$work/trace" 2>/dev/null)" = "defer bash-quote-git feat-k" ] \
-    && cmp -s "$work/status.off" "$work/status.ab" && cmp -s "$work/out.off" "$work/out.ab" && cmp -s "$work/err.off" "$work/err.ab"; then
-  echo "ok - unchanged ab Bash: the core defers with the command's features and the CLI alone answers"
+    && cmp -s "$work/status.off" "$work/status.on" && cmp -s "$work/out.off" "$work/out.on" && cmp -s "$work/err.off" "$work/err.on"; then
+  echo "ok - unchanged Bash: the core defers with the command's features and the CLI alone answers"
 else
-  echo "not ok - unchanged ab Bash: the core defers with the command's features and the CLI alone answers (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
+  echo "not ok - unchanged Bash: the core defers with the command's features and the CLI alone answers (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
   fail=1
 fi
 # Commands the core proves are answered by it, and one whose deny pattern
 # matches only once its quotes are joined defers as the CLI blocks it; either
 # way the host sees what the CLI alone gives. A glob command has the CLI build
-# both deny-path regex files, and the run with off before each ab run stores
+# both deny-path regex files, and the run with off before each on run stores
 # the command's clean scan.
 bash_payload() {
   jq -nc --arg c "$1" --arg d "$work/repo" '{session_id:"pin",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}'
@@ -155,12 +154,12 @@ for bash_case in "0 allow ls -la && wc -l notes.txt" "0 allow git status --short
   fi
   payload=$(bash_payload "$*")
   run unchanged off
-  run unchanged ab
+  run unchanged on
   if [ "$(cat "$work/status.off")" = "$bash_status" ] && [ "$(cat "$work/trace" 2>/dev/null)" = "$bash_trace" ] \
-      && cmp -s "$work/status.off" "$work/status.ab" && cmp -s "$work/out.off" "$work/out.ab" && cmp -s "$work/err.off" "$work/err.ab"; then
-    echo "ok - unchanged ab Bash ($bash_trace): the host sees what the CLI alone gives (status $bash_status)"
+      && cmp -s "$work/status.off" "$work/status.on" && cmp -s "$work/out.off" "$work/out.on" && cmp -s "$work/err.off" "$work/err.on"; then
+    echo "ok - unchanged Bash ($bash_trace): the host sees what the CLI alone gives (status $bash_status)"
   else
-    echo "not ok - unchanged ab Bash ($bash_trace): the host sees what the CLI alone gives (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
+    echo "not ok - unchanged Bash ($bash_trace): the host sees what the CLI alone gives (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
     fail=1
   fi
 done

@@ -1232,7 +1232,7 @@ unset FAKE_NOW
 # libexec on macOS arm64 when its .sha256 matches; the core's 0 or 2 is the
 # answer, and anything else (3, a crash, a hang) runs the binary on an unread
 # copy of the same input. A PreToolUse call the core never answers (any tool
-# but Read, Write and Edit) skips the core. Off, nothing changes and no extra
+# but Read, Write, Edit and Bash) skips the core. Off, nothing changes and no extra
 # command runs. uname answers macOS arm64 unless FAKE_UNAME says otherwise,
 # so this runs on any runner.
 NU="$CASE/native-uname"
@@ -1247,7 +1247,7 @@ EOF
 chmod 755 "$NU/uname"
 PATH="$NU:$PATH"
 # The launcher skips the core for a PreToolUse call that cannot name Read,
-# Write or Edit unless it is Bash, so the core must answer no other tool:
+# Write, Edit or Bash, so the core must answer no other tool:
 # parse_call takes only those, and run answers a Bash call only once its deny
 # patterns and the caches the CLI would fill are checked. A change there
 # fails here until the launcher's list follows it.
@@ -1412,13 +1412,13 @@ for shell in $shells; do
     bad "$shell: a missing core, another platform or a pin mismatch leaves the call to the binary: $absent_ok"
   fi
 
-  # The core answers a PreToolUse call only for Read, Write and Edit
-  # (parse_call in native/hook-core/src/main.rs); every other tool, Bash
-  # included, gets the binary on the saved input without the core, also on
-  # the real host's compact JSON with the name's quotes escaped inside a
-  # string. Whatever could name one of the three still starts it: an exact
-  # "Read" anywhere, a \u00 escape, or a grep that fails. The core here
-  # allows, so a call it was offered has no output.
+  # The core answers a PreToolUse call only for Read, Write, Edit and Bash
+  # (parse_call in native/hook-core/src/main.rs); every other tool gets the
+  # binary on the saved input without the core, also on the real host's
+  # compact JSON with the name's quotes escaped inside a string. Whatever
+  # could name one of the four still starts it: an exact "Read" anywhere,
+  # "tool_name":"Bash" as compact JSON writes it, a \u00 escape, or a grep
+  # that fails. The core here allows, so a call it was offered has no output.
   skip_bad=
   # skip_case LABEL RAN PAYLOAD [ENV...]: RAN is core or binary.
   skip_case() {
@@ -1433,7 +1433,8 @@ for shell in $shells; do
     esac && [ ! -s "$ERR" ] && no_leftover || skip_bad="$skip_bad ($sc_label)"
     payload=$sc_keep
   }
-  skip_case bash binary '{"session_id":"s","tool_name":"Bash","tool_input":{"command":"grep \"Read\" a","description":"Read a"}}'
+  skip_case bash core '{"session_id":"s","tool_name":"Bash","tool_input":{"command":"grep \"Read\" a","description":"Read a"}}'
+  skip_case 'spaced Bash' binary '{"tool_name" : "Bash","tool_input":{"command":"ls"}}'
   for tool in Grep Glob Agent Task WebFetch MultiEdit NotebookEdit mcp__notes__read read Readme; do
     skip_case "$tool" binary "{\"tool_name\":\"$tool\",\"tool_input\":{\"path\":\"Write.md\",\"pattern\":\"Edit Read\"}}"
   done
@@ -1448,16 +1449,16 @@ for shell in $shells; do
   ue=$(printf '%s%s' '\' u)
   skip_case 'escaped name' core "{\"tool_name\":\"R${ue}0065ad\",\"tool_input\":{}}"
   skip_case 'escaped upper' core "{\"tool_name\":\"${ue}0052ead\",\"tool_input\":{}}"
-  skip_case 'later name' core '{"tool_name":"Bash","tool_input":{},"tool_name":"Write"}'
-  skip_case 'exact value' core '{"tool_name":"Bash","tool_input":{"description":"Edit"}}'
-  skip_case 'control escape' core '{"tool_name":"Bash","tool_input":{"command":"printf \u001b"}}'
+  skip_case 'later name' core '{"tool_name":"Glob","tool_input":{},"tool_name":"Write"}'
+  skip_case 'exact value' core '{"tool_name":"Glob","tool_input":{"description":"Edit"}}'
+  skip_case 'control escape' core '{"tool_name":"Glob","tool_input":{"pattern":"printf \u001b"}}'
   NG="$CASE/native-grep-$shell"
   mkdir -p "$NG"
   printf '#!/bin/sh\nexit 2\n' >"$NG/grep"
   chmod 755 "$NG/grep"
-  skip_case 'grep fails' core '{"tool_name":"Bash","tool_input":{"command":"ls"}}' PATH="$NG:$PATH"
+  skip_case 'grep fails' core '{"tool_name":"Glob","tool_input":{"pattern":"ls"}}' PATH="$NG:$PATH"
   printf '#!/bin/sh\nexit 127\n' >"$NG/grep"
-  skip_case 'grep missing' core '{"tool_name":"Bash","tool_input":{"command":"ls"}}' PATH="$NG:$PATH"
+  skip_case 'grep missing' core '{"tool_name":"Glob","tool_input":{"pattern":"ls"}}' PATH="$NG:$PATH"
   # After the tool ran the core is offered every tool's output.
   payload_keep=$payload
   payload='{"tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"a"}}'
@@ -1467,11 +1468,10 @@ for shell in $shells; do
   # A skipped call is timed as the binary's, with its tool. Under ab a
   # Glob call still picks no arm, on either millisecond.
   SK="$CASE/native-skip-$shell"
-  payload='{"tool_name":"Bash","tool_input":{"command":"ls"}}'
+  payload='{"tool_name":"Glob","tool_input":{"pattern":"Bash"}}'
   native allow on claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SK"
   [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover \
-    && timing_last "$(timing_newest "$SK")" claude hook-pre-tool shell 0 Bash || skip_bad="$skip_bad (timed)"
-  payload='{"tool_name":"Glob","tool_input":{"pattern":"Bash"}}'
+    && timing_last "$(timing_newest "$SK")" claude hook-pre-tool shell 0 Glob || skip_bad="$skip_bad (timed)"
   for ms in 000 001; do
     native allow ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SK-ab" \
       PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS="$ms"
@@ -1620,7 +1620,7 @@ for shell in $shells; do
     sed 's/^/  record: /' "$(timing_newest "$SA")" 2>/dev/null
   fi
 
-  # Under ab a PreToolUse Bash call is offered to the core as a Read is: arm n
+  # A PreToolUse Bash call is offered to the core as a Read is: under ab arm n
   # runs the core first and its answer stands, and arm s skips it, so the
   # binary answers and the record has no reason.
   SB="$CASE/native-ab-bash-$shell"
@@ -1650,14 +1650,18 @@ for shell in $shells; do
   bash_case 'n block' 004 block native 2 n -
   bash_case 's allow' 001 allow shell 0 s -
   bash_case 's defer' 003 defer shell 0 s -
-  # on and off never offer Bash, and with no usable core the call picks no
-  # arm.
-  for value in on:Bash off:-; do
-    native defer "${value%:*}" claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB-${value%:*}" \
+  # on offers Bash on every millisecond and off never does; with no usable
+  # core the call picks no arm.
+  for value in on:Bash:core off:-:binary; do
+    vm=${value%%:*} vt=${value#*:} vt=${vt%:*}
+    native defer "$vm" claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB-$vm" \
       PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS=001
-    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover \
-      && timing_last "$(timing_newest "$SB-${value%:*}")" claude hook-pre-tool shell 0 "${value#*:}" \
-      || bash_bad="$bash_bad ($value)"
+    case $value in
+      *:core) [ "$(cat "$CL" 2>/dev/null)" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] ;;
+      *) [ ! -e "$CL" ] ;;
+    esac && [ "$(cat "$OUT")" = "got=$payload" ] && no_leftover \
+      && timing_last "$(timing_newest "$SB-$vm")" claude hook-pre-tool shell 0 "$vt" \
+      || bash_bad="$bash_bad ($vm)"
   done
   for ms in 000 001; do
     native defer ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB" PATH="$CK:$PATH" \
@@ -1687,9 +1691,9 @@ for shell in $shells; do
   fi
   payload=$payload_keep
   if [ -z "$bash_bad" ]; then
-    ok "$shell: ab offers PreToolUse Bash to the core on arm n alone, whose answer stands"
+    ok "$shell: on offers PreToolUse Bash to the core and ab on arm n alone, whose answer stands"
   else
-    bad "$shell: ab offers PreToolUse Bash to the core on arm n alone, whose answer stands:$bash_bad"
+    bad "$shell: on offers PreToolUse Bash to the core and ab on arm n alone, whose answer stands:$bash_bad"
     sed 's/^/  record: /' "$(timing_newest "$SB")" 2>/dev/null
   fi
 
