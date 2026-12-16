@@ -40,7 +40,7 @@ elif [ "$docs_skip" = true ]; then
   fi
 fi
 
-suites='{"bundle":"core","suite":"Core, host adapters and Git","shards":"1 3 6"},{"bundle":"commands","suite":"Command policies","shards":"2 7 8"},{"bundle":"navigation-claude","suite":"Shell navigation (Claude)","shards":"5","navigation_host":"claude"},{"bundle":"navigation-codex","suite":"Shell navigation (Codex)","shards":"5","navigation_host":"codex"},{"bundle":"scanner","suite":"CLI, scanner and output","shards":"4"}'
+suites='{"bundle":"core","suite":"Core, host adapters and Git","shards":"1 3 6"},{"bundle":"commands","suite":"Command policies","shards":"2 7"},{"bundle":"commands-partition-8","suite":"Command policies (partition 8)","shards":"8"},{"bundle":"navigation-claude","suite":"Shell navigation (Claude)","shards":"5","navigation_host":"claude"},{"bundle":"navigation-codex","suite":"Shell navigation (Codex)","shards":"5","navigation_host":"codex"},{"bundle":"scanner","suite":"CLI, scanner and output","shards":"4"}'
 # macOS runs each partition on a runner of its own: side by side on one
 # three-core runner two came to the job limit (#579), and the single core
 # partition 1 and command partition 2 jobs then ran 21 to 25 minutes. These

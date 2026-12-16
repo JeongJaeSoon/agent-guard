@@ -138,7 +138,7 @@ jobs:
       matrix:
         # Linux only; the macOS legs are test-shard-macos.
         os: [ubuntu-latest]
-        bundle: [core, commands, navigation-claude, navigation-codex, scanner]
+        bundle: [core, commands, commands-partition-8, navigation-claude, navigation-codex, scanner]
         timeout_minutes: [25]
         # Suites: see ci-scope.sh.
         include: ${{ fromJSON(needs.secret-guard.outputs.include) }}
