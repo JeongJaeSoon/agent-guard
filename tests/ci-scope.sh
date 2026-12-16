@@ -266,6 +266,12 @@ printf '%s\n' "$notify" | grep -Fq 'gh issue close "$created"' || fail 'overlapp
 printf '%s\n' "$notify" | grep -Fq '[ "$number" -lt "$created" ]' || fail 'notify folds only into a smaller issue number'
 printf '%s\n' "$notify" | grep -Fq 'sh .github/scripts/performance-issue-body.sh "$RUNNER_TEMP/evidence" "$failed"' \
   || fail 'notify builds the body with the tested script'
+# The body and verdict scripts read evidence/<artifact>/ (#715).
+for artifact in packaged-performance instruction-count; do
+  printf '%s\n' "$notify" | grep -A1 -Fx "          name: $artifact" \
+    | grep -Fxq "          path: \${{ runner.temp }}/evidence/$artifact" \
+    || fail "notify downloads $artifact into its own evidence directory"
+done
 # Run notify's own body lines where the script is missing, as after a failed checkout.
 fallback=$(mktemp -d)
 printf '%s\n' "$notify" | awk '/^          body="\$RUNNER_TEMP\/issue.md"$/ { on = 1 } on { print substr($0, 11) } on && /^          fi$/ { exit }' \
