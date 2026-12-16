@@ -305,7 +305,7 @@ than `block`, so the environment can set it as well as the
 
 The placeholder is no gitleaks finding, and the assignment heuristic reads
 exactly `AGENT_GUARD_REDACTED` as a placeholder, so output masking and the
-prompt guard leave a line such as `api_key = "AGENT_GUARD_REDACTED"` alone; a
+prompt guard leave a line such as `export API_KEY=AGENT_GUARD_REDACTED` alone; a
 value that only contains the word is still read as a value.
 
 The block shows no redacted text, with the reason after `no redacted text:`,
