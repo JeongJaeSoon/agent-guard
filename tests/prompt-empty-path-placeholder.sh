@@ -92,6 +92,26 @@ check 2 "real value after your-token" "$k=your-token $val"
 check 2 "real value on the line below your-token" "$k=your-token$nl$val"
 check 2 "real value after a quoted your-token" "$k=\"your-token\" $val"
 
+# Consecutive lines that each assign a path or a placeholder to a secret-named
+# key (#668): the line below is judged on its own, not as the value above.
+pp=/run/secrets/db_password
+check 0 "two path lines" "$k=$p$nl$pw=$pp"
+check 0 "two path lines in a fenced block" "${fence}sh$nl$k=$p$nl$pw=$pp$nl$fence"
+check 0 "two placeholder lines" "$k=your-token$nl$pw=your-password"
+check 0 "path line then placeholder line" "$k=$p$nl$pw=your-password"
+check 0 "path line then angle placeholder line" "$pw=$pp$nl$k=<your-token>"
+check 0 "exported and quoted path lines" "export $k=\"$p\"${nl}export $pw='$pp'"
+check 0 "colon path lines" "api_token: $p${nl}db_password: $pp"
+check 2 "real value below a name-only line after a path line" "$k=$p$nl$pw=$nl$val"
+check 2 "real value below two path lines" "$k=$p$nl$pw=$pp$nl$val"
+check 2 "secret assignment after a path line" "$k=$p$nl$pw=$val"
+check 2 "secret assignment after a placeholder line" "$k=your-token$nl$pw=$val"
+check 2 "secret assignment after two path lines in a fenced block" "${fence}$nl$k=$p$nl$f=$p$nl$pw=$val$nl$fence"
+check 2 "real value after a path on the line below" "$k=$p$nl$pw=$pp $val"
+check 2 "random segment in a path on the line below" "$k=$p$nl$pw=/run/secrets/$val"
+check 2 "random name with a path on the line below" "$k=$p$nl$val=$pp"
+check 2 "real value under a stem name that is no key" "$k=$p$nl${k}_NOTE=$val"
+
 # An environment reference.
 check 0 "braced reference" "$k=\${OTHER_TOKEN}"
 check 0 "bare reference" "$k=\$OTHER_TOKEN"
