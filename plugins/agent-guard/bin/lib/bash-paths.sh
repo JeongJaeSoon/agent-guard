@@ -5173,7 +5173,8 @@ $jq_records
 # A jq filter that reads one variable (`env.NAME`) looks like an env file
 # name. bash_neutralize_jq_field_names drops it only from a jq it can read in
 # full, and gives up on a command substitution, a function body, a filter
-# that spans lines, or a sourced script. This pass rewrites only that member
+# that spans lines inside double quotes, or a sourced script. This pass
+# rewrites only that member
 # (`env.NAME` becomes `env`, see jq_filter_without_field_names) and only in the
 # filter word of a jq that it finds by jq's own argument grammar:
 # - the jq is a bare `jq`, `command jq` or a jq under a system directory, at a
