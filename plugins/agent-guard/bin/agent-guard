@@ -464,7 +464,6 @@ settings_rank() {
   case $1:$2:$3 in
     INFRA_FAILURE_MODE:set:open|PROMPT_GUARD_MODE:set:off|OUTPUT_REDACT:set:off) sr_rank=0 ;;
     DENY_READ_MODE:set:mask|KNOWN_VALUE_REDACT:set:off|GITLEAKS_HELPER:set:/*) sr_rank=0 ;;
-    WRITE_SECRET_MODE:set:rewrite) sr_rank=0 ;;
     TRACKED_FILE_EXCEPTION:unset:*|TRACKED_FILE_EXCEPTION:set:on) sr_rank=0 ;;
     PII_HOOK_MODE:unset:*|PII_HOOK_MODE:set:|PII_HOOK_MODE:set:off) sr_rank=0 ;;
     COMMAND_WRAPPING:set:0|COMMAND_WRAPPING:set:off|COMMAND_WRAPPING:set:OFF) sr_rank=0 ;;
@@ -508,7 +507,7 @@ personal_settings_read() {
       OUTPUT_REDACT:on|OUTPUT_REDACT:off|KNOWN_VALUE_REDACT:on|KNOWN_VALUE_REDACT:off) ;;
       TRACKED_FILE_EXCEPTION:on|TRACKED_FILE_EXCEPTION:off|COMMAND_WRAPPING:on|COMMAND_WRAPPING:off) ;;
       DENY_READ_MODE:block|DENY_READ_MODE:mask|PII_HOOK_MODE:off|PII_HOOK_MODE:block|PII_HOOK_MODE:mask) ;;
-      WRITE_SECRET_MODE:block|WRITE_SECRET_MODE:rewrite|WRITE_SECRET_MODE:suggest) ;;
+      WRITE_SECRET_MODE:block|WRITE_SECRET_MODE:suggest) ;;
       PII_PROVIDER:regex|PII_PROVIDER:http|PII_PROVIDER:pleno|PII_REDACT_URL:?*|PII_SKIP:*) ;;
       GITLEAKS_HELPER:off|GITLEAKS_HELPER:/?*) ;;
       DENY_READ_PATHS:/?*|DENY_BASH_PATTERNS:/?*|GITLEAKS_CONFIG:/?*|GITLEAKS_BIN:/?*) ;;
@@ -1952,7 +1951,7 @@ audit_directory() (
 AUDIT_COMMANDS='hook-pre-tool hook-post-tool hook-post-tool-failure hook-stop hook-user-prompt hook-session-start scan-staged scan-working-tree scan-path exec pii-filter'
 # Outcomes a run can note, lowest precedence first: when several were noted,
 # the last one in this list is recorded.
-AUDIT_NOTES='warned masked rewrite error degraded blocked'
+AUDIT_NOTES='warned masked error degraded blocked'
 # Fixed codes for why an invocation blocked. A host can drop the block reason
 # a hook prints (codex exec shows only "hook: UserPromptSubmit Blocked"), so
 # the metadata log keeps the code. Never a value, path, or rule text.
@@ -1975,18 +1974,8 @@ audit_note() {
 
 audit_record() {
   # Every interpolated string is selected internally, never supplied by a host.
-  # A count ($7, digits only) is added for a rewrite alone, so every other
-  # record keeps the shape the native core writes.
-  printf '{"schema":1,"run_id":"%s","time":%s,"version":"%s","command":"%s","host":"%s","phase":"%s","outcome":"%s","exit_code":%s,"duration_seconds":%s,"reason":%s%s}\n' \
-    "$AG_AUDIT_ID" "$1" "$VERSION" "$AG_AUDIT_COMMAND" "$AG_AUDIT_HOST" "$2" "$3" "$4" "$5" "${6:-null}" "${7:+,\"count\":$7}"
-}
-
-# How many values a rewrite replaced: a number, never a value.
-audit_count() {
-  [ -n "$AG_AUDIT_FILE" ] && [ -n "${AGENT_GUARD_RUNDIR:-}" ] || return 0
-  case $1 in ''|*[!0-9]*|????*) return 0 ;; esac
-  (umask 077; printf '%s\n' "$1" >"$AGENT_GUARD_RUNDIR/audit-count") 2>/dev/null || :
-  return 0
+  printf '{"schema":1,"run_id":"%s","time":%s,"version":"%s","command":"%s","host":"%s","phase":"%s","outcome":"%s","exit_code":%s,"duration_seconds":%s,"reason":%s}\n' \
+    "$AG_AUDIT_ID" "$1" "$VERSION" "$AG_AUDIT_COMMAND" "$AG_AUDIT_HOST" "$2" "$3" "$4" "$5" "${6:-null}"
 }
 
 audit_reason() {
@@ -2307,14 +2296,9 @@ audit_finish() {
     IFS= read -r ag_reason_code <"$AGENT_GUARD_RUNDIR/audit-reason" 2>/dev/null || ag_reason_code=
     ! audit_word_in "$ag_reason_code" "$AUDIT_REASONS" || ag_reason="\"$ag_reason_code\""
   fi
-  ag_count=
-  if [ "$ag_outcome" = rewrite ] && [ -f "$AGENT_GUARD_RUNDIR/audit-count" ]; then
-    IFS= read -r ag_count <"$AGENT_GUARD_RUNDIR/audit-count" 2>/dev/null || ag_count=
-    case $ag_count in ''|*[!0-9]*|????*) ag_count= ;; esac
-  fi
   if [ ! -L "$AG_AUDIT_FILE" ] && [ -f "$AG_AUDIT_FILE" ] \
       && [ "$(file_stat access -P "$AG_AUDIT_FILE")" = "${AG_UID:-$(id -u)}:600" ]; then
-    audit_record "$ag_end" finished "$ag_outcome" "$ag_exit" "$ag_duration" "$ag_reason" "$ag_count" >>"$AG_AUDIT_FILE" 2>/dev/null \
+    audit_record "$ag_end" finished "$ag_outcome" "$ag_exit" "$ag_duration" "$ag_reason" >>"$AG_AUDIT_FILE" 2>/dev/null \
       || printf '%s\n' 'agent-guard: local diagnostic log could not be completed.' >&2
   fi
   return 0
@@ -2345,9 +2329,7 @@ audit_export() {
       | select(.exit_code == null or (.exit_code | type == "number" and . >= 0 and . <= 255 and floor == .))
       | select(.duration_seconds | type == "number" and . >= 0 and . <= 9999999999 and floor == .)
       | select(.reason == null or (.reason | IN(words($reasons))))
-      | select(.count == null or (.outcome == "rewrite" and (.count | type == "number" and . >= 0 and . <= 999 and floor == .)))
       | {schema,run_id,time,version,command,host,phase,outcome,exit_code,duration_seconds,reason}
-        + (if .count == null then {} else {count} end)
     ' "$ag_file" 2>/dev/null || :
   done
 }
@@ -7202,45 +7184,42 @@ scan_proposed_write() {
       scan_file_fragment_direct "proposed $tool content" "$path" "$content" ;;
   esac
   psw_status=$?
-  psw_why=
-  if [ "$psw_status" -eq 1 ] && write_rewrite_wanted "$tool"; then
-    if proposed_write_rewrite "$input" "$tool" "$path"; then
-      AG_SECRET_EXCEPTIONS=
-      return 0
-    fi
-    psw_why="; not rewritten: $pwr_why"
+  pwr_why=
+  if [ "$psw_status" -eq 1 ] && write_suggest_wanted "$tool" \
+      && proposed_write_redact "$input" "$tool" "$path"; then
+    write_suggest_block
   fi
   AG_SECRET_EXCEPTIONS=
-  block_on_scan_status "$psw_status" "proposed $tool contains secret-like values$psw_why"
+  block_on_scan_status "$psw_status" "proposed $tool contains secret-like values${pwr_why:+; no redacted text: $pwr_why}"
 }
 
-# AGENT_GUARD_WRITE_SECRET_MODE=rewrite answers a Claude Code file write that
-# the scan above blocks with the same call, each found value replaced by
-# AGENT_GUARD_REDACTED, and no permission decision, so the user's own
-# permission flow sees the changed call. Whatever cannot be rewritten exactly
-# still blocks. WRITE_REWRITE_INPUT holds the changed tool_input until
-# write_rewrite_emit sends it as the hook's one response.
-WRITE_REWRITE_INPUT=
-WRITE_REWRITE_COUNT=
-WRITE_REWRITE_TOOL=
-WRITE_REWRITE_NAME=
-WRITE_REWRITE_PLACEHOLDER=AGENT_GUARD_REDACTED
+# AGENT_GUARD_WRITE_SECRET_MODE=suggest still blocks a Claude Code file write
+# that the scan above finds secrets in, and shows the model the new text with
+# each found value replaced by AGENT_GUARD_REDACTED, to send again. A block
+# wins over every other hook's answer; a changed tool input would not.
+WRITE_REDACT_FIELDS=
+WRITE_REDACT_COUNT=
+WRITE_REDACT_TOOL=
+WRITE_REDACT_NAME=
+WRITE_REDACT_PLACEHOLDER=AGENT_GUARD_REDACTED
+# The mask effect's span limit (POLICY_PACK_MASK_JQ), and the text a deny
+# reason carries whole: Claude Code 2.1.337 passed 30 KB to the model and cut
+# 70 KB down to about 52 KB.
+WRITE_REDACT_MAX_SPANS=256
+WRITE_REDACT_MAX_BYTES=32768
 
-write_rewrite_wanted() {
+write_suggest_wanted() {
   case $1 in Write|Edit|MultiEdit|NotebookEdit) ;; *) return 1 ;; esac
-  case ${AGENT_GUARD_WRITE_SECRET_MODE:-block} in
-    suggest) return 0 ;;
-    # Claude Code only, of a version known to read a hook's JSON reply.
-    rewrite) claude_block_json_supported ;;
-    *) return 1 ;;
-  esac
+  [ "${AGENT_GUARD_WRITE_SECRET_MODE:-block}" = suggest ] || return 1
+  # Claude Code only, of a version known to read a hook's JSON reply.
+  claude_block_json_supported
 }
 
-# Sets WRITE_REWRITE_* for call $1 of tool $2 writing file $3, or returns 1
+# Sets WRITE_REDACT_* for call $1 of tool $2 writing file $3, or returns 1
 # with the reason in pwr_why. Values the edit replaces (old_string) or that
-# the file already holds are never rewritten: the placeholder would destroy
-# the real value.
-proposed_write_rewrite() {
+# the file already holds are never replaced: sent again, the placeholder
+# would destroy the real value.
+proposed_write_redact() {
   pwr_input=$1 pwr_tool=$2 pwr_path=$3
   pwr_why='the values could not be listed'
   pwr_parts=$(private_input "$pwr_input" jq -c --arg tool "$pwr_tool" '
@@ -7291,93 +7270,69 @@ proposed_write_rewrite() {
       *) return 1 ;;
     esac
   fi
-  pwr_why='the rewrite failed'
-  pwr_specs=$(printf '%s' "$pwr_secrets" | jq -c --arg r "$WRITE_REWRITE_PLACEHOLDER" \
+  pwr_why='the values could not be replaced'
+  pwr_specs=$(printf '%s' "$pwr_secrets" | jq -c --arg r "$WRITE_REDACT_PLACEHOLDER" \
     'map({literal: ., replacement: $r})') || return 1
   pwr_new=$(redact_tool_response_json "$pwr_texts" "$pwr_specs") && [ -n "$pwr_new" ] || return 1
-  # The redactor's fallback masks whole strings with [REDACTED]: not a rewrite.
-  pwr_rewritten=$(private_input "$pwr_input" jq -c --arg tool "$pwr_tool" \
+  # The redactor's fallback masks whole strings with [REDACTED]: not a
+  # replacement. Prints how many places were replaced, then each new field as
+  # a JSON string, MultiEdit edits by index.
+  pwr_view=$(jq -nr --arg tool "$pwr_tool" --arg p "$WRITE_REDACT_PLACEHOLDER" \
       --argjson old "$pwr_texts" --argjson new "$pwr_new" '
     def marks: split("[REDACTED]") | length;
     if ($new | type) != "array" or ($new | length) != ($old | length)
        or any($new[]; type != "string")
        or any(range($old | length); ($new[.] | marks) != ($old[.] | marks))
-    then error("not a rewrite") else . end
-    | .tool_input
-    | if $tool == "Write" then .content = $new[0]
-      elif $tool == "Edit" then .new_string = $new[0]
-      elif $tool == "NotebookEdit" then .new_source = $new[0]
-      else .edits = [range(.edits | length) as $i | .edits[$i] | .new_string = $new[$i]]
-      end') && [ -n "$pwr_rewritten" ] || return 1
+    then error("not a replacement") else . end
+    | def places: split($p) | length - 1;
+      ([range($old | length) as $i | ($new[$i] | places) - ($old[$i] | places)] | add),
+      (if $tool == "Write" then "content: \($new[0] | tojson)"
+       elif $tool == "Edit" then "new_string: \($new[0] | tojson)"
+       elif $tool == "NotebookEdit" then "new_source: \($new[0] | tojson)"
+       else range($new | length) as $i | "edits[\($i)].new_string: \($new[$i] | tojson)" end)') \
+    || return 1
+  pwr_spans=${pwr_view%%
+*}
+  pwr_fields=${pwr_view#*
+}
+  case $pwr_spans in ''|*[!0-9]*) return 1 ;; esac
+  [ "$pwr_spans" -gt 0 ] && [ "$pwr_fields" != "$pwr_view" ] || return 1
+  # Bounded as the mask effect bounds what it rewrites.
+  if [ "$pwr_spans" -gt "$WRITE_REDACT_MAX_SPANS" ]; then
+    pwr_why="more than $WRITE_REDACT_MAX_SPANS values to replace"; return 1
+  fi
+  if [ "$(printf '%s' "$pwr_fields" | wc -c | tr -d ' ')" -gt "$WRITE_REDACT_MAX_BYTES" ]; then
+    pwr_why="the redacted text is over $WRITE_REDACT_MAX_BYTES bytes"; return 1
+  fi
   # What remains is scanned as the write itself was; anything found blocks.
   pwr_text=$(printf '%s' "$pwr_new" | jq -r 'join("\n")') || return 1
   if [ "$pwr_tool" = Write ]; then
-    scan_file_text_direct "rewritten Write content" "$pwr_path" "$pwr_text"
+    scan_file_text_direct "redacted Write content" "$pwr_path" "$pwr_text"
   else
-    scan_file_fragment_direct "rewritten $pwr_tool content" "$pwr_path" "$pwr_text"
+    scan_file_fragment_direct "redacted $pwr_tool content" "$pwr_path" "$pwr_text"
   fi
   case $? in
     0) ;;
-    1) pwr_why='secret-like values remain after the rewrite'; return 1 ;;
-    *) pwr_why='the rewritten text could not be scanned'; return 1 ;;
+    1) pwr_why='secret-like values remain after the replacement'; return 1 ;;
+    *) pwr_why='the redacted text could not be scanned'; return 1 ;;
   esac
-  WRITE_REWRITE_INPUT=$pwr_rewritten
-  WRITE_REWRITE_COUNT=$(printf '%s' "$pwr_secrets" | jq length) || return 1
-  WRITE_REWRITE_TOOL=$pwr_tool
-  WRITE_REWRITE_NAME=${pwr_path##*/}
+  WRITE_REDACT_FIELDS=$pwr_fields
+  WRITE_REDACT_COUNT=$pwr_spans
+  WRITE_REDACT_TOOL=$pwr_tool
+  WRITE_REDACT_NAME=${pwr_path##*/}
 }
 
-# The rewrite's one response, at the place of policy_pack_emit_notice, whose
-# warning it carries. Returns 1 when there is none. A pack ask or a notice
-# already sent leaves no room for it, and the write blocks as before.
-write_rewrite_emit() {
-  [ -n "$WRITE_REWRITE_INPUT" ] || return 1
-  [ "${AGENT_GUARD_WRITE_SECRET_MODE:-}" != suggest ] || write_rewrite_suggest
-  wre_why=
-  if [ -n "$POLICY_PACK_ASK" ]; then
-    wre_why='a policy pack asks about this call'
-  elif [ "$INFRA_FAILURE_NOTICE_EMITTED" != 0 ]; then
-    wre_why='a notice already answered this call'
-  fi
-  wre_notice=null
-  [ -z "$POLICY_PACK_NOTICE" ] || wre_notice="\"$POLICY_PACK_NOTICE\""
-  if [ -z "$wre_why" ] && wre_json=$(jq -nc --argjson input "$WRITE_REWRITE_INPUT" \
-      --argjson n "$WRITE_REWRITE_COUNT" --arg name "$WRITE_REWRITE_NAME" \
-      --arg p "$WRITE_REWRITE_PLACEHOLDER" --argjson notice "$wre_notice" '
-      def plus: if $notice == null then . else . + " " + $notice end;
-      {systemMessage: ("agent-guard: replaced \($n) secret-like value\(if $n == 1 then "" else "s" end) in the write to \($name) with \($p); the file does not contain the real value." | plus),
-       hookSpecificOutput: {hookEventName: "PreToolUse", updatedInput: $input,
-         additionalContext: ("agent-guard rewrote this call: secret-like values were replaced with \($p), so the file does not hold the real value. Do not write the real value another way; read it from the environment at run time or ask the user." | plus)}}'); then
-    printf '%s\n' "$wre_json"
-    audit_note rewrite
-    audit_count "$WRITE_REWRITE_COUNT"
-    if [ -n "$POLICY_PACK_NOTICE" ]; then
-      POLICY_PACK_NOTICE=
-      info "$POLICY_PACK_WARN"
-    fi
-    WRITE_REWRITE_INPUT=
-    return 0
-  fi
-  info "$PROGRAM: proposed $WRITE_REWRITE_TOOL contains secret-like values; not rewritten: ${wre_why:-the response could not be built}"
-  exit 2
-}
-
-# AGENT_GUARD_WRITE_SECRET_MODE=suggest blocks as before and shows the
-# rewritten fields, scanned clean, for the model to send again. A block wins
-# over every other hook's answer; a changed input does not.
-write_rewrite_suggest() {
-  wrs_fields=$(printf '%s' "$WRITE_REWRITE_INPUT" | jq -r --arg tool "$WRITE_REWRITE_TOOL" '
-    if $tool == "Write" then "content: \(.content | tojson)"
-    elif $tool == "Edit" then "new_string: \(.new_string | tojson)"
-    elif $tool == "NotebookEdit" then "new_source: \(.new_source | tojson)"
-    else [.edits | to_entries[] | "edits[\(.key)].new_string: \(.value.new_string | tojson)"] | join("\n")
-    end') || wrs_fields=
-  if [ -n "$wrs_fields" ] && masked_view_fits "$wrs_fields"; then
-    info "$PROGRAM: proposed $WRITE_REWRITE_TOOL contains secret-like values and was not run. To write it without them, send the same call again with these fields as JSON strings, where $WRITE_REWRITE_COUNT found value(s) are $WRITE_REWRITE_PLACEHOLDER, and every other field unchanged. Do not write the real value another way; read it from the environment at run time or ask the user."
-    printf '%s\n' "$wrs_fields" >&2
-  else
-    info "$PROGRAM: proposed $WRITE_REWRITE_TOOL contains secret-like values; no suggestion: the rewritten text is too large to show"
-  fi
+# The block with the redacted text: the reason, for the model, carries it;
+# systemMessage tells the user. Without the JSON the stderr reason still
+# blocks.
+write_suggest_block() {
+  wsb_reason="$PROGRAM: proposed $WRITE_REDACT_TOOL contains secret-like values and was not run. To write it without them, send the same call again with these fields as JSON strings, where $WRITE_REDACT_COUNT found value(s) are $WRITE_REDACT_PLACEHOLDER, and every other field unchanged. Do not write the real value another way; read it from the environment at run time or ask the user.
+$WRITE_REDACT_FIELDS"
+  info "$wsb_reason"
+  jq -nc --arg r "$wsb_reason" \
+    --arg s "$PROGRAM: blocked the $WRITE_REDACT_TOOL to $WRITE_REDACT_NAME: $WRITE_REDACT_COUNT secret-like value(s) found. The model was shown the text with them replaced by $WRITE_REDACT_PLACEHOLDER to send again." \
+    '{systemMessage: $s, hookSpecificOutput: {hookEventName: "PreToolUse",
+      permissionDecision: "deny", permissionDecisionReason: $r}}' 2>/dev/null || :
   exit 2
 }
 
@@ -7560,7 +7515,7 @@ hook_pre_tool() {
     || handle_hook_infrastructure_failure PreToolUse "$input" "$PII_CHECK_FAILED" scan
   POLICY_PACK_FINAL=1
   finish_pre_tool_scanner_unavailable
-  write_rewrite_emit || policy_pack_emit_notice
+  policy_pack_emit_notice
 }
 
 # Reached only when no check blocked, so the open warning never shares stdout

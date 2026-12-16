@@ -372,8 +372,8 @@ secretish_env_values() {
     # documentation placeholders in gitleaks.toml. Match the complete core
     # only: decorated values and secrets that merely contain one of these
     # words must retain independent protection from the heuristic.
-    # agent_guard_redacted is the word AGENT_GUARD_WRITE_SECRET_MODE writes in
-    # place of a found value.
+    # agent_guard_redacted is the word AGENT_GUARD_WRITE_SECRET_MODE=suggest
+    # shows in place of a found value.
     function obvious_word_placeholder(value, v) {
       v = prose_core(value)
       return v ~ /^(example|dummy)[_-]?(token|key|secret|password)$/ \

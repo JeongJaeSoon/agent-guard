@@ -290,66 +290,49 @@ whose new text holds a secret-like value is blocked:
 `proposed <tool> contains secret-like values`. That is the default,
 `AGENT_GUARD_WRITE_SECRET_MODE=block`.
 
-With `AGENT_GUARD_WRITE_SECRET_MODE=rewrite` in the
-[personal settings file](#personal-settings) (an environment value cannot turn
-it on), Claude Code 2.1.214 or newer gets the same call back instead, with
-each value the scan found replaced by `AGENT_GUARD_REDACTED` in the new text
-(`content`, `new_string`, every `edits[].new_string`, `new_source`). Quotes
-and the rest of the input stay as they were. The reply sets no permission
-decision, so your permission rules and prompts apply to the changed call as
-to any other. You see `agent-guard: replaced N secret-like value(s) in the
-write to <file name> with AGENT_GUARD_REDACTED; the file does not contain the
-real value.`, and the model is told not to write the real value another way.
+With `AGENT_GUARD_WRITE_SECRET_MODE=suggest`, Claude Code 2.1.214 or newer
+still blocks the call, and the block reason shows the model the new text with
+each value the scan found replaced by `AGENT_GUARD_REDACTED`, to send again:
+each changed field on a line of its own as a JSON string (`content: "..."`,
+`new_string: "..."`, `new_source: "..."` or `edits[N].new_string: "..."`).
+The reason asks the model not to write the real value another way. You see
+`agent-guard: blocked the <tool> to <file name>: N secret-like value(s)
+found. The model was shown the text with them replaced by
+AGENT_GUARD_REDACTED to send again.` The call sent again is scanned as any
+other, and the audit record is an ordinary block. The mode protects no less
+than `block`, so the environment can set it as well as the
+[personal settings file](#personal-settings).
+
 The placeholder is no gitleaks finding, and the assignment heuristic reads
 exactly `AGENT_GUARD_REDACTED` as a placeholder, so output masking and the
-prompt guard leave a rewritten line such as `api_key = "AGENT_GUARD_REDACTED"`
-alone; a value that only contains the word is still read as a value.
-The audit record has the outcome `rewrite` and the number of values, never a
-value ([PRIVACY.md](../PRIVACY.md)). The policy pack and PII checks run on
-the original call first, and a pack warning is added to the same reply.
+prompt guard leave a line such as `api_key = "AGENT_GUARD_REDACTED"` alone; a
+value that only contains the word is still read as a value.
 
-The call is still blocked, with the reason after `not rewritten:`, when:
+The block shows no redacted text, with the reason after `no redacted text:`,
+when:
 
-- the host is Codex, the Claude Code version is unknown or older than
-  2.1.214, or the tool is `apply_patch`;
 - a found value is in the text an edit replaces (`old_string` of `Edit` or of
-  any `MultiEdit` edit) or already in the file on disk: the placeholder would
-  overwrite a real value;
+  any `MultiEdit` edit) or already in the file on disk: sent again, the
+  placeholder would overwrite a real value;
 - the path is not absolute, or the file on disk is not a regular file you can
   read within the scan size limit;
 - a found value is joined to more letters, digits, `_`, `+`, `/` or `-`, so it
   may be part of a longer secret;
-- the scan still finds something in the rewritten text, or the values could
+- the scan still finds something in the redacted text, or the values could
   not be listed or replaced exactly;
-- a policy pack asks about the call, or a notice already answered it.
+- more than 256 values would be replaced (the limit of the policy pack mask
+  effect), or the redacted fields are over 32,768 bytes: Claude Code 2.1.337
+  passed a 30 KB reason to the model whole and cut a 70 KB one to about
+  52 KB.
 
-Limits:
+Codex, a Claude Code version that is unknown or older than 2.1.214, and
+`apply_patch` keep the plain block. Policy packs run before the scan, so a
+pack deny still wins and a pack ask does not turn the block into a question.
 
-- **Another hook can undo the rewrite.** When two `PreToolUse` hooks return
-  changed input for the same call, Claude Code 2.1.337 used the input of the
-  hook that finished last, whether it came from the same plugin, another
-  plugin or a settings file. A hook that returns the original input (with or
-  without its own change) after Agent Guard answered gets the real value
-  written. Agent Guard cannot see other hooks. Turn the mode on only when no
-  other hook changes the input of these tools. The post-write scan of the
-  changed file still reports a value that reached the disk.
-- In [auto mode](https://code.claude.com/docs/en/permission-modes.md),
-  Claude Code can deny a call whose input a hook changed; its documentation
-  lists `Edit`, `Write` and `NotebookEdit`, not `MultiEdit`, as tools a
-  plugin hook can change without that denial.
-- Only values the scan finds are replaced. An encoded copy or a kind of secret
-  the rules do not know in the same text is written, where the block would
-  have stopped the whole call.
-
-`AGENT_GUARD_WRITE_SECRET_MODE=suggest` keeps the block, which no other hook
-can undo, and adds the rewritten fields to its reason for the model to send
-again, on any host: each changed field on a line of its own as a JSON string
-(`content: "..."`, `new_string: "..."`, `new_source: "..."` or
-`edits[N].new_string: "..."`), with the found values replaced by
-`AGENT_GUARD_REDACTED`. The same checks decide whether there is a suggestion,
-after the policy pack and PII checks, and a reason over 6,144 bytes has none.
-The call sent again is scanned as any other. It protects no less than `block`,
-so the environment can set it too.
+The mode never changes the tool input itself. When two `PreToolUse` hooks
+changed the input of the same call, Claude Code 2.1.337 used the input of the
+hook that finished last, so another hook could undo such a change and write
+the real value; a block wins over every other hook's answer.
 
 ## PII handling
 
@@ -1329,7 +1312,7 @@ Hook modes:
 | `AGENT_GUARD_OUTPUT_REDACT` | Output secret masking; set `off` only with deliberate acceptance of the reduced protection. |
 | `AGENT_GUARD_DENY_READ_MODE` | `block` (default) or `mask`; `mask` adds a masked view to the reason of a blocked `Read` or `cat` of a protected file. |
 | `AGENT_GUARD_PII_HOOK_MODE` | `off` (default), `block`, or `mask`. |
-| `AGENT_GUARD_WRITE_SECRET_MODE` | `block` (default), `suggest` (block, with the fields rewritten to `AGENT_GUARD_REDACTED` in the reason) or `rewrite` (only from the personal settings file: a Claude Code file write with a secret-like value is sent back with the value replaced instead of blocked). See [Secrets in file writes](#secrets-in-file-writes) for when they still only block and why another hook can undo a rewrite. |
+| `AGENT_GUARD_WRITE_SECRET_MODE` | `block` (default) or `suggest`: a Claude Code file write with a secret-like value still blocks, and the reason shows the model the new text with each found value replaced by `AGENT_GUARD_REDACTED`, to send again. See [Secrets in file writes](#secrets-in-file-writes) for when it shows nothing. |
 | `AGENT_GUARD_LOG_MODE` | The metadata log is on by default; set `off` to opt out. `off` also turns off the local caches in the private state directory (the gitleaks readiness cache, the clean-scan cache below, and the shared protected-path regex cache, which is then rebuilt in every invocation) unless `AGENT_GUARD_SCAN_CACHE=on` is set explicitly. Without them every hook runs the gitleaks readiness check and scans a repeated Bash command again, usually one or two more gitleaks runs per hook. With `AGENT_GUARD_LOG_MODE=off` and `AGENT_GUARD_SCAN_CACHE=on`, the caches are written and no event record is. `off` without `AGENT_GUARD_SCAN_CACHE=on` also stops the hourly removal of stale run directories (`agent-guard-run.*` in the temporary directory, left when a host kills a hook with SIGKILL), because its marker lives in the private state directory; `agent-guard doctor` counts such directories without removing them. See [PRIVACY.md](../PRIVACY.md) for what each cache file holds. |
 
 Replacement policy files ([Policy files](#policy-files-and-shell-integration)):
@@ -1427,7 +1410,7 @@ do not recognize, and an empty value is not always the same as unset.
 | `AGENT_GUARD_PII_TIMEOUT_SECONDS` (`http`, `pleno`) | A positive integer; empty is `30` | Error |
 | `AGENT_GUARD_OUTPUT_REDACT` | `off` turns masking off | Masking stays on, also for `OFF`, `0` and `false` |
 | `AGENT_GUARD_DENY_READ_MODE` | `block`, `mask`; empty is `block` | The read is blocked without a masked view |
-| `AGENT_GUARD_WRITE_SECRET_MODE` | `block`, `suggest`, `rewrite`; empty is `block` | `block`; the personal settings file refuses it ([Personal settings](#personal-settings)) |
+| `AGENT_GUARD_WRITE_SECRET_MODE` | `block`, `suggest`; empty is `block` | `block`; the personal settings file refuses it ([Personal settings](#personal-settings)) |
 | `AGENT_GUARD_LOG_MODE` | `on`, `off`; empty is `on` | No event record and no local caches; stderr reports an invalid log mode |
 | `AGENT_GUARD_SESSION_ROLE` | `review`; empty is unset (no effect) | Error, also for `Review` or `reviewer`: every container runtime command is refused and `doctor` fails ([Containers other sessions own](#containers-other-sessions-own)) |
 | `AGENT_GUARD_COMMAND_WRAPPING` | `off`, `OFF`, `0`, `false`, `FALSE`, `no`, `NO` turn wrapping off | Installed wrappers stay active; no value restores wrappers that `setup-shell --no-command-wrapping` left out. The installer installs them for any other non-empty value and keeps the recorded choice for an empty one |

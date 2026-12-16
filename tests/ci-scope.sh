@@ -716,7 +716,7 @@ rule_suites=$(sed -n "s/^run_suite '.*' \([a-z0-9-]*[.]sh\)\$/\1/p" "$rules_driv
 expected_rule_suites=$(printf '%s\n' figma-file-key.sh force-with-lease-sha.sh \
   personal-exceptions-gitleaks.sh prefixed-uuid-key.sh prompt-issue-reference.sh prompt-prose-reference.sh prompt-route-reference.sh \
   redaction-doc-prose.sh reference-id-allowlist.sh search-key-path-operand.sh write-content-object-id.sh \
-  write-rewrite-placeholder.sh)
+  write-suggest-placeholder.sh)
 [ "$rule_suites" = "$expected_rule_suites" ] || fail "the rule suite driver runs exactly the real-gitleaks suites: $(printf '%s ' $rule_suites)"
 for rule_path in plugins/agent-guard/config/gitleaks.toml tests/real-gitleaks-rules.sh \
     tests/fixtures/prompt-issue-reference.txt tests/fixtures/prompt-prose-reference.txt \

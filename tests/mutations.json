@@ -8834,131 +8834,122 @@
     ]
   },
   {
-    "id": "write-rewrite-mode-ignored",
-    "rule": "write_rewrite_wanted: only AGENT_GUARD_WRITE_SECRET_MODE=rewrite rewrites a write",
-    "old": "  case ${AGENT_GUARD_WRITE_SECRET_MODE:-block} in\n    suggest) return 0 ;;",
-    "new": "  case rewrite in\n    suggest) return 0 ;;",
+    "id": "write-suggest-mode-ignored",
+    "rule": "write_suggest_wanted: only AGENT_GUARD_WRITE_SECRET_MODE=suggest shows the redacted text",
+    "old": "  [ \"${AGENT_GUARD_WRITE_SECRET_MODE:-block}\" = suggest ] || return 1",
+    "new": "  :",
     "tests": [
-      "tests/write-secret-rewrite.sh"
+      "tests/write-secret-suggest.sh"
     ]
   },
   {
-    "id": "write-rewrite-any-host",
-    "rule": "write_rewrite_wanted: Codex and an unknown or old Claude Code keep the block",
-    "old": "    rewrite) claude_block_json_supported ;;",
-    "new": "    rewrite) return 0 ;;",
+    "id": "write-suggest-any-host",
+    "rule": "write_suggest_wanted: Codex and an unknown or old Claude Code keep the plain block",
+    "old": "  # Claude Code only, of a version known to read a hook's JSON reply.\n  claude_block_json_supported\n}",
+    "new": "  # Claude Code only, of a version known to read a hook's JSON reply.\n  :\n}",
     "tests": [
-      "tests/write-secret-rewrite.sh"
+      "tests/write-secret-suggest.sh"
     ]
   },
   {
-    "id": "write-rewrite-env-loosens",
-    "rule": "settings_rank: rewrite is looser than block, so an environment value cannot turn it on",
-    "old": "    WRITE_SECRET_MODE:set:rewrite) sr_rank=0 ;;\n",
-    "new": "",
-    "tests": [
-      "tests/write-secret-rewrite.sh"
-    ]
-  },
-  {
-    "id": "write-rewrite-kept-value",
-    "rule": "proposed_write_rewrite: a value an edit's old_string holds is never replaced",
+    "id": "write-suggest-kept-value",
+    "rule": "proposed_write_redact: a value an edit's old_string holds is never replaced",
     "old": "    if [$s[] as $l | .kept[] | contains($l)] | any\n",
     "new": "    if false\n",
     "tests": [
-      "tests/write-secret-rewrite.sh"
+      "tests/write-secret-suggest.sh"
     ]
   },
   {
-    "id": "write-rewrite-glued-value",
-    "rule": "proposed_write_rewrite: a found value glued to more word characters is a partial detection",
+    "id": "write-suggest-glued-value",
+    "rule": "proposed_write_redact: a found value glued to more word characters is a partial detection",
     "old": "          | ($p[. - 1][-1:] | glued) or ($p[.][:1] | glued)] | any",
     "new": "          | false] | any",
     "tests": [
-      "tests/write-secret-rewrite.sh"
+      "tests/write-secret-suggest.sh"
     ]
   },
   {
-    "id": "write-rewrite-held-value",
-    "rule": "proposed_write_rewrite: a value the file on disk holds is never replaced",
+    "id": "write-suggest-held-value",
+    "rule": "proposed_write_redact: a value the file on disk holds is never replaced",
     "old": "      0) pwr_why='the file already holds a found value'; return 1 ;;",
     "new": "      0) ;;",
     "tests": [
-      "tests/write-secret-rewrite.sh"
+      "tests/write-secret-suggest.sh"
     ]
   },
   {
-    "id": "write-rewrite-relative-path",
-    "rule": "proposed_write_rewrite: a path that is not absolute cannot be checked on disk",
+    "id": "write-suggest-relative-path",
+    "rule": "proposed_write_redact: a path that is not absolute cannot be checked on disk",
     "old": "    *) pwr_why='the file path is not absolute'; return 1 ;;",
     "new": "    *) ;;",
     "tests": [
-      "tests/write-secret-rewrite.sh"
+      "tests/write-secret-suggest.sh"
     ]
   },
   {
-    "id": "write-rewrite-no-rescan",
-    "rule": "proposed_write_rewrite: a finding left after the rewrite blocks",
-    "old": "    1) pwr_why='secret-like values remain after the rewrite'; return 1 ;;",
+    "id": "write-suggest-no-rescan",
+    "rule": "proposed_write_redact: a finding left after the replacement shows nothing",
+    "old": "    1) pwr_why='secret-like values remain after the replacement'; return 1 ;;",
     "new": "    1) ;;",
     "tests": [
-      "tests/write-secret-rewrite.sh"
+      "tests/write-secret-suggest.sh"
     ]
   },
   {
-    "id": "write-rewrite-beside-ask",
-    "rule": "write_rewrite_emit: a pack ask leaves no room for the rewrite, so the write blocks",
-    "old": "  if [ -n \"$POLICY_PACK_ASK\" ]; then\n    wre_why='a policy pack asks about this call'",
-    "new": "  if false; then\n    wre_why='a policy pack asks about this call'",
-    "tests": [
-      "tests/write-secret-rewrite.sh"
-    ]
-  },
-  {
-    "id": "write-rewrite-uncounted",
-    "rule": "write_rewrite_emit: the audit record holds how many values were replaced",
-    "old": "    audit_count \"$WRITE_REWRITE_COUNT\"\n",
-    "new": "",
-    "tests": [
-      "tests/write-secret-rewrite.sh"
-    ]
-  },
-  {
-    "id": "write-rewrite-findings-only",
-    "rule": "detect_output_secret_records: a write rewrite replaces only the scanner's findings",
+    "id": "write-suggest-findings-only",
+    "rule": "detect_output_secret_records: the redacted text replaces only the scanner's findings",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
     "old": "  elif [ \"$env_records\" = findings ]; then",
     "new": "  elif false; then",
     "tests": [
-      "tests/write-secret-rewrite.sh"
+      "tests/write-secret-suggest.sh"
     ]
   },
   {
-    "id": "write-suggest-changes-input",
-    "rule": "write_rewrite_emit: suggest mode blocks and never sends a changed input",
-    "old": "  [ \"${AGENT_GUARD_WRITE_SECRET_MODE:-}\" != suggest ] || write_rewrite_suggest\n",
+    "id": "write-suggest-too-many",
+    "rule": "proposed_write_redact: more values than the mask effect's span limit show nothing",
+    "old": "  if [ \"$pwr_spans\" -gt \"$WRITE_REDACT_MAX_SPANS\" ]; then",
+    "new": "  if false; then",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-too-large",
+    "rule": "proposed_write_redact: a redacted text past the reason limit is not shown",
+    "old": "  if [ \"$(printf '%s' \"$pwr_fields\" | wc -c | tr -d ' ')\" -gt \"$WRITE_REDACT_MAX_BYTES\" ]; then",
+    "new": "  if false; then",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-never-shown",
+    "rule": "scan_proposed_write: suggest mode blocks with the redacted text",
+    "old": "    write_suggest_block\n",
     "new": "",
     "tests": [
-      "tests/write-secret-rewrite.sh"
+      "tests/write-secret-suggest.sh"
     ]
   },
   {
-    "id": "write-suggest-any-size",
-    "rule": "write_rewrite_suggest: a suggestion past the masked-view limit is not shown",
-    "old": "  if [ -n \"$wrs_fields\" ] && masked_view_fits \"$wrs_fields\"; then",
-    "new": "  if [ -n \"$wrs_fields\" ]; then",
+    "id": "write-suggest-user-not-told",
+    "rule": "write_suggest_block: the user is told what the model was shown",
+    "old": "    '{systemMessage: $s, hookSpecificOutput: {hookEventName: \"PreToolUse\",",
+    "new": "    '{hookSpecificOutput: {hookEventName: \"PreToolUse\",",
     "tests": [
-      "tests/write-secret-rewrite.sh"
+      "tests/write-secret-suggest.sh"
     ]
   },
   {
     "id": "write-placeholder-flagged",
-    "rule": "obvious_word_placeholder: the assignment heuristic leaves the rewrite placeholder alone",
+    "rule": "obvious_word_placeholder: the assignment heuristic leaves the suggestion placeholder alone",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
     "old": "          || v ~ /^(redacted|value|agent_guard_redacted)$/ \\",
     "new": "          || v ~ /^(redacted|value)$/ \\",
     "tests": [
-      "tests/write-secret-rewrite.sh"
+      "tests/write-secret-suggest.sh"
     ]
   },
   {
@@ -8968,7 +8959,7 @@
     "old": "          || v ~ /^(redacted|value|agent_guard_redacted)$/ \\",
     "new": "          || v ~ /^(redacted|value)$/ || v ~ /agent_guard_redacted/ \\",
     "tests": [
-      "tests/write-secret-rewrite.sh"
+      "tests/write-secret-suggest.sh"
     ]
   }
 ]

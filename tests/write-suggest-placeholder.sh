@@ -1,9 +1,9 @@
 #!/usr/bin/env sh
-# AGENT_GUARD_WRITE_SECRET_MODE=rewrite with the real gitleaks and the bundled
-# rules: AGENT_GUARD_REDACTED, the placeholder a rewrite writes, is no finding
+# AGENT_GUARD_WRITE_SECRET_MODE=suggest with the real gitleaks and the bundled
+# rules: AGENT_GUARD_REDACTED, the placeholder the block shows, is no finding
 # in the assignment shapes the rules look for, a token-shaped value is
-# (control), and a Write holding such a token comes back rewritten to text
-# the real scanner finds nothing in. Started by tests/real-gitleaks-rules.sh.
+# (control), and a Write holding such a token blocks and shows text the real
+# scanner finds nothing in. Started by tests/real-gitleaks-rules.sh.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 GUARD_BIN="$ROOT/plugins/agent-guard/bin/agent-guard"
@@ -12,7 +12,7 @@ if [ -z "$GITLEAKS" ]; then
   printf 'skip - real gitleaks is not installed\n'
   exit 0
 fi
-CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-rewrite-real.XXXXXX") || exit 1
+CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-suggest-real.XXXXXX") || exit 1
 [ -n "$CASE" ] || exit 1
 CASE=$(CDPATH= cd -- "$CASE" && pwd -P) || exit 1
 trap 'rm -rf "$CASE"' 0
@@ -63,19 +63,21 @@ status=$?
 check 'control: a token-shaped value in the same shape is a finding' '[ "$status" -eq 1 ]'
 
 in=$(jq -nc --arg f "$CASE/work/config.js" --arg v "$value" --arg d "$CASE/work" \
-  '{hook_event_name:"PreToolUse", session_id:"rewrite-real", cwd:$d, tool_name:"Write",
+  '{hook_event_name:"PreToolUse", session_id:"suggest-real", cwd:$d, tool_name:"Write",
     tool_input:{file_path:$f, content:("const token = \"" + $v + "\";\n")}}')
 ( cd "$CASE/work" && printf '%s' "$in" | env AGENT_GUARD_HOOK_HOST=claude \
-    AI_AGENT=claude-code_2-1-337_harness AGENT_GUARD_WRITE_SECRET_MODE=rewrite "$GUARD" hook-pre-tool
+    AI_AGENT=claude-code_2-1-337_harness AGENT_GUARD_WRITE_SECRET_MODE=suggest "$GUARD" hook-pre-tool
 ) >"$CASE/out" 2>"$CASE/err"
 status=$?
-check 'a Write with a token is rewritten to the placeholder' \
-  '[ "$status" -eq 0 ] && [ "$(jq -r .hookSpecificOutput.updatedInput.content "$CASE/out")" = "const token = \"$P\";" ]'
-jq -r '.hookSpecificOutput.updatedInput.content' "$CASE/out" >"$CASE/gt/config.js" 2>/dev/null
+shown=$(jq -r .hookSpecificOutput.permissionDecisionReason "$CASE/out" 2>/dev/null \
+  | sed -n 's/^content: //p' | jq -r . 2>/dev/null)
+check 'a Write with a token blocks and shows the content with the placeholder' \
+  '[ "$status" -eq 2 ] && [ "$shown" = "const token = \"$P\";" ]'
+printf '%s\n' "$shown" >"$CASE/gt/config.js"
 "$GUARD_BIN" scan-path "$CASE/gt" >/dev/null 2>&1
 status=$?
-check 'the rewritten text is clean for the real scanner and holds no token' \
-  '[ "$status" -eq 0 ] && ! grep -Fq -- "$value" "$CASE/gt/config.js" && ! grep -Fq -- "$value" "$CASE/out"'
+check 'the shown text is clean for the real scanner and the block holds no token' \
+  '[ "$status" -eq 0 ] && ! grep -Fq -- "$value" "$CASE/out" && ! grep -Fq -- "$value" "$CASE/err"'
 
 printf '1..%s\n' "$((pass + fail))"
 [ "$fail" -eq 0 ]
