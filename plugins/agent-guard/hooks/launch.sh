@@ -484,11 +484,11 @@ root_ok() {
   awk -v w="AG_LIB_VERSION=$u" 'FNR == 1 && NR > 1 && p != w { b = 1; exit } { p = $0 } END { exit b || p != w }' "$@" </dev/null
 }
 
-# Policy packs (#744) are read only by the binary. With one installed, or a
+# Policy packs (#744) are decided by the binary. With one installed, or a
 # policy directory that cannot be listed, a PreToolUse call that no binary can
-# check blocks even under the open policy, and the native core is not offered
-# the call. These two directories and this function are the binary's own, line
-# for line (tests/policy-packs.sh compares them), and run shell tests only.
+# check blocks even under the open policy. These two directories and this
+# function are the binary's own, line for line (tests/policy-packs.sh
+# compares them), and run shell tests only.
 AG_POLICY_ORG_DIR_DARWIN='/Library/Application Support/agent-guard/policies'
 AG_POLICY_ORG_DIR=/etc/agent-guard/policies
 policy_packs_present() {
@@ -769,7 +769,9 @@ native_run() {
   exec 3<&5 5<&-
 }
 case "${AGENT_GUARD_NATIVE_HOOKS:-on}:$host:$sub" in
-  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) policy_packs_present || settings_file_present || native_run ;;
+  # The core reads the policy packs as the binary does and leaves any call a
+  # pack decides, or might, to the binary.
+  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) settings_file_present || native_run ;;
   # A pack decides PreToolUse alone; after a tool it adds exceptions only for
   # the file a file tool wrote, which the core leaves to the binary.
   on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) settings_file_present || native_run ;;

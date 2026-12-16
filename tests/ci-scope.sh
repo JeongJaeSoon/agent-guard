@@ -13,7 +13,7 @@ check() {
   # The include list is checked below; here it only has to be valid JSON
   # with no OS of its own, and the macOS legs a complete list on full runs.
   include=$(printf '%s\n' "$actual" | sed -n 's/^include=//p')
-  printf '%s\n' "$include" | jq -e 'type == "array" and length == 5 and all(.[]; has("os") | not)' > /dev/null \
+  printf '%s\n' "$include" | jq -e 'type == "array" and length == 6 and all(.[]; has("os") | not)' > /dev/null \
     || { printf 'not ok - include is the Linux suites for %s\n' "$event"; exit 1; }
   macos=$(printf '%s\n' "$actual" | sed -n 's/^macos=//p')
   macos_legs=$(printf '%s\n' "$macos" | jq '[.[] | select(.os == "macos-latest" and (.suite | type) == "string" and (.shards | type) == "string" and .timeout_minutes == 25)] | length') \

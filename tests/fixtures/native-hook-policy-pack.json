@@ -40,7 +40,7 @@
       "content": "plain"
      }
     },
-    "native": "defer policy-pack"
+    "native": "defer policy-pack-refused"
    },
    {
     "args": [
@@ -55,7 +55,7 @@
       "file_path": "{{REPO}}/src/lib.js"
      }
     },
-    "native": "defer policy-pack"
+    "native": "defer policy-pack-refused"
    },
    {
     "args": [
@@ -72,7 +72,7 @@
       "old_string": "old"
      }
     },
-    "native": "defer policy-pack"
+    "native": "defer policy-pack-refused"
    },
    {
     "args": [
@@ -404,7 +404,7 @@
       "content": "plain"
      }
     },
-    "native": "defer policy-pack"
+    "native": "allow"
    },
    {
     "args": [
@@ -419,7 +419,7 @@
       "file_path": "{{REPO}}/src/lib.js"
      }
     },
-    "native": "defer policy-pack"
+    "native": "allow"
    },
    {
     "args": [
@@ -436,7 +436,7 @@
       "old_string": "old"
      }
     },
-    "native": "defer policy-pack"
+    "native": "allow"
    },
    {
     "args": [
@@ -1634,6 +1634,1476 @@
      }
     },
     "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-no-rule-applies",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-deny\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^WebFetch$\"},\"effect\":\"deny\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md"
+     }
+    },
+    "native": "defer bash-glob feat-g"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -la"
+     }
+    },
+    "native": "defer bash-scan-cache feat-"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -la"
+     }
+    },
+    "native": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{TOKEN}}"
+     }
+    },
+    "native": "defer scan-finding",
+    "expect": "block"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{KEY_BLOCK}}"
+     }
+    },
+    "native": "defer scan-finding",
+    "expect": "block"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "{{TOKEN}}",
+      "old_string": "o"
+     }
+    },
+    "native": "defer scan-finding",
+    "expect": "block"
+   }
+  ]
+ },
+ {
+  "name": "pack-deny",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-deny\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^Write$\"},\"effect\":\"deny\",\"message\":\"no writes here\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "block"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-warn",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-warn\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^Read$\"},\"effect\":\"warn\",\"message\":\"reads are watched\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "context+message"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-audit",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-audit\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^Edit$\"},\"effect\":\"audit\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-count-mode",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-deny\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^Write$\"},\"effect\":\"deny\"}],\"mode\":\"count\"}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-rule-count-mode",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-warn\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^Read$\"},\"effect\":\"warn\",\"mode\":\"count\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-tool-input-matches",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-deny\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_input_matches\":\"secret-plan\"},\"effect\":\"deny\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/secret-plan.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "block"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-unknown-fact",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-warn\",\"events\":[\"PreToolUse\"],\"when\":{\"fact\":\"agent.type\",\"eq\":\"planner\"},\"effect\":\"warn\",\"on_unknown\":\"skip\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-unknown-fact-warns",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-warn\",\"events\":[\"PreToolUse\"],\"when\":{\"fact\":\"agent.type\",\"eq\":\"planner\"},\"effect\":\"warn\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "context+message"
+   }
+  ]
+ },
+ {
+  "name": "pack-allow-read-entry",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"a-read\",\"events\":[\"PreToolUse\"],\"effect\":\"allow\",\"check\":\"read\",\"scope\":{\"repository\":{\"root\":\"{{REPO}}\"},\"path\":\"app.envrc\",\"deny_rule\":\"*.envrc\"}}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/app.envrc"
+     }
+    },
+    "native": "defer read-deny",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ],
+  "files": {
+   "app.envrc": "MODE=dev\n"
+  }
+ },
+ {
+  "name": "pack-allow-read-other-entry",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"a-read\",\"events\":[\"PreToolUse\"],\"effect\":\"allow\",\"check\":\"read\",\"scope\":{\"repository\":{\"root\":\"{{REPO}}\"},\"path\":\"app.envrc\",\"deny_rule\":\"*.envrc\"}}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/.env"
+     }
+    },
+    "native": "defer read-deny",
+    "expect": "block"
+   }
+  ],
+  "files": {
+   ".env": "MODE=dev\n"
+  }
+ },
+ {
+  "name": "pack-allow-generic-api-key",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"a-secret\",\"events\":[\"PreToolUse\"],\"effect\":\"allow\",\"check\":\"secret\",\"scope\":{\"repository\":{\"root\":\"{{REPO}}\"},\"path\":\"notes.txt\",\"finding\":{\"rule\":\"generic-api-key\",\"value\":\"{{HEX}}\"}}}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "api_key = \"{{HEX}}\"\n"
+     }
+    },
+    "native": "defer policy-pack-exception",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-allow-reference-id",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"a-secret\",\"events\":[\"PreToolUse\"],\"effect\":\"allow\",\"check\":\"secret\",\"scope\":{\"repository\":{\"root\":\"{{REPO}}\"},\"path\":\"notes.txt\",\"finding\":{\"rule\":\"agent-guard-reference-id-concatenation\",\"value\":\"c13edd7a-6b82-25b2-9c4f-4c4fc44e175e\"}}}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "const tokenId = \"c13edd7a-6b82-25b2-9c4f-4c4fc44e175e\"+suffix;\n"
+     }
+    },
+    "native": "defer policy-pack-exception",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "defer policy-pack-exception",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-allow-not-exact",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"a-secret\",\"events\":[\"PreToolUse\"],\"effect\":\"allow\",\"check\":\"secret\",\"scope\":{\"repository\":{\"root\":\"{{REPO}}\"},\"path\":\"notes.txt\",\"finding\":{\"rule\":\"generic-api-key\",\"value\":\"{{HEX}}0\"}}}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "api_key = \"{{HEX}}\"\n"
+     }
+    },
+    "native": "defer policy-pack-exception",
+    "expect": "block"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   }
+  ]
+ },
+ {
+  "name": "pack-allow-other-path",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"a-secret\",\"events\":[\"PreToolUse\"],\"effect\":\"allow\",\"check\":\"secret\",\"scope\":{\"repository\":{\"root\":\"{{REPO}}\"},\"path\":\"docs/*.md\",\"finding\":{\"rule\":\"generic-api-key\",\"value\":\"{{HEX}}\"}}}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "api_key = \"{{HEX}}\"\n"
+     }
+    },
+    "native": "defer policy-pack-exception",
+    "expect": "block"
+   }
+  ]
+ },
+ {
+  "name": "pack-allow-secret-real-token",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"a-secret\",\"events\":[\"PreToolUse\"],\"effect\":\"allow\",\"check\":\"secret\",\"scope\":{\"repository\":{\"root\":\"{{REPO}}\"},\"path\":\"notes.txt\",\"finding\":{\"rule\":\"generic-api-key\",\"value\":\"{{HEX}}\"}}}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{TOKEN}}"
+     }
+    },
+    "native": "defer policy-pack-exception",
+    "expect": "block"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{KEY_BLOCK}}"
+     }
+    },
+    "native": "defer policy-pack-exception",
+    "expect": "block"
+   }
+  ]
+ },
+ {
+  "name": "pack-no-exception-generic-api-key",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-deny\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^WebFetch$\"},\"effect\":\"deny\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "api_key = \"{{HEX}}\"\n"
+     }
+    },
+    "native": "defer scan-finding",
+    "expect": "block"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "const tokenId = \"c13edd7a-6b82-25b2-9c4f-4c4fc44e175e\"+suffix;\n"
+     }
+    },
+    "native": "defer scan-finding",
+    "expect": "block"
+   }
+  ]
+ },
+ {
+  "name": "pack-allow-provider-rule",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"a-secret\",\"events\":[\"PreToolUse\"],\"effect\":\"allow\",\"check\":\"secret\",\"scope\":{\"repository\":{\"root\":\"{{REPO}}\"},\"path\":\"notes.txt\",\"finding\":{\"rule\":\"github-pat\",\"value\":\"{{HEX}}\"}}}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack-refused",
+    "expect": "block"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer policy-pack-refused",
+    "expect": "block"
+   }
+  ]
+ },
+ {
+  "name": "pack-malformed-json",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{' >\"$p/q.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack-jq",
+    "expect": "block"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "defer policy-pack-jq",
+    "expect": "block"
+   }
+  ]
+ },
+ {
+  "name": "pack-invalid-rule",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r\",\"effect\":\"deny\"}]}' >\"$p/p.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack-refused",
+    "expect": "block"
+   }
+  ]
+ },
+ {
+  "name": "pack-shared-id",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-deny\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^WebFetch$\"},\"effect\":\"deny\"}]}' >\"$p/a.json\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-deny\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^WebFetch$\"},\"effect\":\"deny\"}]}' >\"$p/b.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack-refused",
+    "expect": "block"
+   }
+  ]
+ },
+ {
+  "name": "pack-two-personal",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-deny\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^WebFetch$\"},\"effect\":\"deny\"}]}' >\"$p/a.json\" && printf '%s\\n' '{\"id\":\"q\",\"version\":1,\"rules\":[{\"id\":\"r-warn\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^Edit$\"},\"effect\":\"warn\"}]}' >\"$p/b.json\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "defer policy-pack-applied",
+    "expect": "context+message"
+   }
+  ]
+ },
+ {
+  "name": "pack-inside-repository",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$(dirname \"$p\")\" \"$PWD/policies\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"r-deny\",\"events\":[\"PreToolUse\"],\"when\":{\"tool_name\":\"^WebFetch$\"},\"effect\":\"deny\"}]}' >\"$PWD/policies/p.json\" && ln -s \"$PWD/policies\" \"$p\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer policy-pack",
+    "expect": "block"
    }
   ]
  }
