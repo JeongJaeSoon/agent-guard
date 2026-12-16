@@ -50,7 +50,11 @@ outputs under its own privacy policy.
 Agent Guard writes metadata-only JSONL records under
 `$XDG_STATE_HOME/agent-guard` or, when that variable is unset,
 `~/.local/state/agent-guard`. It creates a start record and completes it with
-one of `pass`, `blocked`, `masked`, `warned`, `degraded`, `error`, or `interrupted`.
+one of `pass`, `blocked`, `masked`, `rewrite`, `warned`, `degraded`, `error`, or `interrupted`.
+A `rewrite` record (a file write sent back with secret-like values replaced,
+[Secrets in file writes](https://github.com/94soon/agent-guard/blob/main/docs/configuration.md#secrets-in-file-writes))
+also has a `count`: how many values were replaced, never a value or the file
+name.
 The `run_id` is a random local invocation-correlation value, not a host session
 identifier.
 `pass` only means the invocation returned without a block; it is not evidence
