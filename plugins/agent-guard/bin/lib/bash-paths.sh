@@ -6428,13 +6428,15 @@ program_text_literals() (
     # jq reads a file only through import and include; for awk, python and
     # node these are the words of program_text_residual, without the ones
     # that read standard input (nothing after the program opens what it
-    # prints) and with the html module, which opens nothing.
+    # prints) and with the html module, which opens nothing. An import is
+    # dropped only when the statement ends after the listed modules, so
+    # `import re, polars` or `import re as x` keeps its import word.
     function sealed(t,   u) {
       if (kind == "jq") return t !~ /import|include/
       if (kind == "awk") return t !~ /getline|system|ARGV|ARGC|SYMTAB|FUNCTAB|ENVIRON|FILENAME|close|[|]|@|`/
       if (kind == "js") return t !~ /require|import|binding|module|eval|Function|global|child|process\.[a-z]*[A-Z(]/
-      u = t
-      gsub(/import[ \t]+(sys|re|json|string|math|itertools|collections|functools|textwrap|unicodedata|html)([ \t]*,[ \t]*(sys|re|json|string|math|itertools|collections|functools|textwrap|unicodedata|html))*/, "", u)
+      u = t ";"
+      gsub(/import[ \t]+(sys|re|json|string|math|itertools|collections|functools|textwrap|unicodedata|html)([ \t]*,[ \t]*(sys|re|json|string|math|itertools|collections|functools|textwrap|unicodedata|html))*[ \t]*[;\n]/, ";", u)
       return u !~ /import|exec|eval|compile|__|getattr|globals|locals|vars|modules|breakpoint|open/
     }
     # q is the open quote; a literal of path bytes alone is a name. A jq

@@ -236,6 +236,20 @@
     "command": "python3 -c \"import glob; print(glob.glob('keys/AuthKey.p?'))\""
   },
   {
+    "id": "py-import-tail-module-literal",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a module listed after allowed ones in the same import keeps the glob in its literal",
+    "command": "python3 -c \"import re, glob; print(glob.glob('keys/AuthKey.p?'))\""
+  },
+  {
+    "id": "py-import-alias-literal",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "an allowed module imported under another name keeps the glob in its literal",
+    "command": "python3 -c \"import re as glob, pathlib; print(pathlib.Path('keys').glob('AuthKey.p?'))\""
+  },
+  {
     "id": "py-regex-literal-text",
     "expected_status": 0,
     "classification": "must-pass",
