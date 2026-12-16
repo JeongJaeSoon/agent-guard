@@ -63,7 +63,8 @@ expect_shard 3 key-name-masking gate-git-words
 expect_shard 2 bash-path-text-data
 expect_shard 6 search-operand-ground-truth dequoted-word-boundary jq-program-segments env-lookup-allowlist container-session-boundary heredoc-body-text gh-jq-option deny-pattern-data-words network-command-secret-names shell-fed-dump-text empty-call-text plugin-management runtime-global-text long-input
 expect_shard 7 message-value-prose handback-values tool-coverage gh-program-segments
-expect_shard 8 deny-rule-characters gate-producer-signal producer-signal-unit hook-input-unit hook-input-signal
+expect_shard 9 gate-producer-signal
+expect_shard 8 deny-rule-characters producer-signal-unit hook-input-unit hook-input-signal
 
 # A test file run.sh never starts must be started by a workflow, another suite
 # or the Makefile; otherwise nothing runs it.

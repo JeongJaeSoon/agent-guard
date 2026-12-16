@@ -153,9 +153,9 @@ chmod +x "$MOCK_BIN/gitleaks"
 # unset runs every shard in order. A shard skips the other shards' blocks, so it
 # must build its own fixtures rather than reuse one an earlier shard created.
 case ${AGENT_GUARD_TEST_SHARD:-} in
-  ''|1|2|3|4|5|6|7|8) ;;
+  ''|1|2|3|4|5|6|7|8|9) ;;
   *)
-    say "AGENT_GUARD_TEST_SHARD must be unset or 1-8, got: $AGENT_GUARD_TEST_SHARD" >&2
+    say "AGENT_GUARD_TEST_SHARD must be unset or 1-9, got: $AGENT_GUARD_TEST_SHARD" >&2
     exit 2
     ;;
 esac
@@ -229,8 +229,8 @@ for ci_list in include macos; do
   ci_shards="$ci_shards$ci_list: $(printf '%s\n' "$ci_include" | jq -r '.[].shards' | tr ' ' '\n' | sort | tr '\n' ' ')"
   ci_navigation_hosts="$ci_navigation_hosts$ci_list: $(printf '%s\n' "$ci_include" | jq -r '.[].navigation_host // empty' | sort | tr '\n' ' ')"
 done
-if [ -n "$suite_shards" ] && [ "$suite_shards" = '1 2 3 4 5 6 7 8 ' ] \
-  && [ "$ci_shards" = 'include: 1 2 3 4 5 5 6 7 8 macos: 1 2 3 4 5 5 6 7 8 ' ] \
+if [ -n "$suite_shards" ] && [ "$suite_shards" = '1 2 3 4 5 6 7 8 9 ' ] \
+  && [ "$ci_shards" = 'include: 1 2 3 4 5 5 6 7 8 9 macos: 1 2 3 4 5 5 6 7 8 ' ] \
   && [ "$ci_navigation_hosts" = 'include: claude codex macos: claude codex ' ]; then
   ok "every test shard and navigation host runs in the CI matrix"
 else
@@ -6069,9 +6069,6 @@ if in_shard 8; then
 # the v3.15.1 release. tests/partition-membership.sh keeps it here.
 run_expect 0 "a deny-read rule matches whole characters in every shell and locale" \
   sh "$ROOT/tests/deny-rule-characters.sh"
-# About 4 minutes on Linux, so it runs here rather than in the core partition.
-run_expect 0 "a Bash check process that dies by a signal is run again, never read as nothing to block" \
-  sh "$ROOT/tests/gate-producer-signal.sh"
 run_expect 0 "the failed-process record belongs to one hook call and keeps a marked run out of the caches" \
   sh "$ROOT/tests/producer-signal-unit.sh"
 run_expect 0 "a hook input lost to a killed reader, a killed git repository check and a killed PII check follow the policy" \
@@ -6089,6 +6086,13 @@ run_expect 0 "logging off writes no state unless AGENT_GUARD_SCAN_CACHE=on, whic
 run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
   sh "$ROOT/tests/deny-path-regex-cache.sh"
 fi # end of shard 8
+
+# Linux only (it skips elsewhere): about 9 minutes, so it has a runner of its
+# own and partition 8 stays short. tests/partition-membership.sh keeps it here.
+if in_shard 9; then
+run_expect 0 "a Bash check process that dies by a signal is run again, never read as nothing to block" \
+  sh "$ROOT/tests/gate-producer-signal.sh"
+fi # end of shard 9
 
 if in_shard 5; then
 # Moved from partition 1, whose macOS job ran 20 to 25 minutes against the

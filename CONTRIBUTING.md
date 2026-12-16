@@ -502,19 +502,18 @@ configuration and sessions.
 | Internal ID | Actions suite | Contents |
 | --- | --- | --- |
 | 1 | Core, host adapters and Git (with 3 and 6 on Linux; alone on macOS) | Core, host adapter and Git contracts, direct unit suites, protected-path fixture suites |
-| 2 | Command policies (with 7 on Linux; alone on macOS) | Command policies, git aliases and mask suites, plus the Bash text-as-data and operand fixture suites moved from partition 1 |
+| 2 | Command policies (with 7 and 8 on Linux; alone on macOS) | Command policies, git aliases and mask suites, plus the Bash text-as-data and operand fixture suites moved from partition 1 |
 | 3 | Core, host adapters and Git (with 1 and 6 on Linux; `Core, host adapters and Git (partition 3)` on macOS) | Auto-staging cases and the heaviest hook fixture suites |
 | 4 | CLI, scanner and output | Real scanner integration, output masking, PII and shell setup |
 | 5 | Shell navigation (Claude), Shell navigation (Codex) | Shell navigation, split by host, plus `tests/hook-launcher.sh` (moved from partition 1) in the Claude worker |
 | 6 | Core, host adapters and Git (with 1 and 3 on Linux; `Core, host adapters and Git (partition 6)` on macOS) | The suites moved from partition 1 that each run the hook hundreds of times: the search, gh/jq program, here-document, environment-lookup, tool-coverage, plugin-management and long-input suites |
-| 7 | Command policies (with 2 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh`, moved from partition 2, and `tests/message-value-prose.sh`, moved from partition 3 |
-| 8 | `Command policies (partition 8)` (own job on both Linux and macOS) | `tests/deny-rule-characters.sh`, moved from partition 3 |
+| 7 | Command policies (with 2 and 8 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh`, moved from partition 2, and `tests/message-value-prose.sh`, moved from partition 3 |
+| 8 | Command policies (with 2 and 7 on Linux; `Command policies (partition 8)` on macOS) | `tests/deny-rule-characters.sh`, moved from partition 3 |
+| 9 | Command policies (partition 9), Linux only | `tests/gate-producer-signal.sh`, moved from partition 8; it skips on macOS, so no macOS leg exists |
 
 Partitions are balanced by measured macOS job time, not assertion count. On
-Linux one core runner runs partitions 1, 3 and 6 side by side, one command
-runner runs 2 and 7, and partition 8 has a runner of its own (with 2, 7 and 8
-together the Linux job took 1161 seconds and then passed the 25-minute limit
-on main, #877), so the slowest of each set sets the job time; on macOS each
+Linux one core runner runs partitions 1, 3 and 6 side by side, and one command
+runner runs 2, 7 and 8, so the slowest of each set sets the job time; on macOS each
 runs on its own runner to stay under the 25-minute job limit (partitions 1 and 2
 alone measured 21 to 25 minutes before 6 and 7 were split off). Heavy fixture suites
 that run the hook hundreds of times go where there is room:
@@ -552,8 +551,10 @@ moved from 2 to 7. These moves override the placements named above.
 Measured job time is about the suite sum plus 0 to 6 minutes of runner
 variance, so compare sums when choosing a move.
 Partition 8 had room on macOS but not on Linux, where
-`tests/gate-producer-signal.sh` (Linux only) makes it the slowest partition
-of the command runner. `tests/hook-extract-signal.sh` (Linux only, about 2 minutes) runs
+`tests/gate-producer-signal.sh` (Linux only, about 9 minutes) made it take
+1161 seconds of the command runner's 1500 and then pass the limit on main
+(#877). That suite is now partition 9, which only the Linux matrix runs, on a
+runner of its own. `tests/hook-extract-signal.sh` (Linux only, about 2 minutes) runs
 in partition 4, which runs alone on Linux. `tests/partition-membership.sh` keeps them there. The CI log of each core job
 prints per-suite seconds and, per partition, the total beside the timed-suite
 sum, so the next move can be chosen from measured numbers. When you move a suite,
