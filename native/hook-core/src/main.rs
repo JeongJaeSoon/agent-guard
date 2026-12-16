@@ -185,13 +185,15 @@ const RLIMIT_FSIZE: c_int = 1;
 // where installed (macOS too), counts 512-byte blocks; bash counts KiB. A
 // write the core allows is then one every shell allows.
 const REPORT_LIMIT: u64 = 128 * 512;
-// The scan input and output, each unlinked once open, and the report gitleaks
-// writes for a tool's output, removed once read: only an interrupted unlink
-// leaves one, and cleanup removes it with the run directory.
-const SCAN_FILES: [&str; 3] = [
+// The scan input and output, each unlinked once open, the report gitleaks
+// writes for a tool's output, removed once read, and the awk program of a
+// probe, removed once awk ends: only an interrupted unlink leaves one, and
+// cleanup removes it with the run directory.
+const SCAN_FILES: [&str; 4] = [
     "native-scan-input",
     "native-scan-output",
     "native-scan-report",
+    "native-scan-program",
 ];
 // OUTPUT_LARGE_PROBE_BYTES: above it the CLI probes a tool's output another
 // way first, and above OUTPUT_SCAN_MAX_BYTES it masks without scanning.
@@ -3372,6 +3374,22 @@ fn plaintext_framed(text: &[u8]) -> Vec<u8> {
 // stream is clean.
 fn probe_clean(awk: &Path, dir: &Path, mode: &str, framed: &[u8]) -> Step<()> {
     let program = probe_program()?;
+    // sh hands awk the program on descriptor 3; here awk reads it from a file
+    // named in the private directory only while this call runs.
+    let path = dir.join(SCAN_FILES[3]);
+    let result = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut file| file.write_all(&program))
+        .map_err(|_| "scan-file")
+        .and_then(|()| probe_run(awk, dir, mode, framed, &path));
+    let removed = fs::remove_file(&path).map_err(|_| "scan-file");
+    result.and(removed)
+}
+
+fn probe_run(awk: &Path, dir: &Path, mode: &str, framed: &[u8], program: &Path) -> Step<()> {
     let mut input = private_scan_file(dir, SCAN_FILES[0])?;
     input.write_all(framed).map_err(|_| "scan-file")?;
     std::io::Seek::rewind(&mut input).map_err(|_| "scan-file")?;
@@ -3380,7 +3398,8 @@ fn probe_clean(awk: &Path, dir: &Path, mode: &str, framed: &[u8]) -> Step<()> {
     command
         .arg("-v")
         .arg(format!("record_mode={mode}"))
-        .arg(OsStr::from_bytes(&program))
+        .arg("-f")
+        .arg(program)
         .env("LC_ALL", "C")
         .current_dir(dir)
         .stdin(input)
@@ -3394,10 +3413,10 @@ fn probe_clean(awk: &Path, dir: &Path, mode: &str, framed: &[u8]) -> Step<()> {
     }
 }
 
-// secretish_env_values's awk program as sh passes it: the single-quoted word
-// that opens at the end of its awk line in the embedded masking.sh, read as
-// the shell reads it ('\'' is one quote, '' is nothing). A masking.sh without
-// exactly one such line, or a word with anything else unquoted, defers.
+// secretish_env_values's awk program as sh passes it: the body of the quoted
+// here-document its awk line opens in the embedded masking.sh, up to the
+// first line that is only the delimiter, which must close the function. A
+// masking.sh without exactly one such line, or with no such end, defers.
 fn probe_program() -> Step<Vec<u8>> {
     let lib = CLI_LIB
         .iter()
@@ -3408,10 +3427,20 @@ fn probe_program() -> Step<Vec<u8>> {
 }
 
 fn awk_program_in(lib: &[u8]) -> Step<Vec<u8>> {
-    const LINE: &[u8] = b"\n  LC_ALL=C awk -v record_mode=\"$record_mode\" '\n";
-    unique_at(lib, LINE)
-        .and_then(|at| quoted_word_from(&lib[at + LINE.len() - 1..]))
-        .ok_or("probe-program")
+    const LINE: &[u8] =
+        b"\n  LC_ALL=C awk -v record_mode=\"$record_mode\" -f /dev/fd/3 3<<'AG_SECRETISH_AWK'\n";
+    const END: &[u8] = b"\nAG_SECRETISH_AWK\n";
+    let start = unique_at(lib, LINE).ok_or("probe-program")? + LINE.len();
+    // From the newline that ends the awk line: the body may be empty.
+    let end = start - 1
+        + lib[start - 1..]
+            .windows(END.len())
+            .position(|window| window == END)
+            .ok_or("probe-program")?;
+    if !lib[end + END.len()..].starts_with(b"}\n") {
+        return Err("probe-program");
+    }
+    Ok(lib[start..end + 1].to_vec())
 }
 
 // Where the only copy of needle in text starts.
@@ -6687,12 +6716,13 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
 
     #[test]
     fn the_probe_program_is_the_one_sh_passes() {
-        // An awk that saves the arguments and LC_ALL sh gives it.
+        // An awk that saves the arguments, the program file and LC_ALL sh
+        // gives it.
         let dir = fresh_dir("probe-program");
         sh_script(
             &dir,
             "awk",
-            "printf '%s' \"$#\" >\"$0.n\"; printf '%s' \"$1\" >\"$0.1\"\nprintf '%s' \"$2\" >\"$0.2\"; printf '%s' \"$3\" >\"$0.3\"\nprintf '%s' \"$LC_ALL\" >\"$0.lc\"\n",
+            "printf '%s' \"$#\" >\"$0.n\"; printf '%s' \"$1\" >\"$0.1\"\nprintf '%s' \"$2\" >\"$0.2\"; printf '%s' \"$3\" >\"$0.3\"\nprintf '%s' \"$4\" >\"$0.4\"; cat \"$4\" >\"$0.program\"\nprintf '%s' \"$LC_ALL\" >\"$0.lc\"\n",
         );
         masking_sh(
             "secretish_env_values probe",
@@ -6700,14 +6730,29 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
             b"",
         );
         let saved = |ext: &str| fs::read(dir.join(format!("awk.{ext}"))).unwrap();
-        assert_eq!(saved("n"), b"3");
+        assert_eq!(saved("n"), b"4");
         assert_eq!(saved("1"), b"-v");
         assert_eq!(saved("2"), b"record_mode=probe");
+        assert_eq!(saved("3"), b"-f");
+        assert_eq!(saved("4"), b"/dev/fd/3");
         assert_eq!(saved("lc"), b"C");
         let program = probe_program().unwrap();
-        assert_eq!(saved("3"), program);
-        // The quotes the shell removes are back as the one quote they spell.
+        assert_eq!(saved("program"), program);
+        // A quoted here-document keeps every quote of the program.
         assert!(program.contains(&b'\''));
+        // The core passes the same program from its own file.
+        let core = sh_script(
+            &dir,
+            "core-awk",
+            "printf '%s|%s|%s|%s' \"$#\" \"$1\" \"$2\" \"$3\" >\"$0.args\"; cat \"$4\" >\"$0.program\"\n",
+        );
+        assert_eq!(probe_clean(&core, &dir, "probe", b"a\x1e"), Ok(()));
+        assert_eq!(
+            fs::read_to_string(dir.join("core-awk.args")).unwrap(),
+            "4|-v|record_mode=probe|-f"
+        );
+        assert_eq!(fs::read(dir.join("core-awk.program")).unwrap(), program);
+        assert!(!dir.join(SCAN_FILES[3]).exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -6989,29 +7034,46 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
     }
 
     #[test]
-    fn the_program_word_is_read_as_sh_reads_it() {
-        let lib = |word: &str| {
-            awk_program_in(
-                format!("f() {{\n  LC_ALL=C awk -v record_mode=\"$record_mode\" '{word}\n}}\n")
-                    .as_bytes(),
-            )
-        };
-        assert_eq!(lib("\n  a\n  '"), Ok(b"\n  a\n  ".to_vec()));
-        assert_eq!(lib("\n  x = \"'\\''\"\n'"), Ok(b"\n  x = \"'\"\n".to_vec()));
-        assert_eq!(lib("\n  a''b\n'"), Ok(b"\n  ab\n".to_vec()));
-        // Anything else outside the quotes, or no closing quote.
-        assert_eq!(lib("\n  a\n' x"), Err("probe-program"));
-        assert_eq!(lib("\n  a\n'\\x"), Err("probe-program"));
-        assert_eq!(lib("\n  a\n'\"b\""), Err("probe-program"));
+    fn the_quoted_word_is_read_as_sh_reads_it() {
+        let word = |text: &str| quoted_word_from(text.as_bytes());
+        assert_eq!(word("\n  a\n  '\n"), Some(b"\n  a\n  ".to_vec()));
         assert_eq!(
-            awk_program_in(b"\n  LC_ALL=C awk -v record_mode=\"$record_mode\" '\nno end"),
+            word("\n  x = \"'\\''\"\n'\n"),
+            Some(b"\n  x = \"'\"\n".to_vec())
+        );
+        assert_eq!(word("\n  a''b\n'\n"), Some(b"\n  ab\n".to_vec()));
+        // Anything else outside the quotes, or no closing quote.
+        assert_eq!(word("\n  a\n' x\n"), None);
+        assert_eq!(word("\n  a\n'\\x\n"), None);
+        assert_eq!(word("\n  a\n'\"b\"\n"), None);
+        assert_eq!(word("\nno end"), None);
+    }
+
+    #[test]
+    fn the_program_is_the_here_document_sh_reads() {
+        const LINE: &str =
+            "\n  LC_ALL=C awk -v record_mode=\"$record_mode\" -f /dev/fd/3 3<<'AG_SECRETISH_AWK'\n";
+        let lib = |body: &str| awk_program_in(format!("f() {{{LINE}{body}}}\n").as_bytes());
+        // Quotes stay as written; the delimiter line ends the body.
+        assert_eq!(
+            lib("  x = \"'\\''\"\n  a''b\nAG_SECRETISH_AWK\n"),
+            Ok(b"  x = \"'\\''\"\n  a''b\n".to_vec())
+        );
+        assert_eq!(lib("AG_SECRETISH_AWK\n"), Ok(Vec::new()));
+        // The first delimiter line ends it, and the function must end there.
+        assert_eq!(
+            lib("  a\nAG_SECRETISH_AWK\n  b\nAG_SECRETISH_AWK\n"),
             Err("probe-program")
         );
+        // A delimiter that is indented, followed by more, or missing.
+        assert_eq!(lib("  a\n  AG_SECRETISH_AWK\n"), Err("probe-program"));
+        assert_eq!(lib("  a\nAG_SECRETISH_AWK x\n"), Err("probe-program"));
+        assert_eq!(lib("  a\n"), Err("probe-program"));
         // Exactly one such line.
-        let line = "\n  LC_ALL=C awk -v record_mode=\"$record_mode\" '\n'\n";
-        assert_eq!(awk_program_in(line.as_bytes()), Ok(b"\n".to_vec()));
+        let one = format!("{LINE}AG_SECRETISH_AWK\n}}\n");
+        assert_eq!(awk_program_in(one.as_bytes()), Ok(Vec::new()));
         assert_eq!(
-            awk_program_in(line.repeat(2).as_bytes()),
+            awk_program_in(one.repeat(2).as_bytes()),
             Err("probe-program")
         );
         assert_eq!(awk_program_in(b"no line"), Err("probe-program"));
@@ -7094,7 +7156,8 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
             Err("probe-start")
         );
         // The awk gets sh's arguments and locale, and reads the framed text
-        // from a file this call made and unlinked.
+        // from a file this call made and unlinked. Only the program is named
+        // while awk runs, and it is gone after, whatever awk answered.
         let reader = sh_script(
             &dir,
             "reader-awk",
@@ -7103,11 +7166,24 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
         assert_eq!(probe_clean(&reader, &dir, "probe", b"a\nb\x1e"), Ok(()));
         assert_eq!(
             fs::read_to_string(dir.join("reader-awk.args")).unwrap(),
-            "3|-v|record_mode=probe|C"
+            "4|-v|record_mode=probe|C"
         );
         assert_eq!(fs::read(dir.join("reader-awk.in")).unwrap(), b"a\nb\x1e");
         let left = fs::read_to_string(dir.join("reader-awk.ls")).unwrap();
-        assert!(!left.contains("native-scan"), "{left}");
+        let named: Vec<_> = left.lines().filter(|n| n.starts_with("native-")).collect();
+        assert_eq!(named, [SCAN_FILES[3]], "{left}");
+        assert!(!dir.join(SCAN_FILES[3]).exists());
+        assert_eq!(
+            probe_clean(&failing, &dir, "probe", b"a\x1e"),
+            Err("probe-status")
+        );
+        assert!(!dir.join(SCAN_FILES[3]).exists());
+        // A program file left behind defers rather than being reused.
+        fs::write(dir.join(SCAN_FILES[3]), b"").unwrap();
+        assert_eq!(
+            probe_clean(&reader, &dir, "probe", b"a\x1e"),
+            Err("scan-file")
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
