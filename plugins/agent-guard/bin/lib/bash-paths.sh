@@ -3918,8 +3918,10 @@ search_operand_spans() {
         # command name runs. Neither does a curl_prints download.
         if (mode == "program" && a == h && (gh_query(h, e, 0) || curl_prints(h, e))) continue
         # So do `git ls-files` and `git diff` that feed a pipe: they print
-        # names or changed lines and write nothing.
-        if (a == h && segpipe[wseg[k]] && (git_lists_files(h, e) || git_diff_prints(h, e))) continue
+        # names or changed lines and write nothing. `git ls-files` runs no
+        # diff driver or textconv program either, so it may also be
+        # sequenced with `;`, `&&` or `||`.
+        if (a == h && (git_lists_files(h, e) || segpipe[wseg[k]] && git_diff_prints(h, e))) continue
         if (wv[h] == "stat" && stat_reports(h, e)) continue
         if (wv[h] ~ /^(sort|uniq)$/ && writes_nothing(h, e)) continue
         if (!inert_command(wv[h])) stop()

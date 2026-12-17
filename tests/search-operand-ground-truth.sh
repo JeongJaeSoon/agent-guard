@@ -377,6 +377,15 @@ allow cd g && git grep -n --column -E '(//|/\*|^\s*\*).*(94S-[0-9]+|#[0-9]+|PR [
 allow git -C g grep -n -E '(//|/\*|^\s*\*).*(94S-[0-9]+|#[0-9]+|PR [0-9]+)' -- src
 allow git -C "g" --no-pager grep -n -m 5 -E '(//|/\*|^\s*\*)\s*(#[0-9]+|PR [0-9]+)' -- src
 allow cd g && git grep -n -2 -F -e tls.key -- src
+allow cd g && git ls-files "*a2-statements*"; git grep -n -e "process.env" -- "tests/a2-statements*" "packages/db/src/a2-statements*" "tests/*golden*"
+allow cd g && git ls-files "src/*"; git grep -n -e "process.env" -- "src/*.ts"
+allow cd g && git ls-files src && git grep -n -e '\.env' -- src
+read cd g && git ls-files src; git grep -n -e VALUE -- .env
+read cd g && git ls-files src || true; grep -n VALUE .env
+held cd g && git ls-files src > p; git grep -n -e '\.env' -- src
+held cd g && git ls-files src; git grep -n -f .env -- src
+held cd g && git ls-files $D; git grep -n -e '\.env' -- src
+held cd g && git diff -- src; git grep -n -e '\.env' -- src
 allow grep -n -F .env list.txt
 allow grep -n -3 '\.env' src/{a,b}.ts list.txt
 allow rg -n -F -e '.env' src

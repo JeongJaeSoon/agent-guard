@@ -35,6 +35,27 @@
     "command": "orca bot reply --text 'the .env rule fired'"
   },
   {
+    "id": "reply-body-runtime-object",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a reply body naming a runtime environment object stays read as written",
+    "command": "orca orchestration reply --from orca_session_id:abc --id msg_1 --body 'The test reads process.env in setup; I replaced process.env with a fixture object.'"
+  },
+  {
+    "id": "document-runtime-object",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a here-document written to a file names a runtime environment object",
+    "command": "cat > /tmp/ag-fixture-notes/n.md <<'EOF'\nThe golden test compared process.env values; import.meta.env is unused.\nEOF"
+  },
+  {
+    "id": "send-heredoc-runtime-object",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a here-document sent as a message body on stdin stays read as written",
+    "command": "orca orchestration send --to a --subject s --body-file /dev/stdin <<'EOF'\nThe golden test compared process.env values.\nEOF"
+  },
+  {
     "id": "bot-reply-note-path",
     "expected_status": 2,
     "classification": "must-still-block",
