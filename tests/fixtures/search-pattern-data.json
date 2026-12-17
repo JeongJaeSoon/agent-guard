@@ -42,6 +42,55 @@
     "command": "git diff -U0 aaa bbb -- packages/db/src | grep -E 'x' .env"
   },
   {
+    "id": "git-grep-after-git-ls-files",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a git grep pattern naming a runtime object after a git ls-files sequenced with ;",
+    "command": "git ls-files \"*a2-statements*\"; git grep -n -e \"process.env\" -- \"tests/a2-statements*\" \"packages/db/src/a2-statements*\" \"tests/*golden*\""
+  },
+  {
+    "id": "git-grep-after-git-ls-files-reads-file",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a git grep that reads a dotenv file after a git ls-files sequenced with ;",
+    "command": "git ls-files \"*a2-statements*\"; git grep -n -e \"process.env\" -- .env"
+  },
+  {
+    "id": "git-grep-after-git-ls-files-and",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a git grep pattern naming a dotenv file after git ls-files &&",
+    "command": "git ls-files src && git grep -n -e '\\.env' -- src"
+  },
+  {
+    "id": "git-grep-after-git-ls-files-writes-file",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a git grep pattern after a git ls-files that writes its output to a file",
+    "command": "git ls-files src > p; git grep -n -e '\\.env' -- src"
+  },
+  {
+    "id": "git-grep-after-git-ls-files-config",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a git grep pattern after git ls-files given a config option",
+    "command": "git -c core.fsmonitor=./x ls-files; git grep -n -e '\\.env' -- src"
+  },
+  {
+    "id": "git-grep-after-git-diff-sequenced",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a git grep pattern after a git diff sequenced with ; (only a git diff that feeds a pipe counts)",
+    "command": "git diff -- src; git grep -n -e '\\.env' -- src"
+  },
+  {
+    "id": "grep-reads-file-after-git-ls-files",
+    "expected_status": 2,
+    "classification": "must-still-block",
+    "description": "a grep that reads a dotenv file after git ls-files",
+    "command": "git ls-files src; grep -n VALUE .env"
+  },
+  {
     "id": "grep-after-gh-run-log",
     "both_hosts": true,
     "expected_status": 0,

@@ -2787,6 +2787,26 @@
     ]
   },
   {
+    "id": "bash-search-git-diff-sequenced-inert",
+    "rule": "search_operand_spans: git diff counts as inert only when it feeds a pipe; git ls-files may be sequenced",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "(git_lists_files(h, e) || segpipe[wseg[k]] && git_diff_prints(h, e))",
+    "new": "(git_lists_files(h, e) || git_diff_prints(h, e))",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
+    "id": "bash-search-git-ls-files-any-words",
+    "rule": "search_operand_spans: git ls-files counts as inert only when its words are literal",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      for (k = a; k <= b; k++) if (bad(k) && !quiet(k)) return 0\n      return 1\n    }\n    # `curl` that feeds",
+    "new": "      return 1\n    }\n    # `curl` that feeds",
+    "tests": [
+      "tests/search-operand-ground-truth.sh"
+    ]
+  },
+  {
     "id": "bash-search-rg-glob-operand-any-start",
     "rule": "search_operand_spans: an unquoted rg operand glob counts as plain only when it starts with a name character",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
