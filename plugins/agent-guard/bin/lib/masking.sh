@@ -372,11 +372,13 @@ secretish_env_values() {
     # documentation placeholders in gitleaks.toml. Match the complete core
     # only: decorated values and secrets that merely contain one of these
     # words must retain independent protection from the heuristic.
+    # agent_guard_redacted is the word AGENT_GUARD_WRITE_SECRET_MODE=suggest
+    # shows in place of a found value.
     function obvious_word_placeholder(value, v) {
       v = prose_core(value)
       return v ~ /^(example|dummy)[_-]?(token|key|secret|password)$/ \
           || v ~ /^not[-_ ]?a[-_ ]?real[-_ ]?(token|key|secret|password)$/ \
-          || v ~ /^(redacted|value)$/ \
+          || v ~ /^(redacted|value|agent_guard_redacted)$/ \
           || your_here_placeholder(v) \
           || angle_placeholder(v)
     }
@@ -2745,7 +2747,8 @@ mktemp_files() {
 # Collect JSON-string records for the literal secrets present in the response
 # JSON ($1): gitleaks findings plus the env-assignment heuristic and compact
 # token rules. The env heuristic scans each string leaf independently so quote
-# state can never cross a stdout/stderr or array boundary.
+# state can never cross a stdout/stderr or array boundary. $2 = findings keeps
+# only the gitleaks findings, what blocks a file write.
 # Materialize every detector stage before consuming its output. POSIX pipelines
 # expose only their final command status, so a producer that writes a prefix and
 # then fails must never be indistinguishable from a successful empty detector.
@@ -2824,6 +2827,11 @@ detect_output_secret_records() (
       >"$detector_work_a" 2>/dev/null || detector_fail
     secretish_env_values <"$detector_work_a" \
       >>"$detector_records" 2>/dev/null || detector_fail
+  elif [ "$env_records" = findings ]; then
+    cat "$detector_records"
+    detector_status=$?
+    detector_cleanup
+    exit "$detector_status"
   fi
 
   # Bearer tokens land in work_b first, so one jq run prints the JWT records
@@ -2899,7 +2907,7 @@ bundle_secret_records() (
 detect_output_secret_bundle() (
   bundle_response=$1
   mktemp_files bundle_raw bundle_json || exit 1
-  if ! detect_output_secret_records "$bundle_response" >"$bundle_raw" \
+  if ! detect_output_secret_records "$bundle_response" "${2:-yes}" >"$bundle_raw" \
     || ! bundle_secret_records <"$bundle_raw" >"$bundle_json"; then
     rm -f "$bundle_raw" "$bundle_json"
     exit 1

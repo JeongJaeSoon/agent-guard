@@ -8347,8 +8347,8 @@
     "id": "handback-value-word-placeholder",
     "rule": "obvious_word_placeholder: the bare word value names a value in prose",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "v ~ /^(redacted|value)$/",
-    "new": "v ~ /^redacted$/",
+    "old": "v ~ /^(redacted|value|agent_guard_redacted)$/",
+    "new": "v ~ /^(redacted|agent_guard_redacted)$/",
     "tests": [
       "tests/handback-values.sh"
     ]
@@ -8891,6 +8891,135 @@
     "new": "",
     "tests": [
       "tests/dequoted-word-boundary.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-mode-ignored",
+    "rule": "write_suggest_wanted: only AGENT_GUARD_WRITE_SECRET_MODE=suggest shows the redacted text",
+    "old": "  [ \"${AGENT_GUARD_WRITE_SECRET_MODE:-block}\" = suggest ] || return 1",
+    "new": "  :",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-any-host",
+    "rule": "write_suggest_wanted: Codex and an unknown or old Claude Code keep the plain block",
+    "old": "  # Claude Code only, of a version known to read a hook's JSON reply.\n  claude_block_json_supported\n}",
+    "new": "  # Claude Code only, of a version known to read a hook's JSON reply.\n  :\n}",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-kept-value",
+    "rule": "proposed_write_redact: a value an edit's old_string holds is never replaced",
+    "old": "    if [$s[] as $l | .kept[] | contains($l)] | any\n",
+    "new": "    if false\n",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-glued-value",
+    "rule": "proposed_write_redact: a found value glued to more word characters is a partial detection",
+    "old": "          | ($p[. - 1][-1:] | glued) or ($p[.][:1] | glued)] | any",
+    "new": "          | false] | any",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-held-value",
+    "rule": "proposed_write_redact: a value the file on disk holds is never replaced",
+    "old": "      0) pwr_why='the file already holds a found value'; return 1 ;;",
+    "new": "      0) ;;",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-relative-path",
+    "rule": "proposed_write_redact: a path that is not absolute cannot be checked on disk",
+    "old": "    *) pwr_why='the file path is not absolute'; return 1 ;;",
+    "new": "    *) ;;",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-no-rescan",
+    "rule": "proposed_write_redact: a finding left after the replacement shows nothing",
+    "old": "    1) pwr_why='secret-like values remain after the replacement'; return 1 ;;",
+    "new": "    1) ;;",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-findings-only",
+    "rule": "detect_output_secret_records: the redacted text replaces only the scanner's findings",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "  elif [ \"$env_records\" = findings ]; then",
+    "new": "  elif false; then",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-too-many",
+    "rule": "proposed_write_redact: more values than the mask effect's span limit show nothing",
+    "old": "  if [ \"$pwr_spans\" -gt \"$WRITE_REDACT_MAX_SPANS\" ]; then",
+    "new": "  if false; then",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-too-large",
+    "rule": "proposed_write_redact: a redacted text past the reason limit is not shown",
+    "old": "  if [ \"$(printf '%s' \"$pwr_fields\" | wc -c | tr -d ' ')\" -gt \"$WRITE_REDACT_MAX_BYTES\" ]; then",
+    "new": "  if false; then",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-never-shown",
+    "rule": "scan_proposed_write: suggest mode blocks with the redacted text",
+    "old": "    write_suggest_block\n",
+    "new": "",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-suggest-user-not-told",
+    "rule": "write_suggest_block: the user is told what the model was shown",
+    "old": "    '{systemMessage: $s, hookSpecificOutput: {hookEventName: \"PreToolUse\",",
+    "new": "    '{hookSpecificOutput: {hookEventName: \"PreToolUse\",",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-placeholder-flagged",
+    "rule": "obvious_word_placeholder: the assignment heuristic leaves the suggestion placeholder alone",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "          || v ~ /^(redacted|value|agent_guard_redacted)$/ \\",
+    "new": "          || v ~ /^(redacted|value)$/ \\",
+    "tests": [
+      "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "write-placeholder-contains",
+    "rule": "obvious_word_placeholder: only the exact placeholder is left alone, not a value that contains it",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "          || v ~ /^(redacted|value|agent_guard_redacted)$/ \\",
+    "new": "          || v ~ /^(redacted|value)$/ || v ~ /agent_guard_redacted/ \\",
+    "tests": [
+      "tests/write-secret-suggest.sh"
     ]
   }
 ]

@@ -292,6 +292,57 @@ return status 0 with no response. See [Output masking coverage](integrations.md#
   budget. Gitleaks still runs; the skipped heuristic follows the infrastructure
   policy.
 
+## Secrets in file writes
+
+A `Write`, `Edit`, `MultiEdit` or `NotebookEdit` call, or an `apply_patch`,
+whose new text holds a secret-like value is blocked:
+`proposed <tool> contains secret-like values`. That is the default,
+`AGENT_GUARD_WRITE_SECRET_MODE=block`.
+
+With `AGENT_GUARD_WRITE_SECRET_MODE=suggest`, Claude Code 2.1.214 or newer
+still blocks the call, and the block reason shows the model the new text with
+each value the scan found replaced by `AGENT_GUARD_REDACTED`, to send again:
+each changed field on a line of its own as a JSON string (`content: "..."`,
+`new_string: "..."`, `new_source: "..."` or `edits[N].new_string: "..."`).
+The reason asks the model not to write the real value another way. You see
+`agent-guard: blocked the <tool> to <file name>: N secret-like value(s)
+found. The model was shown the text with them replaced by
+AGENT_GUARD_REDACTED to send again.` The call sent again is scanned as any
+other, and the audit record is an ordinary block. The mode protects no less
+than `block`, so the environment can set it as well as the
+[personal settings file](#personal-settings).
+
+The placeholder is no gitleaks finding, and the assignment heuristic reads
+exactly `AGENT_GUARD_REDACTED` as a placeholder, so output masking and the
+prompt guard leave a line such as `export API_KEY=AGENT_GUARD_REDACTED` alone; a
+value that only contains the word is still read as a value.
+
+The block shows no redacted text, with the reason after `no redacted text:`,
+when:
+
+- a found value is in the text an edit replaces (`old_string` of `Edit` or of
+  any `MultiEdit` edit) or already in the file on disk: sent again, the
+  placeholder would overwrite a real value;
+- the path is not absolute, or the file on disk is not a regular file you can
+  read within the scan size limit;
+- a found value is joined to more letters, digits, `_`, `+`, `/` or `-`, so it
+  may be part of a longer secret;
+- the scan still finds something in the redacted text, or the values could
+  not be listed or replaced exactly;
+- more than 256 values would be replaced (the limit of the policy pack mask
+  effect), or the redacted fields are over 32,768 bytes: Claude Code 2.1.337
+  passed a 30 KB reason to the model whole and cut a 70 KB one to about
+  52 KB.
+
+Codex, a Claude Code version that is unknown or older than 2.1.214, and
+`apply_patch` keep the plain block. Policy packs run before the scan, so a
+pack deny still wins and a pack ask does not turn the block into a question.
+
+The mode never changes the tool input itself. When two `PreToolUse` hooks
+changed the input of the same call, Claude Code 2.1.337 used the input of the
+hook that finished last, so another hook could undo such a change and write
+the real value; a block wins over every other hook's answer.
+
 ## PII handling
 
 PII hooks are off by default. The default `regex` provider is local.
@@ -1224,7 +1275,7 @@ AGENT_GUARD_DENY_READ_MODE=mask
 | Settings | Environment value |
 | --- | --- |
 | `AGENT_GUARD_DENY_READ_PATHS`, `AGENT_GUARD_DENY_BASH_PATTERNS`, `AGENT_GUARD_GITLEAKS_CONFIG`, `AGENT_GUARD_GITLEAKS_BIN`, `AGENT_GUARD_GITLEAKS_BIN_DIR`, `AGENT_GUARD_GITLEAKS_HELPER_TRACE`, `AGENT_GUARD_RUST_CORE_BIN`, `AGENT_GUARD_PII_PROVIDER`, `AGENT_GUARD_PII_REDACT_URL`, `AGENT_GUARD_PII_SKIP`, `AGENT_GUARD_BIN` | Ignored unless it equals the file's value; only the file sets these |
-| `AGENT_GUARD_INFRA_FAILURE_MODE`, `AGENT_GUARD_PROMPT_GUARD_MODE`, `AGENT_GUARD_OUTPUT_REDACT`, `AGENT_GUARD_DENY_READ_MODE`, `AGENT_GUARD_KNOWN_VALUE_REDACT`, `AGENT_GUARD_TRACKED_FILE_EXCEPTION`, `AGENT_GUARD_PII_HOOK_MODE`, `AGENT_GUARD_GITLEAKS_HELPER`, `AGENT_GUARD_COMMAND_WRAPPING` | Used when it is at least as strict as the file's value, or the default without one; otherwise ignored |
+| `AGENT_GUARD_INFRA_FAILURE_MODE`, `AGENT_GUARD_PROMPT_GUARD_MODE`, `AGENT_GUARD_OUTPUT_REDACT`, `AGENT_GUARD_DENY_READ_MODE`, `AGENT_GUARD_KNOWN_VALUE_REDACT`, `AGENT_GUARD_TRACKED_FILE_EXCEPTION`, `AGENT_GUARD_PII_HOOK_MODE`, `AGENT_GUARD_GITLEAKS_HELPER`, `AGENT_GUARD_COMMAND_WRAPPING`, `AGENT_GUARD_WRITE_SECRET_MODE` | Used when it is at least as strict as the file's value, or the default without one; otherwise ignored |
 
 The deprecated `AGENT_GUARD_BIN_DIR` is not read as a gitleaks directory by
 these commands. An ignored environment value is not an error: the call runs
@@ -1270,6 +1321,7 @@ Hook modes:
 | `AGENT_GUARD_OUTPUT_REDACT` | Output secret masking; set `off` only with deliberate acceptance of the reduced protection. |
 | `AGENT_GUARD_DENY_READ_MODE` | `block` (default) or `mask`; `mask` adds a masked view to the reason of a blocked `Read` or `cat` of a protected file. |
 | `AGENT_GUARD_PII_HOOK_MODE` | `off` (default), `block`, or `mask`. |
+| `AGENT_GUARD_WRITE_SECRET_MODE` | `block` (default) or `suggest`: a Claude Code file write with a secret-like value still blocks, and the reason shows the model the new text with each found value replaced by `AGENT_GUARD_REDACTED`, to send again. See [Secrets in file writes](#secrets-in-file-writes) for when it shows nothing. |
 | `AGENT_GUARD_LOG_MODE` | The metadata log is on by default; set `off` to opt out. `off` also turns off the local caches in the private state directory (the gitleaks readiness cache, the clean-scan cache below, and the shared protected-path regex cache, which is then rebuilt in every invocation) unless `AGENT_GUARD_SCAN_CACHE=on` is set explicitly. Without them every hook runs the gitleaks readiness check and scans a repeated Bash command again, usually one or two more gitleaks runs per hook. With `AGENT_GUARD_LOG_MODE=off` and `AGENT_GUARD_SCAN_CACHE=on`, the caches are written and no event record is. `off` without `AGENT_GUARD_SCAN_CACHE=on` also stops the hourly removal of stale run directories (`agent-guard-run.*` in the temporary directory, left when a host kills a hook with SIGKILL), because its marker lives in the private state directory; `agent-guard doctor` counts such directories without removing them. See [PRIVACY.md](../PRIVACY.md) for what each cache file holds. |
 
 Replacement policy files ([Policy files](#policy-files-and-shell-integration)):
@@ -1367,6 +1419,7 @@ do not recognize, and an empty value is not always the same as unset.
 | `AGENT_GUARD_PII_TIMEOUT_SECONDS` (`http`, `pleno`) | A positive integer; empty is `30` | Error |
 | `AGENT_GUARD_OUTPUT_REDACT` | `off` turns masking off | Masking stays on, also for `OFF`, `0` and `false` |
 | `AGENT_GUARD_DENY_READ_MODE` | `block`, `mask`; empty is `block` | The read is blocked without a masked view |
+| `AGENT_GUARD_WRITE_SECRET_MODE` | `block`, `suggest`; empty is `block` | `block`; the personal settings file refuses it ([Personal settings](#personal-settings)) |
 | `AGENT_GUARD_LOG_MODE` | `on`, `off`; empty is `on` | No event record and no local caches; stderr reports an invalid log mode |
 | `AGENT_GUARD_SESSION_ROLE` | `review`; empty is unset (no effect) | Error, also for `Review` or `reviewer`: every container runtime command is refused and `doctor` fails ([Containers other sessions own](#containers-other-sessions-own)) |
 | `AGENT_GUARD_COMMAND_WRAPPING` | `off`, `OFF`, `0`, `false`, `FALSE`, `no`, `NO` turn wrapping off | Installed wrappers stay active; no value restores wrappers that `setup-shell --no-command-wrapping` left out. The installer installs them for any other non-empty value and keeps the recorded choice for an empty one |

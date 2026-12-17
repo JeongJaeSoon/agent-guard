@@ -89,6 +89,7 @@ on:
       - tests/unit-framing.sh
       - tests/unit-token-records.sh
       - tests/unresolved-read-operand.sh
+      - tests/write-secret-suggest.sh
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}

@@ -84,6 +84,7 @@ run_suite 'force-with-lease expectations pass while keyword assignments stay fou
 run_suite 'git object ids named as commits pass in Write content while secrets stay blocked' write-content-object-id.sh
 run_suite 'path operands after a quoted key-name search pass while secrets stay found' search-key-path-operand.sh
 run_suite 'personal exceptions let one heuristic finding through by rule and exact value only' personal-exceptions-gitleaks.sh
+run_suite 'the write suggestion placeholder is no finding while a token is, and the text a blocked Write shows scans clean' write-suggest-placeholder.sh
 
 printf '1..%s\n' "$((pass + fail))"
 [ "$fail" -eq 0 ]
