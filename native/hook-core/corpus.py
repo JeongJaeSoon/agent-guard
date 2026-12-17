@@ -582,10 +582,11 @@ for name, index, native in (("warm-prompt-clean", -1, "allow"), ("warm-prompt-lo
 for name in ("warm-pre-write-clean", "warm-pre-edit-clean", "warm-pre-write-protected-path",
              "warm-unicode-pre-write-clean"):
     named[name]["steps"][-1]["native"] = "allow"
-# PreToolUse Bash, which the launcher offers to the core. The core answers a
-# command it proves the CLI passes silently, and only once the CLI would fill
-# no cache: a glob command builds the deny-path regex file of the second mode,
-# and the first run of a command stores its clean scan.
+# PreToolUse Bash, through a launcher that offers it to the core (see
+# tests/native-hook-differential.sh). The core answers a command it proves the
+# CLI passes silently, and only once the CLI would fill no cache: a glob
+# command builds the deny-path regex file of the second mode, and the first
+# run of a command stores its clean scan.
 def bash_pre(command, native):
     return {"args": ["hook-pre-tool"], "input": ev({"command": command}, "Bash"), "native": native}
 glob_step = bash_pre("ls *.md", "defer bash-glob feat-g")
