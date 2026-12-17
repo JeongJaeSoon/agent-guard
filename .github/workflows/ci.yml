@@ -247,10 +247,11 @@ jobs:
     if: ${{ !cancelled() && needs.secret-guard.result == 'success' && needs.release-evidence.outputs.reuse != 'true' && needs.secret-guard.outputs.macos != '[]' }}
     strategy:
       fail-fast: false
-      # The macOS runners are shared with other repositories, five for the
-      # account: two at a time finish the nine legs in 75 to 90 minutes
-      # (measured 2026-12-07..13), inside the wait of release verification.
-      max-parallel: 2
+      # The account (the 94soon organization, no longer shared with other
+      # repositories) has five macOS runners; four at a time leave one free
+      # for release verification. Two at a time finished the nine legs in 75
+      # to 90 minutes (measured 2026-12-07..13).
+      max-parallel: 4
       matrix:
         include: ${{ fromJSON(needs.secret-guard.outputs.macos) }}
     runs-on: ${{ matrix.os }}
