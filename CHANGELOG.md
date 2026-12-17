@@ -1,3 +1,7 @@
+## v3.22.1 - 2026-12-17
+
+- fix(bash): `;`·`&&`·`||`로 이어진 git ls-files 뒤의 검색 패턴을 보호 경로로 읽지 않는다 (#895)
+
 ## v3.22.0 - 2026-12-17
 
 - fix(test): policy pack 비교의 launcher 사본도 PreToolUse Bash를 core에 건넨다 (#893)
