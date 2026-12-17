@@ -1,5 +1,19 @@
 [
   {
+    "id": "jq-multiline",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a gh --jq program written over several lines",
+    "command": "gh pr view 1 --json files --jq '\n.files[]\n| .key'"
+  },
+  {
+    "id": "jq-multiline-written",
+    "expected_status": 2,
+    "classification": "must-fail",
+    "description": "a multi-line gh program whose output goes to a key file",
+    "command": "gh api x --jq '\n.key' > id.key; cat id.key"
+  },
+  {
     "id": "state-ext-home",
     "both_policies": true,
     "gh_state": "ext-home",

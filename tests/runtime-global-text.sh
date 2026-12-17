@@ -200,7 +200,9 @@ check 0 "$W" "jq -r '.a | tostring | \"\\(.) \\(.key)\"' data.json"
 E="$CASE/e"
 mkdir -p "$E"
 printf '%s\n' "$canary" >"$E/env.HOME"
-for f in "env.HOME" "{v: env.HOME}" "\"\\(env.HOME)/x\""; do
+jqe_lines_filter='{m: 1,
+  t: env.HOME}'
+for f in "env.HOME" "{v: env.HOME}" "\"\\(env.HOME)/x\"" "$jqe_lines_filter"; do
   check 0 "$E" "jq -nc '$f'"
   out=$(cd "$E" && HOME=/agent-guard-home jq -nc "$f" 2>&1)
   case "$out" in
@@ -221,14 +223,13 @@ case "$leak" in
 esac
 
 # The same member in a jq that the field-name rewrite cannot read in full: in
-# a command substitution, a function body, a filter over several lines, after
-# an assignment or a sourced script. It passes where no env-named file exists
-# (W), and run next to one (E) it still prints the variable, never the file.
+# a command substitution, a function body, after an assignment or a sourced
+# script. It passes where no env-named file exists (W), and run next to one
+# (E) it still prints the variable, never the file. A filter over several
+# lines is read in full now, so it is among the plain filters above.
 printf ':\n' >"$E/lib.sh"
 jqe_sub='x=$(jq -nc --arg m "$1" '\''{m: $m, t: env.HOME}'\''); printf "%s\n" "$x"'
 jqe_dq='x="$(jq -nc '\''env.HOME'\'')"; printf "%s\n" "$x"'
-jqe_lines='jq -nc '\''{m: 1,
-  t: env.HOME}'\'''
 jqe_assign='LC_ALL=C jq -nc '\''env.HOME'\'''
 jqe_fn='. ./lib.sh
 send() {
@@ -239,7 +240,7 @@ send a
 sleep 0
 send b'
 jqe_forms='x=$(jq -nc '\''[env["HOME"], $ENV.HOME, $ENV["HOME"], env.HOME]'\''); printf "%s\n" "$x"'
-for c in "$jqe_sub" "$jqe_dq" "$jqe_lines" "$jqe_assign" "$jqe_fn" "$jqe_forms"; do
+for c in "$jqe_sub" "$jqe_dq" "$jqe_assign" "$jqe_fn" "$jqe_forms"; do
   check 0 "$W" "$c"
   check 2 "$E" "$c"
   out=$(cd "$E" && HOME=/agent-guard-home sh -c "$c" 2>&1)

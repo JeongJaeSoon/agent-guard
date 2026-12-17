@@ -4354,7 +4354,81 @@ perl_script_without_regex() {
 # inert command, so nothing before it can rebind its name. The text from that
 # command word on is then rewritten like a first pipeline. Later offsets go
 # first, so the earlier ones still point at their words.
-bash_neutralize_jq_field_names() (
+#
+# A record holds no newline, so a word that spans lines (a jq filter written
+# over several lines) is a dynamic record that no rewrite accepts. Such a
+# command is read through a copy in which each newline inside '...' is \034
+# instead, and only when the records of the copy are those of the command
+# with that one change, so the copy splits words and commands where the
+# command does. A rewrite of the copy comes back with its newlines restored.
+# Callers read it through $(), so it runs in a subshell already: it forks
+# nothing of its own, and the status of a rewrite that died reaches them.
+bash_neutralize_jq_field_names() {
+  nf_cmd=$1
+  # The same names bash_neutralize_jq_field_names_text looks for first.
+  case "$nf_cmd" in
+    *jq*|*sed*|*gh*' -q'*|*gh*' -t'*|*gh*--template*) ;;
+    *) printf '%s' "$nf_cmd"; return 0 ;;
+  esac
+  case "$nf_cmd" in
+    *'
+'*) ;;
+    *) bash_neutralize_jq_field_names_text "$nf_cmd"; return ;;
+  esac
+  nf_view=$(single_quote_newline_view "$nf_cmd" && printf x) || { producer_signal_mark "$?"; nf_view=; }
+  nf_view=${nf_view%x}
+  if [ -z "$nf_view" ] || [ "$nf_view" = "$nf_cmd" ]; then
+    bash_neutralize_jq_field_names_text "$nf_cmd"
+    return
+  fi
+  # printf writes a line even for empty records: no line means it died.
+  nf_want=$(git_command_records "$nf_cmd" | LC_ALL=C awk '{ print } END { if (!NR) exit 200 }') \
+    && nf_got=$(git_command_records "$nf_view" | LC_ALL=C awk '
+      # A record of the copy that holds \034 is a quoted word: the command
+      # gives it as an expansion record with a blank for each newline.
+      index($0, "\034") { r = substr($0, 2); gsub("\034", " ", r); print "4" r; next }
+      { print }
+      END { if (!NR) exit 200 }') \
+    && [ "$nf_got" = "$nf_want" ] || {
+      producer_signal_mark "$?"
+      bash_neutralize_jq_field_names_text "$nf_cmd"
+      return
+    }
+  nf_out=$(bash_neutralize_jq_field_names_text "$nf_view" && printf x) || producer_signal_mark "$?"
+  nf_out=${nf_out%x}
+  if [ -z "$nf_out" ] || [ "$nf_out" = "$nf_view" ]; then
+    printf '%s' "$nf_cmd"
+    return 0
+  fi
+  NF_OUT=$nf_out LC_ALL=C awk 'BEGIN { s = ENVIRON["NF_OUT"]; gsub("\034", "\n", s); printf "%s", s }' \
+    || { producer_signal_mark "$?"; printf '%s' "$nf_cmd"; }
+}
+
+# Print $1 with each newline inside single quotes written as \034. It fails,
+# printing nothing, on text that already holds \034, a here-document, a
+# command substitution, $'...' or quoting that does not close.
+single_quote_newline_view() {
+  SQV_CMD=$1 LC_ALL=C awk 'BEGIN {
+    s = ENVIRON["SQV_CMD"]; n = length(s)
+    if (index(s, "\034") || index(s, "<<") || index(s, "$(") || index(s, "`") || index(s, "$\047")) exit 1
+    out = ""; q = ""; cm = 0
+    for (i = 1; i <= n; i++) {
+      c = substr(s, i, 1)
+      if (cm) { if (c == "\n") cm = 0; out = out c; continue }
+      if (q == "s") { if (c == "\047") q = ""; else if (c == "\n") c = "\034"; out = out c; continue }
+      if (c == "\\" && i < n) { out = out c substr(s, ++i, 1); continue }
+      if (q == "d") { if (c == "\"") q = ""; out = out c; continue }
+      if (c == "\047") q = "s"
+      else if (c == "\"") q = "d"
+      else if (c == "#" && (i == 1 || index(" \t\n;&|()<>", substr(s, i - 1, 1)))) cm = 1
+      out = out c
+    }
+    if (q != "") exit 1
+    printf "%s", out
+  }'
+}
+
+bash_neutralize_jq_field_names_text() (
   set -f
   nj_cmd=$1
   # sed counts only as a whole name, as in jq_names_tool below: a rewrite
@@ -4417,9 +4491,10 @@ bash_neutralize_jq_field_names() (
 # writes it (a literal jq word stops the rewrite already). A loop variable qualifies when its one
 # `for NAME in` list is literal words that start with no dash and hold
 # no glob, no glob word can name it (`read -r f?`), and every other word that
-# names it is a quoted "$NAME" or "${NAME}" inside that loop's body: no
-# assignment, read or second loop can give it another value, and no use sits
-# where the loop may not have run.
+# names it sits inside that loop's body and names it only by plain reads
+# ($NAME or ${NAME}, quoted, or unquoted while the command never names IFS):
+# no assignment, read or second loop can give it another value, and no use
+# sits where the loop may not have run.
 bash_jq_any_segment_vars() {
   path_entries_absolute || return 1
   # A here-document body is data, yet its records read like commands: a jq
@@ -4466,8 +4541,24 @@ bash_jq_any_segment_vars() {
       return s != "" && tolower(substr(s, 1, 1)) == tolower(c) && gm(substr(p, 2), substr(s, 2))
     }
     function bound(i) { return k[i] == "3" || k[i] == "0" && w[i] ~ /^(;|&&|[|][|]|[|])$/ }
+    # v with each plain read of n ($n or ${n}) replaced by \001. A $n glued to
+    # a name character, a zsh subscript ([) or modifier (:) is no plain read.
+    function plainrefs(v, n,   out, p, c, l) {
+      out = ""; l = length(n)
+      while ((p = index(v, "$")) > 0) {
+        out = out substr(v, 1, p - 1)
+        if (substr(v, p + 1, l + 2) == "{" n "}") { out = out "\001"; v = substr(v, p + l + 3); continue }
+        c = substr(v, p + l + 1, 1)
+        if (substr(v, p + 1, l) == n && (c == "" || !index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_:[", c))) {
+          out = out "\001"; v = substr(v, p + l + 1); continue
+        }
+        out = out "$"; v = substr(v, p + 1)
+      }
+      return out v
+    }
     { k[NR] = substr($0, 1, 1); w[NR] = substr($0, 2) }
     END {
+      ifs = index(ENVIRON["JQ_RAW"], "IFS") > 0
       start = 1; ng = 0
       for (i = 1; i <= NR; i++) {
         v = w[i]
@@ -4480,7 +4571,7 @@ bash_jq_any_segment_vars() {
         # An unquoted word holds no blank, so a word with one was quoted.
         if (k[i] == "0" && v !~ /[ \t\n]/ && v ~ /[*?#^[]/) {
           b = v; sub(/^[0-9]*[<>|&]+/, "", b); sub(/.*[\/=]/, "", b)
-          if (gm(b, "jq")) exit 1
+          if (gm(b, "jq") || gm(b, "gojq")) exit 1
           gw[++ng] = v
         }
         if (bound(i)) { start = 1; continue }
@@ -4514,7 +4605,14 @@ bash_jq_any_segment_vars() {
           if (i in hdr) continue
           # Only inside the loop body: before it or after it the name holds
           # whatever the caller or a loop that never ran left there.
-          if (k[i] == "4" && (w[i] == "$" n || w[i] == "${" n "}") && i > bs[n] && (n in be) && i < be[n]) { uses++; continue }
+          inbody = i > bs[n] && (n in be) && i < be[n]
+          if (k[i] == "4" && (w[i] == "$" n || w[i] == "${" n "}") && inbody) { uses++; continue }
+          # Any other word in the body that names it only by plain reads
+          # ("== $n", $n.meta.json): none of them can assign it. Unquoted, the
+          # value of a literal word without glob characters stays one word
+          # unless IFS changed.
+          if ((k[i] == "4" || k[i] == "1" && !ifs) && inbody \
+              && (r = plainrefs(w[i], n)) != w[i] && !match(r, "(^|[^A-Za-z0-9_])" n "([^A-Za-z0-9_]|$)")) continue
           if (match(w[i], "(^|[^A-Za-z0-9_])" n "([^A-Za-z0-9_]|$)")) break
         }
         if (i > NR && uses == standalone(n)) out = out " " n
@@ -4646,11 +4744,52 @@ $jq_records
   # $name or ${name} references: an expansion flag, a modifier or a nested
   # expansion can run the value. A redirection there drops the program anyway.
   jq_body_echo_ok() {
+    jq_loop_echo_ok && return 0
     [ "$jq_sink:$jq_state:$jq_cmdname" = 2:other:echo ] || return 1
     JQ_DV=${jq_rec#?} LC_ALL=C awk 'BEGIN {
       v = ENVIRON["JQ_DV"]; gsub(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/, "", v)
       gsub(/\$[A-Za-z_][A-Za-z0-9_]*/, "", v)
       exit index(v, "$") || index(v, "`") || substr(v, 1, 1) == "~"
+    }'
+  }
+  # An echo argument in `all` mode whose only expansions are plain reads of
+  # loop variables bash_jq_any_segment_vars let a jq read ($3): their values
+  # are literal list words. Never a redirection or its target, which could
+  # write a file a later command runs.
+  jq_loop_echo_ok() {
+    [ "$jq_mode:$jq_state:$jq_cmdname" = all:other:echo ] || return 1
+    case "$jq_before$jq_rec" in *'<'*|*'>'*) return 1 ;; esac
+    JQ_W=${jq_rec#?} JQ_V=$jq_vars LC_ALL=C awk 'BEGIN {
+      w = ENVIRON["JQ_W"]; nv = split(ENVIRON["JQ_V"], v, " ")
+      if (index(w, "`") || substr(w, 1, 1) == "~") exit 1
+      while ((p = index(w, "$")) > 0) {
+        r = substr(w, p + 1)
+        for (i = 1; i <= nv; i++) {
+          n = v[i]; l = length(n); c = substr(r, l + 1, 1)
+          if (substr(r, 1, l + 2) == "{" n "}") { w = substr(r, l + 3); break }
+          if (substr(r, 1, l) == n && (c == "" || !index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_:[", c))) { w = substr(r, l + 1); break }
+        }
+        if (i > nv) exit 1
+      }
+    }'
+  }
+  # A jq file operand that is one loop variable bash_jq_any_segment_vars let
+  # a jq read ($3), with literal text around it that adds no option dash, glob,
+  # blank or modifier: it names a file whose name the loop list spells out.
+  # A $f glued to a name character would read another variable ($fx).
+  jq_var_operand() {
+    JQ_W=${jq_rec#?} JQ_V=$jq_vars LC_ALL=C awk 'BEGIN {
+      w = ENVIRON["JQ_W"]; nv = split(ENVIRON["JQ_V"], v, " ")
+      p = index(w, "$")
+      if (!p || index(substr(w, p + 1), "$")) exit 1
+      if (substr(w, 1, p - 1) !~ /^([A-Za-z0-9_.\/][A-Za-z0-9_.\/-]*)?$/) exit 1
+      r = substr(w, p + 1)
+      for (i = 1; i <= nv; i++) {
+        n = v[i]; l = length(n)
+        if (substr(r, 1, l + 2) == "{" n "}" && substr(r, l + 3) ~ /^[A-Za-z0-9_.\/-]*$/) exit 0
+        if (substr(r, 1, l) == n && substr(r, l + 1) ~ /^([.\/-][A-Za-z0-9_.\/-]*)?$/) exit 0
+      }
+      exit 1
     }'
   }
   jq_out_file() {
@@ -4783,18 +4922,15 @@ $jq_records
       0'|') jq_end_segment '|'; continue ;;
       3*) jq_end_segment; continue ;;
       0*) ;;
-      4*)
+      4*|1*)
         case "$jq_mode:$jq_state:$jq_tool:$jq_rec" in
-          all:after:jq:'4$'*|all:after:jq:'4${'*'}')
-            jq_var=${jq_rec#4\$}
-            jq_var=${jq_var#\{}
-            jq_var=${jq_var%\}}
-            case "$jq_vars" in *" $jq_var "*) continue ;; esac
-            ;;
+          all:after:jq:*'$'*|all:after:gojq:*'$'*) ! jq_var_operand || continue ;;
         esac
-        [ "$jq_state" = opt ] && [ "$jq_need" -gt 0 ] || jq_body_echo_ok || jq_bail
+        case "$jq_rec" in
+          4*) [ "$jq_state" = opt ] && [ "$jq_need" -gt 0 ] || jq_body_echo_ok || jq_bail ;;
+          *) jq_body_echo_ok || jq_bail ;;
+        esac
         ;;
-      1*) jq_body_echo_ok || jq_bail ;;
       *) jq_bail ;;
     esac
     jq_word=${jq_rec#?}
@@ -4842,7 +4978,8 @@ $jq_records
       # session could have written itself.
       case "$jq_cmdw:$jq_rec" in
         :0command) jq_cmdw=1; continue ;;
-        *:0jq|*:0sed|:0/usr/bin/jq|:0/bin/jq|:0/usr/local/bin/jq|:0/opt/homebrew/bin/jq|\
+        *:0jq|*:0gojq|*:0sed|:0/usr/bin/jq|:0/bin/jq|:0/usr/local/bin/jq|:0/opt/homebrew/bin/jq|\
+        :0/usr/bin/gojq|:0/usr/local/bin/gojq|:0/opt/homebrew/bin/gojq|\
         :0/usr/bin/sed|:0/bin/sed|:0/usr/local/bin/sed|:0/opt/homebrew/bin/sed)
           jq_tool=${jq_word##*/} jq_state=opt jq_need=0 jq_seg_bad=0 jq_e=0 ;;
         *:0gh) jq_state=ghopt jq_seg_bad=0 jq_ghnext=0 jq_ghn=0 jq_ghsub= jq_ghprev= jq_ghdd=0 jq_ghseg= jq_ghnp=0 ;;
@@ -4972,6 +5109,8 @@ $jq_records
           esac
           continue
         fi
+        # gojq takes jq's options and these two flags.
+        case "$jq_tool:$jq_state:$jq_word" in gojq:opt:--yaml-input|gojq:opt:--yaml-output) continue ;; esac
         case "$jq_state:$jq_word" in
           opt:--) jq_state=operand ;;
           opt:--null-input|opt:--raw-input|opt:--slurp|opt:--compact-output|\
@@ -5000,6 +5139,7 @@ $jq_records
           esac
           continue
         fi
+        case "$jq_tool:$jq_word" in gojq:--yaml-input|gojq:--yaml-output) continue ;; esac
         case "$jq_word" in
           --null-input|--raw-input|--slurp|--compact-output|--raw-output|\
           --raw-output0|--join-output|--ascii-output|--sort-keys|--color-output|\
@@ -5035,7 +5175,8 @@ $jq_records
 # A jq filter that reads one variable (`env.NAME`) looks like an env file
 # name. bash_neutralize_jq_field_names drops it only from a jq it can read in
 # full, and gives up on a command substitution, a function body, a filter
-# that spans lines, or a sourced script. This pass rewrites only that member
+# that spans lines inside double quotes, or a sourced script. This pass
+# rewrites only that member
 # (`env.NAME` becomes `env`, see jq_filter_without_field_names) and only in the
 # filter word of a jq that it finds by jq's own argument grammar:
 # - the jq is a bare `jq`, `command jq` or a jq under a system directory, at a

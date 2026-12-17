@@ -2290,8 +2290,8 @@
     "id": "bash-jq-segments-any-var",
     "rule": "jq in any segment (94S-2135): only a qualifying for-loop variable is a file operand",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "            case \"$jq_vars\" in *\" $jq_var \"*) continue ;; esac\n",
-    "new": "            continue\n",
+    "old": "! jq_var_operand || continue ;;\n",
+    "new": "continue ;;\n",
     "tests": [
       "tests/jq-program-segments.sh"
     ]
@@ -2340,8 +2340,8 @@
     "id": "bash-jq-segments-var-outside-body",
     "rule": "jq in any segment (94S-2135): a loop variable counts only inside its loop body",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": " && i > bs[n] && (n in be) && i < be[n]) { uses++; continue }\n",
-    "new": ") { uses++; continue }\n",
+    "old": "          inbody = i > bs[n] && (n in be) && i < be[n]\n",
+    "new": "          inbody = 1\n",
     "tests": [
       "tests/jq-program-segments.sh"
     ]
@@ -2370,8 +2370,68 @@
     "id": "bash-jq-segments-glob-jq-ignored",
     "rule": "jq in any segment (94S-2135): a glob word that can name jq keeps the old rule",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "          if (gm(b, \"jq\")) exit 1\n",
+    "old": "          if (gm(b, \"jq\") || gm(b, \"gojq\")) exit 1\n",
     "new": "",
+    "tests": [
+      "tests/jq-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-segments-glob-gojq-ignored",
+    "rule": "jq in any segment: a glob word that can name gojq keeps the old rule",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": " || gm(b, \"gojq\")) exit 1\n",
+    "new": ") exit 1\n",
+    "tests": [
+      "tests/jq-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-segments-unquoted-ifs",
+    "rule": "jq in any segment: an unquoted loop variable counts only while the command names no IFS",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "(k[i] == \"4\" || k[i] == \"1\" && !ifs) && inbody",
+    "new": "(k[i] == \"4\" || k[i] == \"1\") && inbody",
+    "tests": [
+      "tests/jq-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-segments-echo-redirect",
+    "rule": "jq in any segment: an echo redirection target is never a loop variable read",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    case \"$jq_before$jq_rec\" in *'<'*|*'>'*) return 1 ;; esac\n",
+    "new": "",
+    "tests": [
+      "tests/jq-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-segments-echo-other-var",
+    "rule": "jq in any segment: an echo argument may read only qualified loop variables",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "        if (i > nv) exit 1\n",
+    "new": "        if (i > nv) w = r\n",
+    "tests": [
+      "tests/jq-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-segments-operand-dash-prefix",
+    "rule": "jq in any segment: text before a loop variable operand may not start with a dash",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "      if (substr(w, 1, p - 1) !~ /^([A-Za-z0-9_.\\/][A-Za-z0-9_.\\/-]*)?$/) exit 1\n",
+    "new": "",
+    "tests": [
+      "tests/jq-program-segments.sh"
+    ]
+  },
+  {
+    "id": "bash-jq-segments-operand-glued-name",
+    "rule": "jq in any segment: a name character glued after $f reads another variable",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "substr(r, l + 1) ~ /^([.\\/-][A-Za-z0-9_.\\/-]*)?$/) exit 0\n",
+    "new": "1) exit 0\n",
     "tests": [
       "tests/jq-program-segments.sh"
     ]
