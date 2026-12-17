@@ -110,12 +110,13 @@ grep -qF 'the native core traced another line than a step marks native' "$out/na
 # core every call, the core must answer beside a pack only where the CLI
 # would apply no rule and refuse no pack, leave every other call to the
 # CLI, and leave a call beside a settings file to it (the launcher's own
-# check is the other defense).
+# check is the other defense). Its launcher starts from the copy above,
+# which offers PreToolUse Bash too, so the corpus's Bash steps reach the core.
 cp -R plugins/agent-guard "$out/pack-plugin"
 sed -e 's/^  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) settings_file_present || native_run ;;$/  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) native_run ;;/' \
   -e 's/^  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) settings_file_present || native_run ;;$/  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) native_run ;;/' \
   -e 's/^  ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) settings_file_present || native_run ;;$/  ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) native_run ;;/' \
-  plugins/agent-guard/hooks/launch.sh >"$out/pack-plugin/hooks/launch.sh"
+  "$out/plugin/hooks/launch.sh" >"$out/pack-plugin/hooks/launch.sh"
 if [ "$(grep -c ') native_run ;;$' plugins/agent-guard/hooks/launch.sh)" -ne 0 ] ||
   [ "$(grep -c ') native_run ;;$' "$out/pack-plugin/hooks/launch.sh")" -ne 3 ]; then
   echo '::error::the launcher no longer has the settings checks this step removes'
