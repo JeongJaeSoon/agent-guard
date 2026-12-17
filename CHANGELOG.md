@@ -1,3 +1,26 @@
+## v3.22.0 - 2026-12-17
+
+- fix(test): policy pack 비교의 launcher 사본도 PreToolUse Bash를 core에 건넨다 (#893)
+- Revert "feat(native): launcher가 기본값에서도 PreToolUse Bash를 core에 건넴 (S4) (#874)" (#891)
+- ci: bump hashgraph-online/ai-plugin-scanner-action (#890)
+- ci: macOS 동시 실행 상한을 2에서 4로 올린다 (#886)
+- feat(write): AGENT_GUARD_WRITE_SECRET_MODE=suggest는 비밀 값 쓰기를 막고 찾은 값만 가린 글을 보여 준다 (#887)
+- fix(bash): 고정 목록 for 루프 변수·여러 줄 필터·gojq에서 jq 필드 이름을 보호 경로로 읽지 않는다 (#889)
+- fix(redact): 코드가 묶는 식별자와 보간만 있는 템플릿 값을 이름만 보고 가리지 않는다 (#888)
+- feat(policy-pack): mask 효과로 도구 출력의 일치한 글을 가린다 (#744) (#885)
+- fix(redact): secretish_env_values awk 프로그램을 인자 대신 here-document로 넘겨 Linux 단일 인자 한도를 피한다 (#883)
+- fix(bash): 파일을 열 수 없는 프로그램 글의 리터럴·perl 대체 글을 경로로 읽던 오탐 줄이기 (#881)
+- feat(policy-pack): ask 효과로 Claude Code 권한 확인 창을 띄운다 (#744) (#882)
+- fix(prompt): 키 파일 경로나 자리표시자 할당 줄이 이어질 때 아래 줄을 위 줄의 값으로 읽지 않는다 (#668) (#878)
+- feat(native): policy pack이 있어도 core가 PreToolUse를 판정한다 (#744) (#880)
+- ci: Linux 전용 gate-producer-signal을 파티션 9 별도 잡으로 분리한다 (#879)
+- fix(git-gate): open 정책에서 풀지 못한 git alias 뒤에도 hook 디렉터리의 스테이징된 변경을 검사한다 (#877)
+- ci(perf): nightly 이슈가 packaged-performance artifact를 이름으로 받아 판정을 읽게 한다 (#715) (#876)
+- feat(native): launcher가 기본값에서도 PreToolUse Bash를 core에 건넴 (S4) (#874)
+- feat(native): 증명과 캐시 확인을 통과한 Bash 호출을 core가 허용 (S3) (#873)
+- feat(native): git·gh 읽기 전용 사용만 Bash 증명에 넣음 (S2) (#872)
+- feat(native): Bash 글 증명과 deny 패턴 확인을 넣고 bash-proven으로 넘김 (S1) (#871)
+
 ## v3.21.3 - 2026-12-15
 
 - feat(native): Bash 넘김 줄에 S 범위가 읽는 특징을 문자로 기록 (S0) (#870)
