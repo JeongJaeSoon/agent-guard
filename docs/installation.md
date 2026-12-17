@@ -28,7 +28,7 @@ codex plugin marketplace add 94soon/agent-guard@vX.Y.Z
 codex plugin add agent-guard@agent-guard
 ```
 
-After 3.19.2, both marketplace catalogs fetch the plugin from its release tag
+Both marketplace catalogs fetch the plugin from its release tag
 (a `git-subdir` source with `ref` set to `vX.Y.Z`). That tag is a commit beside
 `main` that adds the macOS arm64 hook core
 (`libexec/agent-guard-hook` and its `.sha256`) to the reviewed release tree;
