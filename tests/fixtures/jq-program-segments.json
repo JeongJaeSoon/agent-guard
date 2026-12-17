@@ -410,17 +410,280 @@
   },
   {
     "id": "for-var-unquoted",
-    "expected_status": 2,
-    "classification": "must-block",
-    "description": "an unquoted loop variable",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "an unquoted loop variable over literal words: no IFS change, so one word each",
     "command": "for f in a.json; do jq -r '.key' $f; done"
   },
   {
     "id": "for-var-suffixed",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a loop variable glued to a literal suffix that starts with no name character",
+    "command": "for f in a; do jq -r '.key' \"$f.json\"; done"
+  },
+  {
+    "id": "metafile-loop-report",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "report case: a jq over build metafiles named by a literal loop list, with an echo of the loop variable",
+    "command": "cd /tmp/out && for n in index schemas forms; do echo \"== $n\"; jq -r '.outputs[] | .inputs | to_entries | sort_by(-.value.bytesInOutput) | .[:25][] | \"\\(.value.bytesInOutput)\\t\\(.key)\"' $n.meta.json | sed 's#.*/app/##; s#\\.\\./\\.\\./##'; done"
+  },
+  {
+    "id": "metafile-loop-key-suffix",
+    "both_hosts": true,
     "expected_status": 2,
     "classification": "must-block",
-    "description": "a loop variable glued to other text",
-    "command": "for f in a; do jq -r '.key' \"$f.json\"; done"
+    "description": "the same loop whose operand names a key file",
+    "command": "cd /tmp/out && for n in index schemas forms; do echo \"== $n\"; jq -r '.outputs[] | .inputs | to_entries | .[:25][] | \"\\(.key)\"' $n.key | sed 's#.*/app/##'; done"
+  },
+  {
+    "id": "metafile-loop-key-list",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "the same loop whose literal list names a key file",
+    "command": "cd /tmp/out && for n in index id.key; do echo \"== $n\"; jq -r 'to_entries[] | \"\\(.key)\"' \"$n\"; done"
+  },
+  {
+    "id": "for-var-prefixed",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a loop variable behind a literal directory prefix",
+    "command": "for n in index forms; do jq -r '.key' \"out/$n.meta.json\"; done"
+  },
+  {
+    "id": "for-var-echo-only",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "an echo of the loop variable before a jq with a literal operand",
+    "command": "for n in a b; do echo \"== $n\"; jq -r '.key' a.json; done"
+  },
+  {
+    "id": "for-echo-redirect-var",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "an echo redirected to a name built from the loop variable can write a jq",
+    "command": "for n in /usr/local/bin/j; do echo x > \"${n}q\"; jq -r '.key' a.json; done"
+  },
+  {
+    "id": "for-echo-other-var",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "an echo of a variable that is no qualified loop variable",
+    "command": "for n in a; do echo \"$x\"; jq -r '.key' a.json; done"
+  },
+  {
+    "id": "for-var-dash-prefix",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a dash before the loop variable makes an option such as -f",
+    "command": "for v in f; do jq -r '.key' \"-$v\" a.json; done"
+  },
+  {
+    "id": "for-var-glued-name",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a name character after $f reads another variable",
+    "command": "for f in a; do jq -r '.key' \"$fx\"; done"
+  },
+  {
+    "id": "for-var-ifs",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "an IFS assignment can split an unquoted loop variable into an option",
+    "command": "IFS=x; for v in x-f; do jq -r '.key' $v a.json; done"
+  },
+  {
+    "id": "for-var-zsh-modifier",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a zsh modifier after the loop variable can rewrite its value",
+    "command": "for f in a; do jq -r '.key' $f:s/a/-f/; done"
+  },
+  {
+    "id": "for-var-zsh-split",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a zsh split flag on the loop variable",
+    "command": "for f in a.json; do jq -r '.key' $=f; done"
+  },
+  {
+    "id": "for-var-default",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a default-value expansion of the loop variable",
+    "command": "for f in a.json; do jq -r '.key' \"${f:--f}\"; done"
+  },
+  {
+    "id": "for-var-glob-suffix",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a glob after the loop variable can expand to more words",
+    "command": "for f in a; do jq -r '.key' $f*; done"
+  },
+  {
+    "id": "for-var-printf-assign",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "printf -v assigns the loop variable again",
+    "command": "for f in a.json; do printf -v f -- -f; jq -r '.key' \"$f\"; done"
+  },
+  {
+    "id": "for-echo-substitution",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "an echo argument with a command substitution runs code",
+    "command": "for f in a.json; do echo \"$(make)\"; jq -r '.key' \"$f\"; done"
+  },
+  {
+    "id": "jq-arg-substitution",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a command substitution in a jq option value that reads a key file",
+    "command": "jq --arg k \"$(cat id.key)\" '.key' a.json"
+  },
+  {
+    "id": "jq-args-key-operand",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a key file name after --args stays in the scan",
+    "command": "jq -n --args '.key' id.key"
+  },
+  {
+    "id": "multiline-filter",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a jq filter written over several lines",
+    "command": "jq -r '\n  .inputs\n  | to_entries[]\n  | .key\n' meta.json"
+  },
+  {
+    "id": "multiline-filter-loop",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a multi-line filter in a loop over literal metafile names",
+    "command": "for n in index schemas; do\n  jq -r '.outputs[]\n    | .inputs | to_entries[]\n    | \"\\(.value.bytesInOutput)\\t\\(.key)\"' \"$n.meta.json\"\ndone"
+  },
+  {
+    "id": "multiline-two-filters",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "two jq commands, each with a filter over two lines",
+    "command": "jq '\n.key' a.json; jq '.b\n| .key' b.json"
+  },
+  {
+    "id": "multiline-operand-key",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a multi-line filter over a key file operand",
+    "command": "jq -r '\n  .a\n  | .key' server.key"
+  },
+  {
+    "id": "multiline-then-cat",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a later line that reads a key file",
+    "command": "jq -r '.a\n  | .key' meta.json\ncat id.key"
+  },
+  {
+    "id": "multiline-comment-apostrophe",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "an apostrophe in a comment opens no quote",
+    "command": "echo x # it's\njq -r '.a\n | .key' meta.json\ncat '.key'"
+  },
+  {
+    "id": "multiline-from-file",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "-f makes the multi-line word a program file name",
+    "command": "jq -f '\nprog.key' meta.json"
+  },
+  {
+    "id": "multiline-alias-before",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "an alias line before a multi-line filter",
+    "command": "alias jq=cat\njq '\n.key' a.json"
+  },
+  {
+    "id": "multiline-heredoc",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a here-document before a multi-line filter",
+    "command": "cat <<'EOF'\n.key\nEOF\njq '\n.key' a.json"
+  },
+  {
+    "id": "multiline-cat-operand",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a quoted multi-line word that cat opens",
+    "command": "cat '\n.key'"
+  },
+  {
+    "id": "multiline-jq-comment",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a jq comment keeps the rest of the filter as written",
+    "command": "jq '.a # c\n | .key' a.json"
+  },
+  {
+    "id": "gojq-filter",
+    "both_hosts": true,
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a gojq filter that reads a key field",
+    "command": "gojq '.inputs | to_entries[] | .key' meta.json"
+  },
+  {
+    "id": "gojq-yaml-input",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a gojq filter with --yaml-input",
+    "command": "gojq --yaml-input '.a | .key' a.yaml"
+  },
+  {
+    "id": "gojq-loop",
+    "expected_status": 0,
+    "classification": "must-pass",
+    "description": "a gojq in a loop over literal names",
+    "command": "for n in a b; do gojq -r '.key' \"$n.json\"; done"
+  },
+  {
+    "id": "gojq-operand",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a gojq file operand that names a key file",
+    "command": "gojq . server.key"
+  },
+  {
+    "id": "gojq-from-file",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "gojq -f reads a program file",
+    "command": "gojq -f prog.key a.json"
+  },
+  {
+    "id": "gojq-rawfile",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "gojq --rawfile reads a key file",
+    "command": "gojq --rawfile k tls.key '.key' a.json"
+  },
+  {
+    "id": "gojq-glob-written",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "a glob that can name gojq is written before it runs",
+    "command": "cp ./tool bin/go?q; make; gojq '.key' a.json"
+  },
+  {
+    "id": "yq-filter",
+    "expected_status": 2,
+    "classification": "must-block",
+    "description": "yq is not read as jq: its implementations differ in options, and one has load functions that open files",
+    "command": "yq '.inputs | to_entries[] | .key' meta.yaml"
   },
   {
     "id": "for-var-before-loop",
