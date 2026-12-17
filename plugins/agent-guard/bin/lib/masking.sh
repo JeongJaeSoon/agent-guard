@@ -1082,11 +1082,19 @@ secretish_env_values() {
     # Any literal text next to the reference, a quote inside a template, or a
     # lowercase or digit-bearing bare dollar word keeps masking.
     function interpolated_reference(value) {
-      return value ~ /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/ \
+      return only_interpolations(value) \
           || value ~ /^\$[A-Z]+(_[A-Z]+)*$/ \
           || command_substitution_reference(value) \
           || value ~ /^\$\{\{[ \t]*(secrets|vars|env|inputs)\.[A-Za-z_][A-Za-z0-9_]*[ \t]*\}\}$/ \
           || value ~ /^\{\{-?[ \t]*\.[A-Za-z_][A-Za-z0-9_.]*([ \t]*\|[ \t]*[A-Za-z_][A-Za-z0-9_]*)*[ \t]*-?\}\}$/
+    }
+    # One or more `${name}` or `${name.member}` with no text between them (a
+    # template literal such as `${prefix}${suffix}`) joins variables and
+    # holds no literal. Removed one at a time rather than matched as one
+    # repeated group, which the awk variants do not all handle alike.
+    function only_interpolations(value,   v) {
+      v = value
+      return v != "" && gsub(/\$\{[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\}/, "", v) > 0 && v == ""
     }
     # A shell variable with an operator whose operand is empty (`${NAME:?}`,
     # `${NAME:-}`, `${NAME-}`) reads the variable and adds no default. The
@@ -1736,6 +1744,51 @@ secretish_env_values() {
         if (index(k, name_stem[i]) && index(v, name_stem[i])) return names_field(value, key, 1)
       return 0
     }
+    # A digit-free identifier or member chain is a variable the code reads,
+    # not a literal, when the line shows that it is one: a const, let or var
+    # declaration assigns it and a `;` ends the line (`const password =
+    # generated;`), or the last arrow function before the key takes its first
+    # name as a parameter (`((same) => ({ password: same }))(`). The same bare
+    # word is a literal in YAML, env and INI text, so without either it keeps
+    # masking. key_line and key_offset hold the scanned line and the length
+    # of the text before the key, which scan_line_once sets.
+    # AGENT_GUARD_KEY_NAME_REDACT turns this exemption off.
+    function code_reference(assignment, value, term, tail, \
+                            before, p, q, c, name, n, param, i) {
+      if (length(value) > 80 || value !~ /^[A-Za-z_$]+(\.[A-Za-z_$]+)*$/) return 0
+      if (key_declared && assignment ~ /[ \t]=$/ && term == ";" \
+          && substr(tail, 2) ~ /^[ \t\r]*$/)
+        return 1
+      name = value
+      sub(/\..*$/, "", name)
+      before = substr(key_line, 1, key_offset)
+      # An arrow that binds the value sits close to it; the cap keeps the
+      # walks below off a long line.
+      if (length(before) > 1024) before = substr(before, length(before) - 1023)
+      p = length(before) - 1
+      while (p > 0 && substr(before, p, 2) != "=>") p--
+      if (p < 1) return 0
+      q = p - 1
+      while (q > 0 && ((c = substr(before, q, 1)) == " " || c == "\t")) q--
+      if (q < 1) return 0
+      if (substr(before, q, 1) == ")") {
+        p = q - 1
+        while (p > 0 && (c = substr(before, p, 1)) != "(" && c != ")") p--
+        if (p < 1 || c != "(") return 0
+        n = split(substr(before, p + 1, q - p - 1), param, ",")
+      } else {
+        p = q
+        while (p > 0 && substr(before, p, 1) ~ /^[A-Za-z0-9_$]$/) p--
+        n = split(substr(before, p + 1, q - p), param, ",")
+      }
+      for (i = 1; i <= n; i++) {
+        sub(/^[ \t]*(\.\.\.)?/, "", param[i])
+        if (match(param[i], /^[A-Za-z_$][A-Za-z0-9_$]*/) \
+            && substr(param[i], 1, RLENGTH) == name)
+          return 1
+      }
+      return 0
+    }
     function emit_value(source, start, assignment, require_credential, \
                         raw, leading, quote, end, \
                         value, token, trailing, ch, route, \
@@ -1941,6 +1994,8 @@ secretish_env_values() {
         }
         if (wrap > 0) extent = value substr(token, end + 1, wrap)
         if (!key_name_redact && self_named_reference(assignment, value, token, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
+        if (!key_name_redact && !main_reading && !strip_quote \
+            && code_reference(assignment, value, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
         if (type_annotation(assignment, value, token, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
         if (member_reference(assignment, value, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
         if (keyword_expression(assignment, value, substr(raw, length(token) + 1))) return 0
@@ -2297,13 +2352,17 @@ secretish_env_values() {
         # minutes. The limit also bounds those walks under busybox awk, whose
         # substr() costs time in proportion to the string it reads from.
         key_line_start = 0
+        key_declared = 0
         if (!key_name_redact && !advanced && !skip \
             && start + matched_length - 1 <= 1024) {
           head = without_key_tail(substr(rest, 1, start + matched_length - 1))
           head = substr(head, locator_length(head) + 1)
           key_line_start = (head ~ /^[+-]?[ \t\r]*((export|const|let|var|public|private|protected|readonly|static)[ \t]+)*$/)
+          key_declared = (head ~ /^[+-]?[ \t\r]*(export[ \t]+)?(const|let|var)[ \t]+$/)
         }
         if (!skip) {
+          key_line = line
+          key_offset = length(line) - length(rest) + start - 1
           head = substr(rest, start, matched_length)
           # issue_reference counts the quotes before its key on the whole line.
           issue_offset = 0
