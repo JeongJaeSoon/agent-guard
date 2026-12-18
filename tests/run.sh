@@ -2779,6 +2779,8 @@ make_deep_post_tool_input() {
 
 run_expect 0 "post-tool serialization recovers from the retained envelope" \
   sh "$ROOT/tests/post-tool-serialization-recovery.sh"
+run_expect 0 "a whole-output mask names its cause on Claude, Codex and exec" \
+  sh "$ROOT/tests/whole-mask-reason.sh"
 
 make_deep_post_tool_expected() {
   deep_count=$1

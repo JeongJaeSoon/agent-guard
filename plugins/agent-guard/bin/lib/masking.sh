@@ -3495,6 +3495,7 @@ recover_post_tool_validation_failure() {
   fi
 
   audit_note masked
+  [ -n "${WHOLE_MASK_REASON:-}" ] || WHOLE_MASK_REASON=error
   emit_post_tool_replacement "$recovery_output"
   info "$PROGRAM: replaced the complete tool output after the primary PostToolUse JSON processing failed"
   return 0
@@ -4222,6 +4223,7 @@ rewrite_out_conservatively() {
 redact_tool_output() {
   input=$1
   REDACT_OUTPUT_EMITTED=0
+  WHOLE_MASK_REASON= WHOLE_MASK_BYTES=
   # Validate the skip set here too: the masker reads it inside $( ), where a
   # die would only leave the response unmasked.
   pii_hook_mode
@@ -4299,6 +4301,7 @@ redact_tool_output_response() {
   resp_full=''
   conservative_done=0
   if [ "${1:-}" = conservative ]; then
+    WHOLE_MASK_REASON=size WHOLE_MASK_BYTES=${#resp}
     whole_leaf_response=$resp
     rewrite_current_response_conservatively
     resp=$SAFE_REWRITE
@@ -4321,6 +4324,7 @@ redact_tool_output_response() {
         fi
       else
         r=
+        WHOLE_MASK_REASON=error
         rewrite_response_conservatively "$resp"
         resp=$SAFE_REWRITE
         conservative_done=1
@@ -4337,14 +4341,18 @@ redact_tool_output_response() {
     r=
     if ! r=$(redact_nul_response_json "$out"); then
       r=
+      WHOLE_MASK_REASON=error
       rewrite_out_conservatively; did_secret=1
     elif [ -n "$r" ] && [ "$r" != "$out" ]; then
       out=$r
       did_secret=1
     fi
-    if [ "$conservative_done" -eq 0 ] \
-        && { output_scan_input_exceeds_cap "$out" \
-          || large_response_has_secretish_assignment "$out" "$output_bytes"; }; then
+    if [ "$conservative_done" -eq 0 ] && output_scan_input_exceeds_cap "$out"; then
+      WHOLE_MASK_REASON=size WHOLE_MASK_BYTES=$output_bytes
+      rewrite_out_conservatively; did_secret=1
+    elif [ "$conservative_done" -eq 0 ] \
+        && large_response_has_secretish_assignment "$out" "$output_bytes"; then
+      WHOLE_MASK_REASON=large WHOLE_MASK_BYTES=$output_bytes
       rewrite_out_conservatively; did_secret=1
     elif [ "$conservative_done" -eq 0 ]; then
       secret_bundle=
@@ -4354,10 +4362,12 @@ redact_tool_output_response() {
       fi
       if ! secret_bundle=$(detect_output_secret_bundle "$secret_scan_view"); then
         secret_bundle=
+        WHOLE_MASK_REASON=error
         rewrite_out_conservatively; did_secret=1
       elif [ -n "$secret_bundle" ]; then
         if ! classify_secret_bundle "$secret_bundle" \
             || [ "$BUNDLE_MODE" = whole_leaf ]; then
+          whole_mask_bundle_reason "$secret_scan_view"
           rewrite_out_conservatively; did_secret=1
         elif [ "$BUNDLE_SECRETS" != '[]' ]; then
           secrets=$BUNDLE_SECRETS
@@ -4366,6 +4376,7 @@ redact_tool_output_response() {
             r=
           fi
           if [ -z "$r" ] || [ "$r" = "$out" ]; then
+            WHOLE_MASK_REASON=replace
             rewrite_response_conservatively "$out"
             r=$SAFE_REWRITE
             conservative_done=1
@@ -4385,6 +4396,7 @@ redact_tool_output_response() {
     r=
     if ! r=$(mask_pii_response_json "$out" "$trusted"); then
       r=
+      WHOLE_MASK_REASON=error
       rewrite_out_conservatively; did_pii=1
     elif [ -n "$r" ] && [ "$r" != "$out" ]; then
       out=$r
@@ -4421,6 +4433,7 @@ redact_tool_output_response() {
       fi
     fi
     if [ "$live_failed" -eq 1 ]; then
+      WHOLE_MASK_REASON=error
       rewrite_out_conservatively; did_secret=1
     elif [ -n "$r" ] && [ "$r" != "$out" ]; then
       out=$r
@@ -4460,6 +4473,9 @@ redact_tool_output_response() {
   fi
   if [ "${POST_TOOL_SHAPE_KEPT:-}" = 0 ]; then
     info "$PROGRAM: replaced $tool output to hide sensitive values, but the replacement changes a field the host checks; the host may reject it and pass the original output unchanged"
+  elif [ -n "$WHOLE_MASK_REASON" ]; then
+    whole_mask_cause
+    info "$PROGRAM: masked the whole $tool output $wm_cause"
   elif [ "$did_secret" -eq 1 ] && [ "$did_pii" -eq 1 ]; then
     info "$PROGRAM: masked secret-like values and PII in $tool output"
   elif [ "$did_pii" -eq 1 ]; then

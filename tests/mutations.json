@@ -6451,8 +6451,8 @@
   {
     "id": "codex-envelope-pipe",
     "rule": "emit_post_tool_replacement: the Codex envelope is built from a private file",
-    "old": "      if codex_envelope=$(private_input \"$replacement\" jq -c '",
-    "new": "      if codex_envelope=$(printf '%s' \"$replacement\" | jq -c '",
+    "old": "      if codex_envelope=$(private_input \"$replacement\" jq -c --arg reason \"$ept_reason\" '",
+    "new": "      if codex_envelope=$(printf '%s' \"$replacement\" | jq -c --arg reason \"$ept_reason\" '",
     "tests": [
       "tests/hook-extract-signal.sh"
     ]
@@ -7003,8 +7003,8 @@
   {
     "id": "policy-pack-mask-failure-passes",
     "rule": "policy packs: an enforced mask rule whose program fails masks every string",
-    "old": "      *'\"enforce\":true'*) rewrite_out_conservatively; did_pack=1 ;;\n",
-    "new": "      *'\"enforce\":true'*) ;;\n",
+    "old": "        WHOLE_MASK_REASON=pack-error\n        rewrite_out_conservatively; did_pack=1\n",
+    "new": "        WHOLE_MASK_REASON=pack-error\n",
     "tests": [
       "tests/policy-pack-mask.sh"
     ]
