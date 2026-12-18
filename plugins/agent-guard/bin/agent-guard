@@ -8450,7 +8450,7 @@ whole_mask_cause() {
     large) wm_cause="instead of value by value: $wm_size the ${OUTPUT_LARGE_PROBE_BYTES:-262144}-byte limit for masking value by value, and it holds a secret-like assignment. $wm_narrow" ;;
     raw) wm_cause="instead of value by value: it has bytes that are not UTF-8, is over 65536 bytes, and holds a secret-like assignment. $wm_narrow" ;;
     records) wm_cause="instead of value by value: it holds more secret-like values than are masked one by one (over 256 values or 64 KiB of them). $wm_narrow" ;;
-    replace) wm_cause='because secret-like values found in it could not be masked in place' ;;
+    replace) wm_cause='because secret-like values were found in it that masking one value at a time left in place' ;;
     printenv) wm_cause='because the command prints an environment variable with a secret-like name' ;;
     pack) wm_cause='because policy pack mask rules matched more than 256 spans or 64 KiB of it' ;;
     pack-error) wm_cause='because policy pack mask rules could not run on it, so no rule necessarily matched' ;;

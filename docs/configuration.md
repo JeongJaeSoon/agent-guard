@@ -251,7 +251,7 @@ return status 0 with no response. See [Output masking coverage](integrations.md#
   scan limit, so no secret was necessarily found`, and asks for a narrower
   command. The other whole-output masks name their own cause in the same
   place instead of the found-secret notice: too many secret-like values to
-  mask one by one, values that could not be masked in place, policy pack mask
+  mask one by one, values that masking one at a time left in place, policy pack mask
   rules over their limits or unable to run, or a masking step that failed.
   The replacement token stays `[REDACTED]`. Anthropic content-block discriminators (`type`,
   `source.type`, `media_type`) and the fields Claude Code checks in built-in
