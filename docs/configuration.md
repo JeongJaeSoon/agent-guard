@@ -245,7 +245,15 @@ return status 0 with no response. See [Output masking coverage](integrations.md#
   or `off` counts as `on` (including `0` and `false`). The prompt guard uses
   the same detector, so the same lines pass or block there.
 - A tool result too large to scan is masked fail-closed: every nonempty string
-  in it is replaced. Anthropic content-block discriminators (`type`,
+  in it is replaced. Its notice (stderr on Claude Code and for
+  `agent-guard exec`, the block `reason` on Codex) reads `masked the whole
+  <tool> output without scanning it: it is <N> bytes, over the 327680-byte
+  scan limit, so no secret was necessarily found`, and asks for a narrower
+  command. The other whole-output masks name their own cause in the same
+  place instead of the found-secret notice: too many secret-like values to
+  mask one by one, values that masking one at a time left in place, policy pack mask
+  rules over their limits or unable to run, or a masking step that failed.
+  The replacement token stays `[REDACTED]`. Anthropic content-block discriminators (`type`,
   `source.type`, `media_type`) and the fields Claude Code checks in built-in
   tool output (`Read`'s `type` and page `mediaType`, `Write`'s `type`,
   `Grep`'s `mode`, `NotebookEdit`'s `cell_type`) survive that rewrite when

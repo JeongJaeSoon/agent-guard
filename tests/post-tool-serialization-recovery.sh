@@ -35,7 +35,7 @@ for host in claude codex; do
       printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":[["[REDACTED]"]]}}' >"$CASE/expected"
       ;;
     codex)
-      printf '%s\n' '{"decision":"block","reason":"Agent Guard blocked the original tool output because it contained sensitive values; use the sanitized replacement in additionalContext.","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Agent Guard sanitized tool output:\n[[\"[REDACTED]\"]]"}}' >"$CASE/expected"
+      printf '%s\n' '{"decision":"block","reason":"Agent Guard blocked the original tool output and masked it whole because a masking step failed on it, so it was not fully checked and no secret was necessarily found. Use the sanitized replacement in additionalContext.","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Agent Guard sanitized tool output:\n[[\"[REDACTED]\"]]"}}' >"$CASE/expected"
       ;;
   esac
   cmp "$CASE/expected" "$CASE/actual"

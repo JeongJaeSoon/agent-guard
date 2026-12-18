@@ -8417,19 +8417,65 @@ emit_secret_free_post_tool_replacement() {
   esac
 }
 
+# Why the output was masked whole instead of value by value, for the notices:
+# size, large, raw, records, replace, printenv, pack, pack-error or error.
+# Empty when only the values found were masked. A whole mask reads as "a
+# secret was found" unless its notice says otherwise.
+WHOLE_MASK_REASON=
+WHOLE_MASK_BYTES=
+
+# Names why a detector bundle that failed to parse or came back whole_leaf for
+# the scanned text $1 masks the whole output: that text over the scan cap, too
+# many records, or a failure.
+whole_mask_bundle_reason() {
+  [ -z "$WHOLE_MASK_REASON" ] || return 0
+  if [ "$BUNDLE_MODE" != whole_leaf ]; then
+    WHOLE_MASK_REASON=error
+  elif output_scan_input_exceeds_cap "$1"; then
+    WHOLE_MASK_REASON=size WHOLE_MASK_BYTES=$output_bytes
+  else
+    WHOLE_MASK_REASON=records
+  fi
+}
+
+# Sets wm_cause to the clause that follows "masked the whole ... output".
+whole_mask_cause() {
+  wm_narrow='Narrow the command (for example, exclude generated or vendored files) and run it again'
+  case $WHOLE_MASK_BYTES in
+    ''|*[!0-9]*) wm_size='its size could not be counted, so it counts as over' ;;
+    *) wm_size="it is $WHOLE_MASK_BYTES bytes, over" ;;
+  esac
+  case $WHOLE_MASK_REASON in
+    size) wm_cause="without scanning it: $wm_size the $OUTPUT_SCAN_MAX_BYTES-byte scan limit, so no secret was necessarily found. $wm_narrow" ;;
+    large) wm_cause="instead of value by value: $wm_size the ${OUTPUT_LARGE_PROBE_BYTES:-262144}-byte limit for masking value by value, and it holds a secret-like assignment. $wm_narrow" ;;
+    raw) wm_cause="instead of value by value: it has bytes that are not UTF-8, is over 65536 bytes, and holds a secret-like assignment. $wm_narrow" ;;
+    records) wm_cause="instead of value by value: it holds more secret-like values than are masked one by one (over 256 values or 64 KiB of them). $wm_narrow" ;;
+    replace) wm_cause='because secret-like values were found in it that masking one value at a time left in place' ;;
+    printenv) wm_cause='because the command prints an environment variable with a secret-like name' ;;
+    pack) wm_cause='because policy pack mask rules matched more than 256 spans or 64 KiB of it' ;;
+    pack-error) wm_cause='because policy pack mask rules could not run on it, so no rule necessarily matched' ;;
+    *) wm_cause='because a masking step failed on it, so it was not fully checked and no secret was necessarily found' ;;
+  esac
+}
+
 emit_post_tool_replacement() {
   replacement=$1
   case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex)
+      ept_reason='Agent Guard blocked the original tool output because it contained sensitive values; use the sanitized replacement in additionalContext.'
+      if [ -n "$WHOLE_MASK_REASON" ]; then
+        whole_mask_cause
+        ept_reason="Agent Guard blocked the original tool output and masked it whole $wm_cause. Use the sanitized replacement in additionalContext."
+      fi
       # Keep the potentially large updated output on stdin. Linux limits one
       # exec argument to roughly 128 KiB, so `--argjson ut "$replacement"`
       # can fail after a successful conservative whole-leaf rewrite. Capture
       # the complete envelope before printing so a jq failure cannot append a
       # fixed response after a partial JSON document.
       codex_envelope=
-      if codex_envelope=$(private_input "$replacement" jq -c '
+      if codex_envelope=$(private_input "$replacement" jq -c --arg reason "$ept_reason" '
             {decision: "block",
-             reason: "Agent Guard blocked the original tool output because it contained sensitive values; use the sanitized replacement in additionalContext.",
+             reason: $reason,
              hookSpecificOutput: {
                hookEventName: "PostToolUse",
                additionalContext: ("Agent Guard sanitized tool output:\n" + (. | tojson))
@@ -8591,7 +8637,7 @@ withhold_post_tool_output() {
   if [ "${POST_TOOL_SHAPE_KEPT:-}" = 0 ]; then
     info "$PROGRAM: tried to withhold the tool output because it could not be checked for secret-like values, but the replacement changes a field the host checks; the host may reject it and pass the original output unchanged"
   else
-    info "$PROGRAM: withheld the tool output because it could not be checked for secret-like values"
+    info "$PROGRAM: withheld the tool output because it could not be checked for secret-like values, so every string in it was masked and no secret was necessarily found"
   fi
 }
 
@@ -10181,6 +10227,9 @@ policy_pack_mask_out() {
       if [ -n "$ppm_new" ]; then
         out=$ppm_new
         did_pack=1
+        case $ppm_records in
+          *'"whole_output":true'*) WHOLE_MASK_REASON=pack ;;
+        esac
       else
         ppm_head=
       fi
@@ -10191,7 +10240,10 @@ policy_pack_mask_out() {
       | .audit + {masked: null, whole_output: .enforce, decision: (if .enforce then "mask" else "none" end)}' 2>/dev/null) \
       || ppm_records=
     case $POLICY_PACK_MASK in
-      *'"enforce":true'*) rewrite_out_conservatively; did_pack=1 ;;
+      *'"enforce":true'*)
+        WHOLE_MASK_REASON=pack-error
+        rewrite_out_conservatively; did_pack=1
+        ;;
     esac
   fi
   policy_pack_audit "$ppm_records"
@@ -11161,10 +11213,11 @@ redact_plaintext_literal() {
 }
 
 # Fail closed for exec: the whole output becomes [REDACTED]. Same shell, so
-# both names reach do_exec.
+# both names reach do_exec. $1 is the WHOLE_MASK_REASON; the first one stands.
 exec_mask_all() {
   masked='[REDACTED]'
   output_fully_masked=1
+  [ -n "$WHOLE_MASK_REASON" ] || WHOLE_MASK_REASON=$1
 }
 
 do_exec() {
@@ -11207,7 +11260,8 @@ do_exec() {
     # Avoid materializing oversized plaintext as JSON or invoking any detector;
     # match PostToolUse by conservatively masking it before bounded scan work.
     if output_scan_input_exceeds_cap "$masked"; then
-      exec_mask_all
+      WHOLE_MASK_BYTES=$output_bytes
+      exec_mask_all size
     else
       # Keep detection input tied to the original capture. The raw assignment
       # pass below may insert [REDACTED], which must not become a new candidate.
@@ -11221,12 +11275,12 @@ do_exec() {
       if [ "$decoded" != "$masked" ]; then
         invalid_output=1
         if printenv_requests_secretish_name "$@"; then
-          exec_mask_all
+          exec_mask_all printenv
         else
           raw_bytes=$(printf '%s' "$masked" | LC_ALL=C wc -c | tr -d ' ')
           case "$raw_bytes" in
             ''|*[!0-9]*)
-              exec_mask_all
+              exec_mask_all error
               ;;
             *)
               if [ "$raw_bytes" -gt 65536 ]; then
@@ -11235,13 +11289,15 @@ do_exec() {
                 raw_probe_status=0
                 raw_probe_result=$(printf '%s' "$masked" \
                   | secretish_env_values probe_raw 2>/dev/null) || raw_probe_status=$?
-                if [ "$raw_probe_status" -ne 0 ] || [ -n "$raw_probe_result" ]; then
-                  exec_mask_all
+                if [ "$raw_probe_status" -ne 0 ]; then
+                  exec_mask_all error
+                elif [ -n "$raw_probe_result" ]; then
+                  exec_mask_all raw
                 fi
               else
                 raw_secret_file=$(mktemp_file) || raw_secret_file=''
                 if [ -z "$raw_secret_file" ]; then
-                  exec_mask_all
+                  exec_mask_all error
                 else
                   # Check the producer before invoking the detector: POSIX
                   # pipelines otherwise hide an empty or partial framing error.
@@ -11250,14 +11306,14 @@ do_exec() {
                     | frame_plaintext_leaf 2>/dev/null) \
                     || ! printf '%s' "$raw_framed" \
                       | secretish_env_values framed >"$raw_secret_file" 2>/dev/null; then
-                    exec_mask_all
+                    exec_mask_all error
                   elif [ -s "$raw_secret_file" ]; then
                     if r=$(redact_plaintext_framed \
                       "$masked" "$raw_secret_file" 2>/dev/null) \
                       && [ -n "$r" ]; then
                       masked=$r
                     else
-                      exec_mask_all
+                      exec_mask_all replace
                     fi
                   fi
                   rm -f "$raw_secret_file"
@@ -11276,13 +11332,14 @@ do_exec() {
       # detector and bundler stage atomic.
       if ! secret_bundle=$(detect_exec_secret_bundle \
         "$response" "$invalid_output" "$@"); then
-        exec_mask_all
+        exec_mask_all error
         secret_bundle=''
       fi
     fi
     if [ -n "$secret_bundle" ]; then
       if ! classify_secret_bundle "$secret_bundle" \
           || [ "$BUNDLE_MODE" = whole_leaf ]; then
+        whole_mask_bundle_reason "$response"
         exec_mask_all
       elif [ "$BUNDLE_SECRETS" != '[]' ]; then
         secrets=$BUNDLE_SECRETS
@@ -11290,9 +11347,13 @@ do_exec() {
           && [ -n "$r" ]; then
           masked=$r
         else
-          exec_mask_all
+          exec_mask_all replace
         fi
       fi
+    fi
+    if [ "$output_fully_masked" -eq 1 ]; then
+      whole_mask_cause
+      info "$PROGRAM: masked the whole command output $wm_cause"
     fi
   fi
 

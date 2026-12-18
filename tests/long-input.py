@@ -85,11 +85,17 @@ def correct(entry, host, text, result, whole_leaf=False):
         else:
             context = obj["hookSpecificOutput"]["additionalContext"]
             prefix = "Agent Guard sanitized tool output:\n"
+            # A whole mask names its cause instead of "contained sensitive values".
+            reason = obj.get("reason", "")
+            reason_ok = (reason.startswith("Agent Guard blocked the original tool output and masked it whole ")
+                         and "contained sensitive values" not in reason) if whole_leaf else (
+                reason == "Agent Guard blocked the original tool output because it contained sensitive values; use the sanitized replacement in additionalContext.")
             return (context.startswith(prefix)
                     and json.loads(context[len(prefix):]) == response
+                    and reason_ok
                     and obj == {
                         "decision": "block",
-                        "reason": "Agent Guard blocked the original tool output because it contained sensitive values; use the sanitized replacement in additionalContext.",
+                        "reason": reason,
                         "hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context},
                     })
     except (ValueError, KeyError, TypeError):
